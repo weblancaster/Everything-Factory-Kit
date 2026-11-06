@@ -66,6 +66,7 @@ export const PAGE = `<!doctype html>
     released: { label: 'shipped', icon: '✓', stroke: 'var(--ok)', fill: 'var(--card)', pulse: false }
   };
 
+  var EMPTY_NOW_MSG = 'No work yet. Run \`efk plan add <file>\`.';
   function byId(id) { return document.getElementById(id); }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] || c; }); }
   function minsAgo(ts) { return Math.max(0, Math.floor((Date.now() - Date.parse(ts)) / 60000)); }
@@ -165,13 +166,13 @@ export const PAGE = `<!doctype html>
     }).join('') || '<li>None</li>';
 
     if (v.seq === 0) {
-      nowList.innerHTML = '<li>No work yet. Run <code>efk plan add &lt;file&gt;</code>.</li>';
+      nowList.innerHTML = '<li>' + esc(EMPTY_NOW_MSG) + '</li>';
     } else {
       nowList.innerHTML = v.now.map(function (n) {
         var a = n.run_id && activityByRun.get(n.run_id);
         var lines = a ? a.lines.slice(-3) : [];
         var quiet = a && Date.now() - a.lastTs > 120000 ? (' <span class="muted">Quiet for ' + Math.floor((Date.now() - a.lastTs) / 60000) + 'm</span>') : '';
-        var stale = v.last_event_ts && minsAgo(v.last_event_ts) > 30 ? ' <strong>Possibly stuck</strong>' : '';
+        var stale = n.stuck ? ' <strong>Possibly stuck</strong>' : '';
         var ticker = lines.length ? ('<div class="muted">' + lines.map(esc).join('<br/>') + '</div>') : '';
         return '<li><span class="mono">' + esc(n.task_id) + '</span> @ ' + esc(n.role) + stale + quiet + ticker + '</li>';
       }).join('') || '<li>Idle</li>';

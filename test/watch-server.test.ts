@@ -75,6 +75,11 @@ describe("watch server", () => {
     expect(html).toContain("checking");
     expect(html).toContain("needs you");
     expect(html).toContain("shipped");
+    expect(html).toContain("Last event");
+    expect(html).toContain("Possibly stuck");
+    expect(html).toContain("Factory was reset — new board");
+    expect(html).toContain("Event log unreadable:");
+    expect(html).toContain("No work yet. Run `efk plan add <file>`.");
 
     const view = await fetch(`${base}/api/view`);
     expect(view.status).toBe(200);
