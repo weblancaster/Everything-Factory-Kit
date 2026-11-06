@@ -29,30 +29,33 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
   for (;;) {
     const claimed = Object.values(replay(readEvents(ctx)).tasks).filter((t) => t.status === "claimed").length;
     if (claimed >= cfg.budgets.max_active_runs) throw new EfkError("MAX_ACTIVE_RUNS", `${claimed} runs already claimed (max_active_runs ${cfg.budgets.max_active_runs}).`, "Submit or let those claims expire first.");
-    const n = next(ctx, roleId) as { task: string | null; run_id?: string; capsule?: string };
+    const runCtx = { ...ctx, harness: role.adapter ?? null, model: adapter.model ?? null };
+    const n = next(runCtx, roleId) as { task: string | null; run_id?: string; capsule?: string };
     if (!n.task || !n.run_id || !n.capsule) return results;
 
     const dir = runDir(ctx, n.run_id);
     const cmd = interpolate(adapter.worker_cmd, { capsule_path: join(ctx.root, n.capsule), run_dir: resolve(dir), artifacts_dir: resolve(artifactsDir(ctx, n.run_id)), root: resolve(ctx.root) });
     const env = filterEnv(process.env, role.env_allow, { EFK_RUN_ID: n.run_id, EFK_RUN_DIR: dir });
+    const started = Date.now();
     const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: fpath(ctx, "runs", n.run_id, "worker.log") });
+    const durationMs = Math.max(0, Math.round(Date.now() - started));
 
     if (role.stage === "VERIFY") {
       const review = join(dir, "review.json");
       const bad = w.timedOut ? "REVIEW_TIMEOUT" : w.code !== 0 || !validReview(review) ? "REVIEW_INVALID" : null;
       if (bad) {
-        const { blocked } = reviewFailed(ctx, n.run_id, bad);
+        const { blocked } = reviewFailed(runCtx, n.run_id, bad, durationMs);
         results.push({ run_id: n.run_id, outcome: blocked ? "blocked" : "review_failed", exit_code: w.code, error_code: blocked ? "REVIEW_FAILED_TWICE" : bad });
       } else {
-        verify(ctx, n.run_id, review);
+        verify(runCtx, n.run_id, review, durationMs);
         results.push({ run_id: n.run_id, outcome: "verified", exit_code: w.code });
       }
     } else if (w.timedOut) {
-      expireAttempt(ctx, n.run_id);
+      expireAttempt(runCtx, n.run_id, durationMs);
       results.push({ run_id: n.run_id, outcome: "timeout", exit_code: w.code, error_code: "CLAIM_EXPIRED" });
     } else {
       try {
-        submit(ctx, n.run_id);
+        submit(runCtx, n.run_id, durationMs);
         results.push({ run_id: n.run_id, outcome: "submitted", exit_code: w.code });
       } catch (e) {
         if (!(e instanceof EfkError)) throw e;

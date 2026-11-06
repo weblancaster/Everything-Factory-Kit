@@ -88,11 +88,11 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
 const MAX_REVIEW_FAILURES = 2;
 
 /** A reviewer crash/timeout/invalid output: task stays submitted, producer attempt untouched; 2nd failure on one run blocks the task. */
-export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "REVIEW_INVALID"): { blocked: boolean } {
+export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "REVIEW_INVALID", durationMs?: number): { blocked: boolean } {
   return mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "submitted");
-    tx.emit({ event: "review_failed", ...base(t), status: "submitted", error_code: code });
+    tx.emit({ event: "review_failed", ...base(t), status: "submitted", error_code: code, duration_ms: durationMs ?? null });
     const n = readEvents(ctx).filter((e) => e.event === "review_failed" && e.run_id === run).length;
     if (n < MAX_REVIEW_FAILURES) return { blocked: false };
     tx.emit({ event: "blocked_founder", ...base(t), status: "blocked_founder", error_code: "REVIEW_FAILED_TWICE" });
@@ -101,21 +101,21 @@ export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "RE
 }
 
 /** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_founder on the 2nd attempt). */
-export function expireAttempt(ctx: Ctx, run: string): void {
+export function expireAttempt(ctx: Ctx, run: string, durationMs?: number): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
-    if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED");
+    if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED", durationMs);
   });
 }
 
-export function submit(ctx: Ctx, run: string): void {
+export function submit(ctx: Ctx, run: string, durationMs?: number): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "claimed");
     assertPlanIntact(ctx, t.plan_id);
     assertContract(ctx, tx, t);
     const invalid = (why: string) => {
-      tx.endAttempt(t, "RESULT_INVALID");
+      tx.endAttempt(t, "RESULT_INVALID", durationMs);
       return new EfkError("RESULT_INVALID", `result.json ${why}`, "The attempt was ended. Run `efk next` again.");
     };
     const p = fpath(ctx, "runs", run, "result.json");
@@ -132,13 +132,17 @@ export function submit(ctx: Ctx, run: string): void {
     const missing = artifacts.find((a) => !existsSync(fpath(ctx, "..", a)));
     if (missing) throw invalid(`lists a missing artifact: ${missing}`);
     const tier = effectiveTier(tx.cfg, t.tier as never, t.role, [], artifacts);
-    tx.emit({ event: "submitted", ...base(t), tier, status: "submitted", artifacts_sha256: sha256Files(artifacts.map((a) => fpath(ctx, "..", a))) });
+    tx.emit({
+      event: "submitted", ...base(t), tier, status: "submitted",
+      artifacts_sha256: sha256Files(artifacts.map((a) => fpath(ctx, "..", a))),
+      duration_ms: durationMs ?? null,
+    });
   });
 }
 
 type Verdict = { criteria: { id: string; score: number; citation: string }[] };
 
-export function verify(ctx: Ctx, run: string, verdictFile: string): { pass: boolean } {
+export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number): { pass: boolean } {
   return mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "submitted");
@@ -169,10 +173,13 @@ export function verify(ctx: Ctx, run: string, verdictFile: string): { pass: bool
     const pass = l1Pass && l2Pass;
     writeFileSync(fpath(ctx, "runs", run, "verdict.json"), `${JSON.stringify({ pass, l1, l2: verdict.criteria }, null, 2)}\n`);
     if (pass) {
-      tx.emit({ event: "verified_pass", ...base(t), status: "verified_pass", gate_status: "pass" });
+      tx.emit({ event: "verified_pass", ...base(t), status: "verified_pass", gate_status: "pass", duration_ms: durationMs ?? null });
       return { pass };
     }
-    tx.emit({ event: "verified_fail", ...base(t), status: "verified_fail", gate_status: "fail", error_code: timedOut ? "CHECK_TIMEOUT" : null });
+    tx.emit({
+      event: "verified_fail", ...base(t), status: "verified_fail", gate_status: "fail",
+      error_code: timedOut ? "CHECK_TIMEOUT" : null, duration_ms: durationMs ?? null,
+    });
     tx.emit({ event: "requeued", ...base(t), status: t.attempt >= 2 ? "blocked_founder" : "queued" });
     return { pass };
   });

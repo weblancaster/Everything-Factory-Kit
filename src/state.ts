@@ -39,7 +39,7 @@ export type Tx = {
   emit: (p: EmitInput) => Envelope;
   board: () => Board;
   /** Ends the current attempt: back to queued, or blocked_founder once the lineage has used 2 attempts. */
-  endAttempt: (t: TaskState, code: "TAMPER_DETECTED" | "RESULT_INVALID" | "CLAIM_EXPIRED") => void;
+  endAttempt: (t: TaskState, code: "TAMPER_DETECTED" | "RESULT_INVALID" | "CLAIM_EXPIRED", durationMs?: number) => void;
 };
 
 const MAX_ATTEMPTS = 2;
@@ -62,11 +62,12 @@ export function mutate<T>(ctx: Ctx, fn: (tx: Tx) => T): T {
     const board = () => replay(events);
     const tx: Tx = {
       ctx, cfg, emit, board,
-      endAttempt: (t, code) => {
+      endAttempt: (t, code, durationMs) => {
         emit({
           event: code, task_id: t.task_id, plan_id: t.plan_id, run_id: t.run_id, lineage_id: t.lineage_id, role: t.role,
           tier: t.tier, attempt: t.attempt, error_code: code,
           status: t.attempt >= MAX_ATTEMPTS ? "blocked_founder" : "queued",
+          duration_ms: durationMs ?? null,
         });
       },
     };
