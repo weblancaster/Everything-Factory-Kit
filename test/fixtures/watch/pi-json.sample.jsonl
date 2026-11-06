@@ -1,0 +1,20 @@
+{"type":"session_start","sessionId":"abc"}
+{"type":"assistant_message","text":"Starting now"}
+{"type":"tool_execution_start","toolName":"read","args":{"path":"src/cli.ts"}}
+{"type":"tool_execution_end","toolName":"read","status":"ok"}
+{"type":"assistant_message","text":"Loaded file"}
+{"type":"tool_execution_start","toolName":"edit","args":{"path":"src/watch/model.ts"}}
+{"type":"tool_execution_end","toolName":"edit","status":"ok"}
+{"type":"assistant_message","text":"Updated model"}
+{"type":"tool_execution_start","toolName":"bash","args":{"command":"bun test"}}
+{"type":"tool_execution_end","toolName":"bash","status":"ok"}
+{"type":"assistant_message","text":"Running tests"}
+{"type":"assistant_message","text":"All green"}
+{"type":"token_usage","prompt":1200,"completion":300}
+{"type":"assistant_message","text":"Preparing commit"}
+{"type":"tool_execution_start","toolName":"bash","args":{"command":"git commit -m \"x\""}}
+{"type":"tool_execution_end","toolName":"bash","status":"ok"}
+{"type":"assistant_message","text":"Committed"}
+{"type":"tool_execution_start","toolName":"bash","args":{"command":"git push"}}
+{"type":"tool_execution_end","toolName":"bash","status":"ok"}
+{"type":"session_end","status":"ok"}

@@ -66,7 +66,7 @@ export async function canary(ctx: Ctx, adapterName?: string): Promise<{ adapter:
     /* no or unreadable result.json = fail */
   }
   if (w.timedOut || !summary.includes(nonce))
-    throw new EfkError("CANARY_FAILED", w.timedOut ? `adapter ${name} did not finish within ${timeoutMs / 1000}s.` : `adapter ${name} finished (exit ${w.code}) but result.json.summary did not contain the nonce.`, `See ${join(dir, "worker.log")}; fix worker_cmd.`);
+    throw new EfkError("CANARY_FAILED", w.timedOut ? `adapter ${name} did not finish within ${timeoutMs / 1000}s.` : `adapter ${name} finished (exit ${w.code}) but result.json.summary did not contain the nonce.`, `See the last lines of ${join(dir, "worker.log")} (JSON events with --mode json); fix worker_cmd.`);
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
   return { adapter: name, nonce };
 }
