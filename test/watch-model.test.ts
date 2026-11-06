@@ -57,6 +57,116 @@ describe("buildView", () => {
     expect(v.timeline.length).toBeLessThanOrEqual(50);
   });
 
+  test("stuck is true after 31m claimed, false at 29m, submitted not stuck", () => {
+    const claimedBase = {
+      state_version: 1,
+      attempt: 1,
+      duration_ms: null,
+      plan_id: "p1",
+      lineage_id: null,
+      role: "engineer",
+      stage: "PRODUCE",
+      tier: "FOUNDER",
+      contract_sha256: null,
+      harness: null,
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+    };
+
+    const v31 = buildView(
+      cfg,
+      [
+        {
+          ts: "2026-01-01T00:00:00.000Z",
+          seq: 1,
+          event: "task_queued",
+          task_id: "t1",
+          run_id: null,
+          status: "queued",
+          ...claimedBase,
+        },
+        {
+          ts: "2026-01-01T00:00:00.000Z",
+          seq: 2,
+          event: "claimed",
+          task_id: "t1",
+          run_id: "r1",
+          status: "claimed",
+          ...claimedBase,
+        },
+      ],
+      undefined,
+      new Date("2026-01-01T00:31:00.000Z"),
+    );
+    expect(v31.now.find((n) => n.task_id === "t1")?.stuck).toBe(true);
+
+    const v29 = buildView(
+      cfg,
+      [
+        {
+          ts: "2026-01-01T00:00:00.000Z",
+          seq: 1,
+          event: "task_queued",
+          task_id: "t2",
+          run_id: null,
+          status: "queued",
+          ...claimedBase,
+        },
+        {
+          ts: "2026-01-01T00:00:00.000Z",
+          seq: 2,
+          event: "claimed",
+          task_id: "t2",
+          run_id: "r2",
+          status: "claimed",
+          ...claimedBase,
+        },
+      ],
+      undefined,
+      new Date("2026-01-01T00:29:00.000Z"),
+    );
+    expect(v29.now.find((n) => n.task_id === "t2")?.stuck).toBe(false);
+
+    const vSubmitted = buildView(
+      cfg,
+      [
+        {
+          ts: "2026-01-01T00:00:00.000Z",
+          seq: 1,
+          event: "task_queued",
+          task_id: "t3",
+          run_id: null,
+          status: "queued",
+          ...claimedBase,
+        },
+        {
+          ts: "2026-01-01T00:00:00.000Z",
+          seq: 2,
+          event: "claimed",
+          task_id: "t3",
+          run_id: "r3",
+          status: "claimed",
+          ...claimedBase,
+        },
+        {
+          ts: "2026-01-01T00:05:00.000Z",
+          seq: 3,
+          event: "submitted",
+          task_id: "t3",
+          run_id: "r3",
+          status: "submitted",
+          ...claimedBase,
+        },
+      ],
+      undefined,
+      new Date("2026-01-01T00:40:00.000Z"),
+    );
+    expect(vSubmitted.now.find((n) => n.task_id === "t3")?.stuck ?? false).toBe(false);
+  });
+
   test("watch once prints view json", async () => {
     const ctx = mkCtx();
     const template = draft(ctx);

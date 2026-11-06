@@ -32,7 +32,7 @@ export type View = {
   stages: { id: Stage; roles: { id: string; adapter: string | null; model: string | null }[] }[];
   gates: { id: GateId; waiting: string[] }[];
   tokens: Token[];
-  now: { task_id: string; run_id: string | null; role: string; since: string }[];
+  now: { task_id: string; run_id: string | null; role: string; since: string; stuck: boolean }[];
   needs_you: { kind: "approve_plan" | "founder_release"; id: string; command: string; since: string }[];
   timeline: { seq: number; ts: string; label: string; event: EventName; task_id: string | null }[];
   stats: { shipped: number; median_build_ms: number | null; median_verify_ms: number | null; first_pass_rate: number | null };
@@ -118,6 +118,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const planApproved = new Set<string>();
   const taskMeta = new Map<string, TaskMeta>();
   const claimedAt = new Map<string, number>();
+  const claimedAtByTask = new Map<string, number>();
   const submittedAt = new Map<string, number>();
   const buildDurations: number[] = [];
   const verifyDurations: number[] = [];
@@ -145,7 +146,11 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     };
     taskMeta.set(e.task_id, meta);
 
-    if (e.event === "claimed" && e.run_id) claimedAt.set(e.run_id, Date.parse(e.ts));
+    if (e.event === "claimed") {
+      const claimedTs = Date.parse(e.ts);
+      if (e.run_id) claimedAt.set(e.run_id, claimedTs);
+      claimedAtByTask.set(e.task_id, claimedTs);
+    }
     if (e.event === "submitted" && e.run_id) {
       submittedAt.set(e.run_id, Date.parse(e.ts));
       const c = claimedAt.get(e.run_id);
@@ -216,14 +221,19 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   ];
 
   const activeStatuses = new Set<TaskStatus>(["claimed", "submitted"]);
+  const nowMs = now.getTime();
   const nowItems = tokens
     .filter((t): t is Token & { status: TaskStatus } => t.status !== "awaiting_approval" && activeStatuses.has(t.status))
-    .map((t) => ({
-      task_id: t.task_id,
-      run_id: taskMeta.get(t.task_id)?.run_id ?? null,
-      role: t.pos.at === "role" ? t.pos.role : "unknown",
-      since: t.since,
-    }))
+    .map((t) => {
+      const claimedTs = claimedAtByTask.get(t.task_id);
+      return {
+        task_id: t.task_id,
+        run_id: taskMeta.get(t.task_id)?.run_id ?? null,
+        role: t.pos.at === "role" ? t.pos.role : "unknown",
+        since: t.since,
+        stuck: t.status === "claimed" && claimedTs !== undefined && nowMs - claimedTs > 30 * 60 * 1000,
+      };
+    })
     .sort((a, b) => a.task_id.localeCompare(b.task_id));
 
   const timeline = [...picked]
