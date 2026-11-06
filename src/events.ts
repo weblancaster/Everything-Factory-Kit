@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { EfkError } from "./errors";
 import { fpath, type Ctx } from "./ctx";
 import { scrubValue } from "./scrub";
@@ -63,16 +64,16 @@ export function validateEvent(e: unknown): string | null {
   return null;
 }
 
-export function readEvents(ctx: Ctx): Envelope[] {
-  const file = fpath(ctx, "events.jsonl");
+export function readEventsAt(file: string): Envelope[] {
   if (!existsSync(file)) return [];
   const out: Envelope[] = [];
   const lines = readFileSync(file, "utf8").split("\n");
+  const name = basename(file);
   for (const [i, line] of lines.entries()) {
     if (line.trim() === "") continue;
     const corrupt = (why: string) =>
-      new EfkError("EVENT_LOG_CORRUPT", `events.jsonl line ${i + 1}: ${why}`,
-        "Restore events.jsonl from git history; all mutations are refused until it parses.");
+      new EfkError("EVENT_LOG_CORRUPT", `${name} line ${i + 1}: ${why}`,
+        "Restore the event log from git history; all mutations are refused until it parses.");
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
@@ -87,6 +88,10 @@ export function readEvents(ctx: Ctx): Envelope[] {
     out.push(e);
   }
   return out;
+}
+
+export function readEvents(ctx: Ctx): Envelope[] {
+  return readEventsAt(fpath(ctx, "events.jsonl"));
 }
 
 export function appendLine(ctx: Ctx, e: Envelope): void {
