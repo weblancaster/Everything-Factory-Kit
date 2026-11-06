@@ -7,7 +7,7 @@ export type WorkerResult = { code: number | null; timedOut: boolean };
 export const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
 export function interpolate(cmd: string, vars: Record<string, string>): string {
-  return cmd.replace(/\{(capsule_path|run_dir)\}/g, (_m, k: string) => shq(vars[k] ?? ""));
+  return cmd.replace(/\{(capsule_path|run_dir|artifacts_dir|root)\}/g, (_m, k: string) => shq(vars[k] ?? ""));
 }
 
 /** Env for a worker: exactly the allowlisted names present in the parent env, plus efk's own EFK_* vars. */

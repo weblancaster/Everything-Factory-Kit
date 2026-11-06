@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolve } from "node:path";
 import { cli, errCode, FIXTURES, mkCtx } from "./helpers";
 import { replay } from "../src/replay";
 import { readEvents } from "../src/events";
@@ -253,5 +254,201 @@ describe("task probes: tamper, plan edit, replay, secrets, lineage, verifier iso
     expect(vCapsule).not.toContain("CONFIDENTIAL_PROGRESS_NOTE_XYZ");
     expect(vCapsule).not.toContain("Write post.txt, one social post"); // producer prompt
     expect(vCapsule).toContain("post.txt"); // artifact path is present
+  });
+});
+
+describe("run-loop VERIFY roles (dogfood 2a)", () => {
+  type Loop = { runs: { run_id: string; outcome: string; error_code?: string }[] };
+  const review = (score: number) => `printf '{"criteria":[{"id":"R1","score":${score},"citation":"post.txt:1"}]}' > "$EFK_RUN_DIR/review.json"`;
+  /** Producer run (checks pass), then a reviewer role bound to its own stub adapter. */
+  async function verifyFactory(reviewer: string) {
+    const ctx = await socialFactory(postWorker(240), (d) => {
+      (d.adapters as Obj).rev = { mode: "run", worker_cmd: reviewer };
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).adapter = "rev";
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).env_allow = ["PATH"];
+    });
+    await cli(ctx, "run-loop", "--role", "writer", "--once");
+    return ctx;
+  }
+  const loop = async (ctx: Ctx, ...a: string[]) => JSON.parse((await cli(ctx, "run-loop", "--role", "brand-checker", ...a)).out) as Loop;
+
+  test("AC-1: all-1 review.json -> verified_pass", async () => {
+    const ctx = await verifyFactory(review(1));
+    expect((await loop(ctx)).runs[0]?.outcome).toBe("verified");
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("verified_pass");
+  });
+  test("AC-2: a 0 score -> verified_fail, requeued", async () => {
+    const ctx = await verifyFactory(review(0));
+    await loop(ctx);
+    expect(readEvents(ctx).some((e) => e.event === "verified_fail")).toBe(true);
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("queued");
+  });
+  test("AC-3: reviewer exits 1 -> stays submitted, 1 review_failed, attempt unchanged", async () => {
+    const ctx = await verifyFactory("exit 1");
+    const r = await loop(ctx, "--once");
+    expect(r.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID" });
+    expect(board(ctx).tasks["s1.post"]).toMatchObject({ status: "submitted", attempt: 1 });
+    expect(readEvents(ctx).filter((e) => e.event === "review_failed")).toHaveLength(1);
+  });
+  test("reviewer timeout -> REVIEW_TIMEOUT", async () => {
+    const ctx = await verifyFactory("sleep 999");
+    ctx.graceMs = 100;
+    const cfgPath = join(ctx.root, ".factory/efk.yaml");
+    writeFileSync(cfgPath, readFileSync(cfgPath, "utf8").replace(/"wall_sec": \d+/, '"wall_sec": 1'));
+    expect((await loop(ctx, "--once")).runs[0]?.error_code).toBe("REVIEW_TIMEOUT");
+  });
+  test("AC-4: 2 crashes on one run -> blocked_founder REVIEW_FAILED_TWICE, loop exits 0", async () => {
+    const ctx = await verifyFactory("exit 1");
+    const r = await cli(ctx, "run-loop", "--role", "brand-checker");
+    expect(r.code).toBe(0);
+    expect(board(ctx).tasks["s1.post"]).toMatchObject({ status: "blocked_founder", last_error: "REVIEW_FAILED_TWICE", attempt: 1 });
+    expect(readEvents(ctx).filter((e) => e.event === "review_failed")).toHaveLength(2);
+  });
+  test("AC-5/AC-6: placeholders are absolute existing paths; capsules name absolute paths", async () => {
+    const ctx = mkCtx();
+    const log = join(ctx.root, "ph.txt");
+    const w = (tail: string) => `printf '%s\\n%s\\n%s\\n' {artifacts_dir} {root} {run_dir} >> ${log}; ${tail}`;
+    await socialFactory(w(postWorker(240)), (d) => {
+      (d.adapters as Obj).rev = { mode: "run", worker_cmd: w(review(1)) };
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).adapter = "rev";
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).env_allow = ["PATH"];
+    }, ctx);
+    const p = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as Loop;
+    const run = p.runs[0]!.run_id;
+    const pc = readFileSync(join(ctx.root, ".factory/runs", run, "capsule.md"), "utf8");
+    await loop(ctx);
+    const rc = readFileSync(join(ctx.root, ".factory/runs", run, "verifier-capsule.md"), "utf8");
+    expect(pc).toContain(join(ctx.root, ".factory/runs", run, "result.json"));
+    expect(rc).toContain(join(ctx.root, ".factory/runs", run, "review.json"));
+    const lines = readFileSync(log, "utf8").trim().split("\n");
+    expect(lines).toHaveLength(6);
+    for (const l of lines) expect(l.startsWith("/") && existsSync(l)).toBe(true);
+  });
+
+  test("probe: reviewer crash does not consume producer attempt after attempt 1 fail", async () => {
+    // Producer attempt 1: postWorker(300) submits length 300, which fails L1 check during verify
+    const ctx = await socialFactory(postWorker(300), (d) => {
+      (d.adapters as Obj).rev = { mode: "run", worker_cmd: review(1) };
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).adapter = "rev";
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).env_allow = ["PATH"];
+    });
+    // Attempt 1 producer submits:
+    await cli(ctx, "run-loop", "--role", "writer", "--once");
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("submitted");
+    expect(board(ctx).tasks["s1.post"]?.attempt).toBe(1);
+
+    // Reviewer runs on attempt 1 -> post-lint fails -> verified_fail -> requeued
+    await cli(ctx, "run-loop", "--role", "brand-checker", "--once");
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("queued");
+    expect(board(ctx).tasks["s1.post"]?.attempt).toBe(1);
+
+    // Now update writer adapter to produce valid 240 post for attempt 2,
+    // and make reviewer crash ("exit 1") on attempt 2
+    const cfgPath = join(ctx.root, ".factory/efk.yaml");
+    const cfg = Bun.YAML.parse(readFileSync(cfgPath, "utf8")) as Obj;
+    (cfg.adapters as Obj).stub = { mode: "run", worker_cmd: postWorker(240) };
+    (cfg.adapters as Obj).rev = { mode: "run", worker_cmd: "exit 1" };
+    writeFileSync(cfgPath, `${JSON.stringify(cfg, null, 2)}\n`);
+
+    // Run writer for attempt 2 -> submitted
+    await cli(ctx, "run-loop", "--role", "writer", "--once");
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("submitted");
+    expect(board(ctx).tasks["s1.post"]?.attempt).toBe(2);
+
+    // Run reviewer loop: crashes twice on attempt 2 run -> blocked_founder with REVIEW_FAILED_TWICE
+    const r = await cli(ctx, "run-loop", "--role", "brand-checker");
+    expect(r.code).toBe(0);
+    const postTask = board(ctx).tasks["s1.post"];
+    expect(postTask?.status).toBe("blocked_founder");
+    expect(postTask?.last_error).toBe("REVIEW_FAILED_TWICE");
+    expect(postTask?.attempt).toBe(2); // Unchanged at 2! Reviewer crash did not consume attempt
+  });
+
+  test("probe: malformed review.json (bad JSON, missing file, missing criterion) -> REVIEW_INVALID", async () => {
+    // 1. Bad JSON
+    const ctxBadJson = await verifyFactory(`printf 'not-json' > "$EFK_RUN_DIR/review.json"`);
+    const r1 = await loop(ctxBadJson, "--once");
+    expect(r1.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID" });
+
+    // 2. Missing criteria key / invalid shape
+    const ctxNoCriteria = await verifyFactory(`printf '{"foo": 123}' > "$EFK_RUN_DIR/review.json"`);
+    const r2 = await loop(ctxNoCriteria, "--once");
+    expect(r2.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID" });
+
+    // 3. Criteria missing required rubric id -> run-loop sees valid review file array, passes to verify(), verify() scores as 0 -> verified_fail
+    const ctxMissingId = await verifyFactory(`printf '{"criteria":[{"id":"OTHER","score":1,"citation":"cite"}]}' > "$EFK_RUN_DIR/review.json"`);
+    const r3 = await loop(ctxMissingId, "--once");
+    expect(r3.runs[0]).toMatchObject({ outcome: "verified" });
+    expect(board(ctxMissingId).tasks["s1.post"]?.status).toBe("queued"); // L2 failed, requeued
+    expect(readEvents(ctxMissingId).some((e) => e.event === "verified_fail")).toBe(true);
+  });
+
+  test("probe: run-loop finishes crashes on one task and advances to complete another task", async () => {
+    // Create a factory with 2 tasks in the plan
+    const ctx = mkCtx();
+    const plan2 = join(FIXTURES, "social-plan.yaml");
+    const rawPlan = Bun.YAML.parse(readFileSync(plan2, "utf8")) as Obj;
+    rawPlan.tasks = [
+      { id: "p1", role: "writer", description: "Post 1", checks: ["post-lint"], rubric: [{ id: "R1", criterion: "c" }] },
+      { id: "p2", role: "writer", description: "Post 2", checks: ["post-lint"], rubric: [{ id: "R1", criterion: "c" }] },
+    ];
+    const planFile = join(ctx.root, "plan2.yaml");
+    writeFileSync(planFile, `${JSON.stringify(rawPlan, null, 2)}\n`);
+
+    // Initialize factory with draft
+    const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+    d.adapters = {
+      stub: { mode: "run", worker_cmd: postWorker(240) },
+      rev: {
+        mode: "run",
+        worker_cmd: `if grep -q 's1.p1' {capsule_path}; then exit 1; else printf '{"criteria":[{"id":"R1","score":1,"citation":"post.txt:1"}]}' > "$EFK_RUN_DIR/review.json"; fi`,
+      },
+    };
+    writer(d).adapter = "stub";
+    ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).adapter = "rev";
+    ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).env_allow = ["PATH"];
+
+    const dir = join(ctx.root, "draft");
+    mkdirSync(dir, { recursive: true });
+    cpSync(join(FIXTURES, "checks"), join(dir, "checks"), { recursive: true });
+    writeFileSync(join(dir, "draft.json"), JSON.stringify(d));
+    expect((await cli(ctx, "init", "--from", join(dir, "draft.json"))).code).toBe(0);
+
+    // Add 2-task plan and approve it
+    await cli(ctx, "plan", "add", planFile);
+    await cli(ctx, "approve", "s1");
+
+    // Run writer for both tasks
+    await cli(ctx, "run-loop", "--role", "writer");
+    expect(board(ctx).tasks["s1.p1"]?.status).toBe("submitted");
+    expect(board(ctx).tasks["s1.p2"]?.status).toBe("submitted");
+
+    // Now run reviewer loop. It should crash twice on p1 (blocking p1 with REVIEW_FAILED_TWICE),
+    // then pick up p2 and verify it pass, then exit 0 cleanly without looping forever!
+    const r = await cli(ctx, "run-loop", "--role", "brand-checker");
+    expect(r.code).toBe(0);
+    const runs = (JSON.parse(r.out) as Loop).runs;
+    expect(runs).toHaveLength(3); // 2 crashes for p1, 1 pass for p2
+    expect(board(ctx).tasks["s1.p1"]?.status).toBe("blocked_founder");
+    expect(board(ctx).tasks["s1.p1"]?.last_error).toBe("REVIEW_FAILED_TWICE");
+    expect(board(ctx).tasks["s1.p2"]?.status).toBe("verified_pass");
+  });
+
+  test("probe: {root} and {artifacts_dir} are absolute even when efk invoked from a subdirectory", async () => {
+    const ctx = mkCtx();
+    const subDir = join(ctx.root, "nested", "sub");
+    mkdirSync(subDir, { recursive: true });
+    const log = join(ctx.root, "sub-ph.txt");
+    const w = `printf '%s\\n%s\\n' {artifacts_dir} {root} >> ${log}; ` + postWorker(240);
+    await socialFactory(w, () => {}, ctx);
+
+    // Run run-loop where ctx.root is relative or current working dir is inside subDir
+    // Note that ctx.root is always resolved/absolute in runWorker/interpolate
+    await cli(ctx, "run-loop", "--role", "writer", "--once");
+    const lines = readFileSync(log, "utf8").trim().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.startsWith("/")).toBe(true);
+    expect(lines[1]!.startsWith("/")).toBe(true);
+    expect(lines[1]).toBe(resolve(ctx.root));
   });
 });

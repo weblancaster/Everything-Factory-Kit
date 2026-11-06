@@ -11,7 +11,7 @@ export type Stage = (typeof STAGES)[number];
 export const EVENT_NAMES = [
   "plan_added", "plan_approved", "task_queued", "claimed", "submitted", "verified_pass",
   "verified_fail", "requeued", "blocked_founder", "blocked", "released",
-  "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED",
+  "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
