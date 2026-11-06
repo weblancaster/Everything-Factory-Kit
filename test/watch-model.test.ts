@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { buildView } from "../src/watch/model";
 import { validateConfig } from "../src/config";
-import { cli, mkCtx } from "./helpers";
+import { cli, draft, mkCtx } from "./helpers";
 
 const ev = (f: string) =>
   readFileSync(`test/fixtures/watch/${f}`, "utf8")
@@ -60,7 +59,7 @@ describe("buildView", () => {
 
   test("watch once prints view json", async () => {
     const ctx = mkCtx();
-    const template = join(process.cwd(), "templates", "draft.example.yaml");
+    const template = draft(ctx);
     const init = await cli(ctx, "init", "--from", template);
     expect(init.code).toBe(0);
     const r = await cli(ctx, "watch", "--once");
