@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
 import { founderChallenge } from "../challenge";
@@ -12,6 +13,8 @@ import { artifactsDir, assertPlanIntact, effectiveTier, mutate, runDir, type Tx 
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const rd = (ctx: Ctx, run: string) => runDir(ctx, run);
+/** Absolute path under .factory/ so a worker with a different cwd cannot misplace its output. */
+const abs = (ctx: Ctx, ...parts: string[]) => resolve(join(fpath(ctx, ...parts)));
 
 /** Files the contract covers: capsule, rubric and every check file. */
 function contractFiles(ctx: Ctx, tx: Tx, run: string): string[] {
@@ -54,7 +57,7 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     const roleBody = existsSync(fpath(ctx, "roles", `${roleId}.md`)) ? readFileSync(fpath(ctx, "roles", `${roleId}.md`), "utf8") : "";
     writeFileSync(
       fpath(ctx, "runs", run_id, "capsule.md"),
-      `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under .factory/artifacts/${run_id}/\n- Write .factory/runs/${run_id}/result.json: {"summary": string, "artifacts": [paths relative to repo root]}\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`,
+      `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`,
     );
     writeFileSync(fpath(ctx, "runs", run_id, "rubric.json"), `${JSON.stringify({ criteria: spec.rubric, checks: spec.checks }, null, 2)}\n`);
     writeFileSync(fpath(ctx, "runs", run_id, "progress.md"), "");
@@ -77,9 +80,24 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
     path,
-    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Verdict file: {"criteria":[{"id","score","citation"}]}\n\n## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
   );
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
+}
+
+const MAX_REVIEW_FAILURES = 2;
+
+/** A reviewer crash/timeout/invalid output: task stays submitted, producer attempt untouched; 2nd failure on one run blocks the task. */
+export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "REVIEW_INVALID"): { blocked: boolean } {
+  return mutate(ctx, (tx) => {
+    const t = findByRun(tx, run);
+    requireStatus(t, "submitted");
+    tx.emit({ event: "review_failed", ...base(t), status: "submitted", error_code: code });
+    const n = readEvents(ctx).filter((e) => e.event === "review_failed" && e.run_id === run).length;
+    if (n < MAX_REVIEW_FAILURES) return { blocked: false };
+    tx.emit({ event: "blocked_founder", ...base(t), status: "blocked_founder", error_code: "REVIEW_FAILED_TWICE" });
+    return { blocked: true };
+  });
 }
 
 /** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_founder on the 2nd attempt). */

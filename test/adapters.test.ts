@@ -255,3 +255,72 @@ describe("task probes: tamper, plan edit, replay, secrets, lineage, verifier iso
     expect(vCapsule).toContain("post.txt"); // artifact path is present
   });
 });
+
+describe("run-loop VERIFY roles (dogfood 2a)", () => {
+  type Loop = { runs: { run_id: string; outcome: string; error_code?: string }[] };
+  const review = (score: number) => `printf '{"criteria":[{"id":"R1","score":${score},"citation":"post.txt:1"}]}' > "$EFK_RUN_DIR/review.json"`;
+  /** Producer run (checks pass), then a reviewer role bound to its own stub adapter. */
+  async function verifyFactory(reviewer: string) {
+    const ctx = await socialFactory(postWorker(240), (d) => {
+      (d.adapters as Obj).rev = { mode: "run", worker_cmd: reviewer };
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).adapter = "rev";
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).env_allow = ["PATH"];
+    });
+    await cli(ctx, "run-loop", "--role", "writer", "--once");
+    return ctx;
+  }
+  const loop = async (ctx: Ctx, ...a: string[]) => JSON.parse((await cli(ctx, "run-loop", "--role", "brand-checker", ...a)).out) as Loop;
+
+  test("AC-1: all-1 review.json -> verified_pass", async () => {
+    const ctx = await verifyFactory(review(1));
+    expect((await loop(ctx)).runs[0]?.outcome).toBe("verified");
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("verified_pass");
+  });
+  test("AC-2: a 0 score -> verified_fail, requeued", async () => {
+    const ctx = await verifyFactory(review(0));
+    await loop(ctx);
+    expect(readEvents(ctx).some((e) => e.event === "verified_fail")).toBe(true);
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("queued");
+  });
+  test("AC-3: reviewer exits 1 -> stays submitted, 1 review_failed, attempt unchanged", async () => {
+    const ctx = await verifyFactory("exit 1");
+    const r = await loop(ctx, "--once");
+    expect(r.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID" });
+    expect(board(ctx).tasks["s1.post"]).toMatchObject({ status: "submitted", attempt: 1 });
+    expect(readEvents(ctx).filter((e) => e.event === "review_failed")).toHaveLength(1);
+  });
+  test("reviewer timeout -> REVIEW_TIMEOUT", async () => {
+    const ctx = await verifyFactory("sleep 999");
+    ctx.graceMs = 100;
+    const cfgPath = join(ctx.root, ".factory/efk.yaml");
+    writeFileSync(cfgPath, readFileSync(cfgPath, "utf8").replace(/"wall_sec": \d+/, '"wall_sec": 1'));
+    expect((await loop(ctx, "--once")).runs[0]?.error_code).toBe("REVIEW_TIMEOUT");
+  });
+  test("AC-4: 2 crashes on one run -> blocked_founder REVIEW_FAILED_TWICE, loop exits 0", async () => {
+    const ctx = await verifyFactory("exit 1");
+    const r = await cli(ctx, "run-loop", "--role", "brand-checker");
+    expect(r.code).toBe(0);
+    expect(board(ctx).tasks["s1.post"]).toMatchObject({ status: "blocked_founder", last_error: "REVIEW_FAILED_TWICE", attempt: 1 });
+    expect(readEvents(ctx).filter((e) => e.event === "review_failed")).toHaveLength(2);
+  });
+  test("AC-5/AC-6: placeholders are absolute existing paths; capsules name absolute paths", async () => {
+    const ctx = mkCtx();
+    const log = join(ctx.root, "ph.txt");
+    const w = (tail: string) => `printf '%s\\n%s\\n%s\\n' {artifacts_dir} {root} {run_dir} >> ${log}; ${tail}`;
+    await socialFactory(w(postWorker(240)), (d) => {
+      (d.adapters as Obj).rev = { mode: "run", worker_cmd: w(review(1)) };
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).adapter = "rev";
+      ((d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj).env_allow = ["PATH"];
+    }, ctx);
+    const p = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as Loop;
+    const run = p.runs[0]!.run_id;
+    const pc = readFileSync(join(ctx.root, ".factory/runs", run, "capsule.md"), "utf8");
+    await loop(ctx);
+    const rc = readFileSync(join(ctx.root, ".factory/runs", run, "verifier-capsule.md"), "utf8");
+    expect(pc).toContain(join(ctx.root, ".factory/runs", run, "result.json"));
+    expect(rc).toContain(join(ctx.root, ".factory/runs", run, "review.json"));
+    const lines = readFileSync(log, "utf8").trim().split("\n");
+    expect(lines).toHaveLength(6);
+    for (const l of lines) expect(l.startsWith("/") && existsSync(l)).toBe(true);
+  });
+});
