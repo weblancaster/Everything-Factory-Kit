@@ -52,6 +52,7 @@ export async function canary(ctx: Ctx, adapterName?: string): Promise<{ adapter:
   const nonce = `NONCE-${randomBytes(6).toString("hex")}`;
   const dir = fpath(ctx, "canary", nonce);
   mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "pr.json"), JSON.stringify({ branch: "main" }));
   const capsule = join(dir, "capsule.md");
   writeFileSync(capsule, `# Canary\n\nWrite ${join(dir, "result.json")} as {"summary": "<one line containing ${nonce}>", "artifacts": []}. Do nothing else.\n`);
   const role = cfg.roles.find((r) => r.adapter === name);
