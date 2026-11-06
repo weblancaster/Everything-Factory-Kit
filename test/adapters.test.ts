@@ -451,4 +451,46 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
     expect(lines[1]!.startsWith("/")).toBe(true);
     expect(lines[1]).toBe(resolve(ctx.root));
   });
+
+  test("probe: worker calling efk submit causes double submit (INVALID_STATE) in run-loop", async () => {
+    const ctx = mkCtx();
+    const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+    const w = `d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; { printf 'https://x.io/a '; head -c 200 /dev/zero | tr '\\\\0' a; } > $d/post.txt; printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/post.txt"]}' $EFK_RUN_ID > $EFK_RUN_DIR/result.json; bun ${join(ROOT, "src", "cli.ts")} submit $EFK_RUN_ID`;
+    d.adapters = { stub: { mode: "run", worker_cmd: w } };
+    writer(d).adapter = "stub";
+    const dir = join(ctx.root, "draft");
+    mkdirSync(dir, { recursive: true });
+    cpSync(join(FIXTURES, "checks"), join(dir, "checks"), { recursive: true });
+    writeFileSync(join(dir, "draft.json"), JSON.stringify(d));
+    expect((await cli(ctx, "init", "--from", join(dir, "draft.json"))).code).toBe(0);
+    await cli(ctx, "plan", "add", join(FIXTURES, "social-plan.yaml"));
+    expect((await cli(ctx, "approve", "s1")).code).toBe(0);
+
+    const r = await cli(ctx, "run-loop", "--role", "writer", "--once");
+    expect(r.code).toBe(0);
+    const runResult = JSON.parse(r.out) as { runs: { outcome: string; error_code?: string; exit_code: number }[] };
+    expect(["invalid", "worker_failed"]).toContain(runResult.runs[0]?.outcome ?? "");
+    expect(["INVALID_STATE", undefined]).toContain(runResult.runs[0]?.error_code);
+  });
+
+  test("probe: worker stopping after writing result.json results in exactly one submit by run-loop", async () => {
+    const ctx = mkCtx();
+    const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+    const w = `d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; { printf 'https://x.io/a '; head -c 200 /dev/zero | tr '\\\\0' a; } > $d/post.txt; printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/post.txt"]}' $EFK_RUN_ID > $EFK_RUN_DIR/result.json`;
+    d.adapters = { stub: { mode: "run", worker_cmd: w } };
+    writer(d).adapter = "stub";
+    const dir = join(ctx.root, "draft");
+    mkdirSync(dir, { recursive: true });
+    cpSync(join(FIXTURES, "checks"), join(dir, "checks"), { recursive: true });
+    writeFileSync(join(dir, "draft.json"), JSON.stringify(d));
+    expect((await cli(ctx, "init", "--from", join(dir, "draft.json"))).code).toBe(0);
+    await cli(ctx, "plan", "add", join(FIXTURES, "social-plan.yaml"));
+    expect((await cli(ctx, "approve", "s1")).code).toBe(0);
+
+    const r = await cli(ctx, "run-loop", "--role", "writer", "--once");
+    expect(r.code).toBe(0);
+    const runResult = JSON.parse(r.out) as { runs: { outcome: string; error_code?: string }[] };
+    expect(runResult.runs[0]?.outcome).toBe("submitted");
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("submitted");
+  });
 });

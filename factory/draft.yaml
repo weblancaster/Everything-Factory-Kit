@@ -52,7 +52,8 @@ roles:
       3. Run `bun run lint && bun run typecheck && bun test`. Fix until all exit 0.
       4. Run `gh pr ready <n>` only when the gates are green.
       5. Write `pr.json` in the artifacts dir: `{"number": <n>, "branch": "<branch>", "head_sha": "<git rev-parse HEAD, pushed>"}`.
-      6. Write `result.json` with `{"summary": "...", "artifacts": [".factory/artifacts/<run>/pr.json"]}`, then `efk submit <run>`.
+      6. Write `result.json` with `{"summary": "...", "artifacts": [".factory/artifacts/<run>/pr.json"]}`, then stop.
+      Under headless runs (efk run-loop), run-loop submits for you after you exit; never run efk submit in a worktree.
       A push after `pr.json` changes the head and the gate fails: rewrite `pr.json` after the last push.
   - id: reviewer
     stage: VERIFY
@@ -63,7 +64,8 @@ roles:
       Read the verifier capsule only. Check the PR diff and its tests against each rubric criterion.
       - Score 1 only with a citation: a test name or `file:line`. Otherwise score 0.
       - Never read the engineer's progress notes.
-      - Write the verdict file and run `efk verify <run> --verdict <file>`.
+      - Write `review.json` at the absolute path the capsule specifies, then stop.
+      Under headless runs (efk run-loop), run-loop verifies for you after you exit; never run efk verify in a worktree.
   - id: releaser
     stage: RELEASE
     body: |

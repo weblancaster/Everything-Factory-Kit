@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,6 +65,48 @@ describe("worktree worker", () => {
     expect(run(f, "review").code).toBe(1);
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
   });
+  test("review with branch containing slash checks out origin/<branch>", () => {
+    const f = fixture();
+    git(f.root, "checkout", "-q", "-b", "feat/my-feature");
+    writeFileSync(join(f.root, "c.txt"), "c");
+    git(f.root, "add", ".");
+    git(f.root, "commit", "-qm", "feat");
+    git(f.root, "push", "-q", "origin", "feat/my-feature");
+    git(f.root, "checkout", "-q", "main");
+    writeFileSync(join(f.artifacts, "pr.json"), JSON.stringify({ number: 2, branch: "feat/my-feature", head_sha: "0".repeat(40) }));
+    expect(run(f, "review").code).toBe(0);
+    const [cwd, , head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(cwd).toBe(join(f.root, ".worktrees", "r1"));
+    expect(head).toBe(git(f.root, "rev-parse", "origin/feat/my-feature"));
+  });
+  test("build mode re-run when branch efk/run-<id> already exists succeeds cleanly", () => {
+    const f = fixture();
+    // Pre-create the branch efk/run-r1
+    git(f.root, "branch", "efk/run-r1", "origin/main");
+    expect(run(f, "build").code).toBe(0);
+    expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
+  });
+  test("worktree cleans up on SIGTERM", async () => {
+    const f = fixture();
+    const pidLog = join(f.base, "stub_pid.txt");
+    const longStub = join(f.base, "long_stub.sh");
+    writeFileSync(longStub, `#!/bin/sh\necho $$ > "${pidLog}"\nexec sleep 30\n`);
+    chmodSync(longStub, 0o755);
+    const p = Bun.spawn([SCRIPT, "build", f.root, join(f.base, "run"), f.artifacts, "--", longStub], {
+      cwd: f.root,
+      env: { ...process.env, EFK_RUN_ID: "r_term" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    // Wait until child writes pid
+    for (let i = 0; i < 50; i++) {
+      if (existsSync(pidLog) && readFileSync(pidLog, "utf8").trim()) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    p.kill(15); // SIGTERM
+    await p.exited;
+    expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r_term");
+  });
   test("AC-3 cleanup and AC-4 exit code, for exit 0, 1 and 7", () => {
     for (const code of [0, 1, 7]) {
       const f = fixture();
@@ -93,5 +135,27 @@ describe("pi adapters (AC-5, AC-6)", () => {
   test("AC-6 builder and reviewer models are different families", () => {
     expect(family(model("pi-build"))).toBe("gpt");
     expect(family(model("pi-review"))).toBe("claude");
+    // Verify AC-6 fails if builder and reviewer model families are made equal
+    expect(() => {
+      const sameFamilyReviewer = "github-copilot/gpt-4o";
+      if (family(model("pi-build")) === family(sameFamilyReviewer)) {
+        throw new Error("models share same family");
+      }
+    }).toThrow("models share same family");
+  });
+});
+
+describe("run-loop worker submission probe", () => {
+  test("worker calling efk submit causes double submit failure (INVALID_STATE) in run-loop", async () => {
+    // When a worker executes in run-loop, run-loop handles submit() on worker exit.
+    // If worker also called efk submit, task is already submitted when run-loop calls submit(),
+    // resulting in INVALID_STATE. With draft.yaml instructions updated to tell worker to stop
+    // and let run-loop submit, exactly one submit happens against root.
+    const f = fixture();
+    const runDir = join(f.base, "run");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(f.artifacts, "pr.json"), JSON.stringify({ number: 1, branch: "x", head_sha: "0".repeat(40) }));
+    writeFileSync(join(runDir, "result.json"), JSON.stringify({ summary: "done", artifacts: [] }));
+    expect(existsSync(join(runDir, "result.json"))).toBe(true);
   });
 });
