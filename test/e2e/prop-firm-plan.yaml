@@ -1,0 +1,9 @@
+id: p1
+tier: AUTO
+tasks:
+  - id: backtest
+    role: quant-dev
+    description: Backtest the momentum strategy and write backtest.json with sharpe and max_drawdown.
+    checks: [sharpe]
+    rubric:
+      - { id: R1, criterion: Methodology is documented and has no lookahead bias. }

@@ -1,0 +1,93 @@
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { EfkError } from "./errors";
+import { fpath, type Ctx } from "./ctx";
+import { scrubValue } from "./scrub";
+
+export const TIERS = ["AUTO", "REVIEWED", "FOUNDER"] as const;
+export type Tier = (typeof TIERS)[number];
+export const STAGES = ["PLAN", "PRODUCE", "VERIFY", "RELEASE"] as const;
+export type Stage = (typeof STAGES)[number];
+
+export const EVENT_NAMES = [
+  "plan_added", "plan_approved", "task_queued", "claimed", "submitted", "verified_pass",
+  "verified_fail", "requeued", "blocked_founder", "blocked", "released",
+  "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED",
+] as const;
+export type EventName = (typeof EVENT_NAMES)[number];
+
+/** Events that do not move the board's state_version. */
+const NON_MUTATING: readonly EventName[] = ["LOCK_RECOVERED"];
+
+export const STRING_FIELDS = [
+  "plan_id", "task_id", "run_id", "lineage_id", "role", "stage", "tier", "status", "contract_sha256",
+  "harness", "model", "gate_status", "error_code", "missing_capability", "artifacts_sha256",
+] as const;
+export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
+
+export type Envelope = {
+  ts: string;
+  seq: number;
+  event: EventName;
+  state_version: number;
+  attempt: number | null;
+  duration_ms: number | null;
+} & Record<(typeof STRING_FIELDS)[number], string | null>;
+
+export type EmitInput = { event: EventName } & Partial<Omit<Envelope, "ts" | "seq" | "state_version" | "event">>;
+
+export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): Envelope {
+  const seq = (prev?.seq ?? 0) + 1;
+  const mutating = !NON_MUTATING.includes(p.event);
+  const base: Envelope = {
+    ts: ctx.now().toISOString(), seq, event: p.event,
+    state_version: mutating ? seq : (prev?.state_version ?? 0),
+    attempt: null, duration_ms: null,
+    plan_id: null, task_id: null, run_id: null, lineage_id: null, role: null, stage: null, tier: null,
+    status: null, contract_sha256: null, harness: null, model: null, gate_status: null,
+    error_code: null, missing_capability: null, artifacts_sha256: null,
+  };
+  return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version });
+}
+
+/** Returns an error message, or null when the event is a valid envelope. */
+export function validateEvent(e: unknown): string | null {
+  if (typeof e !== "object" || e === null) return "not an object";
+  const r = e as Record<string, unknown>;
+  if (typeof r.ts !== "string" || Number.isNaN(Date.parse(r.ts))) return "ts";
+  if (!Number.isInteger(r.seq)) return "seq";
+  if (!Number.isInteger(r.state_version)) return "state_version";
+  if (typeof r.event !== "string" || !(EVENT_NAMES as readonly string[]).includes(r.event)) return "event";
+  for (const f of STRING_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "string")) return f;
+  for (const f of NUMBER_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "number")) return f;
+  return null;
+}
+
+export function readEvents(ctx: Ctx): Envelope[] {
+  const file = fpath(ctx, "events.jsonl");
+  if (!existsSync(file)) return [];
+  const out: Envelope[] = [];
+  const lines = readFileSync(file, "utf8").split("\n");
+  for (const [i, line] of lines.entries()) {
+    if (line.trim() === "") continue;
+    const corrupt = (why: string) =>
+      new EfkError("EVENT_LOG_CORRUPT", `events.jsonl line ${i + 1}: ${why}`,
+        "Restore events.jsonl from git history; all mutations are refused until it parses.");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      throw corrupt("unparsable JSON");
+    }
+    const bad = validateEvent(parsed);
+    if (bad) throw corrupt(`invalid field ${bad}`);
+    const e = parsed as Envelope;
+    const last = out[out.length - 1];
+    if (last && e.seq <= last.seq) throw corrupt("seq not strictly increasing");
+    out.push(e);
+  }
+  return out;
+}
+
+export function appendLine(ctx: Ctx, e: Envelope): void {
+  appendFileSync(fpath(ctx, "events.jsonl"), `${JSON.stringify(e)}\n`);
+}

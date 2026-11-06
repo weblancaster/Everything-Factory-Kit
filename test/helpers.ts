@@ -1,0 +1,52 @@
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Ctx } from "../src/ctx";
+import type { Prompter } from "../src/prompter";
+import { run } from "../src/cli";
+
+export const fakePrompter = (answer: (prompt: string) => string, tty = true): Prompter => ({
+  isInteractive: () => tty,
+  ask: async (p) => answer(p),
+});
+/** Types back whatever phrase the challenge printed. */
+export const echoPhrase = (p: string) => /phrase to confirm: (.*)\n/.exec(p)?.[1] ?? "";
+
+export function mkCtx(over: Partial<Ctx> = {}): Ctx {
+  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "efk-"));
+  return { root, now: () => new Date(), prompter: fakePrompter(echoPhrase), expectVersion: null, harness: "test", model: null, ...over };
+}
+
+export async function cli(ctx: Ctx, ...argv: string[]): Promise<{ code: number; out: string; err: string }> {
+  let out = "";
+  let err = "";
+  const o = process.stdout.write.bind(process.stdout);
+  const e = process.stderr.write.bind(process.stderr);
+  process.stdout.write = ((s: string) => ((out += s), true)) as typeof process.stdout.write;
+  process.stderr.write = ((s: string) => ((err += s), true)) as typeof process.stderr.write;
+  try {
+    return { code: await run(argv, ctx), out, err };
+  } finally {
+    process.stdout.write = o;
+    process.stderr.write = e;
+  }
+}
+export const errCode = (r: { err: string }): string => (JSON.parse(r.err) as { error_code: string }).error_code;
+
+export const FIXTURES = join(import.meta.dir, "e2e");
+export function draft(ctx: Ctx, mod: (d: Record<string, unknown>) => void = () => {}): string {
+  const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "prop-firm.yaml"), "utf8")) as Record<string, unknown>;
+  mod(d);
+  const dir = join(ctx.root, "draft");
+  mkdirSync(dir, { recursive: true });
+  cpSync(join(FIXTURES, "checks"), join(dir, "checks"), { recursive: true });
+  const p = join(dir, "draft.json");
+  writeFileSync(p, JSON.stringify(d));
+  return p;
+}
+export function writePlan(ctx: Ctx, name = "plan.yaml", tweak: (s: string) => string = (s) => s): string {
+  const p = join(ctx.root, name);
+  writeFileSync(p, tweak(readFileSync(join(FIXTURES, "prop-firm-plan.yaml"), "utf8")));
+  return p;
+}
+export const readJson = (p: string) => JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
