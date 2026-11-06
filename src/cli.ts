@@ -14,8 +14,11 @@ import { canary, doctor } from "./commands/doctor";
 import { renderAgents } from "./render";
 import { board, next, release, resume, submit, verify } from "./commands/work";
 import { canonicalJson } from "./replay";
-import { readEventsAt } from "./events";
+import { readEvents, readEventsAt } from "./events";
 import { stats, type StatsSource } from "./stats";
+import { loadConfig } from "./config";
+import { buildView } from "./watch/model";
+import { watch } from "./watch/server";
 
 function loadStatsSources(ctx: Ctx, history: boolean): { sources: StatsSource[]; missing: string[] } {
   const sourceEvents = (path: string, fullPath: string, sources: StatsSource[], missing: string[]) => {
@@ -64,12 +67,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     options: {
       from: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
       "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
+      port: { type: "string" },
     },
   });
   const c: Ctx = { ...ctx, expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion };
   const [verb, a, b] = positionals;
   const need = (v: string | undefined, what: string): string => {
-    if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk` with a verb: init validate plan approve next submit verify release board resume stats run-loop doctor render.");
+    if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk` with a verb: init validate plan approve next submit verify release board resume stats watch run-loop doctor render.");
     return v;
   };
   try {
@@ -106,7 +110,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(canonicalJson(stats(sources, missing)));
         break;
       }
-      default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Verbs: init validate plan approve next submit verify release board resume stats run-loop doctor render.");
+      case "watch": {
+        if (values.once) {
+          out(buildView(loadConfig(c), readEvents(c)));
+          break;
+        }
+        await watch(c, Number(values.port ?? 4747));
+        break;
+      }
+      default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Verbs: init validate plan approve next submit verify release board resume stats watch run-loop doctor render.");
     }
     return 0;
   } catch (e) {
