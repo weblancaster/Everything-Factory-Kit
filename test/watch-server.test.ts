@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { fpath } from "../src/ctx";
 import { EfkError } from "../src/errors";
 import { startWatch } from "../src/watch/server";
-import { cli, mkCtx } from "./helpers";
+import { cli, draft, mkCtx } from "./helpers";
 
 const fixtureEvents = readFileSync("test/fixtures/watch/s1s2.events.jsonl", "utf8").trim();
 
 async function setupWithEvents(events = fixtureEvents) {
   const ctx = mkCtx();
-  const template = join(process.cwd(), "templates", "draft.example.yaml");
+  const template = draft(ctx);
   const init = await cli(ctx, "init", "--from", template);
   expect(init.code).toBe(0);
   writeFileSync(fpath(ctx, "efk.yaml"), readFileSync("test/fixtures/watch/efk.yaml", "utf8"));
@@ -66,7 +66,15 @@ describe("watch server", () => {
     const page = await fetch(`${base}/`);
     expect(page.status).toBe(200);
     expect(page.headers.get("content-type")).toContain("text/html");
-    expect(await page.text()).toContain("<svg");
+    const html = await page.text();
+    expect(html).toContain("<svg");
+    expect(html).toContain("prefers-reduced-motion");
+    expect(html).toContain("aria-label");
+    expect(html).toContain("needs approval");
+    expect(html).toContain("building");
+    expect(html).toContain("checking");
+    expect(html).toContain("needs you");
+    expect(html).toContain("shipped");
 
     const view = await fetch(`${base}/api/view`);
     expect(view.status).toBe(200);
