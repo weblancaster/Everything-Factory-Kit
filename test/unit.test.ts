@@ -17,7 +17,7 @@ const fail = async (mod: (d: Record<string, unknown>) => void, code: string) => 
 };
 
 describe("topology (AC-3, AC-4, AC-15)", () => {
-  test("4 PRODUCE", () => fail((d) => ((d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE")), undefined), "PRODUCERS_GT_3"));
+  test("4 PRODUCE", () => fail((d) => ((d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE"), role("c", "PRODUCE")), undefined), "PRODUCERS_GT_3"));
   test("0 VERIFY", () => fail((d) => (d.roles = (d.roles as { stage: string }[]).filter((r) => r.stage !== "VERIFY")), "NO_VERIFIER"));
   test("2 PLAN", () => fail((d) => (d.roles as unknown[]).push(role("pm2", "PLAN")), "PLAN_ROLE_COUNT"));
   test("0 script checks", () => fail((d) => (d.checks = []), "NO_DETERMINISTIC_CHECK"));
@@ -71,12 +71,15 @@ async function started(over: Partial<Ctx> = {}, tweak?: (s: string) => string) {
   await cli(ctx, "approve", "p1");
   return ctx;
 }
-const pull = async (ctx: Ctx, r = "quant-dev") => JSON.parse((await cli(ctx, "next", "--role", r, "--json")).out) as { run_id: string; task: string | null; capsule: string };
-const produce = (ctx: Ctx, run: string, sharpe: number, dd = 0.1) => {
+const pull = async (ctx: Ctx, r = "engineer") => JSON.parse((await cli(ctx, "next", "--role", r, "--json")).out) as { run_id: string; task: string | null; capsule: string };
+const PASS = { passed: 3, failed: 0 };
+const FAIL = { passed: 3, failed: 1 };
+const produce = (ctx: Ctx, run: string, report: { passed: number; failed: number }, diff = "+++ b/src/a.ts\n") => {
   const dir = join(ctx.root, ".factory/artifacts", run);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "backtest.json"), JSON.stringify({ sharpe, max_drawdown: dd }));
-  writeFileSync(join(ctx.root, ".factory/runs", run, "result.json"), JSON.stringify({ summary: "done", artifacts: [`.factory/artifacts/${run}/backtest.json`] }));
+  writeFileSync(join(dir, "test-report.json"), JSON.stringify(report));
+  writeFileSync(join(dir, "patch.diff"), diff);
+  writeFileSync(join(ctx.root, ".factory/runs", run, "result.json"), JSON.stringify({ summary: "done", artifacts: [`.factory/artifacts/${run}/test-report.json`, `.factory/artifacts/${run}/patch.diff`] }));
 };
 const verdictFile = (ctx: Ctx, score: number, citation: string) => {
   const p = join(ctx.root, `verdict-${score}-${citation.length}.json`);
@@ -84,14 +87,14 @@ const verdictFile = (ctx: Ctx, score: number, citation: string) => {
   return p;
 };
 const events = (ctx: Ctx) => readEvents(ctx);
-const task = (ctx: Ctx) => replay(events(ctx)).tasks["p1.backtest"]!;
+const task = (ctx: Ctx) => replay(events(ctx)).tasks["p1.build"]!;
 
 describe("plan integrity (AC-7)", () => {
   for (const verb of ["next", "submit", "verify", "release"]) {
     test(`${verb} refuses an edited plan`, async () => {
       const ctx = await started();
       const { run_id } = await pull(ctx);
-      produce(ctx, run_id, 1.4);
+      produce(ctx, run_id, PASS);
       if (verb !== "next") await cli(ctx, "submit", run_id); // reach submitted before editing
       if (verb === "release") {
         await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "see methodology.md"));
@@ -100,7 +103,7 @@ describe("plan integrity (AC-7)", () => {
         // next needs a queued task: end the attempt first via a new claim-free path
         const c2 = await started();
         writeFileSync(join(c2.root, ".factory/plans/p1.yaml"), `${readFileSync(join(c2.root, ".factory/plans/p1.yaml"), "utf8")}# edit\n`);
-        expect(errCode(await cli(c2, "next", "--role", "quant-dev"))).toBe("PLAN_CHANGED_SINCE_APPROVAL");
+        expect(errCode(await cli(c2, "next", "--role", "engineer"))).toBe("PLAN_CHANGED_SINCE_APPROVAL");
         return;
       }
       writeFileSync(join(ctx.root, ".factory/plans/p1.yaml"), `${readFileSync(join(ctx.root, ".factory/plans/p1.yaml"), "utf8")}# edit\n`);
@@ -109,7 +112,7 @@ describe("plan integrity (AC-7)", () => {
         // submit needs a claimed run: use a fresh one
         const c3 = await started();
         const r3 = await pull(c3);
-        produce(c3, r3.run_id, 1.4);
+        produce(c3, r3.run_id, PASS);
         writeFileSync(join(c3.root, ".factory/plans/p1.yaml"), `${readFileSync(join(c3.root, ".factory/plans/p1.yaml"), "utf8")}# edit\n`);
         expect(errCode(await cli(c3, "submit", r3.run_id))).toBe("PLAN_CHANGED_SINCE_APPROVAL");
         return;
@@ -123,7 +126,7 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
   test("rubric edit after next -> TAMPER_DETECTED, attempt ended, event logged", async () => {
     const ctx = await started();
     const { run_id } = await pull(ctx);
-    produce(ctx, run_id, 1.4);
+    produce(ctx, run_id, PASS);
     writeFileSync(join(ctx.root, ".factory/runs", run_id, "rubric.json"), "{}");
     expect(errCode(await cli(ctx, "submit", run_id))).toBe("TAMPER_DETECTED");
     expect(events(ctx).some((e) => e.event === "TAMPER_DETECTED")).toBe(true);
@@ -132,8 +135,8 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
   test("check file edit after next -> TAMPER_DETECTED", async () => {
     const ctx = await started();
     const { run_id } = await pull(ctx);
-    produce(ctx, run_id, 0.1);
-    writeFileSync(join(ctx.root, ".factory/checks/sharpe.ts"), "process.exit(0)");
+    produce(ctx, run_id, FAIL);
+    writeFileSync(join(ctx.root, ".factory/checks/tests-pass.ts"), "process.exit(0)");
     expect(errCode(await cli(ctx, "submit", run_id))).toBe("TAMPER_DETECTED");
   });
   test("RESULT_INVALID: missing result.json -> queued", async () => {
@@ -167,7 +170,7 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
     await cli(ctx, "plan", "add", writePlan(ctx));
     await cli(ctx, "approve", "p1");
     const { run_id } = await pull(ctx);
-    produce(ctx, run_id, 2);
+    produce(ctx, run_id, PASS);
     await cli(ctx, "submit", run_id);
     await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited"));
     expect(events(ctx).find((e) => e.event === "verified_fail")?.error_code).toBe("CHECK_TIMEOUT");
@@ -178,7 +181,7 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
     await cli(ctx, "plan", "add", writePlan(ctx));
     await cli(ctx, "approve", "p1");
     const { run_id } = await pull(ctx);
-    produce(ctx, run_id, 2);
+    produce(ctx, run_id, PASS);
     await cli(ctx, "submit", run_id);
     await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited"));
     expect(errCode(await cli(ctx, "release", run_id))).toBe("RELEASE_HOOK_FAILED");
@@ -187,29 +190,29 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
   test("EVENT_LOG_CORRUPT refuses mutations", async () => {
     const ctx = await started();
     writeFileSync(join(ctx.root, ".factory/events.jsonl"), `${readFileSync(join(ctx.root, ".factory/events.jsonl"), "utf8")}{not json\n`);
-    const r = await cli(ctx, "next", "--role", "quant-dev");
+    const r = await cli(ctx, "next", "--role", "engineer");
     expect(errCode(r)).toBe("EVENT_LOG_CORRUPT");
     expect(r.code).toBe(1);
   });
 });
 
 describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () => {
-  const verdictOutcome = async (sharpe: number, score: number, citation: string) => {
+  const verdictOutcome = async (report: { passed: number; failed: number }, score: number, citation: string) => {
     const ctx = await started();
     const { run_id } = await pull(ctx);
-    produce(ctx, run_id, sharpe);
+    produce(ctx, run_id, report);
     await cli(ctx, "submit", run_id);
     const r = await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, score, citation));
     return (JSON.parse(r.out) as { pass: boolean }).pass;
   };
-  test("L1 exit 1 -> fail", async () => expect(await verdictOutcome(0.5, 1, "ok")).toBe(false));
-  test("L2 score 0 -> fail", async () => expect(await verdictOutcome(1.4, 0, "ok")).toBe(false));
-  test("score 1 with blank citation -> fail", async () => expect(await verdictOutcome(1.4, 1, "  ")).toBe(false));
-  test("all good -> pass", async () => expect(await verdictOutcome(1.4, 1, "methodology.md:12")).toBe(true));
-  test("drawdown over 0.20 fails L1", async () => {
+  test("L1 exit 1 -> fail", async () => expect(await verdictOutcome(FAIL, 1, "ok")).toBe(false));
+  test("L2 score 0 -> fail", async () => expect(await verdictOutcome(PASS, 0, "ok")).toBe(false));
+  test("score 1 with blank citation -> fail", async () => expect(await verdictOutcome(PASS, 1, "  ")).toBe(false));
+  test("all good -> pass", async () => expect(await verdictOutcome(PASS, 1, "methodology.md:12")).toBe(true));
+  test("patch adding an env file fails L1", async () => {
     const ctx = await started();
     const { run_id } = await pull(ctx);
-    produce(ctx, run_id, 2, 0.3);
+    produce(ctx, run_id, PASS, "+++ b/" + ".en" + "v.local\n");
     await cli(ctx, "submit", run_id);
     expect(JSON.parse((await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"))).out).pass).toBe(false);
   });
@@ -218,7 +221,7 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
     for (const n of [1, 2]) {
       const { run_id } = await pull(ctx);
       expect(run_id.endsWith(`-a${n}`)).toBe(true);
-      produce(ctx, run_id, 0.6);
+      produce(ctx, run_id, FAIL);
       await cli(ctx, "submit", run_id);
       await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"));
     }
@@ -228,37 +231,37 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
   test("verifier capsule never contains producer progress", async () => {
     const ctx = await started();
     const { run_id } = await pull(ctx);
-    produce(ctx, run_id, 1.4);
+    produce(ctx, run_id, PASS);
     writeFileSync(join(ctx.root, ".factory/runs", run_id, "progress.md"), "PRODUCER_SENTINEL_7f3");
     await cli(ctx, "submit", run_id);
-    const v = await pull(ctx, "risk-officer");
+    const v = await pull(ctx, "reviewer");
     const cap = readFileSync(join(ctx.root, v.capsule), "utf8");
     expect(cap).not.toContain("PRODUCER_SENTINEL_7f3");
     expect(cap).not.toContain("Notes go in progress.md");
-    expect(cap).toContain("backtest.json");
+    expect(cap).toContain("test-report.json");
   });
   test("tier floor: plan AUTO + role rule FOUNDER -> board tier FOUNDER", async () => {
     const ctx = mkCtx();
-    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "quant-dev" }, min_tier: "FOUNDER" }] })));
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "FOUNDER" }] })));
     await cli(ctx, "plan", "add", writePlan(ctx));
     await cli(ctx, "approve", "p1");
     expect(task(ctx).tier).toBe("FOUNDER");
   });
   test("tier floor never lowers a plan tier", async () => {
     const ctx = mkCtx();
-    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "quant-dev" }, min_tier: "REVIEWED" }] })));
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "REVIEWED" }] })));
     await cli(ctx, "plan", "add", writePlan(ctx, "p.yaml", (s) => s.replace("tier: AUTO", "tier: FOUNDER")));
     await cli(ctx, "approve", "p1");
     expect(task(ctx).tier).toBe("FOUNDER");
   });
   test("FOUNDER release needs the challenge", async () => {
     const ctx = mkCtx({ prompter: fakePrompter(() => "wrong") });
-    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "quant-dev" }, min_tier: "FOUNDER" }] })));
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "FOUNDER" }] })));
     await cli(ctx, "plan", "add", writePlan(ctx));
     const ok = { ...ctx, prompter: fakePrompter(echoPhrase) };
     await cli(ok, "approve", "p1");
     const { run_id } = await pull(ok);
-    produce(ok, run_id, 2);
+    produce(ok, run_id, PASS);
     await cli(ok, "submit", run_id);
     await cli(ok, "verify", run_id, "--verdict", verdictFile(ok, 1, "ok"));
     expect(errCode(await cli(ctx, "release", run_id))).toBe("APPROVAL_CHALLENGE_FAILED");
@@ -272,25 +275,25 @@ describe("concurrency (AC-14)", () => {
   test("live-PID lock -> BOARD_LOCKED exit 75", async () => {
     const ctx = await started();
     writeFileSync(join(ctx.root, ".factory/lock"), JSON.stringify({ pid: process.pid, started_at: "x" }));
-    const r = await cli(ctx, "next", "--role", "quant-dev");
+    const r = await cli(ctx, "next", "--role", "engineer");
     expect(r.code).toBe(75);
     expect(errCode(r)).toBe("BOARD_LOCKED");
   });
   test("stale version -> STATE_VERSION_CONFLICT", async () => {
     const ctx = await started();
-    const r = await cli(ctx, "next", "--role", "quant-dev", "--expect-version", "1");
+    const r = await cli(ctx, "next", "--role", "engineer", "--expect-version", "1");
     expect(errCode(r)).toBe("STATE_VERSION_CONFLICT");
   });
   test("current version succeeds", async () => {
     const ctx = await started();
     const v = replay(events(ctx)).state_version;
-    expect((await cli(ctx, "next", "--role", "quant-dev", "--expect-version", String(v))).code).toBe(0);
+    expect((await cli(ctx, "next", "--role", "engineer", "--expect-version", String(v))).code).toBe(0);
   });
   test("dead-PID lock -> LOCK_RECOVERED then success", async () => {
     const ctx = await started();
     const before = replay(events(ctx)).state_version;
     writeFileSync(join(ctx.root, ".factory/lock"), JSON.stringify({ pid: 2 ** 22 + 12345, started_at: "x" }));
-    const r = await cli(ctx, "next", "--role", "quant-dev");
+    const r = await cli(ctx, "next", "--role", "engineer");
     expect(r.code).toBe(0);
     const ev = events(ctx);
     const rec = ev.find((e) => e.event === "LOCK_RECOVERED")!;
