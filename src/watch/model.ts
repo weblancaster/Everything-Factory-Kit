@@ -32,6 +32,7 @@ export type View = {
   stages: { id: Stage; roles: { id: string; adapter: string | null; model: string | null }[] }[];
   gates: { id: GateId; waiting: string[] }[];
   tokens: Token[];
+  now: { task_id: string; run_id: string | null; role: string; since: string }[];
   needs_you: { kind: "approve_plan" | "founder_release"; id: string; command: string; since: string }[];
   timeline: { seq: number; ts: string; label: string; event: EventName; task_id: string | null }[];
   stats: { shipped: number; median_build_ms: number | null; median_verify_ms: number | null; first_pass_rate: number | null };
@@ -127,34 +128,34 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     if (e.event === "plan_added" && e.plan_id) planAdded.set(e.plan_id, e);
     if (e.event === "plan_approved" && e.plan_id) planApproved.add(e.plan_id);
 
-    if (e.task_id) {
-      const prev = taskMeta.get(e.task_id);
-      const attempt = e.attempt ?? prev?.attempt ?? 0;
-      const tier = e.tier ?? prev?.tier ?? "AUTO";
-      const meta: TaskMeta = {
-        since: e.ts,
-        role: e.role ?? prev?.role ?? null,
-        attempt,
-        tier,
-        run_id: e.run_id ?? prev?.run_id ?? null,
-        error_code: e.error_code ?? prev?.error_code ?? null,
-        harness: e.harness ?? prev?.harness ?? null,
-        model: e.model ?? prev?.model ?? null,
-      };
-      taskMeta.set(e.task_id, meta);
+    if (!e.task_id) continue;
 
-      if (e.event === "claimed" && e.run_id) claimedAt.set(e.run_id, Date.parse(e.ts));
-      if (e.event === "submitted" && e.run_id) {
-        submittedAt.set(e.run_id, Date.parse(e.ts));
-        const c = claimedAt.get(e.run_id);
-        if (c !== undefined) buildDurations.push(Date.parse(e.ts) - c);
-      }
-      if ((e.event === "verified_pass" || e.event === "verified_fail") && e.run_id) {
-        const s = submittedAt.get(e.run_id);
-        if (s !== undefined) verifyDurations.push(Date.parse(e.ts) - s);
-        verifiedSeen.add(e.task_id);
-        if (e.event === "verified_pass" && (e.attempt ?? 0) === 1) firstPass.add(e.task_id);
-      }
+    const prev = taskMeta.get(e.task_id);
+    const attempt = e.attempt ?? prev?.attempt ?? 0;
+    const tier = e.tier ?? prev?.tier ?? "AUTO";
+    const meta: TaskMeta = {
+      since: e.ts,
+      role: e.role ?? prev?.role ?? null,
+      attempt,
+      tier,
+      run_id: e.run_id ?? prev?.run_id ?? null,
+      error_code: e.error_code ?? prev?.error_code ?? null,
+      harness: e.harness ?? prev?.harness ?? null,
+      model: e.model ?? prev?.model ?? null,
+    };
+    taskMeta.set(e.task_id, meta);
+
+    if (e.event === "claimed" && e.run_id) claimedAt.set(e.run_id, Date.parse(e.ts));
+    if (e.event === "submitted" && e.run_id) {
+      submittedAt.set(e.run_id, Date.parse(e.ts));
+      const c = claimedAt.get(e.run_id);
+      if (c !== undefined) buildDurations.push(Date.parse(e.ts) - c);
+    }
+    if ((e.event === "verified_pass" || e.event === "verified_fail") && e.run_id) {
+      const s = submittedAt.get(e.run_id);
+      if (s !== undefined) verifyDurations.push(Date.parse(e.ts) - s);
+      verifiedSeen.add(e.task_id);
+      if (e.event === "verified_pass" && (e.attempt ?? 0) === 1) firstPass.add(e.task_id);
     }
   }
 
@@ -209,10 +210,21 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       .map((t) => ({
         kind: "founder_release" as const,
         id: t.task_id,
-        command: `efk release ${t.task_id}-a${t.attempt}`,
+        command: `efk release ${(taskMeta.get(t.task_id)?.run_id ?? t.task_id)}`,
         since: t.since,
       })),
   ];
+
+  const activeStatuses = new Set<TaskStatus>(["claimed", "submitted"]);
+  const nowItems = tokens
+    .filter((t): t is Token & { status: TaskStatus } => t.status !== "awaiting_approval" && activeStatuses.has(t.status))
+    .map((t) => ({
+      task_id: t.task_id,
+      run_id: taskMeta.get(t.task_id)?.run_id ?? null,
+      role: t.pos.at === "role" ? t.pos.role : "unknown",
+      since: t.since,
+    }))
+    .sort((a, b) => a.task_id.localeCompare(b.task_id));
 
   const timeline = [...picked]
     .sort((a, b) => b.seq - a.seq)
@@ -234,6 +246,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       { id: "founder_release", waiting: founderWaiting },
     ],
     tokens,
+    now: nowItems,
     needs_you: needsYou,
     timeline,
     stats: {

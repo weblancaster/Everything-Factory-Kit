@@ -60,11 +60,12 @@ export function startWatch(ctx: Ctx, port: number): { port: number; hostname: st
         const full = fpath(ctx, "runs", runId, file);
         pushes.push(
           followFile(full, (line) => {
-            const parsed = file === "pr-gates.log" ? { kind: "gate" as const, line: line.trim() } : parseActivityLine(line);
+            const parsed = parseActivityLine(line);
+            const kind = file === "pr-gates.log" ? ("gate" as const) : parsed.kind;
             if (!parsed.line) return;
             lines.push(parsed.line);
             if (lines.length > 200) lines.shift();
-            sendAll("activity", { run_id: runId, ts: new Date().toISOString(), kind: parsed.kind, line: parsed.line });
+            sendAll("activity", { run_id: runId, ts: new Date().toISOString(), kind, line: parsed.line });
           }),
         );
       }
