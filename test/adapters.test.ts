@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolve } from "node:path";
 import { cli, errCode, FIXTURES, mkCtx } from "./helpers";
@@ -86,6 +86,36 @@ describe("run-loop (AC-1, AC-2, AC-3)", () => {
 });
 
 describe("doctor (AC-4, AC-5)", () => {
+  test("AC-1: worker_cmd '{root}/w.sh {capsule_path}' with executable w.sh -> ADAPTER_BIN_FOUND", async () => {
+    const ctx = await socialFactory("{root}/w.sh {capsule_path}", () => {}, mkCtx());
+    const w = join(ctx.root, "w.sh");
+    writeFileSync(w, "#!/bin/sh\nexit 0\n");
+    chmodSync(w, 0o755);
+    const r = await cli(ctx, "doctor");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("OK ADAPTER_BIN_FOUND");
+    expect(r.out).toContain(`adapter stub: ${w}`);
+  });
+
+  test("AC-2: no w.sh -> ADAPTER_BIN_MISSING", async () => {
+    const ctx = await socialFactory("{root}/w.sh {capsule_path}", () => {}, mkCtx());
+    const r = await cli(ctx, "doctor");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("ERROR ADAPTER_BIN_MISSING");
+    expect(r.out).toContain("is not an executable file");
+  });
+
+  test("AC-3: w.sh without +x -> ADAPTER_BIN_MISSING", async () => {
+    const ctx = await socialFactory("{root}/w.sh {capsule_path}", () => {}, mkCtx());
+    const w = join(ctx.root, "w.sh");
+    writeFileSync(w, "#!/bin/sh\nexit 0\n");
+    chmodSync(w, 0o644);
+    const r = await cli(ctx, "doctor");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("ERROR ADAPTER_BIN_MISSING");
+    expect(r.out).toContain("is not an executable file");
+  });
+
   test("AC-4: stub echoing the nonce passes; stub omitting it -> CANARY_FAILED", async () => {
     const pass = await socialFactory(`printf '{"summary":"seen %s","artifacts":[]}' "$(grep -o 'NONCE-[0-9a-f]*' {capsule_path} | head -1)" > {run_dir}/result.json`);
     const ok = await cli(pass, "doctor", "--canary");
@@ -100,6 +130,20 @@ describe("doctor (AC-4, AC-5)", () => {
   test("canary times out when the worker never finishes", async () => {
     const ctx = await socialFactory("sleep 999", () => {}, mkCtx({ canaryTimeoutMs: 500, graceMs: 100 }));
     expect(errCode(await cli(ctx, "doctor", "--canary"))).toBe("CANARY_FAILED");
+  });
+
+  test("AC-4: canary interpolates {root} and {artifacts_dir} as absolute existing paths", async () => {
+    const ctx = mkCtx();
+    const log = join(ctx.root, "canary-paths.txt");
+    const w = `for p in {root} {artifacts_dir}; do [ -d "$p" ] || exit 1; printf '%s\\n' "$p" >> ${log}; done; printf '{"summary":"seen %s","artifacts":[]}' "$(grep -o 'NONCE-[0-9a-f]*' {capsule_path} | head -1)" > {run_dir}/result.json`;
+    await socialFactory(w, () => {}, ctx);
+    const r = await cli(ctx, "doctor", "--canary");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('"canary":"pass"');
+    const lines = readFileSync(log, "utf8").trim().split("\n");
+    expect(lines).toHaveLength(2);
+    for (const p of lines) expect(p.startsWith("/")).toBe(true);
+    expect(lines[0]).toBe(resolve(ctx.root));
   });
   test("AC-5: a pull-mode role prints PULL_MODE_ENV_UNFILTERED; all-run factory does not", async () => {
     const pull = await socialFactory("true", (d) => delete writer(d).adapter);
