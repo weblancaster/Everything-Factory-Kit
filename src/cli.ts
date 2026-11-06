@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { resolve } from "node:path";
 import { EfkError } from "./errors";
 import { ttyPrompter } from "./prompter";
 import type { Ctx } from "./ctx";
@@ -12,19 +13,63 @@ import { runLoop } from "./commands/run-loop";
 import { canary, doctor } from "./commands/doctor";
 import { renderAgents } from "./render";
 import { board, next, release, resume, submit, verify } from "./commands/work";
+import { canonicalJson } from "./replay";
+import { readEventsAt } from "./events";
+import { stats, type StatsSource } from "./stats";
+
+function loadStatsSources(ctx: Ctx, history: boolean): { sources: StatsSource[]; missing: string[] } {
+  const sourceEvents = (path: string, fullPath: string, sources: StatsSource[], missing: string[]) => {
+    if (!existsSync(fullPath)) {
+      missing.push(path);
+      return;
+    }
+    const events = readEventsAt(fullPath);
+    sources.push({ path, events });
+  };
+
+  const sources: StatsSource[] = [];
+  const missing: string[] = [];
+  const currentPath = ".factory/events.jsonl";
+
+  if (history) {
+    const indexPath = join(ctx.root, "factory/history/index.txt");
+    if (existsSync(indexPath)) {
+      const lines = readFileSync(indexPath, "utf8").split("\n");
+      for (const [i, raw] of lines.entries()) {
+        const line = raw.trim();
+        if (line === "") continue;
+        const fields = line.split(/\s+/);
+        if (fields.length < 2)
+          throw new EfkError("HISTORY_INDEX_INVALID", `factory/history/index.txt line ${i + 1}: expected at least 2 fields`, "Fix the index format: `<ts> <dir> events=N`.");
+        const dir = fields[1]!;
+        if (isAbsolute(dir))
+          throw new EfkError("HISTORY_INDEX_INVALID", `factory/history/index.txt line ${i + 1}: absolute path is not allowed`, "Use a repo-relative backup directory.");
+        const resolvedDir = resolve(ctx.root, dir);
+        const rel = relative(ctx.root, resolvedDir);
+        if (rel.startsWith("..") || isAbsolute(rel))
+          throw new EfkError("HISTORY_INDEX_INVALID", `factory/history/index.txt line ${i + 1}: path escapes the repo root`, "Use a directory within this repository.");
+        const p = join(dir, "events.jsonl");
+        sourceEvents(p, join(resolvedDir, "events.jsonl"), sources, missing);
+      }
+    }
+  }
+
+  sourceEvents(currentPath, join(ctx.root, currentPath), sources, missing);
+  return { sources, missing };
+}
 
 export async function run(argv: string[], ctx: Ctx): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv, allowPositionals: true,
     options: {
       from: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
-      "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" },
+      "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
     },
   });
   const c: Ctx = { ...ctx, expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion };
   const [verb, a, b] = positionals;
   const need = (v: string | undefined, what: string): string => {
-    if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk` with a verb: init validate plan approve next submit verify release board resume run-loop doctor render.");
+    if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk` with a verb: init validate plan approve next submit verify release board resume stats run-loop doctor render.");
     return v;
   };
   try {
@@ -56,7 +101,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       case "render": renderAgents(c); out({ ok: true }); break;
       case "board": out(board(c)); break;
       case "resume": out(resume(c)); break;
-      default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Verbs: init validate plan approve next submit verify release board resume run-loop doctor render.");
+      case "stats": {
+        const { sources, missing } = loadStatsSources(c, values.history ?? false);
+        out(canonicalJson(stats(sources, missing)));
+        break;
+      }
+      default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Verbs: init validate plan approve next submit verify release board resume stats run-loop doctor render.");
     }
     return 0;
   } catch (e) {
