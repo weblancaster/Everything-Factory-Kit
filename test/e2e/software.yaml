@@ -1,0 +1,15 @@
+name: software
+index: |
+  # Software factory
+  Plan a change, build it with tests, review it, release it.
+roles:
+  - { id: tech-lead, stage: PLAN }
+  - { id: engineer, stage: PRODUCE }
+  - { id: reviewer, stage: VERIFY }
+  - { id: releaser, stage: RELEASE }
+checks:
+  - { id: tests-pass, kind: script, command: "bun .factory/checks/tests-pass.ts", timeout_sec: 20, file: checks/tests-pass.ts }
+budgets: { claim_ttl_sec: 3600 }
+tiers:
+  rules: []
+release: { command: "true" }

@@ -17,26 +17,27 @@ async function setup() {
   expect((await cli(ctx, "approve", "p1")).code).toBe(0);
   return ctx;
 }
-async function attempt(ctx: Ctx, sharpe: number, dd: number) {
-  const n = JSON.parse((await cli(ctx, "next", "--role", "quant-dev", "--json")).out) as { run_id: string };
+async function attempt(ctx: Ctx, report: { passed: number; failed: number }) {
+  const n = JSON.parse((await cli(ctx, "next", "--role", "engineer", "--json")).out) as { run_id: string };
   const dir = join(ctx.root, ".factory/artifacts", n.run_id);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "backtest.json"), JSON.stringify({ sharpe, max_drawdown: dd }));
-  writeFileSync(join(ctx.root, ".factory/runs", n.run_id, "result.json"), JSON.stringify({ summary: "backtested", artifacts: [`.factory/artifacts/${n.run_id}/backtest.json`] }));
+  writeFileSync(join(dir, "test-report.json"), JSON.stringify(report));
+  writeFileSync(join(dir, "patch.diff"), "+++ b/src/a.ts\n");
+  writeFileSync(join(ctx.root, ".factory/runs", n.run_id, "result.json"), JSON.stringify({ summary: "built", artifacts: [`.factory/artifacts/${n.run_id}/test-report.json`, `.factory/artifacts/${n.run_id}/patch.diff`] }));
   expect((await cli(ctx, "submit", n.run_id)).code).toBe(0);
-  const v = (await cli(ctx, "next", "--role", "risk-officer")).out;
+  const v = (await cli(ctx, "next", "--role", "reviewer")).out;
   expect(JSON.parse(v).run_id).toBe(n.run_id);
   const vf = join(ctx.root, "verdict.json");
   writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "README.md:3" }] }));
   const res = JSON.parse((await cli(ctx, "verify", n.run_id, "--verdict", vf)).out) as { pass: boolean };
   return { run: n.run_id, pass: res.pass };
 }
-const status = (ctx: Ctx) => replay(readEvents(ctx)).tasks["p1.backtest"]?.status;
+const status = (ctx: Ctx) => replay(readEvents(ctx)).tasks["p1.build"]?.status;
 
-describe("prop-firm e2e (AC-18, AC-13)", () => {
-  test("sharpe 1.4 / dd 0.12 -> released; replay equals board.json", async () => {
+describe("software e2e (AC-18, AC-13)", () => {
+  test("tests 3 pass / 0 fail -> released; replay equals board.json", async () => {
     const ctx = await setup();
-    const { run, pass } = await attempt(ctx, 1.4, 0.12);
+    const { run, pass } = await attempt(ctx, { passed: 3, failed: 0 });
     expect(pass).toBe(true);
     expect((await cli(ctx, "release", run)).code).toBe(0);
     expect(status(ctx)).toBe("released");
@@ -47,11 +48,11 @@ describe("prop-firm e2e (AC-18, AC-13)", () => {
     expect(ev.every((e) => validateEvent(e) === null)).toBe(true);
     expect(ev.every((e, i) => i === 0 || e.seq > ev[i - 1]!.seq)).toBe(true);
   });
-  test("sharpe 0.6 twice -> verified_fail x2 -> blocked_founder", async () => {
+  test("tests 1 failing twice -> verified_fail x2 -> blocked_founder", async () => {
     const ctx = await setup();
-    expect((await attempt(ctx, 0.6, 0.1)).pass).toBe(false);
+    expect((await attempt(ctx, { passed: 3, failed: 1 })).pass).toBe(false);
     expect(status(ctx)).toBe("queued");
-    expect((await attempt(ctx, 0.6, 0.1)).pass).toBe(false);
+    expect((await attempt(ctx, { passed: 3, failed: 1 })).pass).toBe(false);
     expect(status(ctx)).toBe("blocked_founder");
     expect(readEvents(ctx).filter((e) => e.event === "verified_fail")).toHaveLength(2);
     const resumed = (await cli(ctx, "resume")).out;
@@ -64,7 +65,7 @@ describe("prop-firm e2e (AC-18, AC-13)", () => {
     const sh = (cmd: string) => spawnSync("sh", ["-c", cmd], { cwd, encoding: "utf8" });
     const d = join(cwd, "draft");
     mkdirSync(join(d, "checks"), { recursive: true });
-    writeFileSync(join(d, "checks/sharpe.ts"), "process.exit(0)");
+    writeFileSync(join(d, "checks/tests-pass.ts"), "process.exit(0)");
     writeFileSync(join(d, "draft.json"), JSON.stringify({ roles: [{ id: "pm", stage: "PLAN" }, { id: "dev", stage: "PRODUCE" }, { id: "v", stage: "VERIFY" }, { id: "r", stage: "RELEASE" }], checks: [{ id: "c", kind: "script", command: "true" }] }));
     writeFileSync(join(cwd, "plan.yaml"), "id: p1\ntasks:\n  - { id: t, role: dev }\n");
     expect(sh(`bun ${CLI} init --from draft/draft.json && bun ${CLI} plan add plan.yaml`).status).toBe(0);

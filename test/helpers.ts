@@ -35,7 +35,7 @@ export const errCode = (r: { err: string }): string => (JSON.parse(r.err) as { e
 
 export const FIXTURES = join(import.meta.dir, "e2e");
 export function draft(ctx: Ctx, mod: (d: Record<string, unknown>) => void = () => {}): string {
-  const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "prop-firm.yaml"), "utf8")) as Record<string, unknown>;
+  const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "software.yaml"), "utf8")) as Record<string, unknown>;
   mod(d);
   const dir = join(ctx.root, "draft");
   mkdirSync(dir, { recursive: true });
@@ -46,7 +46,7 @@ export function draft(ctx: Ctx, mod: (d: Record<string, unknown>) => void = () =
 }
 export function writePlan(ctx: Ctx, name = "plan.yaml", tweak: (s: string) => string = (s) => s): string {
   const p = join(ctx.root, name);
-  writeFileSync(p, tweak(readFileSync(join(FIXTURES, "prop-firm-plan.yaml"), "utf8")));
+  writeFileSync(p, tweak(readFileSync(join(FIXTURES, "software-plan.yaml"), "utf8")));
   return p;
 }
 export const readJson = (p: string) => JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
