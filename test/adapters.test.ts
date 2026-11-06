@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { cli, errCode, FIXTURES, mkCtx } from "./helpers";
 import { replay } from "../src/replay";
 import { readEvents } from "../src/events";
+import { loadConfig, parseYaml, validateConfig } from "../src/config";
 import type { Ctx } from "../src/ctx";
 
 const ROOT = join(import.meta.dir, "..");
@@ -536,5 +537,147 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
     const runResult = JSON.parse(r.out) as { runs: { outcome: string; error_code?: string }[] };
     expect(runResult.runs[0]?.outcome).toBe("submitted");
     expect(board(ctx).tasks["s1.post"]?.status).toBe("submitted");
+  });
+});
+
+describe("telemetry", () => {
+  test("telemetry AC-1/AC-2: PRODUCE run-loop stamps harness/model and submitted duration", async () => {
+    const ctx = mkCtx();
+    await socialFactory(postWorker(240), (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: postWorker(240), model: "m-1" } };
+      writer(d).adapter = "w";
+    }, ctx);
+
+    const out = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const run = out.runs[0]!.run_id;
+    const ev = readEvents(ctx).filter((e) => e.run_id === run);
+    const claimed = ev.find((e) => e.event === "claimed");
+    const submitted = ev.find((e) => e.event === "submitted");
+
+    expect(claimed?.harness).toBe("w");
+    expect(claimed?.model).toBe("m-1");
+    expect(claimed?.duration_ms).toBeNull();
+    expect(submitted?.harness).toBe("w");
+    expect(submitted?.model).toBe("m-1");
+    expect(Number.isInteger(submitted?.duration_ms)).toBe(true);
+    expect((submitted?.duration_ms ?? -1)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("telemetry AC-3: timeout emits CLAIM_EXPIRED with harness and duration", async () => {
+    const ctx = mkCtx({ graceMs: 200 });
+    await socialFactory("sleep 999", (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: "sleep 999", model: "m-1" } };
+      writer(d).adapter = "w";
+      (d.budgets as Obj).wall_sec = 2;
+    }, ctx);
+
+    const out = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const run = out.runs[0]!.run_id;
+    const expired = readEvents(ctx).find((e) => e.event === "CLAIM_EXPIRED" && e.run_id === run);
+
+    expect(expired?.harness).toBe("w");
+    expect(Number.isInteger(expired?.duration_ms)).toBe(true);
+    expect((expired?.duration_ms ?? 0)).toBeGreaterThanOrEqual(1000);
+  });
+
+  test("telemetry AC-4: VERIFY run-loop stamps harness/model and duration on verified events", async () => {
+    const ctx = mkCtx();
+    await socialFactory(postWorker(240), (d) => {
+      d.adapters = {
+        w: { mode: "run", worker_cmd: postWorker(240) },
+        r: { mode: "run", worker_cmd: `printf '{"criteria":[{"id":"R1","score":1,"citation":"post.txt:1"}]}' > "$EFK_RUN_DIR/review.json"`, model: "m-2" },
+      };
+      writer(d).adapter = "w";
+      const reviewer = (d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj;
+      reviewer.adapter = "r";
+      reviewer.env_allow = ["PATH"];
+    }, ctx);
+
+    await cli(ctx, "run-loop", "--role", "writer", "--once");
+    await cli(ctx, "run-loop", "--role", "brand-checker", "--once");
+    const verified = readEvents(ctx).find((e) => e.event === "verified_pass" || e.event === "verified_fail");
+
+    expect(verified?.harness).toBe("r");
+    expect(verified?.model).toBe("m-2");
+    expect(Number.isInteger(verified?.duration_ms)).toBe(true);
+    expect((verified?.duration_ms ?? -1)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("telemetry AC-5: adapter model validation and defaults", async () => {
+    const withModel = mkCtx();
+    await socialFactory(postWorker(240), (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: postWorker(240), model: "m-1" } };
+      writer(d).adapter = "w";
+    }, withModel);
+    expect(loadConfig(withModel).adapters.w?.model).toBe("m-1");
+
+    const noModel = mkCtx();
+    await socialFactory(postWorker(240), (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: postWorker(240) } };
+      writer(d).adapter = "w";
+    }, noModel);
+    await cli(noModel, "run-loop", "--role", "writer", "--once");
+    const submitted = readEvents(noModel).find((e) => e.event === "submitted");
+    expect(submitted?.model).toBeNull();
+
+    const bad = mkCtx();
+    const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+    d.adapters = { w: { mode: "run", worker_cmd: postWorker(240), model: 5 } };
+    writer(d).adapter = "w";
+    const dir = join(bad.root, "draft");
+    mkdirSync(dir, { recursive: true });
+    cpSync(join(FIXTURES, "checks"), join(dir, "checks"), { recursive: true });
+    const path = join(dir, "draft.json");
+    writeFileSync(path, JSON.stringify(d));
+    expect(errCode(await cli(bad, "validate", path))).toBe("ADAPTER_INVALID");
+  });
+
+  test("telemetry AC-5b: RESULT_INVALID includes harness and duration", async () => {
+    const ctx = mkCtx();
+    await socialFactory("true", (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: "true", model: "m-1" } };
+      writer(d).adapter = "w";
+    }, ctx);
+
+    const out = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string; outcome: string }[] };
+    expect(out.runs[0]?.outcome).toBe("invalid");
+    const bad = readEvents(ctx).find((e) => e.event === "RESULT_INVALID" && e.run_id === out.runs[0]!.run_id);
+
+    expect(bad?.harness).toBe("w");
+    expect(Number.isInteger(bad?.duration_ms)).toBe(true);
+    expect((bad?.duration_ms ?? -1)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("telemetry AC-6: pull mode submit keeps ctx harness/model and null duration", async () => {
+    const ctx = mkCtx({ harness: "h", model: "m" });
+    await socialFactory("true", (d) => delete writer(d).adapter, ctx);
+
+    const n = JSON.parse((await cli(ctx, "next", "--role", "writer")).out) as { run_id: string };
+    const run = n.run_id;
+    const artifact = join(ctx.root, ".factory", "artifacts", run, "a.txt");
+    writeFileSync(artifact, "ok");
+    writeFileSync(
+      join(ctx.root, ".factory", "runs", run, "result.json"),
+      JSON.stringify({ summary: "ok", artifacts: [`.factory/artifacts/${run}/a.txt`] }),
+    );
+    expect((await cli(ctx, "submit", run)).code).toBe(0);
+
+    const submitted = readEvents(ctx).find((e) => e.event === "submitted" && e.run_id === run);
+    expect(submitted?.harness).toBe("h");
+    expect(submitted?.model).toBe("m");
+    expect(submitted?.duration_ms).toBeNull();
+  });
+
+  test("telemetry AC-7: factory draft adapter model fields match worker_cmd --model", () => {
+    const text = readFileSync(join(ROOT, "factory", "draft.yaml"), "utf8");
+    const { config, problems } = validateConfig(parseYaml(text, "factory/draft.yaml"));
+    expect(problems).toEqual([]);
+
+    const cfg = config!;
+    const fromCmd = (a: string) => /--model (\S+)/.exec(cfg.adapters[a]?.worker_cmd ?? "")?.[1] ?? "";
+    expect(cfg.adapters["pi-build"]?.model).toBeTruthy();
+    expect(cfg.adapters["pi-review"]?.model).toBeTruthy();
+    expect(cfg.adapters["pi-build"]?.model).toBe(fromCmd("pi-build"));
+    expect(cfg.adapters["pi-review"]?.model).toBe(fromCmd("pi-review"));
   });
 });

@@ -4,7 +4,7 @@ import { fpath, type Ctx } from "./ctx";
 import { STAGES, TIERS, type Stage, type Tier } from "./events";
 
 export type Role = { id: string; stage: Stage; body?: string; adapter?: string; env_allow: string[] };
-export type Adapter = { mode: "run" | "pull"; worker_cmd?: string };
+export type Adapter = { mode: "run" | "pull"; worker_cmd?: string; model?: string };
 export type Check = { id: string; kind: "script"; command: string; timeout_sec: number; file?: string };
 export type TierRule = { match: { role?: string; artifact?: string; check?: string }; min_tier: Tier };
 export type Config = {
@@ -65,11 +65,20 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
   }
   const adapters: Record<string, Adapter> = {};
   for (const [name, a] of Object.entries(isObj(raw.adapters) ? raw.adapters : {})) {
-    if (!isObj(a) || (a.mode !== "run" && a.mode !== "pull") || (a.mode === "run" && (typeof a.worker_cmd !== "string" || !a.worker_cmd))) {
-      bad("ADAPTER_INVALID", `adapters.${name}: needs mode run (with worker_cmd) or pull`);
+    if (
+      !isObj(a) ||
+      (a.mode !== "run" && a.mode !== "pull") ||
+      (a.mode === "run" && (typeof a.worker_cmd !== "string" || !a.worker_cmd)) ||
+      ("model" in a && (typeof a.model !== "string" || a.model.trim() === ""))
+    ) {
+      bad("ADAPTER_INVALID", `adapters.${name}: needs mode run (with worker_cmd) or pull, and optional model as a non-empty string`);
       continue;
     }
-    adapters[name] = { mode: a.mode, worker_cmd: typeof a.worker_cmd === "string" ? a.worker_cmd : undefined };
+    adapters[name] = {
+      mode: a.mode,
+      worker_cmd: typeof a.worker_cmd === "string" ? a.worker_cmd : undefined,
+      model: typeof a.model === "string" ? a.model : undefined,
+    };
   }
   for (const r of roles) if (r.adapter && !adapters[r.adapter]) bad("ADAPTER_UNKNOWN", `role ${r.id}: adapter ${r.adapter} is not defined under adapters`);
   const count = (s: Stage) => roles.filter((r) => r.stage === s).length;

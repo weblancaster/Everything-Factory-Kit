@@ -18,6 +18,7 @@ export type EventName = (typeof EVENT_NAMES)[number];
 /** Events that do not move the board's state_version. */
 const NON_MUTATING: readonly EventName[] = ["LOCK_RECOVERED"];
 
+// harness/model identify the process that emitted the event.
 export const STRING_FIELDS = [
   "plan_id", "task_id", "run_id", "lineage_id", "role", "stage", "tier", "status", "contract_sha256",
   "harness", "model", "gate_status", "error_code", "missing_capability", "artifacts_sha256",
