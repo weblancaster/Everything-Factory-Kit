@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
 import { loadConfig } from "../config";
@@ -11,6 +11,15 @@ export type Finding = { level: "OK" | "WARN" | "ERROR"; code: string; message: s
 
 const firstWord = (cmd: string) => cmd.trim().split(/\s+/)[0] ?? "";
 const onPath = (bin: string) => spawnSync("sh", ["-c", `command -v ${JSON.stringify(bin)}`], { stdio: "ignore" }).status === 0;
+const isExecutableFile = (p: string) => {
+  try {
+    if (!statSync(p).isFile()) return false;
+    accessSync(p, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** Static checks: config loads, adapters resolve, worker binaries exist, pull-mode env exposure is flagged. */
 export function doctor(ctx: Ctx): Finding[] {
@@ -18,8 +27,10 @@ export function doctor(ctx: Ctx): Finding[] {
   const out: Finding[] = [{ level: "OK", code: "CONFIG_VALID", message: `${cfg.name}: ${cfg.roles.length} roles, ${cfg.checks.length} checks` }];
   for (const [name, a] of Object.entries(cfg.adapters)) {
     if (a.mode !== "run" || !a.worker_cmd) continue;
-    const bin = firstWord(a.worker_cmd);
-    out.push(onPath(bin) ? { level: "OK", code: "ADAPTER_BIN_FOUND", message: `adapter ${name}: ${bin}` } : { level: "ERROR", code: "ADAPTER_BIN_MISSING", message: `adapter ${name}: \`${bin}\` is not on PATH` });
+    const cmd = a.worker_cmd.replaceAll("{root}", resolve(ctx.root));
+    const bin = firstWord(cmd);
+    const ok = bin.includes("/") ? isExecutableFile(bin) : onPath(bin);
+    out.push(ok ? { level: "OK", code: "ADAPTER_BIN_FOUND", message: `adapter ${name}: ${bin}` } : { level: "ERROR", code: "ADAPTER_BIN_MISSING", message: `adapter ${name}: ${bin.includes("/") ? `\`${bin}\` is not an executable file` : `\`${bin}\` is not on PATH`}` });
   }
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE" || x.stage === "VERIFY")) {
     const a = r.adapter ? cfg.adapters[r.adapter] : undefined;
@@ -46,7 +57,7 @@ export async function canary(ctx: Ctx, adapterName?: string): Promise<{ adapter:
   const role = cfg.roles.find((r) => r.adapter === name);
   const env = filterEnv(process.env, role?.env_allow ?? [], { EFK_RUN_ID: nonce, EFK_RUN_DIR: dir });
   const timeoutMs = ctx.canaryTimeoutMs ?? 120_000;
-  const w = await runWorker({ cmd: interpolate(adapter.worker_cmd, { capsule_path: capsule, run_dir: dir }), cwd: ctx.root, env, timeoutMs, graceMs: ctx.graceMs, logPath: join(dir, "worker.log") });
+  const w = await runWorker({ cmd: interpolate(adapter.worker_cmd, { capsule_path: capsule, run_dir: dir, artifacts_dir: dir, root: resolve(ctx.root) }), cwd: ctx.root, env, timeoutMs, graceMs: ctx.graceMs, logPath: join(dir, "worker.log") });
 
   let summary = "";
   try {
