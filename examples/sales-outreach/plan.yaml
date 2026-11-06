@@ -1,0 +1,9 @@
+id: p1
+tier: AUTO
+tasks:
+  - id: build
+    role: copywriter
+    description: Write email.md (120 words max) personalised with the company from prospect.json, with an unsubscribe line.
+    checks: [email-rules]
+    rubric:
+      - { id: R1, criterion: The email is relevant to the prospect, truthful and compliant. }

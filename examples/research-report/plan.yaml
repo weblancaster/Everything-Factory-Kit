@@ -1,0 +1,9 @@
+id: p1
+tier: AUTO
+tasks:
+  - id: build
+    role: analyst
+    description: Write report.md with ## Summary and ## Sources, and claims.json listing each claim with source_url and a quote that appears in the report.
+    checks: [claims-grounded]
+    rubric:
+      - { id: R1, criterion: The report answers the research question and its conclusions follow from the sources. }

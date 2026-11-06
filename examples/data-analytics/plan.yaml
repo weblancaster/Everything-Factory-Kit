@@ -1,0 +1,9 @@
+id: p1
+tier: AUTO
+tasks:
+  - id: build
+    role: analyst
+    description: Write metrics.csv, expected_columns.json and report.md with a ## Key numbers section.
+    checks: [metrics-valid]
+    rubric:
+      - { id: R1, criterion: The readout interprets the metrics correctly and states its limits. }

@@ -1,0 +1,9 @@
+id: p1
+tier: AUTO
+tasks:
+  - id: build
+    role: engineer
+    description: Implement the change; write patch.diff and test-report.json with passed and failed counts.
+    checks: [tests-pass]
+    rubric:
+      - { id: R1, criterion: The patch matches the task and its tests cover the change. }

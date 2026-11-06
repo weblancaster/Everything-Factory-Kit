@@ -14,6 +14,19 @@ Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. A draft is
 
 `SKILL.md` interviews you into a draft; `seeds/` are starting points; `adapters/` holds presets (Pi, Antigravity; evidence in `adapters/README.md`). `efk run-loop` runs a role's `adapters.<n>.worker_cmd` headless: stdin `/dev/null`, own process group, SIGTERM then SIGKILL after `budgets.wall_sec` (attempt ends `CLAIM_EXPIRED`), env limited to that role's `env_allow` names. **Pull mode inherits the host harness env; `env_allow` does not apply** and `efk doctor` prints `WARN PULL_MODE_ENV_UNFILTERED`. `efk init` also renders `AGENTS.md` from `FACTORY.md` (`efk render` regenerates it).
 
+## Examples
+
+Runnable references in `examples/<dir>/` (factory.yaml, plan.yaml, checks, pass/fail fixtures). Release is `true` in all of them: draft-only.
+
+| Dir | Who it is for | Check |
+| :-- | :-- | :-- |
+| `software` | Teams shipping code | tests pass, no `.env` added in the patch |
+| `content-marketing` | Teams publishing researched posts | 300-1500 words, cites resolve, no banned phrase |
+| `customer-support` | Support teams with refund tickets | reply short, names customer, no unapproved `$`, only `support@` |
+| `sales-outreach` | Sales teams sending first-touch emails | 120 words max, unsubscribe line, company named, no `{{` |
+| `research-report` | Analysts who must show sources | every claim has a URL and a quote found in the report |
+| `data-analytics` | Analytics teams publishing readouts | header matches, no empty cells, key numbers in the CSV |
+
 ## Known limit: the approval gate is not adversary-proof
 
 `efk approve` (and `efk release` for tier FOUNDER) requires stdin and stdout to be TTYs and a typed-back random 6-word phrase. It stops accidental self-approval. An agent that can open a pty and read the challenge can pass it. Accepted by the founder 2026-11-06; stronger approval (keychain) is not planned.
