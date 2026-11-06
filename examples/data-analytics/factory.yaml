@@ -1,0 +1,15 @@
+name: data-analytics
+index: |
+  # data-analytics factory
+  Pull metrics, write the readout, review the numbers, publish as a draft.
+roles:
+  - { id: analytics-lead, stage: PLAN }
+  - { id: analyst, stage: PRODUCE }
+  - { id: reviewer, stage: VERIFY }
+  - { id: publisher, stage: RELEASE }
+checks:
+  - { id: metrics-valid, kind: script, command: "bun .factory/checks/metrics-valid.ts", timeout_sec: 20, file: checks/metrics-valid.ts }
+budgets: { claim_ttl_sec: 3600 }
+tiers:
+  rules: []
+release: { command: "true" }

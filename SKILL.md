@@ -16,6 +16,8 @@ Run `efk --help` or `bunx efk --help` (or `bun src/cli.ts --help` in a local che
 
 Ask one group at a time; propose a default from the closest seed (`seeds/software.yaml`, `seeds/research-decision.yaml`, `seeds/content.yaml`) and let the user edit it. Seeds are starting points, never answers.
 
+After proposing a seed, show the closest `examples/<dir>/README.md` as a worked reference.
+
 Collect all of:
 1. Industry / domain, in one sentence.
 2. Roles and their stage. Exactly 1 PLAN, 1 to 3 PRODUCE, at least 1 VERIFY, at least 1 RELEASE. Never more than 3 PRODUCE roles.

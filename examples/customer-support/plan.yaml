@@ -1,0 +1,9 @@
+id: p1
+tier: AUTO
+tasks:
+  - id: build
+    role: refund-agent
+    description: Write reply.md (200 words max) for the ticket in ticket.json, addressing the customer by name.
+    checks: [reply-rules]
+    rubric:
+      - { id: R1, criterion: The reply resolves the ticket and is polite and accurate. }

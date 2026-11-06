@@ -1,0 +1,16 @@
+name: software
+index: |
+  # software factory
+  Plan a change, build it with tests, review it, release it as a draft.
+roles:
+  - { id: tech-lead, stage: PLAN }
+  - { id: engineer, stage: PRODUCE }
+  - { id: reviewer, stage: VERIFY }
+  - { id: releaser, stage: RELEASE }
+checks:
+  - { id: tests-pass, kind: script, command: "bun .factory/checks/tests-pass.ts", timeout_sec: 20, file: checks/tests-pass.ts }
+budgets: { claim_ttl_sec: 3600 }
+tiers:
+  rules:
+    - { match: { artifact: "**/migration*.sql" }, min_tier: FOUNDER }
+release: { command: "true" }

@@ -1,0 +1,17 @@
+name: content-marketing
+index: |
+  # content-marketing factory
+  Research, write and brand-review a post; publish as a draft.
+roles:
+  - { id: editor, stage: PLAN }
+  - { id: researcher, stage: PRODUCE }
+  - { id: writer, stage: PRODUCE }
+  - { id: brand-reviewer, stage: VERIFY }
+  - { id: publisher, stage: RELEASE }
+checks:
+  - { id: post-rules, kind: script, command: "bun .factory/checks/post-rules.ts", timeout_sec: 20, file: checks/post-rules.ts }
+budgets: { claim_ttl_sec: 3600 }
+tiers:
+  rules:
+    - { match: { role: "writer" }, min_tier: REVIEWED }
+release: { command: "true" }

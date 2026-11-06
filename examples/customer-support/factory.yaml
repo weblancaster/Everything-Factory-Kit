@@ -1,0 +1,17 @@
+name: customer-support
+index: |
+  # customer-support factory
+  Triage tickets, draft replies, QA them; send as a draft.
+roles:
+  - { id: triage-lead, stage: PLAN }
+  - { id: support-agent, stage: PRODUCE }
+  - { id: refund-agent, stage: PRODUCE }
+  - { id: qa-reviewer, stage: VERIFY }
+  - { id: sender, stage: RELEASE }
+checks:
+  - { id: reply-rules, kind: script, command: "bun .factory/checks/reply-rules.ts", timeout_sec: 20, file: checks/reply-rules.ts }
+budgets: { claim_ttl_sec: 3600 }
+tiers:
+  rules:
+    - { match: { role: "refund-agent" }, min_tier: FOUNDER }
+release: { command: "true" }
