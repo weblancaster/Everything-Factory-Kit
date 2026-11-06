@@ -1,0 +1,37 @@
+# Dogfood: EFK builds itself
+
+EFK's own work runs through an efk factory. The factory source is `factory/draft.yaml`; `FACTORY.md` and `AGENTS.md` are generated from it and committed. Runtime state (`.factory/`) is never committed.
+
+## One board, one place
+
+Runtime state lives only in the main checkout, `/Users/michaellancaster/Code/Everything-Factory-Kit`. Worktrees build code and open PRs; they never run efk state commands.
+
+## The loop
+
+| Step | Who | Verb |
+| :-- | :-- | :-- |
+| Write the plan | PM (tech-lead) | `efk plan add <plan.yaml>` |
+| Approve the plan | Founder says yes; PM runs it | `scripts/efk-tty.py approve <plan> --answer-from-prompt` |
+| Claim a task | Engineer | `efk next --role engineer --json` |
+| Build, draft PR, `pr.json`, `gh pr ready` | Engineer | `efk submit <run>` |
+| Check the PR | efk | L1 `factory/checks/pr-gates.ts` runs inside `verify` |
+| Score the rubric | Reviewer (QA) | `efk verify <run> --verdict <file>` |
+| Merge | Founder says yes; PM runs it | `scripts/efk-tty.py release <run> --answer-from-prompt` |
+
+`pr.json` is `{"number", "branch", "head_sha"}` in `.factory/artifacts/<run>/`. A push after it is written changes the PR head and fails both the gate and the release.
+
+## Where the founder's yes is recorded
+
+The founder answers yes/no ("start this?", "ship this?"). Each yes is a typed challenge, so it lands in `.factory/events.jsonl` as `plan_approved` and `released`, and `approvals.json` keeps the challenge hash. The PM quotes the founder's message in the plan file's `APPROVAL:` line.
+
+## Known limit
+
+`scripts/efk-tty.py` types the challenge back for whoever runs it, so an agent can pass the approval gate. The founder accepted this on 2026-11-06. The record of the yes is therefore the PM's `APPROVAL:` line plus the events, not the phrase itself. Use the helper only after an explicit yes.
+
+## Release
+
+`factory/release.ts` squash-merges only when the PR head equals `head_sha` and the base is `main`. A stacked PR is refused with `BASE_NOT_MAIN` until its parent merges and the PM runs `gh pr edit <n> --base main`. Results and refusals go to `.factory/runs/<run>/release.log`.
+
+## Changing the factory
+
+Edit `factory/draft.yaml`, merge it, then in the main checkout run `scripts/factory-sync.sh`. It refuses while any task is `claimed` or `submitted`. Otherwise it moves `.factory` to `.factory.bak-<ts>`, runs `efk init`, and appends a line to `factory/history/index.txt`. The new board starts empty; history stays in the backup.

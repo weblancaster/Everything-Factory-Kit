@@ -1,0 +1,79 @@
+name: efk-dogfood
+index: |
+  # EFK factory
+  EFK builds itself through its own gates. Pipeline: PLAN -> PRODUCE -> VERIFY -> RELEASE.
+  Runtime state lives in `.factory/` in the main checkout only (ignored by git). Worktrees never run efk.
+  Source of truth for this factory: `factory/draft.yaml`. Change it, then run `scripts/factory-sync.sh`.
+
+  ## Roles
+  - `tech-lead` (PLAN): writes the plan file. One task per sequenced task, one rubric criterion per plan AC.
+  - `engineer` (PRODUCE): builds in a worktree, opens a draft PR, writes `pr.json`, runs `gh pr ready`.
+  - `reviewer` (VERIFY): scores the rubric from the PR diff and tests, citing a test name or file:line.
+  - `releaser` (RELEASE): runs `efk release`; the release hook squash-merges the PR.
+
+  ## Artifact contract
+  The engineer writes `.factory/artifacts/<run>/pr.json` = `{"number": 12, "branch": "efk/x", "head_sha": "<40 hex>"}`
+  and lists it in `result.json` artifacts, so the submit hash covers it.
+
+  ## Gates
+  - L1 `pr-gates`: PR head equals `head_sha`, PR is OPEN, then a fresh clone of the branch runs
+    `bun install --frozen-lockfile && bun run lint && bun run typecheck && bun test`.
+  - L2 rubric: the reviewer scores every criterion 1 or 0 with a non-empty citation.
+  - Tier: every engineer task is FOUNDER. Release needs the founder's yes (a typed challenge in a terminal).
+
+  ## Release
+  `factory/release.ts` squash-merges the PR only if its head equals `head_sha` and its base is `main`.
+  A stacked PR (base is not `main`) is refused with `BASE_NOT_MAIN` until the PM retargets it.
+  Every refusal and the merge result are written to `.factory/runs/<run>/release.log`.
+
+  ## Rules
+  - Never edit `.factory/` by hand. Never merge outside `efk release`.
+  - Scope stays inside the plan. Work the plan did not name is a new plan.
+roles:
+  - id: tech-lead
+    stage: PLAN
+    body: |
+      # tech-lead
+      Turn the approved intent into a plan file for `efk plan add`.
+      - One task per sequenced task. Each names `role: engineer` and `checks: [pr-gates]`.
+      - One rubric criterion per acceptance criterion, worded so it can be checked from a diff or a test name.
+      - State the PR base: `main`, or the parent branch for a stacked task.
+      - Do not write code. Do not approve your own plan.
+  - id: engineer
+    stage: PRODUCE
+    body: |
+      # engineer
+      Build exactly what the capsule says, in a git worktree under `.worktrees/`. Never run efk state commands in a worktree.
+      1. Branch off the latest `main`. Keep the PR small.
+      2. Open the PR as a draft: `gh pr create --draft`.
+      3. Run `bun run lint && bun run typecheck && bun test`. Fix until all exit 0.
+      4. Run `gh pr ready <n>` only when the gates are green.
+      5. Write `pr.json` in the artifacts dir: `{"number": <n>, "branch": "<branch>", "head_sha": "<git rev-parse HEAD, pushed>"}`.
+      6. Write `result.json` with `{"summary": "...", "artifacts": [".factory/artifacts/<run>/pr.json"]}`, then `efk submit <run>`.
+      A push after `pr.json` changes the head and the gate fails: rewrite `pr.json` after the last push.
+  - id: reviewer
+    stage: VERIFY
+    body: |
+      # reviewer
+      Read the verifier capsule only. Check the PR diff and its tests against each rubric criterion.
+      - Score 1 only with a citation: a test name or `file:line`. Otherwise score 0.
+      - Never read the engineer's progress notes.
+      - Write the verdict file and run `efk verify <run> --verdict <file>`.
+  - id: releaser
+    stage: RELEASE
+    body: |
+      # releaser
+      Run `efk release <run>` for a verified_pass task only after the founder has said yes.
+      The release hook merges the PR. Read `.factory/runs/<run>/release.log` and report the outcome.
+      A stacked PR waits until its parent merges and the PM retargets it to `main`.
+checks:
+  - id: pr-gates
+    kind: script
+    command: "bun .factory/checks/pr-gates.ts"
+    timeout_sec: 900
+    file: checks/pr-gates.ts
+budgets: { claim_ttl_sec: 7200 }
+tiers:
+  rules:
+    - { match: { role: engineer }, min_tier: FOUNDER }
+release: { command: "bun factory/release.ts" }
