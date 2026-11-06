@@ -1,0 +1,17 @@
+# Interview starting point. Not a finished factory: the interview edits every field.
+name: software-seed
+index: |
+  # Software factory
+  Plan a change, build it with tests, verify against a rubric, release by PR.
+roles:
+  - { id: planner, stage: PLAN }
+  - { id: engineer, stage: PRODUCE, env_allow: [PATH, HOME] }
+  - { id: reviewer, stage: VERIFY }
+  - { id: releaser, stage: RELEASE }
+checks:
+  - { id: tests, kind: script, command: "bun test", timeout_sec: 300 }
+budgets: { wall_sec: 900, claim_ttl_sec: 3600, max_active_runs: 1 }
+tiers:
+  rules:
+    - { match: { artifact: "**/migrations/**" }, min_tier: FOUNDER }
+release: { command: "git push origin HEAD" }

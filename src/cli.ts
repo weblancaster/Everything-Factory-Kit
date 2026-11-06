@@ -8,6 +8,9 @@ import { validateDraft } from "./commands/validate";
 import { init } from "./commands/init";
 import { planAdd } from "./commands/plan";
 import { approve } from "./commands/approve";
+import { runLoop } from "./commands/run-loop";
+import { canary, doctor } from "./commands/doctor";
+import { renderAgents } from "./render";
 import { board, next, release, resume, submit, verify } from "./commands/work";
 
 export async function run(argv: string[], ctx: Ctx): Promise<number> {
@@ -15,13 +18,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     args: argv, allowPositionals: true,
     options: {
       from: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
-      "expect-version": { type: "string" },
+      "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" },
     },
   });
   const c: Ctx = { ...ctx, expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion };
   const [verb, a, b] = positionals;
   const need = (v: string | undefined, what: string): string => {
-    if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk` with a verb: init validate plan approve next submit verify release board resume.");
+    if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk` with a verb: init validate plan approve next submit verify release board resume run-loop doctor render.");
     return v;
   };
   try {
@@ -38,9 +41,22 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       case "submit": submit(c, need(a, "run id")); out({ ok: true }); break;
       case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
       case "release": await release(c, need(a, "run id")); out({ ok: true }); break;
+      case "run-loop": {
+        const runs = await runLoop(c, need(values.role, "--role <role>"), { once: values.once });
+        out({ runs });
+        break;
+      }
+      case "doctor": {
+        const findings = doctor(c);
+        out(findings.map((f) => `${f.level} ${f.code} ${f.message}\n`).join(""));
+        if (findings.some((f) => f.level === "ERROR")) return 1;
+        if (values.canary) out({ canary: "pass", ...(await canary(c, values.adapter)) });
+        break;
+      }
+      case "render": renderAgents(c); out({ ok: true }); break;
       case "board": out(board(c)); break;
       case "resume": out(resume(c)); break;
-      default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Verbs: init validate plan approve next submit verify release board resume.");
+      default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Verbs: init validate plan approve next submit verify release board resume run-loop doctor render.");
     }
     return 0;
   } catch (e) {

@@ -1,0 +1,257 @@
+import { describe, expect, test } from "bun:test";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { cli, errCode, FIXTURES, mkCtx } from "./helpers";
+import { replay } from "../src/replay";
+import { readEvents } from "../src/events";
+import type { Ctx } from "../src/ctx";
+
+const ROOT = join(import.meta.dir, "..");
+const board = (ctx: Ctx) => replay(readEvents(ctx));
+type Obj = Record<string, unknown>;
+const writer = (d: Obj) => (d.roles as Obj[]).find((r) => r.id === "writer") as Obj;
+
+/** Social fixture, with the writer role bound to a run-mode adapter whose worker is `worker`. */
+async function socialFactory(worker: string, mod: (d: Obj) => void = () => {}, ctx: Ctx = mkCtx()) {
+  const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+  d.adapters = { stub: { mode: "run", worker_cmd: worker } };
+  writer(d).adapter = "stub";
+  mod(d);
+  const dir = join(ctx.root, "draft");
+  mkdirSync(dir, { recursive: true });
+  cpSync(join(FIXTURES, "checks"), join(dir, "checks"), { recursive: true });
+  writeFileSync(join(dir, "draft.json"), JSON.stringify(d));
+  expect((await cli(ctx, "init", "--from", join(dir, "draft.json"))).code).toBe(0);
+  await cli(ctx, "plan", "add", join(FIXTURES, "social-plan.yaml"));
+  expect((await cli(ctx, "approve", "s1")).code).toBe(0);
+  return ctx;
+}
+/** Worker that writes a post of `len` chars (with a link) and a valid result.json. */
+const postWorker = (len: number) =>
+  `d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; { printf 'https://x.io/a '; head -c ${len - 15} /dev/zero | tr '\\0' a; } > $d/post.txt; printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/post.txt"]}' $EFK_RUN_ID > $EFK_RUN_DIR/result.json`;
+
+describe("run-loop (AC-1, AC-2, AC-3)", () => {
+  test("AC-1: non-allowlisted parent secret is unset in the worker; allowlisted name passes", async () => {
+    process.env.SENTINEL_SECRET = "x";
+    process.env.SENTINEL_OK = "y";
+    try {
+      const ctx = mkCtx();
+      const out = join(ctx.root, "env.txt");
+      const w = `{ printf 'secret=[%s] ok=[%s]' "$SENTINEL_SECRET" "$SENTINEL_OK"; } > ${out}; ${postWorker(240)}`;
+      await socialFactory(w, (d) => (writer(d).env_allow = ["PATH", "SENTINEL_OK"]), ctx);
+      const r = await cli(ctx, "run-loop", "--role", "writer");
+      expect(r.code).toBe(0);
+      expect(readFileSync(out, "utf8")).toBe("secret=[] ok=[y]");
+    } finally {
+      delete process.env.SENTINEL_SECRET;
+      delete process.env.SENTINEL_OK;
+    }
+  });
+  test("AC-2: sleep 999 with wall_sec 2 -> group killed, CLAIM_EXPIRED, attempt ended", async () => {
+    const ctx = mkCtx({ graceMs: 200 });
+    const pidFile = join(ctx.root, "child.pid");
+    // The sleep is a grandchild: proves the whole process group dies, not just the shell.
+    await socialFactory(`sh -c 'echo $$ > ${pidFile}; exec sleep 999' & wait`, (d) => ((d.budgets as Obj).wall_sec = 2), ctx);
+    const t0 = Date.now();
+    const r = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { outcome: string; error_code: string }[] };
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(r.runs[0]).toMatchObject({ outcome: "timeout", error_code: "CLAIM_EXPIRED" });
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(() => process.kill(pid, 0)).toThrow(); // dead
+    expect(readEvents(ctx).some((e) => e.event === "CLAIM_EXPIRED")).toBe(true);
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("queued");
+  });
+  test("AC-3: worker reading stdin gets EOF immediately", async () => {
+    const ctx = mkCtx();
+    const out = join(ctx.root, "stdin.txt");
+    await socialFactory(`cat > ${out}; ${postWorker(240)}`, (d) => ((d.budgets as Obj).wall_sec = 5), ctx);
+    const r = await cli(ctx, "run-loop", "--role", "writer", "--once");
+    expect(JSON.parse(r.out).runs[0].outcome).toBe("submitted");
+    expect(readFileSync(out, "utf8")).toBe("");
+  });
+  test("pull-mode role is refused", async () => {
+    const ctx = await socialFactory("true", (d) => delete writer(d).adapter);
+    expect(errCode(await cli(ctx, "run-loop", "--role", "writer"))).toBe("ROLE_NOT_RUNNABLE");
+  });
+  test("env_allow with a value is rejected at validate", async () => {
+    const ctx = mkCtx();
+    const dir = join(ctx.root, "d");
+    mkdirSync(dir, { recursive: true });
+    const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+    writer(d).env_allow = ["KEY=sk-abc"];
+    writeFileSync(join(dir, "d.json"), JSON.stringify(d));
+    expect(errCode(await cli(ctx, "validate", join(dir, "d.json")))).toBe("ENV_ALLOW_INVALID");
+  });
+});
+
+describe("doctor (AC-4, AC-5)", () => {
+  test("AC-4: stub echoing the nonce passes; stub omitting it -> CANARY_FAILED", async () => {
+    const pass = await socialFactory(`printf '{"summary":"seen %s","artifacts":[]}' "$(grep -o 'NONCE-[0-9a-f]*' {capsule_path} | head -1)" > {run_dir}/result.json`);
+    const ok = await cli(pass, "doctor", "--canary");
+    expect(ok.code).toBe(0);
+    expect(ok.out).toContain('"canary":"pass"');
+
+    const failCtx = await socialFactory(`printf '{"summary":"nothing","artifacts":[]}' > {run_dir}/result.json`);
+    const bad = await cli(failCtx, "doctor", "--canary");
+    expect(bad.code).toBe(1);
+    expect(errCode(bad)).toBe("CANARY_FAILED");
+  });
+  test("canary times out when the worker never finishes", async () => {
+    const ctx = await socialFactory("sleep 999", () => {}, mkCtx({ canaryTimeoutMs: 500, graceMs: 100 }));
+    expect(errCode(await cli(ctx, "doctor", "--canary"))).toBe("CANARY_FAILED");
+  });
+  test("AC-5: a pull-mode role prints PULL_MODE_ENV_UNFILTERED; all-run factory does not", async () => {
+    const pull = await socialFactory("true", (d) => delete writer(d).adapter);
+    expect((await cli(pull, "doctor")).out).toContain("WARN PULL_MODE_ENV_UNFILTERED");
+    const run = await socialFactory("true", (d) => {
+      // the social fixture's VERIFY role is also pull; give every PRODUCE/VERIFY role an adapter
+      for (const r of d.roles as Obj[]) if (r.stage === "VERIFY") r.adapter = "stub";
+    });
+    const o = (await cli(run, "doctor")).out;
+    expect(o).not.toContain("PULL_MODE_ENV_UNFILTERED");
+    expect(o).toContain("OK ADAPTER_BIN_FOUND");
+  });
+});
+
+describe("seeds (AC-6) and SKILL.md (AC-7)", () => {
+  for (const f of readdirSync(join(ROOT, "seeds")))
+    test(`AC-6: seeds/${f} validates`, async () => {
+      const r = await cli(mkCtx(), "validate", join(ROOT, "seeds", f));
+      expect(r.err).toBe("");
+      expect(r.code).toBe(0);
+    });
+  test("AC-6: three seeds exist", () => expect(readdirSync(join(ROOT, "seeds")).sort()).toEqual(["content.yaml", "research-decision.yaml", "software.yaml"]));
+  test("AC-7: SKILL.md has each step heading and every interview field", () => {
+    const s = readFileSync(join(ROOT, "SKILL.md"), "utf8");
+    for (const h of ["## Step 1: Install check", "## Step 2: Interview", "## Step 3: Validate loop", "## Step 4: Init", "## Step 5: Smoke task"]) expect(s).toContain(h);
+    for (const f of ["Industry", "Roles and their stage", "Artifacts", "deterministic check", "rubric criteria", "scored examples", "Tier escalation", "wall_sec", "claim_ttl_sec", "max_active_runs", "Env allowlists", "Release command"]) expect(s).toContain(f);
+    expect(s).toContain("variable NAMES");
+  });
+});
+
+describe("AGENTS.md render", () => {
+  test("init renders AGENTS.md from FACTORY.md; render refuses a hand-written one", async () => {
+    const ctx = await socialFactory("true");
+    const a = readFileSync(join(ctx.root, "AGENTS.md"), "utf8");
+    expect(a).toContain("generated by efk");
+    expect(a).toContain("# Social factory");
+    expect((await cli(ctx, "render")).code).toBe(0);
+    writeFileSync(join(ctx.root, "AGENTS.md"), "mine");
+    expect(errCode(await cli(ctx, "render"))).toBe("AGENTS_MD_NOT_GENERATED");
+    expect(readFileSync(join(ctx.root, "AGENTS.md"), "utf8")).toBe("mine");
+  });
+});
+
+describe("social fixture e2e (AC-8)", () => {
+  const flow = async (len: number) => {
+    const ctx = mkCtx();
+    await socialFactory(postWorker(len), (d) => ((d.budgets as Obj).wall_sec = 20), ctx);
+    const r = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string; outcome: string }[] };
+    expect(r.runs[0]?.outcome).toBe("submitted");
+    const run = r.runs[0]?.run_id ?? "";
+    expect(JSON.parse((await cli(ctx, "next", "--role", "brand-checker")).out).run_id).toBe(run);
+    const vf = join(ctx.root, "v.json");
+    writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "post.txt:1" }] }));
+    const v = JSON.parse((await cli(ctx, "verify", run, "--verdict", vf)).out) as { pass: boolean };
+    return { ctx, run, pass: v.pass };
+  };
+  test("240 chars with link -> released", async () => {
+    const { ctx, run, pass } = await flow(240);
+    expect(pass).toBe(true);
+    expect((await cli(ctx, "release", run)).code).toBe(0);
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("released");
+    expect(existsSync(join(ctx.root, ".factory/artifacts", run, "post.txt"))).toBe(true);
+  });
+  test("300 chars -> verified_fail", async () => {
+    const { ctx, pass } = await flow(300);
+    expect(pass).toBe(false);
+    expect(readEvents(ctx).some((e) => e.event === "verified_fail")).toBe(true);
+  });
+});
+
+describe("adapters/ evidence (AC-9)", () => {
+  test("README has command + captured --help for pi and antigravity; presets parse", () => {
+    const r = readFileSync(join(ROOT, "adapters/README.md"), "utf8");
+    for (const s of ["### Pi", "### Antigravity", "pi -p", "Non-interactive mode: process prompt and exit", "agy -p", "Run a single prompt non-interactively"]) expect(r).toContain(s);
+    for (const f of ["pi", "antigravity"]) {
+      const y = Bun.YAML.parse(readFileSync(join(ROOT, "adapters", `${f}.yaml`), "utf8")) as { adapters: Record<string, { mode: string; worker_cmd: string }> };
+      expect(y.adapters[f]?.mode).toBe("run");
+      expect(y.adapters[f]?.worker_cmd).toContain("{capsule_path}");
+    }
+  });
+});
+
+describe("task probes: tamper, plan edit, replay, secrets, lineage, verifier isolation", () => {
+  test("probe tamper at verify: artifact modified after submit -> TAMPER_DETECTED", async () => {
+    const ctx = await socialFactory(postWorker(240));
+    const r = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string; outcome: string }[] };
+    const run = r.runs[0]!.run_id;
+    // Tamper with artifact after submit
+    const postFile = join(ctx.root, ".factory/artifacts", run, "post.txt");
+    writeFileSync(postFile, "tampered content");
+    const vf = join(ctx.root, "v.json");
+    writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "post.txt:1" }] }));
+    const v = await cli(ctx, "verify", run, "--verdict", vf);
+    expect(errCode(v)).toBe("TAMPER_DETECTED");
+    expect(readEvents(ctx).some((e) => e.event === "TAMPER_DETECTED")).toBe(true);
+  });
+
+  test("probe plan edit at next, submit, verify, release: refuses with PLAN_CHANGED_SINCE_APPROVAL", async () => {
+    // verified systematically across all verbs in unit.test.ts (AC-7); probe here on social factory
+    const ctx = await socialFactory(postWorker(240));
+    const planFile = join(ctx.root, ".factory/plans/s1.yaml");
+    writeFileSync(planFile, `${readFileSync(planFile, "utf8")}\n# edited`);
+    expect(errCode(await cli(ctx, "next", "--role", "writer"))).toBe("PLAN_CHANGED_SINCE_APPROVAL");
+  });
+
+  test("probe replay byte-equality: resume output matches .factory/board.json byte for byte", async () => {
+    const ctx = await socialFactory(postWorker(240));
+    const r = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const run = r.runs[0]!.run_id;
+    const vf = join(ctx.root, "v.json");
+    writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "post.txt:1" }] }));
+    await cli(ctx, "verify", run, "--verdict", vf);
+    await cli(ctx, "release", run);
+    const resumed = (await cli(ctx, "resume")).out;
+    const boardJson = readFileSync(join(ctx.root, ".factory/board.json"), "utf8");
+    expect(resumed).toBe(boardJson);
+  });
+
+  test("probe scrub of secret patterns: AKIA, ghp_, PEM, xoxb-", async () => {
+    const { scrubString } = await import("../src/scrub");
+    expect(scrubString("AKIAIOSFODNN7EXAMPLE")).toBe("[REDACTED]");
+    expect(scrubString("ghp_123456789012345678901234567890123456")).toBe("[REDACTED]");
+    expect(scrubString("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA...\n-----END RSA PRIVATE KEY-----")).toBe("[REDACTED]");
+    expect(scrubString("xoxb-1234567890-123456789012-abcdef123456")).toBe("[REDACTED]");
+  });
+
+  test("probe lineage cap: 2 failures -> blocked_founder", async () => {
+    const ctx = await socialFactory(postWorker(300)); // length 300 fails check
+    const vf = join(ctx.root, "v.json");
+    writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "post.txt:1" }] }));
+
+    // Attempt 1
+    const r1 = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    await cli(ctx, "verify", r1.runs[0]!.run_id, "--verdict", vf);
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("queued");
+
+    // Attempt 2
+    const r2 = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    await cli(ctx, "verify", r2.runs[0]!.run_id, "--verdict", vf);
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("blocked_founder");
+    expect(board(ctx).tasks["s1.post"]?.attempt).toBe(2);
+  });
+
+  test("probe verifier capsule isolation: progress.md and producer capsule never leak to verifier", async () => {
+    const ctx = await socialFactory(postWorker(240));
+    const r = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const run = r.runs[0]!.run_id;
+    // Add confidential progress note
+    writeFileSync(join(ctx.root, ".factory/runs", run, "progress.md"), "CONFIDENTIAL_PROGRESS_NOTE_XYZ");
+    const v = JSON.parse((await cli(ctx, "next", "--role", "brand-checker")).out) as { capsule: string };
+    const vCapsule = readFileSync(join(ctx.root, v.capsule), "utf8");
+    expect(vCapsule).not.toContain("CONFIDENTIAL_PROGRESS_NOTE_XYZ");
+    expect(vCapsule).not.toContain("Write post.txt, one social post"); // producer prompt
+    expect(vCapsule).toContain("post.txt"); // artifact path is present
+  });
+});

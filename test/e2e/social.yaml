@@ -1,0 +1,15 @@
+name: social
+index: |
+  # Social factory
+  Draft a post, lint it, queue it.
+roles:
+  - { id: editor, stage: PLAN }
+  - { id: writer, stage: PRODUCE, env_allow: [PATH] }
+  - { id: brand-checker, stage: VERIFY }
+  - { id: scheduler, stage: RELEASE }
+checks:
+  - { id: post-lint, kind: script, command: "bun .factory/checks/post-lint.ts", timeout_sec: 20, file: checks/post-lint.ts }
+budgets: { claim_ttl_sec: 3600, wall_sec: 30, max_active_runs: 1 }
+tiers:
+  rules: []
+release: { command: "true" }

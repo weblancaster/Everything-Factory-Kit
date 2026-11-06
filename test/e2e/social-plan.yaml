@@ -1,0 +1,9 @@
+id: s1
+tier: AUTO
+tasks:
+  - id: post
+    role: writer
+    description: Write post.txt, one social post (max 280 chars, at least one link).
+    checks: [post-lint]
+    rubric:
+      - { id: R1, criterion: Tone matches the brand brief. }

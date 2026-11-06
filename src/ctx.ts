@@ -9,6 +9,9 @@ export type Ctx = {
   expectVersion: number | null;
   harness: string | null;
   model: string | null;
+  /** Test seams for worker timing. */
+  graceMs?: number;
+  canaryTimeoutMs?: number;
   checkEnv?: Record<string, string>;
 };
 
