@@ -82,6 +82,14 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
 }
 
+/** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_founder on the 2nd attempt). */
+export function expireAttempt(ctx: Ctx, run: string): void {
+  mutate(ctx, (tx) => {
+    const t = findByRun(tx, run);
+    if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED");
+  });
+}
+
 export function submit(ctx: Ctx, run: string): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);

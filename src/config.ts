@@ -3,7 +3,8 @@ import { EfkError } from "./errors";
 import { fpath, type Ctx } from "./ctx";
 import { STAGES, TIERS, type Stage, type Tier } from "./events";
 
-export type Role = { id: string; stage: Stage; body?: string };
+export type Role = { id: string; stage: Stage; body?: string; adapter?: string; env_allow: string[] };
+export type Adapter = { mode: "run" | "pull"; worker_cmd?: string };
 export type Check = { id: string; kind: "script"; command: string; timeout_sec: number; file?: string };
 export type TierRule = { match: { role?: string; artifact?: string; check?: string }; min_tier: Tier };
 export type Config = {
@@ -11,7 +12,8 @@ export type Config = {
   index?: string;
   roles: Role[];
   checks: Check[];
-  budgets: { claim_ttl_sec: number };
+  budgets: { claim_ttl_sec: number; wall_sec: number; max_active_runs: number };
+  adapters: Record<string, Adapter>;
   tiers: { rules: TierRule[] };
   release: { command: string };
 };
@@ -49,8 +51,27 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       continue;
     }
     if (roles.some((x) => x.id === r.id)) bad("ROLE_DUPLICATE", `role ${r.id} is defined twice`);
-    roles.push({ id: r.id, stage: r.stage as Stage, body: typeof r.body === "string" ? r.body : undefined });
+    // Env var NAMES only: a value (anything with "=" or odd characters) is rejected so a secret can't land in efk.yaml.
+    const envAllow = Array.isArray(r.env_allow) ? r.env_allow : [];
+    const badEnv = envAllow.find((n) => typeof n !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n));
+    if (badEnv !== undefined) {
+      bad("ENV_ALLOW_INVALID", `role ${r.id}: env_allow takes variable names only (like PATH), never values`);
+      continue;
+    }
+    roles.push({
+      id: r.id, stage: r.stage as Stage, body: typeof r.body === "string" ? r.body : undefined,
+      adapter: typeof r.adapter === "string" ? r.adapter : undefined, env_allow: envAllow as string[],
+    });
   }
+  const adapters: Record<string, Adapter> = {};
+  for (const [name, a] of Object.entries(isObj(raw.adapters) ? raw.adapters : {})) {
+    if (!isObj(a) || (a.mode !== "run" && a.mode !== "pull") || (a.mode === "run" && (typeof a.worker_cmd !== "string" || !a.worker_cmd))) {
+      bad("ADAPTER_INVALID", `adapters.${name}: needs mode run (with worker_cmd) or pull`);
+      continue;
+    }
+    adapters[name] = { mode: a.mode, worker_cmd: typeof a.worker_cmd === "string" ? a.worker_cmd : undefined };
+  }
+  for (const r of roles) if (r.adapter && !adapters[r.adapter]) bad("ADAPTER_UNKNOWN", `role ${r.id}: adapter ${r.adapter} is not defined under adapters`);
   const count = (s: Stage) => roles.filter((r) => r.stage === s).length;
   if (count("PLAN") !== 1) bad("PLAN_ROLE_COUNT", `exactly 1 PLAN role required, found ${count("PLAN")}`);
   if (count("PRODUCE") > 3) bad("PRODUCERS_GT_3", `at most 3 PRODUCE roles, found ${count("PRODUCE")}`);
@@ -99,7 +120,12 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       name: typeof raw.name === "string" ? raw.name : "factory",
       index: typeof raw.index === "string" ? raw.index : undefined,
       roles, checks,
-      budgets: { claim_ttl_sec: typeof budgets.claim_ttl_sec === "number" ? budgets.claim_ttl_sec : 3600 },
+      budgets: {
+        claim_ttl_sec: typeof budgets.claim_ttl_sec === "number" ? budgets.claim_ttl_sec : 3600,
+        wall_sec: typeof budgets.wall_sec === "number" && budgets.wall_sec > 0 ? budgets.wall_sec : 900,
+        max_active_runs: typeof budgets.max_active_runs === "number" && budgets.max_active_runs >= 1 ? budgets.max_active_runs : 1,
+      },
+      adapters,
       tiers: { rules },
       release: { command: release },
     },

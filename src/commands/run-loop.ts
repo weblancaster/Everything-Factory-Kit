@@ -1,0 +1,53 @@
+import { join } from "node:path";
+import { EfkError } from "../errors";
+import { fpath, type Ctx } from "../ctx";
+import { loadConfig } from "../config";
+import { filterEnv, interpolate, runWorker } from "../spawn";
+import { expireAttempt, next, submit } from "./work";
+import { runDir } from "../state";
+import { replay } from "../replay";
+import { readEvents } from "../events";
+
+export type LoopRun = { run_id: string; outcome: "submitted" | "timeout" | "worker_failed" | "invalid"; exit_code: number | null; error_code?: string };
+
+/**
+ * Headless worker loop for one PRODUCE role: claim -> spawn adapter worker -> submit, until the queue is empty.
+ * The worker sees ONLY roles[].env_allow (plus EFK_RUN_ID/EFK_RUN_DIR); the parent env is never forwarded.
+ * Pull mode (no run adapter) is refused: there is nothing to spawn.
+ */
+export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean } = {}): Promise<LoopRun[]> {
+  const cfg = loadConfig(ctx);
+  const role = cfg.roles.find((r) => r.id === roleId);
+  if (!role) throw new EfkError("ROLE_UNKNOWN", `No role ${roleId}.`, "See .factory/efk.yaml.");
+  if (role.stage !== "PRODUCE") throw new EfkError("ROLE_NOT_PULLABLE", `${roleId} is a ${role.stage} role.`, "run-loop drives PRODUCE roles only.");
+  const adapter = role.adapter ? cfg.adapters[role.adapter] : undefined;
+  if (!adapter || adapter.mode !== "run" || !adapter.worker_cmd)
+    throw new EfkError("ROLE_NOT_RUNNABLE", `Role ${roleId} has no adapter with mode: run.`, "Set roles[].adapter to an adapter with a worker_cmd, or work this role in pull mode with `efk next`.");
+
+  const results: LoopRun[] = [];
+  for (;;) {
+    const claimed = Object.values(replay(readEvents(ctx)).tasks).filter((t) => t.status === "claimed").length;
+    if (claimed >= cfg.budgets.max_active_runs) throw new EfkError("MAX_ACTIVE_RUNS", `${claimed} runs already claimed (max_active_runs ${cfg.budgets.max_active_runs}).`, "Submit or let those claims expire first.");
+    const n = next(ctx, roleId) as { task: string | null; run_id?: string; capsule?: string };
+    if (!n.task || !n.run_id || !n.capsule) return results;
+
+    const dir = runDir(ctx, n.run_id);
+    const cmd = interpolate(adapter.worker_cmd, { capsule_path: join(ctx.root, n.capsule), run_dir: dir });
+    const env = filterEnv(process.env, role.env_allow, { EFK_RUN_ID: n.run_id, EFK_RUN_DIR: dir });
+    const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: fpath(ctx, "runs", n.run_id, "worker.log") });
+
+    if (w.timedOut) {
+      expireAttempt(ctx, n.run_id);
+      results.push({ run_id: n.run_id, outcome: "timeout", exit_code: w.code, error_code: "CLAIM_EXPIRED" });
+    } else {
+      try {
+        submit(ctx, n.run_id);
+        results.push({ run_id: n.run_id, outcome: "submitted", exit_code: w.code });
+      } catch (e) {
+        if (!(e instanceof EfkError)) throw e;
+        results.push({ run_id: n.run_id, outcome: w.code === 0 ? "invalid" : "worker_failed", exit_code: w.code, error_code: e.code });
+      }
+    }
+    if (opts.once) return results;
+  }
+}

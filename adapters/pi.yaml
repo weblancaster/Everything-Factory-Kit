@@ -1,0 +1,6 @@
+# Preset: Pi (pi-coding-agent). Merge this block into your draft's `adapters:` and set roles[].adapter: pi.
+# `pi -p` is non-interactive (processes the prompt and exits); Pi has no permission prompts, so nothing blocks on stdin.
+adapters:
+  pi:
+    mode: run
+    worker_cmd: 'pi -p --no-session @{capsule_path} "Follow the attached capsule exactly. Write result.json where it says, then stop."'

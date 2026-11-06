@@ -4,6 +4,7 @@ import { EfkError } from "../errors";
 import { parseYaml } from "../config";
 import { fpath, type Ctx } from "../ctx";
 import { canonicalJson } from "../replay";
+import { renderAgentsMd } from "../render";
 import { validateDraft } from "./validate";
 
 /** Validates first; nothing under .factory/ is written unless the draft is valid. */
@@ -20,15 +21,17 @@ export function init(ctx: Ctx, draftPath: string): void {
     copyFileSync(resolve(dirname(draftPath), c.file), join(ctx.root, dest));
     return { ...c, file: dest };
   });
-  const roles = cfg.roles.map(({ id, stage }) => ({ id, stage }));
+  const roles = cfg.roles.map(({ id, stage, adapter, env_allow }) => ({ id, stage, ...(adapter ? { adapter } : {}), ...(env_allow.length ? { env_allow } : {}) }));
   for (const r of cfg.roles) writeFileSync(fpath(ctx, "roles", `${r.id}.md`), r.body ?? `# ${r.id}\n`);
   const { index, ...rest } = raw;
   writeFileSync(fpath(ctx, "efk.yaml"), `${JSON.stringify({ ...rest, roles, checks }, null, 2)}\n`); // JSON is valid YAML
-  writeFileSync(join(ctx.root, "FACTORY.md"), typeof index === "string" ? index : `# ${cfg.name}\n`);
+  const factoryMd = typeof index === "string" ? index : `# ${cfg.name}\n`;
+  writeFileSync(join(ctx.root, "FACTORY.md"), factoryMd);
+  if (!existsSync(join(ctx.root, "AGENTS.md"))) writeFileSync(join(ctx.root, "AGENTS.md"), renderAgentsMd(factoryMd)); // never clobbers a hand-written AGENTS.md
   writeFileSync(fpath(ctx, "events.jsonl"), "");
   writeFileSync(fpath(ctx, "lessons.jsonl"), "");
   writeFileSync(fpath(ctx, "board.json"), canonicalJson({ state_version: 0, plans: {}, tasks: {} }));
   const gi = join(ctx.root, ".gitignore");
   const cur = existsSync(gi) ? readFileSync(gi, "utf8") : "";
-  if (!cur.includes(".factory/artifacts")) writeFileSync(gi, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}.factory/artifacts/\n.factory/lock\n`);
+  if (!cur.includes(".factory/artifacts")) writeFileSync(gi, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}.factory/artifacts/\n.factory/lock\n.factory/runs/*/worker.log\n`);
 }
