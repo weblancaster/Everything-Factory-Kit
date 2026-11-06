@@ -1,0 +1,8 @@
+# Preset: Antigravity CLI (`agy`). Merge into your draft's `adapters:` and set roles[].adapter: antigravity.
+# `agy -p` runs one prompt non-interactively. Without --dangerously-skip-permissions the first tool call
+# waits for an approval that stdin=/dev/null can never give, so an unattended worker would hang to wall_sec.
+# That flag auto-approves every tool call: keep roles[].env_allow minimal and run in a repo you can discard.
+adapters:
+  antigravity:
+    mode: run
+    worker_cmd: 'agy -p "Read the file {capsule_path} and follow it exactly. Write result.json where it says, then stop." --dangerously-skip-permissions'

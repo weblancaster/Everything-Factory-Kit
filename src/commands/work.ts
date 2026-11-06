@@ -1,0 +1,193 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { EfkError } from "../errors";
+import { fpath, type Ctx } from "../ctx";
+import { founderChallenge } from "../challenge";
+import { runCheck } from "../checks";
+import { sha256Files } from "../hash";
+import { loadPlan } from "../plan";
+import { canonicalJson, replay, type TaskState } from "../replay";
+import { readEvents } from "../events";
+import { artifactsDir, assertPlanIntact, effectiveTier, mutate, runDir, type Tx } from "../state";
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const rd = (ctx: Ctx, run: string) => runDir(ctx, run);
+
+/** Files the contract covers: capsule, rubric and every check file. */
+function contractFiles(ctx: Ctx, tx: Tx, run: string): string[] {
+  const checkFiles = tx.cfg.checks.flatMap((c) => (c.file ? [fpath(ctx, "..", c.file)] : []));
+  return [fpath(ctx, "runs", run, "capsule.md"), fpath(ctx, "runs", run, "rubric.json"), ...checkFiles];
+}
+
+function findByRun(tx: Tx, run: string): TaskState {
+  const t = Object.values(tx.board().tasks).find((x) => x.run_id === run);
+  if (!t) throw new EfkError("RUN_NOT_FOUND", `No run ${run}.`, "Use the run_id printed by `efk next`.");
+  return t;
+}
+const base = (t: TaskState) => ({ task_id: t.task_id, plan_id: t.plan_id, run_id: t.run_id, lineage_id: t.lineage_id, role: t.role, tier: t.tier, attempt: t.attempt });
+
+function assertContract(ctx: Ctx, tx: Tx, t: TaskState): void {
+  if (!t.run_id || sha256Files(contractFiles(ctx, tx, t.run_id)) !== t.contract_sha256) {
+    tx.endAttempt(t, "TAMPER_DETECTED");
+    throw new EfkError("TAMPER_DETECTED", `capsule, rubric or check files for ${t.run_id} changed after \`next\`.`, "The attempt was ended. Run `efk next` again.");
+  }
+}
+const requireStatus = (t: TaskState, want: string) => {
+  if (t.status !== want) throw new EfkError("INVALID_STATE", `Task ${t.task_id} is ${t.status}, expected ${want}.`, "Check `efk board`.");
+};
+
+export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
+  return mutate(ctx, (tx) => {
+    const role = tx.cfg.roles.find((r) => r.id === roleId);
+    if (!role) throw new EfkError("ROLE_UNKNOWN", `No role ${roleId}.`, "See .factory/efk.yaml.");
+    if (role.stage === "VERIFY") return nextForVerifier(ctx, tx);
+    if (role.stage !== "PRODUCE") throw new EfkError("ROLE_NOT_PULLABLE", `${roleId} is a ${role.stage} role.`, "Only PRODUCE and VERIFY roles use `efk next`.");
+    const t = Object.values(tx.board().tasks).filter((x) => x.status === "queued" && x.role === roleId).sort((a, b) => a.queued_seq - b.queued_seq)[0];
+    if (!t) return { task: null, state_version: tx.board().state_version };
+    assertPlanIntact(ctx, t.plan_id);
+    const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
+    if (!spec) throw new EfkError("PLAN_INVALID", `Task ${t.task_id} is not in its plan.`, "Re-add the plan.");
+    const attempt = t.attempt + 1;
+    const run_id = `${t.task_id}-a${attempt}`;
+    mkdirSync(rd(ctx, run_id), { recursive: true });
+    mkdirSync(artifactsDir(ctx, run_id), { recursive: true });
+    const roleBody = existsSync(fpath(ctx, "roles", `${roleId}.md`)) ? readFileSync(fpath(ctx, "roles", `${roleId}.md`), "utf8") : "";
+    writeFileSync(
+      fpath(ctx, "runs", run_id, "capsule.md"),
+      `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under .factory/artifacts/${run_id}/\n- Write .factory/runs/${run_id}/result.json: {"summary": string, "artifacts": [paths relative to repo root]}\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`,
+    );
+    writeFileSync(fpath(ctx, "runs", run_id, "rubric.json"), `${JSON.stringify({ criteria: spec.rubric, checks: spec.checks }, null, 2)}\n`);
+    writeFileSync(fpath(ctx, "runs", run_id, "progress.md"), "");
+    tx.emit({ event: "claimed", ...base(t), run_id, attempt, status: "claimed", contract_sha256: sha256Files(contractFiles(ctx, tx, run_id)) });
+    return {
+      task: t.task_id, run_id, attempt, state_version: tx.board().state_version,
+      capsule: `.factory/runs/${run_id}/capsule.md`, rubric: `.factory/runs/${run_id}/rubric.json`, artifacts_dir: `.factory/artifacts/${run_id}`,
+    };
+  });
+}
+
+/** Verifier capsule = rubric + result + artifact paths. progress.md and the producer capsule are never read. */
+function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
+  const t = Object.values(tx.board().tasks).filter((x) => x.status === "submitted").sort((a, b) => a.queued_seq - b.queued_seq)[0];
+  if (!t?.run_id) return { task: null, state_version: tx.board().state_version };
+  assertPlanIntact(ctx, t.plan_id);
+  const run = t.run_id;
+  const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
+  const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
+  const path = fpath(ctx, "runs", run, "verifier-capsule.md");
+  writeFileSync(
+    path,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Verdict file: {"criteria":[{"id","score","citation"}]}\n\n## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
+  );
+  return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
+}
+
+/** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_founder on the 2nd attempt). */
+export function expireAttempt(ctx: Ctx, run: string): void {
+  mutate(ctx, (tx) => {
+    const t = findByRun(tx, run);
+    if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED");
+  });
+}
+
+export function submit(ctx: Ctx, run: string): void {
+  mutate(ctx, (tx) => {
+    const t = findByRun(tx, run);
+    requireStatus(t, "claimed");
+    assertPlanIntact(ctx, t.plan_id);
+    assertContract(ctx, tx, t);
+    const invalid = (why: string) => {
+      tx.endAttempt(t, "RESULT_INVALID");
+      return new EfkError("RESULT_INVALID", `result.json ${why}`, "The attempt was ended. Run `efk next` again.");
+    };
+    const p = fpath(ctx, "runs", run, "result.json");
+    if (!existsSync(p)) throw invalid("is missing");
+    let r: unknown;
+    try {
+      r = JSON.parse(readFileSync(p, "utf8"));
+    } catch {
+      throw invalid("is not valid JSON");
+    }
+    if (!isObj(r) || typeof r.summary !== "string" || !Array.isArray(r.artifacts) || !r.artifacts.every((a) => typeof a === "string"))
+      throw invalid('must be {"summary": string, "artifacts": string[]}');
+    const artifacts = r.artifacts as string[];
+    const missing = artifacts.find((a) => !existsSync(fpath(ctx, "..", a)));
+    if (missing) throw invalid(`lists a missing artifact: ${missing}`);
+    const tier = effectiveTier(tx.cfg, t.tier as never, t.role, [], artifacts);
+    tx.emit({ event: "submitted", ...base(t), tier, status: "submitted", artifacts_sha256: sha256Files(artifacts.map((a) => fpath(ctx, "..", a))) });
+  });
+}
+
+type Verdict = { criteria: { id: string; score: number; citation: string }[] };
+
+export function verify(ctx: Ctx, run: string, verdictFile: string): { pass: boolean } {
+  return mutate(ctx, (tx) => {
+    const t = findByRun(tx, run);
+    requireStatus(t, "submitted");
+    assertPlanIntact(ctx, t.plan_id);
+    assertContract(ctx, tx, t);
+    const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
+    if (sha256Files(result.artifacts.map((a) => fpath(ctx, "..", a))) !== tx.board().tasks[t.task_id]?.artifacts_sha256) {
+      tx.endAttempt(t, "TAMPER_DETECTED");
+      throw new EfkError("TAMPER_DETECTED", "artifacts changed after submit.", "The attempt was ended. Run `efk next` again.");
+    }
+    const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
+    const env = { ...ctx.checkEnv, EFK_RUN_DIR: rd(ctx, run), EFK_ARTIFACTS_DIR: artifactsDir(ctx, run), EFK_RUN_ID: run };
+    const l1 = (spec?.checks ?? []).map((id) => runCheck(tx.cfg.checks.find((c) => c.id === id) ?? { id, kind: "script", command: "false", timeout_sec: 1 }, ctx.root, env));
+    const timedOut = l1.some((c) => c.timedOut);
+    const l1Pass = l1.length > 0 && l1.every((c) => c.code === 0);
+
+    let verdict: Verdict = { criteria: [] };
+    try {
+      const v = JSON.parse(readFileSync(verdictFile, "utf8")) as unknown;
+      if (isObj(v) && Array.isArray(v.criteria)) verdict = v as Verdict;
+    } catch {
+      /* unreadable verdict file scores nothing, so any rubric criterion fails */
+    }
+    const l2Pass = (spec?.rubric ?? []).every((c) => {
+      const s = verdict.criteria.find((x) => x.id === c.id);
+      return s !== undefined && s.score === 1 && typeof s.citation === "string" && s.citation.trim() !== "";
+    });
+    const pass = l1Pass && l2Pass;
+    writeFileSync(fpath(ctx, "runs", run, "verdict.json"), `${JSON.stringify({ pass, l1, l2: verdict.criteria }, null, 2)}\n`);
+    if (pass) {
+      tx.emit({ event: "verified_pass", ...base(t), status: "verified_pass", gate_status: "pass" });
+      return { pass };
+    }
+    tx.emit({ event: "verified_fail", ...base(t), status: "verified_fail", gate_status: "fail", error_code: timedOut ? "CHECK_TIMEOUT" : null });
+    tx.emit({ event: "requeued", ...base(t), status: t.attempt >= 2 ? "blocked_founder" : "queued" });
+    return { pass };
+  });
+}
+
+export async function release(ctx: Ctx, run: string): Promise<void> {
+  const pre = mutate(ctx, (tx) => {
+    const t = findByRun(tx, run);
+    requireStatus(t, "verified_pass");
+    assertPlanIntact(ctx, t.plan_id);
+    return { tier: t.tier };
+  });
+  if (pre.tier === "FOUNDER") await founderChallenge(ctx, `Release ${run} (tier FOUNDER)?`);
+  mutate(ctx, (tx) => {
+    const t = findByRun(tx, run);
+    requireStatus(t, "verified_pass");
+    assertPlanIntact(ctx, t.plan_id);
+    const cmd = tx.cfg.release.command;
+    const code = cmd ? (spawnSync("sh", ["-c", cmd], { cwd: ctx.root, env: { ...process.env, EFK_RUN_ID: run, EFK_TASK_ID: t.task_id }, stdio: "ignore" }).status ?? 1) : 0;
+    if (code !== 0) {
+      tx.emit({ event: "blocked", ...base(t), status: "blocked", error_code: "RELEASE_HOOK_FAILED" });
+      throw new EfkError("RELEASE_HOOK_FAILED", `Release hook exited ${code}.`, "Fix the hook, then unblock the task by hand.");
+    }
+    tx.emit({ event: "released", ...base(t), status: "released" });
+  });
+}
+
+/** Read-only: the board rebuilt from events.jsonl alone. Must equal board.json byte for byte. */
+export function resume(ctx: Ctx): string {
+  return canonicalJson(replay(readEvents(ctx)));
+}
+
+/** Runs the claim-expiry sweep, then prints the derived board. */
+export function board(ctx: Ctx): string {
+  return mutate(ctx, (tx) => canonicalJson(tx.board()));
+}

@@ -1,0 +1,61 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { EfkError } from "../errors";
+import { fpath, type Ctx } from "../ctx";
+import { loadConfig } from "../config";
+import { filterEnv, interpolate, runWorker } from "../spawn";
+
+export type Finding = { level: "OK" | "WARN" | "ERROR"; code: string; message: string };
+
+const firstWord = (cmd: string) => cmd.trim().split(/\s+/)[0] ?? "";
+const onPath = (bin: string) => spawnSync("sh", ["-c", `command -v ${JSON.stringify(bin)}`], { stdio: "ignore" }).status === 0;
+
+/** Static checks: config loads, adapters resolve, worker binaries exist, pull-mode env exposure is flagged. */
+export function doctor(ctx: Ctx): Finding[] {
+  const cfg = loadConfig(ctx);
+  const out: Finding[] = [{ level: "OK", code: "CONFIG_VALID", message: `${cfg.name}: ${cfg.roles.length} roles, ${cfg.checks.length} checks` }];
+  for (const [name, a] of Object.entries(cfg.adapters)) {
+    if (a.mode !== "run" || !a.worker_cmd) continue;
+    const bin = firstWord(a.worker_cmd);
+    out.push(onPath(bin) ? { level: "OK", code: "ADAPTER_BIN_FOUND", message: `adapter ${name}: ${bin}` } : { level: "ERROR", code: "ADAPTER_BIN_MISSING", message: `adapter ${name}: \`${bin}\` is not on PATH` });
+  }
+  for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE" || x.stage === "VERIFY")) {
+    const a = r.adapter ? cfg.adapters[r.adapter] : undefined;
+    if (a?.mode === "run") continue;
+    out.push({ level: "WARN", code: "PULL_MODE_ENV_UNFILTERED", message: `role ${r.id} runs in pull mode: the host harness's full environment (including secrets) is visible to it; env_allow applies to run-loop only` });
+  }
+  return out;
+}
+
+/** Sends a nonce task through an adapter's worker_cmd. Passes iff result.json.summary contains the nonce within the timeout. */
+export async function canary(ctx: Ctx, adapterName?: string): Promise<{ adapter: string; nonce: string }> {
+  const cfg = loadConfig(ctx);
+  const names = adapterName ? [adapterName] : Object.entries(cfg.adapters).filter(([, a]) => a.mode === "run").map(([n]) => n);
+  const name = names[0];
+  const adapter = name ? cfg.adapters[name] : undefined;
+  if (!name || !adapter || adapter.mode !== "run" || !adapter.worker_cmd)
+    throw new EfkError("CANARY_NO_ADAPTER", "No adapter with mode: run to test.", "Define adapters.<name> with a worker_cmd, or pass --adapter <name>.");
+
+  const nonce = `NONCE-${randomBytes(6).toString("hex")}`;
+  const dir = fpath(ctx, "canary", nonce);
+  mkdirSync(dir, { recursive: true });
+  const capsule = join(dir, "capsule.md");
+  writeFileSync(capsule, `# Canary\n\nWrite ${join(dir, "result.json")} as {"summary": "<one line containing ${nonce}>", "artifacts": []}. Do nothing else.\n`);
+  const role = cfg.roles.find((r) => r.adapter === name);
+  const env = filterEnv(process.env, role?.env_allow ?? [], { EFK_RUN_ID: nonce, EFK_RUN_DIR: dir });
+  const timeoutMs = ctx.canaryTimeoutMs ?? 120_000;
+  const w = await runWorker({ cmd: interpolate(adapter.worker_cmd, { capsule_path: capsule, run_dir: dir }), cwd: ctx.root, env, timeoutMs, graceMs: ctx.graceMs, logPath: join(dir, "worker.log") });
+
+  let summary = "";
+  try {
+    summary = String((JSON.parse(readFileSync(join(dir, "result.json"), "utf8")) as { summary?: unknown }).summary ?? "");
+  } catch {
+    /* no or unreadable result.json = fail */
+  }
+  if (w.timedOut || !summary.includes(nonce))
+    throw new EfkError("CANARY_FAILED", w.timedOut ? `adapter ${name} did not finish within ${timeoutMs / 1000}s.` : `adapter ${name} finished (exit ${w.code}) but result.json.summary did not contain the nonce.`, `See ${join(dir, "worker.log")}; fix worker_cmd.`);
+  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  return { adapter: name, nonce };
+}

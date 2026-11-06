@@ -1,0 +1,143 @@
+import { existsSync, readFileSync } from "node:fs";
+import { EfkError } from "./errors";
+import { fpath, type Ctx } from "./ctx";
+import { STAGES, TIERS, type Stage, type Tier } from "./events";
+
+export type Role = { id: string; stage: Stage; body?: string; adapter?: string; env_allow: string[] };
+export type Adapter = { mode: "run" | "pull"; worker_cmd?: string };
+export type Check = { id: string; kind: "script"; command: string; timeout_sec: number; file?: string };
+export type TierRule = { match: { role?: string; artifact?: string; check?: string }; min_tier: Tier };
+export type Config = {
+  name: string;
+  index?: string;
+  roles: Role[];
+  checks: Check[];
+  budgets: { claim_ttl_sec: number; wall_sec: number; max_active_runs: number };
+  adapters: Record<string, Adapter>;
+  tiers: { rules: TierRule[] };
+  release: { command: string };
+};
+
+export const MAX_INDEX_LINES = 100;
+export const MAX_ROLE_LINES = 120;
+const lines = (s: string) => s.replace(/\n$/, "").split("\n").length;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export type Problem = { code: string; message: string };
+
+export function parseYaml(text: string, what: string): unknown {
+  try {
+    return Bun.YAML.parse(text);
+  } catch (e) {
+    throw new EfkError("YAML_INVALID", `${what} is not valid YAML: ${(e as Error).message}`, "Fix the YAML syntax.");
+  }
+}
+
+/** All topology problems in a draft/config. Empty array = valid. Pure; writes nothing. */
+export function validateConfig(raw: unknown): { problems: Problem[]; config: Config | null } {
+  const problems: Problem[] = [];
+  const bad = (code: string, message: string) => problems.push({ code, message });
+  if (!isObj(raw)) return { problems: [{ code: "DRAFT_INVALID", message: "draft must be a YAML mapping" }], config: null };
+
+  const rolesRaw = Array.isArray(raw.roles) ? raw.roles : [];
+  const roles: Role[] = [];
+  for (const r of rolesRaw) {
+    if (!isObj(r) || typeof r.id !== "string" || !r.id) {
+      bad("ROLE_INVALID", "every role needs a string id");
+      continue;
+    }
+    if (typeof r.stage !== "string" || !(STAGES as readonly string[]).includes(r.stage)) {
+      bad("ROLE_STAGE_INVALID", `role ${r.id}: stage must be exactly one of ${STAGES.join(", ")}`);
+      continue;
+    }
+    if (roles.some((x) => x.id === r.id)) bad("ROLE_DUPLICATE", `role ${r.id} is defined twice`);
+    // Env var NAMES only: a value (anything with "=" or odd characters) is rejected so a secret can't land in efk.yaml.
+    const envAllow = Array.isArray(r.env_allow) ? r.env_allow : [];
+    const badEnv = envAllow.find((n) => typeof n !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n));
+    if (badEnv !== undefined) {
+      bad("ENV_ALLOW_INVALID", `role ${r.id}: env_allow takes variable names only (like PATH), never values`);
+      continue;
+    }
+    roles.push({
+      id: r.id, stage: r.stage as Stage, body: typeof r.body === "string" ? r.body : undefined,
+      adapter: typeof r.adapter === "string" ? r.adapter : undefined, env_allow: envAllow as string[],
+    });
+  }
+  const adapters: Record<string, Adapter> = {};
+  for (const [name, a] of Object.entries(isObj(raw.adapters) ? raw.adapters : {})) {
+    if (!isObj(a) || (a.mode !== "run" && a.mode !== "pull") || (a.mode === "run" && (typeof a.worker_cmd !== "string" || !a.worker_cmd))) {
+      bad("ADAPTER_INVALID", `adapters.${name}: needs mode run (with worker_cmd) or pull`);
+      continue;
+    }
+    adapters[name] = { mode: a.mode, worker_cmd: typeof a.worker_cmd === "string" ? a.worker_cmd : undefined };
+  }
+  for (const r of roles) if (r.adapter && !adapters[r.adapter]) bad("ADAPTER_UNKNOWN", `role ${r.id}: adapter ${r.adapter} is not defined under adapters`);
+  const count = (s: Stage) => roles.filter((r) => r.stage === s).length;
+  if (count("PLAN") !== 1) bad("PLAN_ROLE_COUNT", `exactly 1 PLAN role required, found ${count("PLAN")}`);
+  if (count("PRODUCE") > 3) bad("PRODUCERS_GT_3", `at most 3 PRODUCE roles, found ${count("PRODUCE")}`);
+  if (count("PRODUCE") === 0) bad("NO_PRODUCER", "at least 1 PRODUCE role required");
+  if (count("VERIFY") < 1) bad("NO_VERIFIER", "at least 1 VERIFY role required");
+  if (count("RELEASE") < 1) bad("NO_RELEASER", "at least 1 RELEASE role required");
+
+  const checks: Check[] = [];
+  for (const c of Array.isArray(raw.checks) ? raw.checks : []) {
+    if (!isObj(c) || typeof c.id !== "string" || c.kind !== "script" || typeof c.command !== "string" || !c.command) continue;
+    checks.push({
+      id: c.id, kind: "script", command: c.command,
+      timeout_sec: typeof c.timeout_sec === "number" && c.timeout_sec > 0 ? c.timeout_sec : 60,
+      file: typeof c.file === "string" ? c.file : undefined,
+    });
+  }
+  if (checks.length === 0) bad("NO_DETERMINISTIC_CHECK", "at least 1 check with kind: script and a command is required");
+
+  if (typeof raw.index === "string" && lines(raw.index) > MAX_INDEX_LINES)
+    bad("INDEX_TOO_LONG", `FACTORY.md is ${lines(raw.index)} lines; max ${MAX_INDEX_LINES}`);
+  for (const r of roles)
+    if (r.body && lines(r.body) > MAX_ROLE_LINES) bad("ROLE_TOO_LONG", `roles/${r.id}.md is ${lines(r.body)} lines; max ${MAX_ROLE_LINES}`);
+
+  const budgets = isObj(raw.budgets) ? raw.budgets : {};
+  const rules: TierRule[] = [];
+  for (const r of isObj(raw.tiers) && Array.isArray(raw.tiers.rules) ? raw.tiers.rules : []) {
+    if (!isObj(r) || !isObj(r.match) || !(TIERS as readonly string[]).includes(String(r.min_tier))) {
+      bad("TIER_RULE_INVALID", "tiers.rules[] needs match {role|artifact|check} and min_tier AUTO|REVIEWED|FOUNDER");
+      continue;
+    }
+    const m = r.match;
+    rules.push({
+      match: {
+        role: typeof m.role === "string" ? m.role : undefined,
+        artifact: typeof m.artifact === "string" ? m.artifact : undefined,
+        check: typeof m.check === "string" ? m.check : undefined,
+      },
+      min_tier: r.min_tier as Tier,
+    });
+  }
+  const release = isObj(raw.release) && typeof raw.release.command === "string" ? raw.release.command : "";
+  if (problems.length) return { problems, config: null };
+  return {
+    problems,
+    config: {
+      name: typeof raw.name === "string" ? raw.name : "factory",
+      index: typeof raw.index === "string" ? raw.index : undefined,
+      roles, checks,
+      budgets: {
+        claim_ttl_sec: typeof budgets.claim_ttl_sec === "number" ? budgets.claim_ttl_sec : 3600,
+        wall_sec: typeof budgets.wall_sec === "number" && budgets.wall_sec > 0 ? budgets.wall_sec : 900,
+        max_active_runs: typeof budgets.max_active_runs === "number" && budgets.max_active_runs >= 1 ? budgets.max_active_runs : 1,
+      },
+      adapters,
+      tiers: { rules },
+      release: { command: release },
+    },
+  };
+}
+
+export function loadConfig(ctx: Ctx): Config {
+  const p = fpath(ctx, "efk.yaml");
+  if (!existsSync(p)) throw new EfkError("NOT_INITIALIZED", `${p} not found`, "Run `efk init --from <draft>` first.");
+  const { problems, config } = validateConfig(parseYaml(readFileSync(p, "utf8"), "efk.yaml"));
+  if (!config) throw new EfkError(problems[0]?.code ?? "CONFIG_INVALID", problems.map((x) => x.message).join("; "), "Fix .factory/efk.yaml.");
+  return config;
+}
+
+export const tierMax = (a: Tier, b: Tier): Tier => (TIERS.indexOf(a) >= TIERS.indexOf(b) ? a : b);

@@ -1,0 +1,18 @@
+# Interview starting point. Not a finished factory: the interview edits every field.
+name: research-decision-seed
+index: |
+  # Research-to-decision factory
+  Gather evidence, write a memo with a recommendation, verify sources, publish the decision.
+roles:
+  - { id: lead, stage: PLAN }
+  - { id: researcher, stage: PRODUCE, env_allow: [PATH, HOME] }
+  - { id: analyst, stage: PRODUCE, env_allow: [PATH, HOME] }
+  - { id: skeptic, stage: VERIFY }
+  - { id: publisher, stage: RELEASE }
+checks:
+  - { id: memo-has-sources, kind: script, command: "grep -Eq 'https?://' .factory/artifacts/\"$EFK_RUN_ID\"/memo.md", timeout_sec: 10 }
+budgets: { wall_sec: 900, claim_ttl_sec: 3600, max_active_runs: 2 }
+tiers:
+  rules:
+    - { match: { role: publisher }, min_tier: REVIEWED }
+release: { command: "true" }

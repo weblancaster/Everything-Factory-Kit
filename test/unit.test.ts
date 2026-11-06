@@ -1,0 +1,327 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { cli, draft, errCode, fakePrompter, mkCtx, writePlan, echoPhrase } from "./helpers";
+import { scrubString } from "../src/scrub";
+import { buildEvent, readEvents, validateEvent } from "../src/events";
+import { replay } from "../src/replay";
+import type { Ctx } from "../src/ctx";
+
+const role = (id: string, stage: string) => ({ id, stage });
+const fail = async (mod: (d: Record<string, unknown>) => void, code: string) => {
+  const ctx = mkCtx();
+  const r = await cli(ctx, "init", "--from", draft(ctx, mod));
+  expect(r.code).toBe(1);
+  expect(errCode(r)).toBe(code);
+  expect(existsSync(join(ctx.root, ".factory"))).toBe(false); // AC-4: nothing written
+};
+
+describe("topology (AC-3, AC-4, AC-15)", () => {
+  test("4 PRODUCE", () => fail((d) => ((d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE")), undefined), "PRODUCERS_GT_3"));
+  test("0 VERIFY", () => fail((d) => (d.roles = (d.roles as { stage: string }[]).filter((r) => r.stage !== "VERIFY")), "NO_VERIFIER"));
+  test("2 PLAN", () => fail((d) => (d.roles as unknown[]).push(role("pm2", "PLAN")), "PLAN_ROLE_COUNT"));
+  test("0 script checks", () => fail((d) => (d.checks = []), "NO_DETERMINISTIC_CHECK"));
+  test("FACTORY.md 101 lines", () => fail((d) => (d.index = `${"x\n".repeat(101)}`), "INDEX_TOO_LONG"));
+  test("role body 121 lines", () => fail((d) => ((d.roles as Record<string, unknown>[])[1]!.body = "x\n".repeat(121)), "ROLE_TOO_LONG"));
+  test("100/120 lines are fine", async () => {
+    const ctx = mkCtx();
+    const p = draft(ctx, (d) => ((d.index = "x\n".repeat(100)), ((d.roles as Record<string, unknown>[])[1]!.body = "x\n".repeat(120))));
+    expect((await cli(ctx, "init", "--from", p)).code).toBe(0);
+  });
+});
+
+describe("approval (AC-5, AC-6)", () => {
+  const setup = async (prompter: Ctx["prompter"]) => {
+    const ctx = mkCtx({ prompter });
+    await cli(ctx, "init", "--from", draft(ctx));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    return ctx;
+  };
+  test("non-TTY refused, approvals.json absent", async () => {
+    const ctx = await setup(fakePrompter(() => "", false));
+    const r = await cli(ctx, "approve", "p1");
+    expect(errCode(r)).toBe("APPROVAL_REQUIRES_TTY");
+    expect(existsSync(join(ctx.root, ".factory/approvals.json"))).toBe(false);
+  });
+  test("wrong phrase refused, approvals.json absent", async () => {
+    const ctx = await setup(fakePrompter(() => "nope"));
+    expect(errCode(await cli(ctx, "approve", "p1"))).toBe("APPROVAL_CHALLENGE_FAILED");
+    expect(existsSync(join(ctx.root, ".factory/approvals.json"))).toBe(false);
+  });
+  test("right phrase approves, records shas", async () => {
+    const ctx = await setup(fakePrompter(echoPhrase));
+    expect((await cli(ctx, "approve", "p1")).code).toBe(0);
+    const a = (JSON.parse(readFileSync(join(ctx.root, ".factory/approvals.json"), "utf8")) as Record<string, string>[])[0]!;
+    expect(a.plan_sha256).toHaveLength(64);
+    expect(a.challenge_sha256).toHaveLength(64);
+  });
+  test("challenge is 6 words", async () => {
+    let seen = "";
+    const ctx = await setup(fakePrompter((p) => ((seen = echoPhrase(p)), seen)));
+    await cli(ctx, "approve", "p1");
+    expect(seen.split(" ")).toHaveLength(6);
+  });
+});
+
+/** An approved factory with one queued task and `claimed` run. */
+async function started(over: Partial<Ctx> = {}, tweak?: (s: string) => string) {
+  const ctx = mkCtx(over);
+  await cli(ctx, "init", "--from", draft(ctx));
+  await cli(ctx, "plan", "add", writePlan(ctx, "plan.yaml", tweak));
+  await cli(ctx, "approve", "p1");
+  return ctx;
+}
+const pull = async (ctx: Ctx, r = "quant-dev") => JSON.parse((await cli(ctx, "next", "--role", r, "--json")).out) as { run_id: string; task: string | null; capsule: string };
+const produce = (ctx: Ctx, run: string, sharpe: number, dd = 0.1) => {
+  const dir = join(ctx.root, ".factory/artifacts", run);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "backtest.json"), JSON.stringify({ sharpe, max_drawdown: dd }));
+  writeFileSync(join(ctx.root, ".factory/runs", run, "result.json"), JSON.stringify({ summary: "done", artifacts: [`.factory/artifacts/${run}/backtest.json`] }));
+};
+const verdictFile = (ctx: Ctx, score: number, citation: string) => {
+  const p = join(ctx.root, `verdict-${score}-${citation.length}.json`);
+  writeFileSync(p, JSON.stringify({ criteria: [{ id: "R1", score, citation }] }));
+  return p;
+};
+const events = (ctx: Ctx) => readEvents(ctx);
+const task = (ctx: Ctx) => replay(events(ctx)).tasks["p1.backtest"]!;
+
+describe("plan integrity (AC-7)", () => {
+  for (const verb of ["next", "submit", "verify", "release"]) {
+    test(`${verb} refuses an edited plan`, async () => {
+      const ctx = await started();
+      const { run_id } = await pull(ctx);
+      produce(ctx, run_id, 1.4);
+      if (verb !== "next") await cli(ctx, "submit", run_id); // reach submitted before editing
+      if (verb === "release") {
+        await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "see methodology.md"));
+      }
+      if (verb === "next") {
+        // next needs a queued task: end the attempt first via a new claim-free path
+        const c2 = await started();
+        writeFileSync(join(c2.root, ".factory/plans/p1.yaml"), `${readFileSync(join(c2.root, ".factory/plans/p1.yaml"), "utf8")}# edit\n`);
+        expect(errCode(await cli(c2, "next", "--role", "quant-dev"))).toBe("PLAN_CHANGED_SINCE_APPROVAL");
+        return;
+      }
+      writeFileSync(join(ctx.root, ".factory/plans/p1.yaml"), `${readFileSync(join(ctx.root, ".factory/plans/p1.yaml"), "utf8")}# edit\n`);
+      const args = verb === "submit" ? ["submit", run_id] : verb === "verify" ? ["verify", run_id, "--verdict", verdictFile(ctx, 1, "x")] : ["release", run_id];
+      if (verb === "submit") {
+        // submit needs a claimed run: use a fresh one
+        const c3 = await started();
+        const r3 = await pull(c3);
+        produce(c3, r3.run_id, 1.4);
+        writeFileSync(join(c3.root, ".factory/plans/p1.yaml"), `${readFileSync(join(c3.root, ".factory/plans/p1.yaml"), "utf8")}# edit\n`);
+        expect(errCode(await cli(c3, "submit", r3.run_id))).toBe("PLAN_CHANGED_SINCE_APPROVAL");
+        return;
+      }
+      expect(errCode(await cli(ctx, ...args))).toBe("PLAN_CHANGED_SINCE_APPROVAL");
+    });
+  }
+});
+
+describe("tamper (AC-8) and failure table (AC-17)", () => {
+  test("rubric edit after next -> TAMPER_DETECTED, attempt ended, event logged", async () => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, 1.4);
+    writeFileSync(join(ctx.root, ".factory/runs", run_id, "rubric.json"), "{}");
+    expect(errCode(await cli(ctx, "submit", run_id))).toBe("TAMPER_DETECTED");
+    expect(events(ctx).some((e) => e.event === "TAMPER_DETECTED")).toBe(true);
+    expect(task(ctx).status).toBe("queued");
+  });
+  test("check file edit after next -> TAMPER_DETECTED", async () => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, 0.1);
+    writeFileSync(join(ctx.root, ".factory/checks/sharpe.ts"), "process.exit(0)");
+    expect(errCode(await cli(ctx, "submit", run_id))).toBe("TAMPER_DETECTED");
+  });
+  test("RESULT_INVALID: missing result.json -> queued", async () => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    expect(errCode(await cli(ctx, "submit", run_id))).toBe("RESULT_INVALID");
+    expect(task(ctx).status).toBe("queued");
+    expect(task(ctx).last_error).toBe("RESULT_INVALID");
+  });
+  test("RESULT_INVALID: bad shape -> queued", async () => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    writeFileSync(join(ctx.root, ".factory/runs", run_id, "result.json"), '{"nope":1}');
+    expect(errCode(await cli(ctx, "submit", run_id))).toBe("RESULT_INVALID");
+  });
+  test("CLAIM_EXPIRED at any CLI call -> queued", async () => {
+    let now = Date.now();
+    const ctx = await started({ now: () => new Date(now) });
+    await pull(ctx);
+    now += 3601 * 1000;
+    await cli(ctx, "board");
+    expect(task(ctx).status).toBe("queued");
+    expect(events(ctx).some((e) => e.event === "CLAIM_EXPIRED" && e.error_code === "CLAIM_EXPIRED")).toBe(true);
+  });
+  test("CHECK_TIMEOUT -> verified_fail", async () => {
+    const ctx = mkCtx();
+    await cli(ctx, "init", "--from", draft(ctx, (d) => ((d.checks as Record<string, unknown>[])[0]!.command = "sleep 5"), ));
+    // timeout_sec is 20 in the fixture; shrink it
+    const cfgPath = join(ctx.root, ".factory/efk.yaml");
+    writeFileSync(cfgPath, readFileSync(cfgPath, "utf8").replace('"timeout_sec": 20', '"timeout_sec": 1'));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    await cli(ctx, "approve", "p1");
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, 2);
+    await cli(ctx, "submit", run_id);
+    await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited"));
+    expect(events(ctx).find((e) => e.event === "verified_fail")?.error_code).toBe("CHECK_TIMEOUT");
+  });
+  test("RELEASE_HOOK_FAILED -> blocked", async () => {
+    const ctx = mkCtx();
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.release = { command: "exit 3" })));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    await cli(ctx, "approve", "p1");
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, 2);
+    await cli(ctx, "submit", run_id);
+    await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited"));
+    expect(errCode(await cli(ctx, "release", run_id))).toBe("RELEASE_HOOK_FAILED");
+    expect(task(ctx).status).toBe("blocked");
+  });
+  test("EVENT_LOG_CORRUPT refuses mutations", async () => {
+    const ctx = await started();
+    writeFileSync(join(ctx.root, ".factory/events.jsonl"), `${readFileSync(join(ctx.root, ".factory/events.jsonl"), "utf8")}{not json\n`);
+    const r = await cli(ctx, "next", "--role", "quant-dev");
+    expect(errCode(r)).toBe("EVENT_LOG_CORRUPT");
+    expect(r.code).toBe(1);
+  });
+});
+
+describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () => {
+  const verdictOutcome = async (sharpe: number, score: number, citation: string) => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, sharpe);
+    await cli(ctx, "submit", run_id);
+    const r = await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, score, citation));
+    return (JSON.parse(r.out) as { pass: boolean }).pass;
+  };
+  test("L1 exit 1 -> fail", async () => expect(await verdictOutcome(0.5, 1, "ok")).toBe(false));
+  test("L2 score 0 -> fail", async () => expect(await verdictOutcome(1.4, 0, "ok")).toBe(false));
+  test("score 1 with blank citation -> fail", async () => expect(await verdictOutcome(1.4, 1, "  ")).toBe(false));
+  test("all good -> pass", async () => expect(await verdictOutcome(1.4, 1, "methodology.md:12")).toBe(true));
+  test("drawdown over 0.20 fails L1", async () => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, 2, 0.3);
+    await cli(ctx, "submit", run_id);
+    expect(JSON.parse((await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"))).out).pass).toBe(false);
+  });
+  test("2 x verified_fail -> blocked_founder and next skips it", async () => {
+    const ctx = await started();
+    for (const n of [1, 2]) {
+      const { run_id } = await pull(ctx);
+      expect(run_id.endsWith(`-a${n}`)).toBe(true);
+      produce(ctx, run_id, 0.6);
+      await cli(ctx, "submit", run_id);
+      await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"));
+    }
+    expect(task(ctx).status).toBe("blocked_founder");
+    expect((await pull(ctx)).task).toBeNull();
+  });
+  test("verifier capsule never contains producer progress", async () => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, 1.4);
+    writeFileSync(join(ctx.root, ".factory/runs", run_id, "progress.md"), "PRODUCER_SENTINEL_7f3");
+    await cli(ctx, "submit", run_id);
+    const v = await pull(ctx, "risk-officer");
+    const cap = readFileSync(join(ctx.root, v.capsule), "utf8");
+    expect(cap).not.toContain("PRODUCER_SENTINEL_7f3");
+    expect(cap).not.toContain("Notes go in progress.md");
+    expect(cap).toContain("backtest.json");
+  });
+  test("tier floor: plan AUTO + role rule FOUNDER -> board tier FOUNDER", async () => {
+    const ctx = mkCtx();
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "quant-dev" }, min_tier: "FOUNDER" }] })));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    await cli(ctx, "approve", "p1");
+    expect(task(ctx).tier).toBe("FOUNDER");
+  });
+  test("tier floor never lowers a plan tier", async () => {
+    const ctx = mkCtx();
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "quant-dev" }, min_tier: "REVIEWED" }] })));
+    await cli(ctx, "plan", "add", writePlan(ctx, "p.yaml", (s) => s.replace("tier: AUTO", "tier: FOUNDER")));
+    await cli(ctx, "approve", "p1");
+    expect(task(ctx).tier).toBe("FOUNDER");
+  });
+  test("FOUNDER release needs the challenge", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "wrong") });
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "quant-dev" }, min_tier: "FOUNDER" }] })));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    const ok = { ...ctx, prompter: fakePrompter(echoPhrase) };
+    await cli(ok, "approve", "p1");
+    const { run_id } = await pull(ok);
+    produce(ok, run_id, 2);
+    await cli(ok, "submit", run_id);
+    await cli(ok, "verify", run_id, "--verdict", verdictFile(ok, 1, "ok"));
+    expect(errCode(await cli(ctx, "release", run_id))).toBe("APPROVAL_CHALLENGE_FAILED");
+    expect(task(ok).status).toBe("verified_pass");
+    expect((await cli(ok, "release", run_id)).code).toBe(0);
+    expect(task(ok).status).toBe("released");
+  });
+});
+
+describe("concurrency (AC-14)", () => {
+  test("live-PID lock -> BOARD_LOCKED exit 75", async () => {
+    const ctx = await started();
+    writeFileSync(join(ctx.root, ".factory/lock"), JSON.stringify({ pid: process.pid, started_at: "x" }));
+    const r = await cli(ctx, "next", "--role", "quant-dev");
+    expect(r.code).toBe(75);
+    expect(errCode(r)).toBe("BOARD_LOCKED");
+  });
+  test("stale version -> STATE_VERSION_CONFLICT", async () => {
+    const ctx = await started();
+    const r = await cli(ctx, "next", "--role", "quant-dev", "--expect-version", "1");
+    expect(errCode(r)).toBe("STATE_VERSION_CONFLICT");
+  });
+  test("current version succeeds", async () => {
+    const ctx = await started();
+    const v = replay(events(ctx)).state_version;
+    expect((await cli(ctx, "next", "--role", "quant-dev", "--expect-version", String(v))).code).toBe(0);
+  });
+  test("dead-PID lock -> LOCK_RECOVERED then success", async () => {
+    const ctx = await started();
+    const before = replay(events(ctx)).state_version;
+    writeFileSync(join(ctx.root, ".factory/lock"), JSON.stringify({ pid: 2 ** 22 + 12345, started_at: "x" }));
+    const r = await cli(ctx, "next", "--role", "quant-dev");
+    expect(r.code).toBe(0);
+    const ev = events(ctx);
+    const rec = ev.find((e) => e.event === "LOCK_RECOVERED")!;
+    expect(rec.state_version).toBe(before); // non-mutating
+    expect(existsSync(join(ctx.root, ".factory/lock"))).toBe(false);
+  });
+});
+
+describe("scrub (AC-16) and envelope (AC-13)", () => {
+  test("secrets redacted", () => {
+    expect(scrubString("sk-test1234567890abcdef1234567890ab")).toBe("[REDACTED]");
+    expect(scrubString("AKIAABCDEFGHIJKLMNOP")).toBe("[REDACTED]");
+    expect(scrubString("ghp_abcdefghijklmnopqrstuvwxyz")).toBe("[REDACTED]");
+    expect(scrubString("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----")).toBe("[REDACTED]");
+    expect(scrubString("xoxb-1234567890-abcdef")).toBe("[REDACTED]");
+    expect(scrubString(`token=${"a".repeat(32)}`)).toBe("token=[REDACTED]");
+    expect(scrubString("token=short")).toBe("token=short");
+  });
+  test("event written with a secret is stored redacted", () => {
+    const e = buildEvent(undefined, mkCtx(), { event: "plan_added", plan_id: "sk-test1234567890abcdef1234567890ab" });
+    expect(e.plan_id).toBe("[REDACTED]");
+  });
+  test("irrelevant fields are null, never omitted", () => {
+    const e = buildEvent(undefined, mkCtx(), { event: "plan_added" });
+    expect(Object.keys(e)).toHaveLength(21);
+    expect(validateEvent(e)).toBeNull();
+    expect(validateEvent({ ...e, seq: "1" })).toBe("seq");
+  });
+  test("replay is a pure function of events", async () => {
+    const ctx = await started();
+    const ev = events(ctx);
+    expect(replay(ev)).toEqual(replay(ev));
+  });
+});
