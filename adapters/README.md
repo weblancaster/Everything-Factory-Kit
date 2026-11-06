@@ -48,3 +48,20 @@ Why the skip-permissions flag: with stdin closed, a permission prompt cannot be 
 ## Not yet verified
 
 Neither preset has been run end to end by an agent (needs the harness's credentials). Run `efk doctor --canary` on your machine and save the output to `docs/evidence/canary-pi.txt` / `canary-antigravity.txt`.
+
+## Pi with a worktree wrapper and per-role models (dogfood 2b)
+
+`factory/draft.yaml` runs Pi for both PRODUCE and VERIFY, each through `factory/workers/worktree.sh`:
+
+- `build`: `git fetch`, then a fresh worktree `<root>/.worktrees/$EFK_RUN_ID` on branch `efk/run-$EFK_RUN_ID` off `origin/main`.
+- `review`: a detached worktree of `origin/<branch>`, with `branch` read from `<artifacts_dir>/pr.json`.
+- The wrapper runs the command there, exits with its exit code, and removes the worktree on any exit.
+
+Pi's `--model` is set per adapter, so builder and checker come from different model families:
+
+| Role | Adapter | `--model` |
+| :-- | :-- | :-- |
+| engineer | `pi-build` | `github-copilot/gpt-5.3-codex` |
+| reviewer | `pi-review` | `github-copilot/claude-sonnet-5.5` |
+
+Pi reads auth from `$HOME/.pi/agent/auth.json`, so `env_allow` is `[PATH, HOME, USER, GH_TOKEN]` (names only). Pi has no permission prompts: the builder has full tool access inside the throwaway worktree.

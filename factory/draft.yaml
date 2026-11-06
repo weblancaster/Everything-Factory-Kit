@@ -41,24 +41,31 @@ roles:
       - Do not write code. Do not approve your own plan.
   - id: engineer
     stage: PRODUCE
+    adapter: pi-build
+    env_allow: [PATH, HOME, USER, GH_TOKEN]
     body: |
       # engineer
       Build exactly what the capsule says, in a git worktree under `.worktrees/`. Never run efk state commands in a worktree.
+      Headless runs already start inside a worktree on `efk/run-<run>` (factory/workers/worktree.sh); do not create another.
       1. Branch off the latest `main`. Keep the PR small.
       2. Open the PR as a draft: `gh pr create --draft`.
       3. Run `bun run lint && bun run typecheck && bun test`. Fix until all exit 0.
       4. Run `gh pr ready <n>` only when the gates are green.
       5. Write `pr.json` in the artifacts dir: `{"number": <n>, "branch": "<branch>", "head_sha": "<git rev-parse HEAD, pushed>"}`.
-      6. Write `result.json` with `{"summary": "...", "artifacts": [".factory/artifacts/<run>/pr.json"]}`, then `efk submit <run>`.
+      6. Write `result.json` with `{"summary": "...", "artifacts": [".factory/artifacts/<run>/pr.json"]}`, then stop.
+      Under headless runs (efk run-loop), run-loop submits for you after you exit; never run efk submit in a worktree.
       A push after `pr.json` changes the head and the gate fails: rewrite `pr.json` after the last push.
   - id: reviewer
     stage: VERIFY
+    adapter: pi-review
+    env_allow: [PATH, HOME, USER, GH_TOKEN]
     body: |
       # reviewer
       Read the verifier capsule only. Check the PR diff and its tests against each rubric criterion.
       - Score 1 only with a citation: a test name or `file:line`. Otherwise score 0.
       - Never read the engineer's progress notes.
-      - Write the verdict file and run `efk verify <run> --verdict <file>`.
+      - Write `review.json` at the absolute path the capsule specifies, then stop.
+      Under headless runs (efk run-loop), run-loop verifies for you after you exit; never run efk verify in a worktree.
   - id: releaser
     stage: RELEASE
     body: |
@@ -66,6 +73,13 @@ roles:
       Run `efk release <run>` for a verified_pass task only after the founder has said yes.
       The release hook merges the PR. Read `.factory/runs/<run>/release.log` and report the outcome.
       A stacked PR waits until its parent merges and the PM retargets it to `main`.
+adapters:
+  pi-build:
+    mode: run
+    worker_cmd: '{root}/factory/workers/worktree.sh build {root} {run_dir} {artifacts_dir} -- pi -p --no-session --model github-copilot/gpt-5.3-codex @{capsule_path} "Follow the capsule. Write result.json and pr.json at the absolute paths it gives, then stop."'
+  pi-review:
+    mode: run
+    worker_cmd: '{root}/factory/workers/worktree.sh review {root} {run_dir} {artifacts_dir} -- pi -p --no-session --model github-copilot/claude-sonnet-5.5 @{capsule_path} "Follow the capsule. Write review.json at the absolute path it gives, then stop."'
 checks:
   - id: pr-gates
     kind: script
