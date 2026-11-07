@@ -19,6 +19,9 @@ and lists it in `result.json` artifacts, so the submit hash covers it.
 - L2 rubric: the reviewer scores every criterion 1 or 0 with a non-empty citation.
 - Tier: every engineer task is FOUNDER. Release needs the founder's yes (a typed challenge in a terminal).
 
+## Retries
+On attempt 2, the producer capsule now includes a scrubbed `Previous attempt` summary from the prior run (failed L1 checks, failed L2 citations, or the prior terminal error code if no verdict), and if the prior `pr.json` has a branch, `.factory/runs/<run>/continue.json` records it so build worktrees can continue from `origin/<branch>` when that remote branch still exists.
+
 ## Release
 `factory/release.ts` squash-merges the PR only if its head equals `head_sha` and its base is `main`.
 A stacked PR (base is not `main`) is refused with `BASE_NOT_MAIN` until the PM retargets it.

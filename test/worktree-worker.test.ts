@@ -35,14 +35,16 @@ function fixture() {
   git(root, "checkout", "-q", "main");
   const artifacts = join(base, "artifacts");
   mkdirSync(artifacts);
+  const runDir = join(base, "run");
+  mkdirSync(runDir);
   const log = join(base, "log.txt");
   const stub = join(base, "stub.sh");
   writeFileSync(stub, `#!/bin/sh\n{ pwd; git rev-parse --abbrev-ref HEAD; git rev-parse HEAD; } > "${log}"\nexit "\${STUB_EXIT:-0}"\n`);
   chmodSync(stub, 0o755);
-  return { base, root, artifacts, log, stub };
+  return { base, root, artifacts, runDir, log, stub };
 }
 const run = (f: ReturnType<typeof fixture>, mode: string, stubExit = 0) =>
-  sh([SCRIPT, mode, f.root, join(f.base, "run"), f.artifacts, "--", f.stub], f.root, { EFK_RUN_ID: "r1", STUB_EXIT: String(stubExit) });
+  sh([SCRIPT, mode, f.root, f.runDir, f.artifacts, "--", f.stub], f.root, { EFK_RUN_ID: "r1", STUB_EXIT: String(stubExit) });
 
 describe("worktree worker", () => {
   test("AC-1 build: cwd is .worktrees/<run> on branch efk/run-<run>", () => {
@@ -85,6 +87,24 @@ describe("worktree worker", () => {
     git(f.root, "branch", "efk/run-r1", "origin/main");
     expect(run(f, "build").code).toBe(0);
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
+  });
+  test("build mode uses continue branch when continue.json branch exists on origin", () => {
+    const f = fixture();
+    writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "x" }));
+    const r = run(f, "build");
+    expect(r.code).toBe(0);
+    const [, , head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(head).toBe(git(f.root, "rev-parse", "origin/x"));
+    expect(r.err).toContain("worktree.sh: build base origin/x");
+  });
+  test("build mode falls back to origin/main when continue branch is missing", () => {
+    const f = fixture();
+    writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "does-not-exist" }));
+    const r = run(f, "build");
+    expect(r.code).toBe(0);
+    const [, , head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(head).toBe(git(f.root, "rev-parse", "origin/main"));
+    expect(r.err).toContain("worktree.sh: build base origin/main");
   });
   test("worktree cleans up on SIGTERM", async () => {
     const f = fixture();
