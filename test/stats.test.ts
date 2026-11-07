@@ -93,6 +93,141 @@ describe("stats (AC-1, AC-2)", () => {
   });
 });
 
+describe("stats by_builder + first_pass_yield (s12)", () => {
+  test("AC-1 verdicts are credited to the attempt builder (not verifier harness)", () => {
+    const s = stats([
+      {
+        path: ".factory/events.jsonl",
+        events: [
+          env(1, "submitted", { task_id: "p1.build", attempt: 1, harness: "a", model: "ma" }),
+          env(2, "verified_fail", { task_id: "p1.build", attempt: 1, harness: "r" }),
+          env(3, "submitted", { task_id: "p1.build", attempt: 2, harness: "b", model: "mb" }),
+          env(4, "verified_pass", { task_id: "p1.build", attempt: 2, harness: "r" }),
+        ],
+      },
+    ], []);
+
+    expect(s.by_builder.a).toEqual({ attempts: 1, pass: 0, fail: 1, first_pass: 0, model: "ma" });
+    expect(s.by_builder.b).toEqual({ attempts: 1, pass: 1, fail: 0, first_pass: 0, model: "mb" });
+    expect(s.by_builder.r).toBeUndefined();
+  });
+
+  test("AC-2 first_pass_yield uses first verdict of attempt 1 and rounds to 2 decimals", () => {
+    const half = stats([
+      {
+        path: "one/events.jsonl",
+        events: [
+          env(1, "submitted", { task_id: "t1", attempt: 1, harness: "a" }),
+          env(2, "verified_pass", { task_id: "t1", attempt: 1, harness: "rv" }),
+
+          env(3, "submitted", { task_id: "t2", attempt: 1, harness: "b" }),
+          env(4, "verified_fail", { task_id: "t2", attempt: 1, harness: "rv" }),
+          env(5, "submitted", { task_id: "t2", attempt: 2, harness: "b" }),
+          env(6, "verified_pass", { task_id: "t2", attempt: 2, harness: "rv" }),
+
+          env(7, "submitted", { task_id: "t3", attempt: 1, harness: "c" }),
+        ],
+      },
+    ], []);
+
+    expect(half.first_pass_yield).toBe(0.5);
+
+    const thirds = stats([
+      {
+        path: "two/events.jsonl",
+        events: [
+          env(1, "submitted", { task_id: "x1", attempt: 1, harness: "a" }),
+          env(2, "verified_pass", { task_id: "x1", attempt: 1, harness: "rv" }),
+
+          env(3, "submitted", { task_id: "x2", attempt: 1, harness: "b" }),
+          env(4, "verified_fail", { task_id: "x2", attempt: 1, harness: "rv" }),
+
+          env(5, "submitted", { task_id: "x3", attempt: 1, harness: "c" }),
+          env(6, "verified_fail", { task_id: "x3", attempt: 1, harness: "rv" }),
+        ],
+      },
+    ], []);
+
+    expect(thirds.first_pass_yield).toBe(0.33);
+  });
+
+  test("Review-2: pass/fail counts every verdict; first-pass locks on first attempt-1 verdict despite reverify", () => {
+    const s = stats([
+      {
+        path: "reverify/events.jsonl",
+        events: [
+          env(1, "submitted", { task_id: "t1", attempt: 1, harness: "a" }),
+          env(2, "verified_pass", { task_id: "t1", attempt: 1, harness: "rv" }),
+          env(3, "reverify", { task_id: "t1", attempt: 1, harness: "rv" }),
+          env(4, "verified_fail", { task_id: "t1", attempt: 1, harness: "rv" }),
+        ],
+      },
+    ], []);
+
+    expect(s.by_builder.a).toEqual({ attempts: 1, pass: 1, fail: 1, first_pass: 1, model: null });
+    expect(s.first_pass_yield).toBe(1);
+  });
+
+  test("AC-3 no submitted => unknown; verdict attempt null excluded from first-pass denominator; empty log => null yield", () => {
+    const s = stats([
+      {
+        path: "one/events.jsonl",
+        events: [env(1, "verified_pass", { task_id: "t1", attempt: null, harness: "rv" })],
+      },
+    ], []);
+
+    expect(s.by_builder.unknown).toEqual({ attempts: 0, pass: 1, fail: 0, first_pass: 0, model: null });
+    expect(s.first_pass_yield).toBeNull();
+
+    const empty = stats([], []);
+    expect(empty.by_builder).toEqual({});
+    expect(empty.first_pass_yield).toBeNull();
+  });
+
+  test("AC-4 sources are isolated for builder attribution", () => {
+    const s = stats([
+      {
+        path: "a/events.jsonl",
+        events: [
+          env(1, "submitted", { task_id: "shared", attempt: 1, harness: "alpha" }),
+          env(2, "verified_pass", { task_id: "shared", attempt: 1, harness: "rv" }),
+        ],
+      },
+      {
+        path: "b/events.jsonl",
+        events: [
+          env(1, "verified_fail", { task_id: "shared", attempt: 1, harness: "rv" }),
+        ],
+      },
+    ], []);
+
+    expect(s.by_builder.alpha).toEqual({ attempts: 1, pass: 1, fail: 0, first_pass: 1, model: null });
+    expect(s.by_builder.unknown).toEqual({ attempts: 0, pass: 0, fail: 1, first_pass: 0, model: null });
+  });
+
+  test("AC-5 conservation invariant: by_builder pass/fail sums equal by_event verified counts", () => {
+    const s = stats([
+      {
+        path: ".factory/events.jsonl",
+        events: [
+          env(1, "submitted", { task_id: "t1", attempt: 1, harness: "a" }),
+          env(2, "verified_pass", { task_id: "t1", attempt: 1, harness: "rv" }),
+          env(3, "verified_fail", { task_id: "t1", attempt: 1, harness: "rv" }),
+          env(4, "verified_fail", { task_id: "no-sub", attempt: 1, harness: "rv" }),
+        ],
+      },
+    ], []);
+
+    const totals = Object.values(s.by_builder).reduce(
+      (acc, b) => ({ pass: acc.pass + b.pass, fail: acc.fail + b.fail }),
+      { pass: 0, fail: 0 },
+    );
+
+    expect(totals.pass).toBe(s.by_event.verified_pass ?? 0);
+    expect(totals.fail).toBe(s.by_event.verified_fail ?? 0);
+  });
+});
+
 describe("stats CLI (AC-3..AC-6)", () => {
   test("AC-3 efk stats is read-only even with an expired claim", async () => {
     const ctx = mkCtx();
