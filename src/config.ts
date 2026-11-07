@@ -3,7 +3,7 @@ import { EfkError } from "./errors";
 import { fpath, type Ctx } from "./ctx";
 import { STAGES, TIERS, type Stage, type Tier } from "./events";
 
-export type Role = { id: string; stage: Stage; body?: string; adapter?: string; env_allow: string[] };
+export type Role = { id: string; stage: Stage; body?: string; adapter?: string; env_allow: string[]; requires_pr: boolean };
 export type Adapter = { mode: "run" | "pull"; worker_cmd?: string; model?: string };
 export type Check = { id: string; kind: "script"; command: string; timeout_sec: number; file?: string };
 export type TierRule = { match: { role?: string; artifact?: string; check?: string }; min_tier: Tier };
@@ -58,9 +58,18 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       bad("ENV_ALLOW_INVALID", `role ${r.id}: env_allow takes variable names only (like PATH), never values`);
       continue;
     }
+    if (r.requires_pr !== undefined && typeof r.requires_pr !== "boolean") {
+      bad("ROLE_INVALID", `role ${r.id}: requires_pr must be true or false`);
+      continue;
+    }
+    if (r.requires_pr === true && r.stage !== "PRODUCE") {
+      bad("ROLE_INVALID", `role ${r.id}: requires_pr is only allowed on PRODUCE roles`);
+      continue;
+    }
     roles.push({
       id: r.id, stage: r.stage as Stage, body: typeof r.body === "string" ? r.body : undefined,
       adapter: typeof r.adapter === "string" ? r.adapter : undefined, env_allow: envAllow as string[],
+      requires_pr: r.requires_pr === true,
     });
   }
   const adapters: Record<string, Adapter> = {};

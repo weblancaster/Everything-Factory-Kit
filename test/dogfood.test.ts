@@ -23,7 +23,7 @@ echo "$*" >> "${log}"
 case "$1 $2" in
   "pr view")
     state="$GH_STATE"; [ -f "${dir}/merged" ] && state=MERGED
-    printf '{"headRefOid":"%s","baseRefName":"%s","state":"%s","isDraft":false}\\n' "$GH_HEAD" "$GH_BASE" "$state" ;;
+    printf '{"headRefOid":"%s","headRefName":"%s","baseRefName":"%s","state":"%s","isDraft":false}\\n' "$GH_HEAD" "\${GH_BRANCH:-feat}" "$GH_BASE" "$state" ;;
   "pr merge") touch "${dir}/merged" ;;
 esac
 exit 0
@@ -174,7 +174,7 @@ describe("scripts", () => {
       await cli(ctx, "approve", "p1");
       const next = JSON.parse((await cli(ctx, "next", "--role", "engineer")).out) as { run_id: string };
       mkdirSync(join(ctx.root, ".factory", "artifacts", next.run_id), { recursive: true });
-      writeFileSync(join(ctx.root, ".factory", "artifacts", next.run_id, "pr.json"), "{}");
+      writeFileSync(join(ctx.root, ".factory", "artifacts", next.run_id, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: "a".repeat(40) }));
       writeFileSync(join(ctx.root, ".factory", "runs", next.run_id, "result.json"), JSON.stringify({ summary: "s", artifacts: [`.factory/artifacts/${next.run_id}/pr.json`] }));
       expect((await cli(ctx, "submit", next.run_id)).code).toBe(0);
     }

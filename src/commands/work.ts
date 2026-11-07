@@ -204,10 +204,35 @@ export function submit(ctx: Ctx, run: string, durationMs?: number): void {
     const artifacts = r.artifacts as string[];
     const missing = artifacts.find((a) => !existsSync(fpath(ctx, "..", a)));
     if (missing) throw invalid(`lists a missing artifact: ${missing}`);
+
+    let prPath: string | null = null;
+    let prBytes: string | null = null;
+    if (tx.cfg.roles.find((x) => x.id === t.role)?.requires_pr) {
+      const prRel = `.factory/artifacts/${run}/pr.json`;
+      prPath = fpath(ctx, "artifacts", run, "pr.json");
+      if (!existsSync(prPath)) throw invalid("pr.json is missing (role requires_pr)");
+      if (!artifacts.includes(prRel)) throw invalid(`must list ${prRel} in artifacts (role requires_pr)`);
+      prBytes = readFileSync(prPath, "utf8");
+      let pr: unknown;
+      try {
+        pr = JSON.parse(prBytes);
+      } catch {
+        throw invalid("pr.json is not valid JSON");
+      }
+      const ok =
+        isObj(pr) &&
+        typeof pr.number === "number" && Number.isInteger(pr.number) && pr.number > 0 &&
+        typeof pr.branch === "string" && pr.branch !== "" && pr.branch === pr.branch.trim() && pr.branch !== "main" &&
+        typeof pr.head_sha === "string" && /^[0-9a-f]{40}$/.test(pr.head_sha);
+      if (!ok) throw invalid('pr.json must be {"number": positive int, "branch": non-empty, no surrounding whitespace, not "main", "head_sha": 40 lowercase hex}');
+    }
+
     const tier = effectiveTier(tx.cfg, t.tier as never, t.role, [], artifacts);
+    const artHash = sha256Files(artifacts.map((a) => fpath(ctx, "..", a)));
+    if (prPath && prBytes !== null && readFileSync(prPath, "utf8") !== prBytes) throw invalid("pr.json changed during submit");
     tx.emit({
       event: "submitted", ...base(t), tier, status: "submitted",
-      artifacts_sha256: sha256Files(artifacts.map((a) => fpath(ctx, "..", a))),
+      artifacts_sha256: artHash,
       duration_ms: durationMs ?? null,
     });
   });
