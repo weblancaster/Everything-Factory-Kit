@@ -219,14 +219,54 @@ describe("social fixture e2e (AC-8)", () => {
 });
 
 describe("adapters/ evidence (AC-9)", () => {
-  test("README has command + captured --help for pi and antigravity; presets parse", () => {
+  test("README has command + captured --help for pi/antigravity/claude/codex; presets parse", () => {
     const r = readFileSync(join(ROOT, "adapters/README.md"), "utf8");
-    for (const s of ["### Pi", "### Antigravity", "pi -p", "Non-interactive mode: process prompt and exit", "agy -p", "Run a single prompt non-interactively"]) expect(r).toContain(s);
-    for (const f of ["pi", "antigravity"]) {
+    for (const s of [
+      "### Pi",
+      "### Antigravity",
+      "pi -p",
+      "Non-interactive mode: process prompt and exit",
+      "agy -p",
+      "Run a single prompt non-interactively",
+      "### Claude Code",
+      "### Codex",
+      "Bypass all permission checks.",
+      "Skip all confirmation prompts and execute commands without sandboxing",
+      "--skip-git-repo-check",
+      "@anthropic-ai/claude-code",
+      "2.1.319",
+      "@openai/codex",
+      "0.167.0",
+      "canary-claude-code.txt",
+      "canary-codex.txt",
+    ]) expect(r).toContain(s);
+
+    for (const f of ["pi", "antigravity", "claude-code", "codex"]) {
       const y = Bun.YAML.parse(readFileSync(join(ROOT, "adapters", `${f}.yaml`), "utf8")) as { adapters: Record<string, { mode: string; worker_cmd: string }> };
-      expect(y.adapters[f]?.mode).toBe("run");
-      expect(y.adapters[f]?.worker_cmd).toContain("{capsule_path}");
+      const cfg = y.adapters[f];
+      expect(cfg?.mode).toBe("run");
+      expect(cfg?.worker_cmd).toContain("{capsule_path}");
     }
+
+    const claude = Bun.YAML.parse(readFileSync(join(ROOT, "adapters/claude-code.yaml"), "utf8")) as { adapters: Record<string, { mode: string; worker_cmd: string }> };
+    const codex = Bun.YAML.parse(readFileSync(join(ROOT, "adapters/codex.yaml"), "utf8")) as { adapters: Record<string, { mode: string; worker_cmd: string }> };
+    expect(claude.adapters["claude-code"]?.worker_cmd.startsWith("claude -p ")).toBe(true);
+    expect(claude.adapters["claude-code"]?.worker_cmd).toContain("--dangerously-skip-permissions");
+    expect(claude.adapters["claude-code"]?.worker_cmd).not.toContain("@{capsule_path}");
+    expect(codex.adapters.codex?.worker_cmd.startsWith("codex exec ")).toBe(true);
+    expect(codex.adapters.codex?.worker_cmd).toContain("--dangerously-bypass-approvals-and-sandbox");
+    expect(codex.adapters.codex?.worker_cmd).toContain("--skip-git-repo-check");
+    expect(codex.adapters.codex?.worker_cmd).not.toContain("@{capsule_path}");
+
+    const claudeText = readFileSync(join(ROOT, "adapters/claude-code.yaml"), "utf8");
+    expect(claudeText).toContain("PATH");
+    expect(claudeText).toContain("HOME");
+    expect(claudeText).toContain("ANTHROPIC_API_KEY");
+
+    const codexText = readFileSync(join(ROOT, "adapters/codex.yaml"), "utf8");
+    expect(codexText).toContain("PATH");
+    expect(codexText).toContain("HOME");
+    expect(codexText).toContain("OPENAI_API_KEY");
   });
 });
 
