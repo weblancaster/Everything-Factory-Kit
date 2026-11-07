@@ -33,7 +33,7 @@ export type View = {
   gates: { id: GateId; waiting: string[] }[];
   tokens: Token[];
   now: { task_id: string; run_id: string | null; role: string; since: string; stuck: boolean }[];
-  needs_you: { kind: "approve_plan" | "founder_release"; id: string; command: string; since: string }[];
+  needs_you: { kind: "approve_plan" | "founder_release" | "attention"; id: string; command: string; since: string }[];
   timeline: { seq: number; ts: string; label: string; event: EventName; task_id: string | null }[];
   stats: { shipped: number; median_build_ms: number | null; median_verify_ms: number | null; first_pass_rate: number | null };
 };
@@ -124,6 +124,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const verifyDurations: number[] = [];
   const verifiedSeen = new Set<string>();
   const firstPass = new Set<string>();
+  const releasedTasks = new Set<string>();
 
   for (const e of picked) {
     if (e.event === "plan_added" && e.plan_id) planAdded.set(e.plan_id, e);
@@ -162,7 +163,12 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       verifiedSeen.add(e.task_id);
       if (e.event === "verified_pass" && (e.attempt ?? 0) === 1) firstPass.add(e.task_id);
     }
+    if (e.event === "released") releasedTasks.add(e.task_id);
   }
+
+  const releaseTier = new Set(["FOUNDER", "REVIEWED"]);
+  const runPathHelp = (runId: string, errorCode: string | null) =>
+    `See .factory/runs/${runId}/ — re-plan or resume${errorCode ? ` (${errorCode})` : ""}`;
 
   const tokens: Token[] = [];
 
@@ -211,13 +217,24 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       since: planAdded.get(plan_id)?.ts ?? now.toISOString(),
     })),
     ...tokens
-      .filter((t) => t.status === "blocked_founder")
+      .filter((t) => t.status === "verified_pass" && releaseTier.has(t.tier))
       .map((t) => ({
         kind: "founder_release" as const,
         id: t.task_id,
         command: `efk release ${(taskMeta.get(t.task_id)?.run_id ?? t.task_id)}`,
         since: t.since,
       })),
+    ...tokens
+      .filter((t) => t.status === "blocked_founder" || t.status === "blocked")
+      .map((t) => {
+        const runId = taskMeta.get(t.task_id)?.run_id ?? t.task_id;
+        return {
+          kind: "attention" as const,
+          id: t.task_id,
+          command: runPathHelp(runId, t.error_code),
+          since: t.since,
+        };
+      }),
   ];
 
   const activeStatuses = new Set<TaskStatus>(["claimed", "submitted"]);
@@ -241,7 +258,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     .slice(0, 50)
     .map((e) => ({ seq: e.seq, ts: e.ts, label: LABELS[e.event](e), event: e.event, task_id: e.task_id }));
 
-  const shipped = tokens.filter((t) => t.status === "released").length;
+  const shipped = releasedTasks.size;
   const verifiedCount = verifiedSeen.size;
 
   return {
