@@ -19,6 +19,27 @@ import { stats, type StatsSource } from "./stats";
 import { loadConfig } from "./config";
 import { buildView } from "./watch/model";
 import { watch } from "./watch/server";
+import pkg from "../package.json";
+
+const HELP = `efk <verb> [args] [flags]
+  init  --from <draft>
+  validate  <draft>
+  plan  add <file>
+  approve  <plan>
+  next  --role <role>
+  submit  <run>
+  verify  <run> --verdict <file>
+  release  <run>
+  board
+  resume
+  stats  [--history]
+  watch  [--port 4747] [--once]
+  run-loop  --role <role> [--once]
+  doctor  [--canary] [--adapter <name>]
+  render
+  -v/--version, -h/--help, --expect-version N
+Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: docs/getting-started.md
+`;
 
 function loadStatsSources(ctx: Ctx, history: boolean): { sources: StatsSource[]; missing: string[] } {
   const sourceEvents = (path: string, fullPath: string, sources: StatsSource[], missing: string[]) => {
@@ -62,27 +83,44 @@ function loadStatsSources(ctx: Ctx, history: boolean): { sources: StatsSource[];
 }
 
 export async function run(argv: string[], ctx: Ctx): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv, allowPositionals: true,
-    options: {
-      from: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
-      "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
-      port: { type: "string" },
-    },
-  });
-  const c: Ctx = { ...ctx, expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion };
-  const [verb, a, b] = positionals;
-  const need = (v: string | undefined, what: string): string => {
-    if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk` with a verb: init validate plan approve next submit verify release board resume stats watch run-loop doctor render.");
-    return v;
-  };
   try {
+    let parsed;
+    try {
+      parsed = parseArgs({
+        args: argv, allowPositionals: true,
+        options: {
+          from: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
+          "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
+          port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
+        },
+      });
+    } catch (e) {
+      throw new EfkError("USAGE", (e as Error).message, "Run `efk --help`.");
+    }
+
+    const { values, positionals } = parsed;
+    if (values.version) {
+      process.stdout.write(`efk ${pkg.version}\n`);
+      return 0;
+    }
+    if (values.help) {
+      process.stdout.write(HELP);
+      return 0;
+    }
+
+    const c: Ctx = { ...ctx, expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion };
+    const [verb, a, b] = positionals;
+    const need = (v: string | undefined, what: string): string => {
+      if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk --help`.");
+      return v;
+    };
+
     const out = (x: unknown) => process.stdout.write(typeof x === "string" ? x : `${JSON.stringify(x)}\n`);
     switch (verb) {
       case "validate": validateDraft(need(a, "draft path")); out({ ok: true }); break;
       case "init": init(c, resolve(need(values.from, "--from <draft>"))); out({ ok: true }); break;
       case "plan":
-        if (a !== "add") throw new EfkError("USAGE", "usage: efk plan add <file>", "Use `efk plan add <file>`.");
+        if (a !== "add") throw new EfkError("USAGE", "usage: efk plan add <file>", "Use `efk plan add <file>`." );
         out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
         break;
       case "approve": await approve(c, need(a, "plan id")); out({ ok: true }); break;
@@ -118,7 +156,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         await watch(c, Number(values.port ?? 4747));
         break;
       }
-      default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Verbs: init validate plan approve next submit verify release board resume stats watch run-loop doctor render.");
+      default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Run `efk --help`.");
     }
     return 0;
   } catch (e) {
