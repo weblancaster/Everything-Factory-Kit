@@ -1,6 +1,4 @@
 import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
-import { dirname } from "node:path";
-import { watch } from "node:fs";
 import { scrubValue } from "../scrub";
 
 export type ActivityKind = "tool" | "text" | "gate";
@@ -59,11 +57,9 @@ export function followFile(path: string, onLine: (line: string) => void): () => 
   };
 
   const timer = setInterval(readNew, 50);
-  const watcher = watch(dirname(path), { persistent: false }, () => readNew());
   readNew();
 
   return () => {
     clearInterval(timer);
-    watcher.close();
   };
 }
