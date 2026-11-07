@@ -71,8 +71,11 @@ describe("watch server", () => {
     expect(html).toContain("prefers-reduced-motion");
     expect(html).toContain("aria-label");
     expect(html).toContain("needs approval");
+    expect(html).toContain("queued");
     expect(html).toContain("building");
     expect(html).toContain("checking");
+    expect(html).toContain("passed checks");
+    expect(html).toContain("failed checks");
     expect(html).toContain("needs you");
     expect(html).toContain("shipped");
     expect(html).toContain("Last event");
@@ -80,6 +83,16 @@ describe("watch server", () => {
     expect(html).toContain("Factory was reset — new board");
     expect(html).toContain("Event log unreadable:");
     expect(html).toContain("No work yet. Run `efk plan add <file>`.");
+    expect(html).toContain("getPointAtLength");
+    expect(html).toContain("900");
+    expect(html).toContain("fade-in");
+    expect(html).toContain("token-pulse");
+    expect(html).toContain("gate-glow");
+    expect(html).toContain("data-heart");
+    expect(html).toContain("Quiet for");
+    expect(html).toContain("slice(-3)");
+    const header = html.slice(html.indexOf("<header>"), html.indexOf("</header>"));
+    expect((header.match(/>Live</g) || []).length).toBe(1);
 
     const view = await fetch(`${base}/api/view`);
     expect(view.status).toBe(200);
@@ -164,6 +177,107 @@ describe("watch server", () => {
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000)),
     ]);
     expect(await timeout).toBe(false);
+  });
+
+  test("missing run dir does not emit unreadable error and server stays live", async () => {
+    const events = [
+      JSON.stringify({
+        ts: "2026-11-07T00:00:00.000Z",
+        seq: 1,
+        event: "task_queued",
+        state_version: 1,
+        attempt: 1,
+        duration_ms: null,
+        plan_id: "p1",
+        task_id: "t1",
+        run_id: null,
+        lineage_id: null,
+        role: "engineer",
+        stage: "PRODUCE",
+        tier: "FOUNDER",
+        status: "queued",
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+      }),
+      JSON.stringify({
+        ts: "2026-11-07T00:01:00.000Z",
+        seq: 2,
+        event: "claimed",
+        state_version: 1,
+        attempt: 1,
+        duration_ms: null,
+        plan_id: "p1",
+        task_id: "t1",
+        run_id: "run-missing-dir",
+        lineage_id: null,
+        role: "engineer",
+        stage: "PRODUCE",
+        tier: "FOUNDER",
+        status: "claimed",
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+      }),
+    ].join("\n");
+
+    const ctx = await setupWithEvents(events);
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const resp = await fetch(`${base}/api/stream`);
+    const reader = resp.body!.getReader();
+
+    const first = await nextFrame(reader);
+    expect(first.event).toBe("view");
+
+    writeFileSync(
+      fpath(ctx, "events.jsonl"),
+      `${events}\n${JSON.stringify({
+        ts: "2026-11-07T00:02:00.000Z",
+        seq: 3,
+        event: "submitted",
+        state_version: 1,
+        attempt: 1,
+        duration_ms: null,
+        plan_id: "p1",
+        task_id: "t1",
+        run_id: "run-missing-dir",
+        lineage_id: null,
+        role: "engineer",
+        stage: "PRODUCE",
+        tier: "FOUNDER",
+        status: "submitted",
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+      })}\n`,
+    );
+
+    const second = await nextFrame(reader, 1500);
+    expect(second.event).toBe("view");
+    expect((JSON.parse(second.data) as { seq: number }).seq).toBe(3);
+
+    const noError = await Promise.race([
+      nextFrame(reader, 500).then((f) => f.event !== "error").catch(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 500)),
+    ]);
+    expect(noError).toBe(true);
+
+    const page = await fetch(`${base}/`);
+    expect(page.status).toBe(200);
   });
 
   test("corrupt log sends error and /api/view returns 500", async () => {

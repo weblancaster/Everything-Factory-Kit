@@ -1,3 +1,36 @@
+export const STATUS_LABELS = {
+  awaiting_approval: "needs approval",
+  queued: "queued",
+  claimed: "building",
+  submitted: "checking",
+  verified_pass: "passed checks",
+  verified_fail: "failed checks",
+  blocked_founder: "needs you",
+  blocked: "needs you",
+  released: "shipped",
+} as const;
+
+export function animationDurationMs(animate: boolean, prefersReducedMotion: boolean): number {
+  if (!animate) return 0;
+  return prefersReducedMotion ? 0 : 900;
+}
+
+export function stackedTokenY(baseY: number, index: number, count: number): number {
+  return baseY + (index - (count - 1) / 2) * 22;
+}
+
+const STATUS_META = {
+  awaiting_approval: { label: STATUS_LABELS.awaiting_approval, icon: "⏳", stroke: "var(--muted)", fill: "transparent", pulse: false },
+  queued: { label: STATUS_LABELS.queued, icon: "⏳", stroke: "var(--text)", fill: "transparent", pulse: false },
+  claimed: { label: STATUS_LABELS.claimed, icon: "⏳", stroke: "var(--warn)", fill: "transparent", pulse: true },
+  submitted: { label: STATUS_LABELS.submitted, icon: "⏳", stroke: "var(--text)", fill: "var(--card)", pulse: false },
+  verified_pass: { label: STATUS_LABELS.verified_pass, icon: "✓", stroke: "var(--ok)", fill: "var(--card)", pulse: false },
+  verified_fail: { label: STATUS_LABELS.verified_fail, icon: "✕", stroke: "var(--bad)", fill: "var(--card)", pulse: false },
+  blocked_founder: { label: STATUS_LABELS.blocked_founder, icon: "!", stroke: "var(--human)", fill: "var(--card)", pulse: false },
+  blocked: { label: STATUS_LABELS.blocked, icon: "!", stroke: "var(--bad)", fill: "var(--card)", pulse: false },
+  released: { label: STATUS_LABELS.released, icon: "✓", stroke: "var(--ok)", fill: "var(--card)", pulse: false },
+} as const;
+
 export const PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -29,7 +62,7 @@ export const PAGE = `<!doctype html>
     <div class="left">
       <strong id="factory">efk</strong>
       <span class="pill" id="mode">Live</span>
-      <button id="live">Live</button>
+      <button id="live">Go live</button>
     </div>
     <div class="mono" id="fresh">Last event never</div>
   </header>
@@ -54,17 +87,7 @@ export const PAGE = `<!doctype html>
 (function () {
   var STAGE_X = { PLAN: 120, PRODUCE: 420, VERIFY: 720, RELEASE: 1020 };
   var GATE_X = { approve_plan: 270, founder_release: 870 };
-  var STATUS_META = {
-    awaiting_approval: { label: 'needs approval', icon: '⏳', stroke: 'var(--muted)', fill: 'transparent', pulse: false },
-    queued: { label: 'building', icon: '⏳', stroke: 'var(--text)', fill: 'transparent', pulse: false },
-    claimed: { label: 'building', icon: '⏳', stroke: 'var(--warn)', fill: 'transparent', pulse: true },
-    submitted: { label: 'checking', icon: '⏳', stroke: 'var(--text)', fill: 'var(--card)', pulse: false },
-    verified_pass: { label: 'checking', icon: '✓', stroke: 'var(--ok)', fill: 'var(--card)', pulse: false },
-    verified_fail: { label: 'needs you', icon: '✕', stroke: 'var(--bad)', fill: 'var(--card)', pulse: false },
-    blocked_founder: { label: 'needs you', icon: '!', stroke: 'var(--human)', fill: 'var(--card)', pulse: false },
-    blocked: { label: 'needs you', icon: '!', stroke: 'var(--bad)', fill: 'var(--card)', pulse: false },
-    released: { label: 'shipped', icon: '✓', stroke: 'var(--ok)', fill: 'var(--card)', pulse: false }
-  };
+  var STATUS_META = ${JSON.stringify(STATUS_META)};
 
   var EMPTY_NOW_MSG = 'No work yet. Run \`efk plan add <file>\`.';
   function byId(id) { return document.getElementById(id); }
@@ -96,6 +119,8 @@ export const PAGE = `<!doctype html>
   var prevPos = new Map();
   var activityByRun = new Map();
 
+  function animationDuration(animate, reduce) { return animate ? (reduce ? 0 : 900) : 0; }
+
   function setError(msg) {
     err.textContent = msg;
     err.style.display = msg ? 'block' : 'none';
@@ -118,6 +143,34 @@ export const PAGE = `<!doctype html>
     if (pos.at === 'gate') return [GATE_X[pos.gate] || 270, 160];
     if (pos.at === 'shipped') return [1150, 260];
     return rolePos.get(pos.role) || [420, 180];
+  }
+
+  function posKey(pos) {
+    if (pos.at === 'stage_inbox') return 'stage:' + pos.stage;
+    if (pos.at === 'gate') return 'gate:' + pos.gate;
+    if (pos.at === 'shipped') return 'shipped';
+    return 'role:' + pos.role;
+  }
+
+  function computeTokenCoords(tokens) {
+    var groups = new Map();
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      var key = posKey(t.pos);
+      var row = groups.get(key) || [];
+      row.push(t);
+      groups.set(key, row);
+    }
+    var coords = new Map();
+    groups.forEach(function (group) {
+      for (var i = 0; i < group.length; i++) {
+        var t = group[i];
+        var base = posXY(t.pos);
+        var y = base[1] + (i - (group.length - 1) / 2) * 22;
+        coords.set(t.task_id, [base[0], y]);
+      }
+    });
+    return coords;
   }
 
   function animateMove(el, from, to, duration) {
@@ -209,15 +262,16 @@ export const PAGE = `<!doctype html>
 
     var gateApprove = v.gates.find(function (g) { return g.id === 'approve_plan'; });
     var gateRelease = v.gates.find(function (g) { return g.id === 'founder_release'; });
-    var gateAClass = gateApprove && gateApprove.waiting.length ? 'gate-hot' : '';
-    var gateRClass = gateRelease && gateRelease.waiting.length ? 'gate-hot' : '';
+    var gateAClass = gateApprove && gateApprove.waiting.length ? 'gate-glow' : '';
+    var gateRClass = gateRelease && gateRelease.waiting.length ? 'gate-glow' : '';
+    var tokenCoords = computeTokenCoords(v.tokens);
 
     var tokens = v.tokens.map(function (t) {
       var meta = STATUS_META[t.status] || STATUS_META.queued;
-      var p = posXY(t.pos);
+      var p = tokenCoords.get(t.task_id) || posXY(t.pos);
       var pulse = meta.pulse ? 'token-pulse' : '';
       var label = t.task_id + ': ' + meta.label;
-      return '<g data-task="' + esc(t.task_id) + '" class="' + pulse + '" transform="translate(' + p[0] + ' ' + p[1] + ')" aria-label="' + esc(label) + '">' +
+      return '<g data-task="' + esc(t.task_id) + '" class="' + pulse + ' fade-in" transform="translate(' + p[0] + ' ' + p[1] + ')" aria-label="' + esc(label) + '">' +
         '<circle cx="0" cy="0" r="10" fill="' + meta.fill + '" stroke="' + meta.stroke + '" stroke-width="2" />' +
         '<text x="-4" y="4" font-size="12">' + meta.icon + '</text>' +
         '<text x="14" y="4" font-size="12" fill="var(--text)">' + esc(t.task_id) + '</text>' +
@@ -225,9 +279,9 @@ export const PAGE = `<!doctype html>
     }).join('');
 
     svg.innerHTML = '<style>' +
-      '.token-pulse{animation:pulse 1200ms ease-in-out infinite;} .gate-hot{filter:drop-shadow(0 0 4px var(--human));}' +
-      '@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}' +
-      '@media (prefers-reduced-motion: reduce){.token-pulse{animation:none;}}' +
+      '.token-pulse{animation:pulse 1200ms ease-in-out infinite;} .gate-glow{filter:drop-shadow(0 0 4px var(--human));} .fade-in{animation:fade-in 250ms ease-out;}' +
+      '@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}} @keyframes fade-in{from{opacity:0}to{opacity:1}}' +
+      '@media (prefers-reduced-motion: reduce){.token-pulse{animation:none;} .fade-in{animation:none;}}' +
       '</style>' +
       '<text x="120" y="40" fill="var(--muted)">PLAN</text>' +
       '<text x="420" y="40" fill="var(--muted)">PRODUCE</text>' +
@@ -246,9 +300,9 @@ export const PAGE = `<!doctype html>
       tokens;
 
     var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var duration = animate ? (reduce ? 0 : 900) : 0;
+    var duration = animationDuration(animate, reduce);
     var moved = v.tokens.map(function (t) {
-      return { id: t.task_id, to: posXY(t.pos) };
+      return { id: t.task_id, to: tokenCoords.get(t.task_id) || posXY(t.pos) };
     });
 
     for (var i = 0; i < moved.length; i++) {
