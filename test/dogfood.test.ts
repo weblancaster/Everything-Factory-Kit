@@ -12,7 +12,7 @@ const sh = (cmd: string[], cwd: string, env: Record<string, string> = {}) =>
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 
-/** A `gh` shim: logs every call, answers `pr view` from GH_HEAD/GH_BASE/GH_STATE, and flips to MERGED after `pr merge`. */
+/** A `gh` shim: logs every call, answers `pr view` from GH_* env vars, and flips to MERGED after `pr merge`. */
 function ghShim(): { dir: string; log: string; env: (o: Record<string, string>) => Record<string, string> } {
   const dir = tmp("efk-ghshim-");
   const log = join(dir, "calls.log");
@@ -23,7 +23,7 @@ echo "$*" >> "${log}"
 case "$1 $2" in
   "pr view")
     state="$GH_STATE"; [ -f "${dir}/merged" ] && state=MERGED
-    printf '{"headRefOid":"%s","headRefName":"%s","baseRefName":"%s","state":"%s","isDraft":false}\\n' "$GH_HEAD" "\${GH_BRANCH:-feat}" "$GH_BASE" "$state" ;;
+    printf '{"headRefOid":"%s","headRefName":"%s","baseRefName":"%s","state":"%s","isDraft":false,"mergeCommit":{"oid":"%s"}}\\n' "$GH_HEAD" "\${GH_BRANCH:-feat}" "$GH_BASE" "$state" "\${GH_MERGE_COMMIT:-m}" ;;
   "pr merge") touch "${dir}/merged" ;;
 esac
 exit 0
@@ -63,8 +63,8 @@ describe("dogfood factory", () => {
 describe("pr-gates", () => {
   const GATE = join(REPO, "factory", "checks", "pr-gates.ts");
 
-  /** Bare fixture repo, zero dependencies, committed bun.lock. Returns its path and the branch head. */
-  function fixture(testPasses: boolean): { repo: string; sha: string } {
+  /** Bare fixture repo, zero dependencies, committed bun.lock. */
+  function fixture(testPasses: boolean): { repo: string; first: string; head: string } {
     const work = tmp("efk-fixwork-");
     const repo = tmp("efk-fixbare-");
     writeFileSync(join(work, "package.json"), JSON.stringify({ name: "fx", private: true, scripts: { lint: "true", typecheck: "true" } }));
@@ -73,9 +73,14 @@ describe("pr-gates", () => {
     const git = (...a: string[]) => sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...a], work);
     git("init", "-q", "-b", "feat");
     git("add", "-A");
-    expect(git("commit", "-q", "-m", "fx").exitCode).toBe(0);
+    expect(git("commit", "-q", "-m", "fx-1").exitCode).toBe(0);
+    const first = git("rev-parse", "HEAD").stdout.toString().trim();
+    writeFileSync(join(work, "marker.txt"), "second\n");
+    git("add", "marker.txt");
+    expect(git("commit", "-q", "-m", "fx-2").exitCode).toBe(0);
+    const head = git("rev-parse", "HEAD").stdout.toString().trim();
     expect(sh(["git", "clone", "-q", "--bare", work, repo], work).exitCode).toBe(0);
-    return { repo, sha: git("rev-parse", "HEAD").stdout.toString().trim() };
+    return { repo, first, head };
   }
 
   function runGate(opts: { repo: string; prSha: string; headSha: string }) {
@@ -89,26 +94,31 @@ describe("pr-gates", () => {
       EFK_RUN_ID: "r1", EFK_GATE_REPO: opts.repo, TMPDIR: scratch,
     }));
     const log = existsSync(join(runDir, "pr-gates.log")) ? readFileSync(join(runDir, "pr-gates.log"), "utf8") : "";
-    return { code: r.exitCode, log, cloneLeft: existsSync(join(scratch, "efk-gate-r1")) };
+    const verifiedPath = join(runDir, "verified-head.json");
+    const verified = existsSync(verifiedPath) ? readFileSync(verifiedPath, "utf8") : null;
+    return { code: r.exitCode, log, verified, cloneLeft: existsSync(join(scratch, "efk-gate-r1")) };
   }
 
-  test("AC-5 exits 1 when the PR head is not head_sha", () => {
+  test("AC-5 gates the PR current head (not pr.json head) and records verified-head.json", () => {
     const fx = fixture(true);
-    const r = runGate({ repo: fx.repo, prSha: fx.sha, headSha: SHA_B });
-    expect(r.code).toBe(1);
-    expect(r.log).toContain("HEAD_SHA_MISMATCH");
+    const r = runGate({ repo: fx.repo, prSha: fx.first, headSha: fx.head });
+    expect(r.code).toBe(0);
+    expect(r.log).toContain("GATES_PASS");
+    expect(r.verified).toContain(fx.head);
   });
 
-  test("AC-6 exits 1 on a red test, 0 on a green one, and removes its clone", () => {
+  test("AC-6 exits 1 on a red test, 0 on a green one, writes verified head only on pass, and removes its clone", () => {
     const red = fixture(false);
-    const rr = runGate({ repo: red.repo, prSha: red.sha, headSha: red.sha });
+    const rr = runGate({ repo: red.repo, prSha: red.first, headSha: red.head });
     expect(rr.code).toBe(1);
     expect(rr.log).toContain("GATES_FAIL");
     expect(rr.cloneLeft).toBe(false);
+    expect(rr.verified).toBeNull();
     const green = fixture(true);
-    const gr = runGate({ repo: green.repo, prSha: green.sha, headSha: green.sha });
+    const gr = runGate({ repo: green.repo, prSha: green.first, headSha: green.head });
     expect(gr.log).toContain("GATES_PASS");
     expect(gr.code).toBe(0);
+    expect(gr.verified).toContain(green.head);
     expect(gr.cloneLeft).toBe(false);
   });
 });
@@ -116,36 +126,60 @@ describe("pr-gates", () => {
 describe("release.ts", () => {
   const RELEASE = join(REPO, "factory", "release.ts");
 
-  function runRelease(over: { head: string; base: string; state?: string }) {
+  function runRelease(over: { head: string; base: string; state?: string; verifiedHead?: string }) {
     const shim = ghShim();
     const root = tmp("efk-rel-");
     const artDir = join(root, ".factory", "artifacts", "r1");
+    const runDir = join(root, ".factory", "runs", "r1");
     mkdirSync(artDir, { recursive: true });
+    mkdirSync(runDir, { recursive: true });
     writeFileSync(join(artDir, "pr.json"), JSON.stringify({ number: 9, branch: "feat", head_sha: SHA_A }));
+    if (over.verifiedHead) writeFileSync(join(runDir, "verified-head.json"), JSON.stringify({ head_sha: over.verifiedHead }));
     const r = sh(["bun", RELEASE], root, shim.env({ GH_HEAD: over.head, GH_BASE: over.base, GH_STATE: over.state ?? "OPEN", EFK_RUN_ID: "r1" }));
-    const logPath = join(root, ".factory", "runs", "r1", "release.log");
+    const logPath = join(runDir, "release.log");
     return { code: r.exitCode, ghCalls: calls(shim.log), releaseLog: existsSync(logPath) ? readFileSync(logPath, "utf8") : "" };
   }
 
-  test("AC-7 refuses on head SHA mismatch and never merges", () => {
-    const r = runRelease({ head: SHA_B, base: "main" });
-    expect(r.code).toBe(1);
-    expect(r.ghCalls).not.toContain("pr merge");
-    expect(r.releaseLog).toContain("HEAD_SHA_MISMATCH");
-  });
-
-  test("AC-8 refuses a stacked PR (base is not main) and never merges", () => {
-    const r = runRelease({ head: SHA_A, base: "efk/parent" });
-    expect(r.code).toBe(1);
-    expect(r.releaseLog).toContain("BASE_NOT_MAIN");
-    expect(r.ghCalls).not.toContain("pr merge");
-  });
-
-  test("merges a matching PR on main with --match-head-commit and logs MERGED", () => {
-    const r = runRelease({ head: SHA_A, base: "main" });
+  test("OPEN + matching verified head merges and exits 0", () => {
+    const r = runRelease({ head: SHA_A, base: "main", verifiedHead: SHA_A });
     expect(r.code).toBe(0);
     expect(r.ghCalls).toContain(`pr merge 9 --squash --delete-branch --match-head-commit ${SHA_A}`);
     expect(r.releaseLog).toContain("MERGED pr=9");
+  });
+
+  test("MERGED exits 10 when head matches verified", () => {
+    const r = runRelease({ head: SHA_A, base: "main", state: "MERGED", verifiedHead: SHA_A });
+    expect(r.code).toBe(10);
+    expect(r.ghCalls).not.toContain("pr merge");
+    expect(r.releaseLog).toContain("ALREADY_MERGED");
+  });
+
+  test("MERGED with moved head still exits 10 (not blocked)", () => {
+    const r = runRelease({ head: SHA_B, base: "main", state: "MERGED", verifiedHead: SHA_A });
+    expect(r.code).toBe(10);
+    expect(r.ghCalls).not.toContain("pr merge");
+    expect(r.releaseLog).toContain("ALREADY_MERGED");
+  });
+
+  test("AC-7 OPEN with moved head exits 11 HEAD_MOVED and never merges", () => {
+    const r = runRelease({ head: SHA_B, base: "main", verifiedHead: SHA_A });
+    expect(r.code).toBe(11);
+    expect(r.ghCalls).not.toContain("pr merge");
+    expect(r.releaseLog).toContain("HEAD_MOVED");
+  });
+
+  test("OPEN on non-main base exits 1 and refuses", () => {
+    const r = runRelease({ head: SHA_A, base: "release", verifiedHead: SHA_A });
+    expect(r.code).toBe(1);
+    expect(r.ghCalls).not.toContain("pr merge");
+    expect(r.releaseLog).toContain("BASE_NOT_MAIN");
+  });
+
+  test("CLOSED exits 1", () => {
+    const r = runRelease({ head: SHA_A, base: "main", state: "CLOSED", verifiedHead: SHA_A });
+    expect(r.code).toBe(1);
+    expect(r.ghCalls).not.toContain("pr merge");
+    expect(r.releaseLog).toContain("PR_NOT_OPEN");
   });
 });
 

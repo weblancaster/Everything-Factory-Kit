@@ -27,6 +27,8 @@ const env = (seq: number, event: EventName, over: Partial<Envelope> = {}): Envel
   error_code: null,
   missing_capability: null,
   artifacts_sha256: null,
+  merged_externally: null,
+  head_matches: null,
   ...over,
 });
 

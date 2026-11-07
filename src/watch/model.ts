@@ -58,6 +58,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   verified_pass: (e) => `${e.task_id ?? "(task)"} verified pass`,
   verified_fail: (e) => `${e.task_id ?? "(task)"} verified fail`,
   requeued: (e) => `${e.task_id ?? "(task)"} requeued as ${e.status ?? "queued"}`,
+  reverify: (e) => `${e.task_id ?? "(task)"} queued for reverify`,
   blocked_founder: (e) => `${e.task_id ?? "(task)"} waiting on founder`,
   blocked: (e) => `${e.task_id ?? "(task)"} blocked${e.error_code ? ` (${e.error_code})` : ""}`,
   released: (e) => `${e.task_id ?? "(task)"} released`,

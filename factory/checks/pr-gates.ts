@@ -1,7 +1,7 @@
-// L1: exit 0 iff the PR in pr.json is OPEN at head_sha and a fresh clone of its branch passes lint, typecheck and test.
+// L1: exit 0 iff the PR in pr.json is OPEN on base main and a fresh clone at the PR's current head passes lint, typecheck and test.
 // Env: EFK_ARTIFACTS_DIR, EFK_RUN_ID, EFK_RUN_DIR (set by efk), EFK_GATE_REPO (clone source; default: origin of cwd).
 import { spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -39,32 +39,39 @@ function main(dir: string): number {
   const pr = readPr();
   if (!pr) return fail("PR_JSON_INVALID pr.json missing or not {number>0, branch(non-blank, not main), head_sha(40 lowercase hex)}");
 
-  const view = spawnSync("gh", ["pr", "view", String(pr.number), "--json", "headRefOid,headRefName,state,isDraft"], { encoding: "utf8" });
+  const view = spawnSync("gh", ["pr", "view", String(pr.number), "--json", "headRefOid,headRefName,baseRefName,state"], { encoding: "utf8" });
   if (view.status !== 0) return fail(`GH_VIEW_FAILED exit ${view.status}`);
-  let info: { headRefOid?: string; headRefName?: string; state?: string; isDraft?: boolean };
+  let info: { headRefOid?: string; headRefName?: string; baseRefName?: string; state?: string };
   try {
     info = JSON.parse(view.stdout) as typeof info;
   } catch {
     return fail("GH_VIEW_UNPARSEABLE");
   }
-  if (info.headRefOid !== pr.head_sha) return fail(`HEAD_SHA_MISMATCH pr=${info.headRefOid} pr.json=${pr.head_sha}`);
+  const currentHead = info.headRefOid;
   if (info.headRefName !== pr.branch) return fail(`BRANCH_MISMATCH pr=${info.headRefName} pr.json=${pr.branch}`);
   if (info.state !== "OPEN") return fail(`PR_NOT_OPEN state=${info.state}`);
-  if (info.isDraft) return fail("PR_IS_DRAFT");
+  if (info.baseRefName !== "main") return fail(`BASE_NOT_MAIN base=${info.baseRefName}`);
+  if (typeof currentHead !== "string" || !/^[0-9a-f]{40}$/.test(currentHead)) return fail(`HEAD_INVALID head=${String(currentHead)}`);
 
   const src = process.env.EFK_GATE_REPO ?? spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" }).stdout.trim();
   if (!src) return fail("NO_CLONE_SOURCE no origin remote and EFK_GATE_REPO unset");
   rmSync(dir, { recursive: true, force: true });
   const clone = spawnSync("git", ["clone", "--quiet", "--branch", pr.branch, "--single-branch", src, dir], { encoding: "utf8" });
   if (clone.status !== 0) return fail(`CLONE_FAILED exit ${clone.status}`);
+
+  const checkout = spawnSync("git", ["checkout", "--quiet", currentHead], { cwd: dir, encoding: "utf8" });
+  if (checkout.status !== 0) return fail(`CHECKOUT_FAILED head=${currentHead} exit ${checkout.status}`);
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).stdout.trim();
-  if (head !== pr.head_sha) return fail(`CLONE_HEAD_MISMATCH clone=${head} pr.json=${pr.head_sha}`);
+  if (head !== currentHead) return fail(`CHECKOUT_HEAD_MISMATCH checkout=${head} expected=${currentHead}`);
 
   const fd = logPath ? openSync(logPath, "a") : null;
   const r = spawnSync("sh", ["-c", STEPS], { cwd: dir, timeout: STEP_TIMEOUT_MS, stdio: ["ignore", fd ?? "ignore", fd ?? "ignore"] });
   if (fd !== null) closeSync(fd);
   const code = r.status ?? 1;
-  log(code === 0 ? "GATES_PASS" : `GATES_FAIL exit ${code}`);
+  if (code === 0 && runDir) {
+    writeFileSync(join(runDir, "verified-head.json"), `${JSON.stringify({ head_sha: currentHead })}\n`);
+  }
+  log(code === 0 ? `GATES_PASS head=${currentHead}` : `GATES_FAIL head=${currentHead} exit ${code}`);
   return code === 0 ? 0 : 1;
 }
 

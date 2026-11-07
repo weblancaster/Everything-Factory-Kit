@@ -11,7 +11,7 @@ export type Stage = (typeof STAGES)[number];
 
 export const EVENT_NAMES = [
   "plan_added", "plan_approved", "task_queued", "claimed", "submitted", "verified_pass",
-  "verified_fail", "requeued", "blocked_founder", "blocked", "released",
+  "verified_fail", "requeued", "reverify", "blocked_founder", "blocked", "released",
   "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
@@ -25,15 +25,17 @@ export const STRING_FIELDS = [
   "harness", "model", "gate_status", "error_code", "missing_capability", "artifacts_sha256",
 ] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
+export const BOOLEAN_FIELDS = ["merged_externally", "head_matches"] as const;
 
 export type Envelope = {
   ts: string;
   seq: number;
   event: EventName;
   state_version: number;
-  attempt: number | null;
-  duration_ms: number | null;
-} & Record<(typeof STRING_FIELDS)[number], string | null>;
+} &
+  Record<(typeof STRING_FIELDS)[number], string | null> &
+  Record<(typeof NUMBER_FIELDS)[number], number | null> &
+  Partial<Record<(typeof BOOLEAN_FIELDS)[number], boolean | null>>;
 
 export type EmitInput = { event: EventName } & Partial<Omit<Envelope, "ts" | "seq" | "state_version" | "event">>;
 
@@ -47,6 +49,7 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     plan_id: null, task_id: null, run_id: null, lineage_id: null, role: null, stage: null, tier: null,
     status: null, contract_sha256: null, harness: null, model: null, gate_status: null,
     error_code: null, missing_capability: null, artifacts_sha256: null,
+    merged_externally: null, head_matches: null,
   };
   return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version });
 }
@@ -61,6 +64,7 @@ export function validateEvent(e: unknown): string | null {
   if (typeof r.event !== "string" || !(EVENT_NAMES as readonly string[]).includes(r.event)) return "event";
   for (const f of STRING_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "string")) return f;
   for (const f of NUMBER_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "number")) return f;
+  for (const f of BOOLEAN_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "boolean") return f;
   return null;
 }
 
