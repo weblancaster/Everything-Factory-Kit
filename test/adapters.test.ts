@@ -59,7 +59,10 @@ describe("run-loop (AC-1, AC-2, AC-3)", () => {
     expect(Date.now() - t0).toBeLessThan(10_000);
     expect(r.runs[0]).toMatchObject({ outcome: "timeout", error_code: "CLAIM_EXPIRED" });
     const pid = Number(readFileSync(pidFile, "utf8").trim());
-    expect(() => process.kill(pid, 0)).toThrow(); // dead
+    // SIGKILL delivery/reap is async on slow runners: poll up to 2s for the group to be gone.
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 40 && alive(); i++) await Bun.sleep(50);
+    expect(alive()).toBe(false); // dead
     expect(readEvents(ctx).some((e) => e.event === "CLAIM_EXPIRED")).toBe(true);
     expect(board(ctx).tasks["s1.post"]?.status).toBe("queued");
   });
