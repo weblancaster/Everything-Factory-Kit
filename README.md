@@ -1,4 +1,5 @@
 # Everything-Factory-Kit
+[![CI](https://github.com/weblancaster/Everything-Factory-Kit/actions/workflows/ci.yml/badge.svg)](https://github.com/weblancaster/Everything-Factory-Kit/actions/workflows/ci.yml)
 
 Portable agent factory: SKILL.md interview + deterministic `efk` CLI (Bun/TypeScript).
 v1-A is the engine: pull mode, no model client, no network.
