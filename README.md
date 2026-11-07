@@ -4,6 +4,16 @@
 Portable agent factory: SKILL.md interview + deterministic `efk` CLI (Bun/TypeScript).
 v1-A is the engine: pull mode, no model client, no network.
 
+## Install
+
+```sh
+git clone <repo-url>
+cd Everything-Factory-Kit
+bun install && bun link
+```
+
+Then run `efk --help`. See [docs/getting-started.md](docs/getting-started.md) for a full zero-to-release walkthrough.
+
 Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory/events.jsonl`; `board.json` is `replay(events)`.
 
 Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `render`.
