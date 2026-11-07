@@ -21,7 +21,7 @@ export function init(ctx: Ctx, draftPath: string): void {
     copyFileSync(resolve(dirname(draftPath), c.file), join(ctx.root, dest));
     return { ...c, file: dest };
   });
-  const roles = cfg.roles.map(({ id, stage, adapter, env_allow }) => ({ id, stage, ...(adapter ? { adapter } : {}), ...(env_allow.length ? { env_allow } : {}) }));
+  const roles = cfg.roles.map(({ id, stage, adapter, env_allow, requires_pr }) => ({ id, stage, ...(adapter ? { adapter } : {}), ...(env_allow.length ? { env_allow } : {}), ...(requires_pr ? { requires_pr } : {}) }));
   for (const r of cfg.roles) writeFileSync(fpath(ctx, "roles", `${r.id}.md`), r.body ?? `# ${r.id}\n`);
   const { index, ...rest } = raw;
   writeFileSync(fpath(ctx, "efk.yaml"), `${JSON.stringify({ ...rest, roles, checks }, null, 2)}\n`); // JSON is valid YAML

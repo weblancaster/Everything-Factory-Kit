@@ -43,6 +43,7 @@ roles:
     stage: PRODUCE
     adapter: pi-build
     env_allow: [PATH, HOME, USER, GH_TOKEN]
+    requires_pr: true
     body: |
       # engineer
       Build exactly what the capsule says, in a git worktree under `.worktrees/`. Never run efk state commands in a worktree.
