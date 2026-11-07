@@ -271,6 +271,64 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
   });
 });
 
+describe("retry feedback", () => {
+  test("attempt 2 capsule includes failed L2/L1 only, citations scrubbed, and never leaks progress.md", async () => {
+    const ctx = await started({}, (s) =>
+      s.replace(
+        "rubric:\n      - { id: R1, criterion: The patch matches the task and its tests cover the change. }",
+        "rubric:\n      - { id: R1, criterion: The patch matches the task and its tests cover the change. }\n      - { id: R2, criterion: Failing criterion for retry context. }",
+      ),
+    );
+    const r1 = await pull(ctx);
+    produce(ctx, r1.run_id, FAIL);
+    writeFileSync(join(ctx.root, ".factory/runs", r1.run_id, "progress.md"), "PROGRESS_SECRET_SENTINEL");
+    await cli(ctx, "submit", r1.run_id);
+    const v = join(ctx.root, "v-retry.json");
+    writeFileSync(v, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "ok" }, { id: "R2", score: 0, citation: `token=${"a".repeat(32)}` }] }));
+    await cli(ctx, "verify", r1.run_id, "--verdict", v);
+
+    const r2 = await pull(ctx);
+    const cap = readFileSync(join(ctx.root, r2.capsule), "utf8");
+    expect(cap).toContain("## Previous attempt (p1.build-a1)");
+    expect(cap).toContain("- R2: token=[REDACTED]");
+    expect(cap).toContain("- tests-pass: exit 1");
+    expect(cap).not.toContain("- R1: ok");
+    expect(cap).not.toContain("PROGRESS_SECRET_SENTINEL");
+  });
+
+  test("continue.json is written only when previous pr.json has a non-empty branch", async () => {
+    const withBranch = await started();
+    const r1 = await pull(withBranch);
+    mkdirSync(join(withBranch.root, ".factory/artifacts", r1.run_id), { recursive: true });
+    writeFileSync(join(withBranch.root, ".factory/artifacts", r1.run_id, "pr.json"), JSON.stringify({ number: 1, branch: "x", head_sha: "0".repeat(40) }));
+    expect(errCode(await cli(withBranch, "submit", r1.run_id))).toBe("RESULT_INVALID");
+    const r2 = await pull(withBranch);
+    const cont2 = join(withBranch.root, ".factory/runs", r2.run_id, "continue.json");
+    expect(existsSync(cont2)).toBe(true);
+    expect(readFileSync(cont2, "utf8")).toContain('"branch":"x"');
+    expect(readFileSync(join(withBranch.root, r2.capsule), "utf8")).toContain("Continue from branch x; open a new PR; fix the listed failures first.");
+
+    const emptyBranch = await started();
+    const e1 = await pull(emptyBranch);
+    mkdirSync(join(emptyBranch.root, ".factory/artifacts", e1.run_id), { recursive: true });
+    writeFileSync(join(emptyBranch.root, ".factory/artifacts", e1.run_id, "pr.json"), JSON.stringify({ number: 1, branch: "", head_sha: "0".repeat(40) }));
+    expect(errCode(await cli(emptyBranch, "submit", e1.run_id))).toBe("RESULT_INVALID");
+    const e2 = await pull(emptyBranch);
+    expect(existsSync(join(emptyBranch.root, ".factory/runs", e2.run_id, "continue.json"))).toBe(false);
+    expect(readFileSync(join(emptyBranch.root, e2.capsule), "utf8")).not.toContain("Continue from branch");
+  });
+
+  test("attempt 2 with no verdict reports previous error code", async () => {
+    const ctx = await started();
+    const r1 = await pull(ctx);
+    expect(errCode(await cli(ctx, "submit", r1.run_id))).toBe("RESULT_INVALID");
+    const r2 = await pull(ctx);
+    const cap = readFileSync(join(ctx.root, r2.capsule), "utf8");
+    expect(cap).toContain("## Previous attempt (p1.build-a1)");
+    expect(cap).toContain("- ended without a verdict: RESULT_INVALID");
+  });
+});
+
 describe("concurrency (AC-14)", () => {
   test("live-PID lock -> BOARD_LOCKED exit 75", async () => {
     const ctx = await started();

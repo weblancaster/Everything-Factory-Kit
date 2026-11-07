@@ -9,6 +9,7 @@ import { sha256Files } from "../hash";
 import { loadPlan } from "../plan";
 import { canonicalJson, replay, type TaskState } from "../replay";
 import { readEvents } from "../events";
+import { scrubString } from "../scrub";
 import { artifactsDir, assertPlanIntact, effectiveTier, mutate, runDir, type Tx } from "../state";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -16,10 +17,10 @@ const rd = (ctx: Ctx, run: string) => runDir(ctx, run);
 /** Absolute path under .factory/ so a worker with a different cwd cannot misplace its output. */
 const abs = (ctx: Ctx, ...parts: string[]) => resolve(join(fpath(ctx, ...parts)));
 
-/** Files the contract covers: capsule, rubric and every check file. */
+/** Files the contract covers: capsule, rubric, continue metadata and every check file. */
 function contractFiles(ctx: Ctx, tx: Tx, run: string): string[] {
   const checkFiles = tx.cfg.checks.flatMap((c) => (c.file ? [fpath(ctx, "..", c.file)] : []));
-  return [fpath(ctx, "runs", run, "capsule.md"), fpath(ctx, "runs", run, "rubric.json"), ...checkFiles];
+  return [fpath(ctx, "runs", run, "capsule.md"), fpath(ctx, "runs", run, "rubric.json"), fpath(ctx, "runs", run, "continue.json"), ...checkFiles];
 }
 
 function findByRun(tx: Tx, run: string): TaskState {
@@ -39,6 +40,73 @@ const requireStatus = (t: TaskState, want: string) => {
   if (t.status !== want) throw new EfkError("INVALID_STATE", `Task ${t.task_id} is ${t.status}, expected ${want}.`, "Check `efk board`.");
 };
 
+function prevAttemptErrorCode(ctx: Ctx, run: string): string {
+  const ev = readEvents(ctx)
+    .filter((e) => e.run_id === run && typeof e.error_code === "string" && e.error_code.trim() !== "")
+    .at(-1);
+  return ev?.error_code ?? "UNKNOWN";
+}
+
+function readPrevBranch(ctx: Ctx, run: string): string | null {
+  const p = fpath(ctx, "artifacts", run, "pr.json");
+  if (!existsSync(p)) return null;
+  try {
+    const j = JSON.parse(readFileSync(p, "utf8")) as unknown;
+    if (!isObj(j) || typeof j.branch !== "string" || j.branch.trim() === "") return null;
+    return j.branch;
+  } catch {
+    return null;
+  }
+}
+
+function previousAttemptSection(ctx: Ctx, run: string): string {
+  const head = `## Previous attempt (${run})\n`;
+  const verdictPath = fpath(ctx, "runs", run, "verdict.json");
+  if (!existsSync(verdictPath)) return `${head}\n- ended without a verdict: ${prevAttemptErrorCode(ctx, run)}\n`;
+
+  type Verdict = { l1?: { id?: unknown; code?: unknown }[]; l2?: { id?: unknown; score?: unknown; citation?: unknown }[] };
+  let verdict: Verdict = {};
+  try {
+    verdict = JSON.parse(readFileSync(verdictPath, "utf8")) as Verdict;
+  } catch {
+    verdict = {};
+  }
+
+  const lines: string[] = [];
+  const prevPr = fpath(ctx, "artifacts", run, "pr.json");
+  if (existsSync(prevPr)) {
+    try {
+      const pr = JSON.parse(readFileSync(prevPr, "utf8")) as unknown;
+      if (isObj(pr)) {
+        if (typeof pr.number === "number") lines.push(`- PR number: ${pr.number}`);
+        if (typeof pr.branch === "string" && pr.branch.trim() !== "") lines.push(`- PR branch: ${pr.branch}`);
+        if (typeof pr.head_sha === "string" && pr.head_sha.trim() !== "") lines.push(`- PR head_sha: ${pr.head_sha}`);
+      }
+    } catch {
+      /* ignore malformed pr.json */
+    }
+  }
+
+  const l2 = Array.isArray(verdict.l2) ? verdict.l2 : [];
+  for (const c of l2) {
+    const id = typeof c.id === "string" ? c.id : null;
+    const score = typeof c.score === "number" ? c.score : null;
+    if (!id || score === 1) continue;
+    const citation = typeof c.citation === "string" ? scrubString(c.citation) : "";
+    lines.push(`- ${id}: ${citation}`);
+  }
+
+  const l1 = Array.isArray(verdict.l1) ? verdict.l1 : [];
+  for (const c of l1) {
+    const id = typeof c.id === "string" ? c.id : null;
+    const code = typeof c.code === "number" ? c.code : null;
+    if (!id || code === null || code === 0) continue;
+    lines.push(`- ${id}: exit ${code}`);
+  }
+
+  return `${head}\n${lines.length > 0 ? `${lines.join("\n")}\n` : "- no recorded failures\n"}`;
+}
+
 export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
   return mutate(ctx, (tx) => {
     const role = tx.cfg.roles.find((r) => r.id === roleId);
@@ -55,10 +123,15 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     mkdirSync(rd(ctx, run_id), { recursive: true });
     mkdirSync(artifactsDir(ctx, run_id), { recursive: true });
     const roleBody = existsSync(fpath(ctx, "roles", `${roleId}.md`)) ? readFileSync(fpath(ctx, "roles", `${roleId}.md`), "utf8") : "";
-    writeFileSync(
-      fpath(ctx, "runs", run_id, "capsule.md"),
-      `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`,
-    );
+    const prevRunId = attempt > 1 ? `${t.task_id}-a${attempt - 1}` : null;
+    const continueBranch = prevRunId ? readPrevBranch(ctx, prevRunId) : null;
+    if (continueBranch) writeFileSync(fpath(ctx, "runs", run_id, "continue.json"), `${JSON.stringify({ branch: continueBranch })}\n`);
+
+    let capsule = `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n`;
+    if (continueBranch) capsule += `\nContinue from branch ${continueBranch}; open a new PR; fix the listed failures first.\n`;
+    if (prevRunId) capsule += `\n${previousAttemptSection(ctx, prevRunId)}`;
+    capsule += `\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`;
+    writeFileSync(fpath(ctx, "runs", run_id, "capsule.md"), capsule);
     writeFileSync(fpath(ctx, "runs", run_id, "rubric.json"), `${JSON.stringify({ criteria: spec.rubric, checks: spec.checks }, null, 2)}\n`);
     writeFileSync(fpath(ctx, "runs", run_id, "progress.md"), "");
     tx.emit({ event: "claimed", ...base(t), run_id, attempt, status: "claimed", contract_sha256: sha256Files(contractFiles(ctx, tx, run_id)) });
