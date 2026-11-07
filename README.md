@@ -5,7 +5,7 @@ v1-A is the engine: pull mode, no model client, no network.
 
 Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory/events.jsonl`; `board.json` is `replay(events)`.
 
-Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `render`.
+Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `render`.
 Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved.
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
@@ -28,6 +28,16 @@ Runnable references in `examples/<dir>/` (factory.yaml, plan.yaml, checks, pass/
 | `sales-outreach` | Sales teams sending first-touch emails | 120 words max, unsubscribe line, company named, no `{{` |
 | `research-report` | Analysts who must show sources | every claim has a URL and a quote found in the report |
 | `data-analytics` | Analytics teams publishing readouts | header matches, no empty cells, key numbers in the CSV |
+
+## Watching the factory
+
+Run `efk watch` to open a read-only local view of the PLAN -> PRODUCE -> VERIFY -> RELEASE pipeline.
+
+- Default URL: `http://127.0.0.1:4747`
+- Change port: `efk watch --port 4800`
+- Snapshot JSON (for scripts/tests): `efk watch --once`
+
+The watch UI is read-only and localhost-only (`127.0.0.1` bind).
 
 ## Dogfood
 

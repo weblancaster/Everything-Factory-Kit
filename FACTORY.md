@@ -1,6 +1,7 @@
 # EFK factory
 EFK builds itself through its own gates. Pipeline: PLAN -> PRODUCE -> VERIFY -> RELEASE.
 Runtime state lives in `.factory/` in the main checkout only (ignored by git). Worktrees never run efk.
+PM status view is `efk watch` (read-only, localhost), not a hand-written HTML file.
 Source of truth for this factory: `factory/draft.yaml`. Change it, then run `scripts/factory-sync.sh`.
 
 ## Roles

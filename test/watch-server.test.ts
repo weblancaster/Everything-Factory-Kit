@@ -1,0 +1,371 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fpath } from "../src/ctx";
+import { EfkError } from "../src/errors";
+import { startWatch } from "../src/watch/server";
+import { cli, draft, mkCtx } from "./helpers";
+
+const fixtureEvents = readFileSync("test/fixtures/watch/s1s2.events.jsonl", "utf8").trim();
+
+async function setupWithEvents(events = fixtureEvents) {
+  const ctx = mkCtx();
+  const template = draft(ctx);
+  const init = await cli(ctx, "init", "--from", template);
+  expect(init.code).toBe(0);
+  writeFileSync(fpath(ctx, "efk.yaml"), readFileSync("test/fixtures/watch/efk.yaml", "utf8"));
+  writeFileSync(fpath(ctx, "events.jsonl"), events ? `${events}\n` : "");
+  mkdirSync(fpath(ctx, "runs"), { recursive: true });
+  return ctx;
+}
+
+type SseFrame = { event: string; data: string };
+const sseBuf = new WeakMap<ReadableStreamDefaultReader<Uint8Array>, string>();
+
+async function nextFrame(reader: ReadableStreamDefaultReader<Uint8Array>, timeoutMs = 3000): Promise<SseFrame> {
+  const decoder = new TextDecoder();
+  let buf = sseBuf.get(reader) ?? "";
+
+  const readOne = async (): Promise<SseFrame> => {
+    while (true) {
+      const boundary = buf.search(/\r?\n\r?\n/);
+      if (boundary !== -1) {
+        const raw = buf.slice(0, boundary);
+        const step = /\r?\n\r?\n/.exec(buf.slice(boundary))?.[0].length ?? 2;
+        buf = buf.slice(boundary + step);
+        sseBuf.set(reader, buf);
+        if (raw.startsWith(":")) continue;
+        const event = /event: (.+)/.exec(raw)?.[1] ?? "message";
+        const data = /data: (.+)/.exec(raw)?.[1] ?? "";
+        return { event, data };
+      }
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error("stream ended");
+      buf += decoder.decode(chunk.value, { stream: true });
+    }
+  };
+
+  return await Promise.race([
+    readOne(),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
+  ]);
+}
+
+const servers: Array<{ stop: () => void }> = [];
+afterEach(() => {
+  while (servers.length) servers.pop()!.stop();
+});
+
+describe("watch server", () => {
+  test("serves page and api view", async () => {
+    const ctx = await setupWithEvents();
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    const page = await fetch(`${base}/`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const html = await page.text();
+    expect(html).toContain("<svg");
+    expect(html).toContain("prefers-reduced-motion");
+    expect(html).toContain("aria-label");
+    expect(html).toContain("needs approval");
+    expect(html).toContain("queued");
+    expect(html).toContain("building");
+    expect(html).toContain("checking");
+    expect(html).toContain("passed checks");
+    expect(html).toContain("failed checks");
+    expect(html).toContain("needs you");
+    expect(html).toContain("shipped");
+    expect(html).toContain("Last event");
+    expect(html).toContain("Possibly stuck");
+    expect(html).toContain("Factory was reset — new board");
+    expect(html).toContain("Event log unreadable:");
+    expect(html).toContain("No work yet. Run `efk plan add <file>`.");
+    expect(html).toContain("getPointAtLength");
+    expect(html).toContain("900");
+    expect(html).toContain("fade-in");
+    expect(html).toContain("token-pulse");
+    expect(html).toContain("gate-glow");
+    expect(html).toContain("data-heart");
+    expect(html).toContain("Quiet for");
+    expect(html).toContain("slice(-3)");
+    const header = html.slice(html.indexOf("<header>"), html.indexOf("</header>"));
+    expect((header.match(/>Live</g) || []).length).toBe(1);
+
+    const view = await fetch(`${base}/api/view`);
+    expect(view.status).toBe(200);
+    const json = (await view.json()) as { stages: unknown[]; seq: number };
+    expect(json.stages.length).toBe(4);
+    expect(json.seq).toBe(14);
+
+    const at1 = await fetch(`${base}/api/view?seq=1`);
+    expect(at1.status).toBe(200);
+    const j1 = (await at1.json()) as { seq: number };
+    expect(j1.seq).toBe(1);
+
+    const post = await fetch(`${base}/api/view`, { method: "POST" });
+    expect(post.status).toBe(405);
+    expect(srv.hostname).toBe("127.0.0.1");
+  });
+
+  test("stream publishes new view on append", async () => {
+    const ctx = await setupWithEvents("{}");
+    writeFileSync(fpath(ctx, "events.jsonl"), "");
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const resp = await fetch(`${base}/api/stream`);
+    const reader = resp.body!.getReader();
+
+    const first = await nextFrame(reader);
+    expect(first.event).toBe("view");
+
+    const line = JSON.stringify({
+      ts: "2026-11-07T00:00:00.000Z", seq: 1, event: "plan_added", state_version: 1, attempt: null, duration_ms: null,
+      plan_id: "p1", task_id: null, run_id: null, lineage_id: null, role: null, stage: null, tier: "FOUNDER", status: null,
+      contract_sha256: null, harness: null, model: null, gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+    });
+    writeFileSync(fpath(ctx, "events.jsonl"), `${line}\n`);
+
+    const second = await nextFrame(reader);
+    expect(second.event).toBe("view");
+    expect((JSON.parse(second.data) as { seq: number }).seq).toBe(1);
+  });
+
+  test("latency under 500ms", async () => {
+    const ctx = await setupWithEvents("");
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const resp = await fetch(`${base}/api/stream`);
+    const reader = resp.body!.getReader();
+    await nextFrame(reader);
+
+    const start = Date.now();
+    const line = JSON.stringify({
+      ts: "2026-11-07T00:00:00.000Z", seq: 1, event: "plan_added", state_version: 1, attempt: null, duration_ms: null,
+      plan_id: "p2", task_id: null, run_id: null, lineage_id: null, role: null, stage: null, tier: "FOUNDER", status: null,
+      contract_sha256: null, harness: null, model: null, gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+    });
+    writeFileSync(fpath(ctx, "events.jsonl"), `${line}\n`);
+
+    const frame = await nextFrame(reader);
+    expect(frame.event).toBe("view");
+    const ms = Date.now() - start;
+    expect(ms).toBeLessThan(500);
+  });
+
+  test("private progress.md does not emit activity", async () => {
+    const ctx = await setupWithEvents(readFileSync("test/fixtures/watch/fail-loop.events.jsonl", "utf8").trim().split("\n").slice(0, 4).join("\n"));
+    const runDir = fpath(ctx, "runs", "s3-fail-loop.build-a1");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "worker.log"), "");
+    writeFileSync(join(runDir, "progress.md"), "");
+
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const resp = await fetch(`${base}/api/stream`);
+    const reader = resp.body!.getReader();
+    await nextFrame(reader);
+
+    writeFileSync(join(runDir, "progress.md"), "secret\n");
+    const timeout = Promise.race([
+      nextFrame(reader, 1000).then((f) => f.event === "activity").catch(() => false),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000)),
+    ]);
+    expect(await timeout).toBe(false);
+  });
+
+  test("missing run dir does not emit unreadable error and server stays live", async () => {
+    const events = [
+      JSON.stringify({
+        ts: "2026-11-07T00:00:00.000Z",
+        seq: 1,
+        event: "task_queued",
+        state_version: 1,
+        attempt: 1,
+        duration_ms: null,
+        plan_id: "p1",
+        task_id: "t1",
+        run_id: null,
+        lineage_id: null,
+        role: "engineer",
+        stage: "PRODUCE",
+        tier: "FOUNDER",
+        status: "queued",
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+      }),
+      JSON.stringify({
+        ts: "2026-11-07T00:01:00.000Z",
+        seq: 2,
+        event: "claimed",
+        state_version: 1,
+        attempt: 1,
+        duration_ms: null,
+        plan_id: "p1",
+        task_id: "t1",
+        run_id: "run-missing-dir",
+        lineage_id: null,
+        role: "engineer",
+        stage: "PRODUCE",
+        tier: "FOUNDER",
+        status: "claimed",
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+      }),
+    ].join("\n");
+
+    const ctx = await setupWithEvents(events);
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const resp = await fetch(`${base}/api/stream`);
+    const reader = resp.body!.getReader();
+
+    const first = await nextFrame(reader);
+    expect(first.event).toBe("view");
+
+    writeFileSync(
+      fpath(ctx, "events.jsonl"),
+      `${events}\n${JSON.stringify({
+        ts: "2026-11-07T00:02:00.000Z",
+        seq: 3,
+        event: "submitted",
+        state_version: 1,
+        attempt: 1,
+        duration_ms: null,
+        plan_id: "p1",
+        task_id: "t1",
+        run_id: "run-missing-dir",
+        lineage_id: null,
+        role: "engineer",
+        stage: "PRODUCE",
+        tier: "FOUNDER",
+        status: "submitted",
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+      })}\n`,
+    );
+
+    const second = await nextFrame(reader, 1500);
+    expect(second.event).toBe("view");
+    expect((JSON.parse(second.data) as { seq: number }).seq).toBe(3);
+
+    const noError = await Promise.race([
+      nextFrame(reader, 500).then((f) => f.event !== "error").catch(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 500)),
+    ]);
+    expect(noError).toBe(true);
+
+    const page = await fetch(`${base}/`);
+    expect(page.status).toBe(200);
+  });
+
+  test("corrupt log sends error and /api/view returns 500", async () => {
+    const ctx = await setupWithEvents("");
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const resp = await fetch(`${base}/api/stream`);
+    const reader = resp.body!.getReader();
+    await nextFrame(reader);
+
+    writeFileSync(fpath(ctx, "events.jsonl"), "{bad json}\n");
+    const err = await nextFrame(reader);
+    expect(err.event).toBe("error");
+    expect((JSON.parse(err.data) as { code: string }).code).toBe("EVENT_LOG_CORRUPT");
+
+    const view = await fetch(`${base}/api/view`);
+    expect(view.status).toBe(500);
+    const body = (await view.json()) as { error_code: string };
+    expect(body.error_code).toBe("EVENT_LOG_CORRUPT");
+
+    const page = await fetch(`${base}/`);
+    expect(page.status).toBe(200);
+  });
+
+  test("host check rejects foreign host", async () => {
+    const ctx = await setupWithEvents("");
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const r = await fetch(`${base}/api/view`, { headers: { Host: "evil.example" } });
+    expect(r.status).toBe(403);
+  });
+
+  test("truncate emits reset", async () => {
+    const ctx = await setupWithEvents(readFileSync("test/fixtures/watch/fail-loop.events.jsonl", "utf8").trim().split("\n").slice(0, 1).join("\n"));
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const resp = await fetch(`${base}/api/stream`);
+    const reader = resp.body!.getReader();
+    const first = await nextFrame(reader);
+    expect((JSON.parse(first.data) as { seq: number }).seq).toBe(1);
+
+    truncateSync(fpath(ctx, "events.jsonl"), 0);
+    const second = await nextFrame(reader);
+    const v = JSON.parse(second.data) as { seq: number; reset: boolean };
+    expect(v.seq).toBe(0);
+    expect(v.reset).toBe(true);
+  });
+
+  test("port in use throws PORT_IN_USE", async () => {
+    const ctx = await setupWithEvents("");
+    const hold = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
+    try {
+      expect(() => startWatch(ctx, hold.port!)).toThrow(EfkError);
+      try {
+        startWatch(ctx, hold.port!);
+      } catch (e) {
+        const err = e as EfkError;
+        expect(err.code).toBe("PORT_IN_USE");
+        expect(err.remediation).toContain("efk watch --port <other>");
+      }
+    } finally {
+      hold.stop(true);
+    }
+  });
+
+  test("activity frame from worker.log arrives", async () => {
+    const events = readFileSync("test/fixtures/watch/fail-loop.events.jsonl", "utf8").trim().split("\n").slice(0, 4).join("\n");
+    const ctx = await setupWithEvents(events);
+    const runDir = fpath(ctx, "runs", "s3-fail-loop.build-a1");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "worker.log"), "");
+    writeFileSync(join(runDir, "pr-gates.log"), "");
+
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+    const resp = await fetch(`${base}/api/stream`);
+    const reader = resp.body!.getReader();
+    await nextFrame(reader);
+
+    writeFileSync(join(runDir, "worker.log"), '{"type":"tool_execution_start","toolName":"edit","args":{"path":"src/x.ts"}}\n');
+    const frame = await nextFrame(reader, 1000);
+    expect(frame.event).toBe("activity");
+    const a = JSON.parse(frame.data) as { kind: string; line: string };
+    expect(a.kind).toBe("tool");
+    expect(a.line).toContain("edit src/x.ts");
+  });
+});
