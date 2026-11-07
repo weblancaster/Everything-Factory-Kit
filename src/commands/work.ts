@@ -59,6 +59,28 @@ function readPrevBranch(ctx: Ctx, run: string): string | null {
   }
 }
 
+function readPrHeadSha(ctx: Ctx, run: string): string | null {
+  const p = fpath(ctx, "artifacts", run, "pr.json");
+  if (!existsSync(p)) return null;
+  try {
+    const j = JSON.parse(readFileSync(p, "utf8")) as unknown;
+    return isObj(j) && typeof j.head_sha === "string" && /^[0-9a-f]{40}$/.test(j.head_sha) ? j.head_sha : null;
+  } catch {
+    return null;
+  }
+}
+
+function readVerifiedHeadSha(ctx: Ctx, run: string): string | null {
+  const p = fpath(ctx, "runs", run, "verified-head.json");
+  if (!existsSync(p)) return null;
+  try {
+    const j = JSON.parse(readFileSync(p, "utf8")) as unknown;
+    return isObj(j) && typeof j.head_sha === "string" && /^[0-9a-f]{40}$/.test(j.head_sha) ? j.head_sha : null;
+  } catch {
+    return null;
+  }
+}
+
 function previousAttemptSection(ctx: Ctx, run: string): string {
   const head = `## Previous attempt (${run})\n`;
   const verdictPath = fpath(ctx, "runs", run, "verdict.json");
@@ -166,7 +188,9 @@ export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "RE
     const t = findByRun(tx, run);
     requireStatus(t, "submitted");
     tx.emit({ event: "review_failed", ...base(t), status: "submitted", error_code: code, duration_ms: durationMs ?? null });
-    const n = readEvents(ctx).filter((e) => e.event === "review_failed" && e.run_id === run).length;
+    const taskEvents = readEvents(ctx).filter((e) => e.task_id === t.task_id);
+    const lastReverifySeq = taskEvents.filter((e) => e.event === "reverify").at(-1)?.seq ?? 0;
+    const n = taskEvents.filter((e) => e.event === "review_failed" && e.seq > lastReverifySeq).length;
     if (n < MAX_REVIEW_FAILURES) return { blocked: false };
     tx.emit({ event: "blocked_founder", ...base(t), status: "blocked_founder", error_code: "REVIEW_FAILED_TWICE" });
     return { blocked: true };
@@ -296,7 +320,24 @@ export async function release(ctx: Ctx, run: string): Promise<void> {
     requireStatus(t, "verified_pass");
     assertPlanIntact(ctx, t.plan_id);
     const cmd = tx.cfg.release.command;
+    // Reserved for every release.command: 10 = already merged externally, 11 = head moved (needs reverify).
     const code = cmd ? (spawnSync("sh", ["-c", cmd], { cwd: ctx.root, env: { ...process.env, EFK_RUN_ID: run, EFK_TASK_ID: t.task_id }, stdio: "ignore" }).status ?? 1) : 0;
+    if (code === 10) {
+      const verifiedHead = readVerifiedHeadSha(ctx, run) ?? readPrHeadSha(ctx, run);
+      const mergedHead = readPrHeadSha(ctx, run);
+      const headMatches = verifiedHead !== null && mergedHead !== null ? verifiedHead === mergedHead : true;
+      tx.emit({
+        event: "released", ...base(t), status: "released",
+        merged_externally: true,
+        head_matches: headMatches,
+        error_code: headMatches ? null : "MERGED_UNVERIFIED_HEAD",
+      });
+      return;
+    }
+    if (code === 11) {
+      tx.emit({ event: "reverify", ...base(t), status: "submitted" });
+      return;
+    }
     if (code !== 0) {
       tx.emit({ event: "blocked", ...base(t), status: "blocked", error_code: "RELEASE_HOOK_FAILED" });
       throw new EfkError("RELEASE_HOOK_FAILED", `Release hook exited ${code}.`, "Fix the hook, then unblock the task by hand.");

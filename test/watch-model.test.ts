@@ -78,6 +78,8 @@ describe("buildView", () => {
       error_code: null,
       missing_capability: null,
       artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
     };
 
     const v31 = buildView(
@@ -188,6 +190,8 @@ describe("buildView", () => {
       error_code: null,
       missing_capability: null,
       artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
     };
 
     const events: Envelope[] = [
@@ -213,6 +217,8 @@ describe("buildView", () => {
         error_code: null,
         missing_capability: null,
         artifacts_sha256: null,
+        merged_externally: null,
+        head_matches: null,
       },
       { ts: "2026-01-01T00:01:00.000Z", seq: 2, event: "task_queued", task_id: "t-release", run_id: null, status: "queued", ...base },
       { ts: "2026-01-01T00:02:00.000Z", seq: 3, event: "claimed", task_id: "t-release", run_id: "run-release", status: "claimed", ...base },
@@ -278,6 +284,8 @@ describe("buildView", () => {
       error_code: null,
       missing_capability: null,
       artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
     };
     const v = buildView(cfg, [
       { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "task_queued", task_id: "t-auto", run_id: null, status: "queued", ...base },
@@ -305,6 +313,8 @@ describe("buildView", () => {
       error_code: null,
       missing_capability: null,
       artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
     };
     const v = buildView(cfg, [
       { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "released", task_id: "t1", run_id: "r1", status: "released", ...base },

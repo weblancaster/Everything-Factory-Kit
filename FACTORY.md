@@ -15,8 +15,9 @@ The engineer writes `.factory/artifacts/<run>/pr.json` = `{"number": 12, "branch
 and lists it in `result.json` artifacts, so the submit hash covers it.
 
 ## Gates
-- L1 `pr-gates`: PR head equals `head_sha`, PR is OPEN, then a fresh clone of the branch runs
+- L1 `pr-gates`: gate the PR's current head (`gh pr view`), require PR OPEN on base `main`, then clone/checkout that head and run
   `bun install --frozen-lockfile && bun run lint && bun run typecheck && bun test`.
+  On pass it writes `.factory/runs/<run>/verified-head.json` with the gated head.
 - L2 rubric: the reviewer scores every criterion 1 or 0 with a non-empty citation.
 - Tier: every engineer task is FOUNDER. Release needs the founder's yes (a typed challenge in a terminal).
 
@@ -24,9 +25,11 @@ and lists it in `result.json` artifacts, so the submit hash covers it.
 On attempt 2, the producer capsule now includes a scrubbed `Previous attempt` summary from the prior run (failed L1 checks, failed L2 citations, or the prior terminal error code if no verdict), and if the prior `pr.json` has a branch, `.factory/runs/<run>/continue.json` records it so build worktrees can continue from `origin/<branch>` when that remote branch still exists.
 
 ## Release
-`factory/release.ts` squash-merges the PR only if its head equals `head_sha` and its base is `main`.
+`factory/release.ts` uses the verified head from `.factory/runs/<run>/verified-head.json` (fallback: `pr.json` head), and only squash-merges OPEN PRs on base `main` with `--match-head-commit`.
 A stacked PR (base is not `main`) is refused with `BASE_NOT_MAIN` until the PM retargets it.
-Every refusal and the merge result are written to `.factory/runs/<run>/release.log`.
+Every refusal and merge outcome is written to `.factory/runs/<run>/release.log`.
+
+Release outcomes reserve exit codes for every `release.command`: `0` = merged now; `10` = already merged (`released`, `merged_externally=true`); `11` = head moved (`reverify`, task goes back to `submitted`); any other non-zero = `blocked` with `RELEASE_HOOK_FAILED`.
 
 ## Rules
 - Never edit `.factory/` by hand. Never merge outside `efk release`.

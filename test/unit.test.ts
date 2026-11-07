@@ -7,6 +7,7 @@ import { scrubString } from "../src/scrub";
 import pkg from "../package.json";
 import { buildEvent, readEvents, validateEvent } from "../src/events";
 import { replay } from "../src/replay";
+import { reviewFailed } from "../src/commands/work";
 import type { Ctx } from "../src/ctx";
 
 const role = (id: string, stage: string) => ({ id, stage });
@@ -196,15 +197,71 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
     await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited"));
     expect(events(ctx).find((e) => e.event === "verified_fail")?.error_code).toBe("CHECK_TIMEOUT");
   });
-  test("RELEASE_HOOK_FAILED -> blocked", async () => {
+  const readyForRelease = async (releaseCommand: string) => {
     const ctx = mkCtx();
-    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.release = { command: "exit 3" })));
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.release = { command: releaseCommand })));
     await cli(ctx, "plan", "add", writePlan(ctx));
     await cli(ctx, "approve", "p1");
     const { run_id } = await pull(ctx);
     produce(ctx, run_id, PASS);
     await cli(ctx, "submit", run_id);
     await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited"));
+    return { ctx, run_id };
+  };
+
+  test("release.command exit 10 -> released with merged_externally", async () => {
+    const { ctx, run_id } = await readyForRelease("exit 10");
+    mkdirSync(join(ctx.root, ".factory/artifacts", run_id), { recursive: true });
+    writeFileSync(join(ctx.root, ".factory/artifacts", run_id, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: "a".repeat(40) }));
+    writeFileSync(join(ctx.root, ".factory/runs", run_id, "verified-head.json"), JSON.stringify({ head_sha: "a".repeat(40) }));
+    expect((await cli(ctx, "release", run_id)).code).toBe(0);
+    expect(task(ctx).status).toBe("released");
+    const ev = events(ctx).at(-1)!;
+    expect(ev.event).toBe("released");
+    expect(ev.merged_externally).toBe(true);
+    expect(ev.head_matches).toBe(true);
+    expect(ev.error_code).toBeNull();
+  });
+
+  test("release.command exit 10 with mismatched head -> MERGED_UNVERIFIED_HEAD", async () => {
+    const { ctx, run_id } = await readyForRelease("exit 10");
+    mkdirSync(join(ctx.root, ".factory/artifacts", run_id), { recursive: true });
+    writeFileSync(join(ctx.root, ".factory/artifacts", run_id, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: "a".repeat(40) }));
+    writeFileSync(join(ctx.root, ".factory/runs", run_id, "verified-head.json"), JSON.stringify({ head_sha: "b".repeat(40) }));
+    expect((await cli(ctx, "release", run_id)).code).toBe(0);
+    const ev = events(ctx).at(-1)!;
+    expect(ev.event).toBe("released");
+    expect(ev.merged_externally).toBe(true);
+    expect(ev.head_matches).toBe(false);
+    expect(ev.error_code).toBe("MERGED_UNVERIFIED_HEAD");
+  });
+
+  test("release.command exit 11 -> submitted + reverify; one review_failed after reverify does not block", async () => {
+    const ctx = mkCtx();
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.release = { command: "exit 11" })));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    await cli(ctx, "approve", "p1");
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, PASS);
+    await cli(ctx, "submit", run_id);
+
+    // A prior reviewer failure before verify should not count after reverify.
+    expect(reviewFailed(ctx, run_id, "REVIEW_INVALID").blocked).toBe(false);
+
+    await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited"));
+    expect((await cli(ctx, "release", run_id)).code).toBe(0);
+    expect(task(ctx).status).toBe("submitted");
+    expect(events(ctx).at(-1)?.event).toBe("reverify");
+
+    const nextReviewer = await pull(ctx, "reviewer");
+    expect(nextReviewer.run_id).toBe(run_id);
+
+    expect(reviewFailed(ctx, run_id, "REVIEW_INVALID").blocked).toBe(false);
+    expect(task(ctx).status).toBe("submitted");
+  });
+
+  test("RELEASE_HOOK_FAILED -> blocked", async () => {
+    const { ctx, run_id } = await readyForRelease("exit 3");
     expect(errCode(await cli(ctx, "release", run_id))).toBe("RELEASE_HOOK_FAILED");
     expect(task(ctx).status).toBe("blocked");
   });
@@ -321,21 +378,21 @@ describe("pr-gates L1 readPr (offline rejection, no gh call)", () => {
       expect(existsSync(marker)).toBe(false);
     });
 
-  test("pr-gates: draft PR -> exit 1 PR_IS_DRAFT (no clone)", () => {
+  test("pr-gates: base not main -> exit 1 BASE_NOT_MAIN (no clone)", () => {
     const ctx = mkCtx();
     const dir = join(ctx.root, "art"); const run = join(ctx.root, "run");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: SHA }));
     const bin = join(ctx.root, "bin"); mkdirSync(bin, { recursive: true });
     const gitMarker = join(ctx.root, "git-called");
-    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '{"headRefOid":"${SHA}","headRefName":"efk/x","state":"OPEN","isDraft":true}'\nexit 0\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '{"headRefOid":"${SHA}","headRefName":"efk/x","baseRefName":"efk/parent","state":"OPEN","isDraft":false}'\nexit 0\n`, { mode: 0o755 });
     writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch ${gitMarker}\nexit 98\n`, { mode: 0o755 });
     const r = spawnSync("bun", [join(import.meta.dir, "../factory/checks/pr-gates.ts")], {
       cwd: ctx.root, encoding: "utf8",
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EFK_ARTIFACTS_DIR: dir, EFK_RUN_DIR: run, EFK_RUN_ID: "r1" },
     });
     expect(r.status).toBe(1);
-    expect(readFileSync(join(run, "pr-gates.log"), "utf8")).toContain("PR_IS_DRAFT");
+    expect(readFileSync(join(run, "pr-gates.log"), "utf8")).toContain("BASE_NOT_MAIN");
     expect(existsSync(gitMarker)).toBe(false);
   });
 
@@ -538,7 +595,7 @@ describe("scrub (AC-16) and envelope (AC-13)", () => {
   });
   test("irrelevant fields are null, never omitted", () => {
     const e = buildEvent(undefined, mkCtx(), { event: "plan_added" });
-    expect(Object.keys(e)).toHaveLength(21);
+    expect(Object.keys(e)).toHaveLength(23);
     expect(validateEvent(e)).toBeNull();
     expect(validateEvent({ ...e, seq: "1" })).toBe("seq");
   });

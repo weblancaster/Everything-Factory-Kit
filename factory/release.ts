@@ -1,7 +1,8 @@
-// Release hook: squash-merges the PR in pr.json iff its head equals head_sha and its base is main.
+// Release hook: resolves release outcome for the PR in pr.json.
+// Exit codes: 0 merged now, 10 already merged, 11 head moved since verify, 1 refused/failed.
 // Runs from the main checkout with EFK_RUN_ID set (efk release does this). Writes .factory/runs/<run>/release.log.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const run = process.env.EFK_RUN_ID;
@@ -33,19 +34,51 @@ try {
 } catch {
   pr = {};
 }
-if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || typeof pr.head_sha !== "string") refuse("PR_JSON_INVALID", "pr.json missing or malformed");
+if (
+  typeof pr.number !== "number" ||
+  !Number.isInteger(pr.number) ||
+  typeof pr.head_sha !== "string" ||
+  !/^[0-9a-f]{40}$/.test(pr.head_sha)
+) {
+  refuse("PR_JSON_INVALID", "pr.json missing or malformed");
+}
 const n = String(pr.number);
-const headSha = String(pr.head_sha);
+const initialHead = String(pr.head_sha);
 
-const info = view<{ headRefOid?: string; baseRefName?: string; state?: string }>(n, "headRefOid,baseRefName,state");
+const verifiedPath = join(runDir, "verified-head.json");
+let verifiedHead = initialHead;
+if (existsSync(verifiedPath)) {
+  let parsed: { head_sha?: unknown } = {};
+  try {
+    parsed = JSON.parse(readFileSync(verifiedPath, "utf8")) as typeof parsed;
+  } catch {
+    refuse("VERIFIED_HEAD_INVALID", `invalid JSON at ${verifiedPath}`);
+  }
+  if (typeof parsed.head_sha !== "string" || !/^[0-9a-f]{40}$/.test(parsed.head_sha)) {
+    refuse("VERIFIED_HEAD_INVALID", `${verifiedPath} must be {head_sha: 40 hex}`);
+  }
+  verifiedHead = parsed.head_sha;
+}
+
+const info = view<{ headRefOid?: string; baseRefName?: string; state?: string; mergeCommit?: { oid?: string } | null }>(n, "headRefOid,baseRefName,state,mergeCommit");
 if (!info) refuse("GH_VIEW_FAILED", `gh pr view ${n}`);
-if (info?.headRefOid !== headSha) refuse("HEAD_SHA_MISMATCH", `pr=${info?.headRefOid} pr.json=${headSha}`);
-if (info?.baseRefName !== "main") refuse("BASE_NOT_MAIN", `base=${info?.baseRefName}; wait for the parent to merge, then gh pr edit ${n} --base main`);
-if (info?.state !== "OPEN") refuse("PR_NOT_OPEN", `state=${info?.state}`);
+
+const headRefOid = info.headRefOid ?? "";
+if (info.state === "MERGED") {
+  log(`ALREADY_MERGED pr=${n} mergeCommit=${info.mergeCommit?.oid ?? "null"} headRefOid=${headRefOid} verified_head=${verifiedHead}`);
+  process.exit(10);
+}
+if (info.state !== "OPEN") refuse("PR_NOT_OPEN", `state=${info.state}`);
+if (info.baseRefName !== "main") refuse("BASE_NOT_MAIN", `base=${info.baseRefName}; wait for the parent to merge, then gh pr edit ${n} --base main`);
+if (headRefOid !== verifiedHead) {
+  log(`HEAD_MOVED pr=${n} current_head=${headRefOid} verified_head=${verifiedHead}`);
+  process.exit(11);
+}
 
 // --match-head-commit closes the window between the check above and the merge.
-const merge = gh("pr", "merge", n, "--squash", "--delete-branch", "--match-head-commit", headSha);
+const merge = gh("pr", "merge", n, "--squash", "--delete-branch", "--match-head-commit", verifiedHead);
 // Local branch deletion can fail while the PR still merged (branch checked out in a worktree), so PR state decides.
-const after = view<{ state?: string }>(n, "state");
+const after = view<{ state?: string; mergeCommit?: { oid?: string } | null }>(n, "state,mergeCommit");
 if (after?.state !== "MERGED") refuse("NOT_MERGED", `merge exit ${merge.status}, state=${after?.state}`);
-log(`MERGED pr=${n} head=${headSha}${merge.status === 0 ? "" : ` (gh merge exit ${merge.status}, PR is MERGED)`}`);
+log(`MERGED pr=${n} verified_head=${verifiedHead} mergeCommit=${after?.mergeCommit?.oid ?? "null"}${merge.status === 0 ? "" : ` (gh merge exit ${merge.status}, PR is MERGED)`}`);
+process.exit(0);
