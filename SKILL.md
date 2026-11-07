@@ -28,7 +28,7 @@ Collect all of:
 7. Budgets: `wall_sec` (worker timeout), `claim_ttl_sec` (claim expiry), `max_active_runs`.
 8. Env allowlists by role: variable names each role's worker may see (run-loop only).
 9. Release command (what actually ships; may be `true` while testing).
-10. Which harness runs workers: a preset from `adapters/` (merge its `adapters:` block and set `roles[].adapter`), or pull mode.
+10. Which harness runs workers: a preset from `adapters/` (Pi, Antigravity, Claude Code, Codex; merge its `adapters:` block and set `roles[].adapter`), or pull mode.
 
 Tell the user in pull mode the host harness's full environment is visible to the worker; env allowlists do not apply there (`efk doctor` warns `PULL_MODE_ENV_UNFILTERED`).
 

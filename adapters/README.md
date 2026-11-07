@@ -43,11 +43,42 @@ Command: `agy -p "<prompt>" --dangerously-skip-permissions`
   --sandbox                       Run in a sandbox with terminal restrictions enabled
 ```
 
-Why the skip-permissions flag: with stdin closed, a permission prompt cannot be answered. Whether `--mode accept-edits` or `--sandbox` alone suffices for shell tools is untested; try them in the founder canary before widening trust.
+### Claude Code — `mode: run`
+
+Package `@anthropic-ai/claude-code` 2.1.319 (run as `npx -y @anthropic-ai/claude-code --version`, help via `npx -y @anthropic-ai/claude-code --help`).
+
+Command: `claude -p "<prompt>" --dangerously-skip-permissions`
+
+```
+  -p, --print                           Print response and exit (useful for pipes). Note: The workspace trust dialog
+  --dangerously-skip-permissions        Bypass all permission checks.
+                                        Recommended only for sandboxes with no internet access.
+```
+
+### Codex — `mode: run`
+
+Package `@openai/codex` (`codex-cli`) 0.167.0 (run as `npx -y @openai/codex --version`, help via `npx -y @openai/codex exec --help`).
+
+Command: `codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check "<prompt>"`
+
+```
+      --dangerously-bypass-approvals-and-sandbox
+          Skip all confirmation prompts and execute commands without sandboxing. EXTREMELY
+          DANGEROUS. Intended solely for running in environments that are externally sandboxed
+      --skip-git-repo-check
+          Allow running Codex outside a Git repository
+```
+
+Why the skip/bypass flags: with stdin closed, a permission prompt cannot be answered. These flags auto-approve privileged actions; use only in throwaway repos and keep `env_allow` minimal.
 
 ## Not yet verified
 
-Neither preset has been run end to end by an agent (needs the harness's credentials). Run `efk doctor --canary` on your machine and save the output to `docs/evidence/canary-pi.txt` / `canary-antigravity.txt`.
+None of these presets has been run end to end by an agent on this capture machine (needs harness credentials and binaries on PATH). Run `efk doctor --canary` on your machine and save the output to:
+
+- `docs/evidence/canary-pi.txt`
+- `docs/evidence/canary-antigravity.txt`
+- `docs/evidence/canary-claude-code.txt`
+- `docs/evidence/canary-codex.txt`
 
 ## Pi with a worktree wrapper and per-role models (dogfood 2b)
 
