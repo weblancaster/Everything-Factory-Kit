@@ -168,6 +168,13 @@ describe("release.ts", () => {
     expect(r.releaseLog).toContain("HEAD_MOVED");
   });
 
+  test("OPEN on non-main base exits 1 and refuses", () => {
+    const r = runRelease({ head: SHA_A, base: "release", verifiedHead: SHA_A });
+    expect(r.code).toBe(1);
+    expect(r.ghCalls).not.toContain("pr merge");
+    expect(r.releaseLog).toContain("BASE_NOT_MAIN");
+  });
+
   test("CLOSED exits 1", () => {
     const r = runRelease({ head: SHA_A, base: "main", state: "CLOSED", verifiedHead: SHA_A });
     expect(r.code).toBe(1);

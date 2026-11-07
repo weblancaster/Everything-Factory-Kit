@@ -221,6 +221,9 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
     expect(ev.merged_externally).toBe(true);
     expect(ev.head_matches).toBe(true);
     expect(ev.error_code).toBeNull();
+    const resumed = (await cli(ctx, "resume")).out;
+    const boardJson = readFileSync(join(ctx.root, ".factory/board.json"), "utf8");
+    expect(resumed).toBe(boardJson);
   });
 
   test("release.command exit 10 with mismatched head -> MERGED_UNVERIFIED_HEAD", async () => {
@@ -252,6 +255,9 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
     expect((await cli(ctx, "release", run_id)).code).toBe(0);
     expect(task(ctx).status).toBe("submitted");
     expect(events(ctx).at(-1)?.event).toBe("reverify");
+    const resumed = (await cli(ctx, "resume")).out;
+    const boardJson = readFileSync(join(ctx.root, ".factory/board.json"), "utf8");
+    expect(resumed).toBe(boardJson);
 
     const nextReviewer = await pull(ctx, "reviewer");
     expect(nextReviewer.run_id).toBe(run_id);
