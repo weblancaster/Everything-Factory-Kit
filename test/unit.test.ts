@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli, draft, errCode, fakePrompter, mkCtx, writePlan, echoPhrase } from "./helpers";
@@ -213,6 +214,147 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
     const r = await cli(ctx, "next", "--role", "engineer");
     expect(errCode(r)).toBe("EVENT_LOG_CORRUPT");
     expect(r.code).toBe(1);
+  });
+});
+
+describe("requires_pr (submit PR guard)", () => {
+  const SHA = "a".repeat(40);
+  const prStarted = async (requiresPr: boolean) => {
+    const ctx = mkCtx();
+    await cli(ctx, "init", "--from", draft(ctx, (d) => {
+      const roles = d.roles as Record<string, unknown>[];
+      roles.find((r) => r.id === "engineer")!.requires_pr = requiresPr;
+    }));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    await cli(ctx, "approve", "p1");
+    return ctx;
+  };
+  const prRel = (run: string) => `.factory/artifacts/${run}/pr.json`;
+  const withPr = (ctx: Ctx, run: string, pr: unknown, list = true) => {
+    produce(ctx, run, PASS);
+    if (pr === undefined) return;
+    writeFileSync(join(ctx.root, prRel(run)), typeof pr === "string" ? pr : JSON.stringify(pr));
+    if (!list) return;
+    const rp = join(ctx.root, ".factory/runs", run, "result.json");
+    const r = JSON.parse(readFileSync(rp, "utf8")) as { summary: string; artifacts: string[] };
+    r.artifacts.push(prRel(run));
+    writeFileSync(rp, JSON.stringify(r));
+  };
+  const bad: [string, unknown][] = [
+    ["missing", undefined],
+    ["not JSON", "{nope"],
+    ["number 0", { number: 0, branch: "efk/x", head_sha: SHA }],
+    ["number non-integer", { number: 1.5, branch: "efk/x", head_sha: SHA }],
+    ["number string", { number: "7", branch: "efk/x", head_sha: SHA }],
+    ["branch main", { number: 7, branch: "main", head_sha: SHA }],
+    ["branch empty", { number: 7, branch: "", head_sha: SHA }],
+    ["branch whitespace", { number: 7, branch: "  ", head_sha: SHA }],
+    ["branch surrounding whitespace", { number: 7, branch: " efk/x ", head_sha: SHA }],
+    ["head_sha short", { number: 7, branch: "efk/x", head_sha: "abc" }],
+    ["head_sha 40 non-hex", { number: 7, branch: "efk/x", head_sha: "g".repeat(40) }],
+    ["head_sha uppercase", { number: 7, branch: "efk/x", head_sha: "A".repeat(40) }],
+  ];
+  for (const [name, pr] of bad)
+    test(`requires_pr: ${name} -> RESULT_INVALID, queued`, async () => {
+      const ctx = await prStarted(true);
+      const { run_id } = await pull(ctx);
+      withPr(ctx, run_id, pr);
+      expect(errCode(await cli(ctx, "submit", run_id))).toBe("RESULT_INVALID");
+      expect(task(ctx).status).toBe("queued");
+      expect(task(ctx).last_error).toBe("RESULT_INVALID");
+    });
+  test("requires_pr: valid pr.json not listed in result.json -> RESULT_INVALID", async () => {
+    const ctx = await prStarted(true);
+    const { run_id } = await pull(ctx);
+    withPr(ctx, run_id, { number: 7, branch: "efk/x", head_sha: SHA }, false);
+    expect(errCode(await cli(ctx, "submit", run_id))).toBe("RESULT_INVALID");
+    expect(task(ctx).status).toBe("queued");
+    expect(task(ctx).last_error).toBe("RESULT_INVALID");
+  });
+  test("requires_pr: valid + listed pr.json -> submitted", async () => {
+    const ctx = await prStarted(true);
+    const { run_id } = await pull(ctx);
+    withPr(ctx, run_id, { number: 7, branch: "efk/x", head_sha: SHA });
+    expect((await cli(ctx, "submit", run_id)).code).toBe(0);
+    expect(task(ctx).status).toBe("submitted");
+  });
+  test("requires_pr: pr.json edited after submit -> verify TAMPER_DETECTED", async () => {
+    const ctx = await prStarted(true);
+    const { run_id } = await pull(ctx);
+    withPr(ctx, run_id, { number: 7, branch: "efk/x", head_sha: SHA });
+    expect((await cli(ctx, "submit", run_id)).code).toBe(0);
+    writeFileSync(join(ctx.root, prRel(run_id)), JSON.stringify({ number: 8, branch: "efk/y", head_sha: SHA }));
+    expect(errCode(await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited")))).toBe("TAMPER_DETECTED");
+  });
+  test("no requires_pr: missing pr.json still submits (default off)", async () => {
+    const ctx = await prStarted(false);
+    const { run_id } = await pull(ctx);
+    withPr(ctx, run_id, undefined);
+    expect((await cli(ctx, "submit", run_id)).code).toBe(0);
+  });
+  test("config: requires_pr non-boolean -> ROLE_INVALID", () =>
+    fail((d) => { (d.roles as Record<string, unknown>[]).find((r) => r.id === "engineer")!.requires_pr = "yes"; }, "ROLE_INVALID"));
+  test("config: requires_pr on non-PRODUCE role -> ROLE_INVALID", () =>
+    fail((d) => { (d.roles as Record<string, unknown>[]).find((r) => r.stage === "VERIFY")!.requires_pr = true; }, "ROLE_INVALID"));
+});
+
+describe("pr-gates L1 readPr (offline rejection, no gh call)", () => {
+  const SHA = "a".repeat(40);
+  for (const [name, pr] of [
+    ["number 0", { number: 0, branch: "efk/x", head_sha: SHA }],
+    ["branch main", { number: 7, branch: "main", head_sha: SHA }],
+  ] as const)
+    test(`pr-gates: ${name} -> exit 1 PR_JSON_INVALID`, () => {
+      const ctx = mkCtx();
+      const dir = join(ctx.root, "art"); const run = join(ctx.root, "run");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "pr.json"), JSON.stringify(pr));
+      const bin = join(ctx.root, "bin"); mkdirSync(bin, { recursive: true });
+      const marker = join(ctx.root, "gh-called");
+      writeFileSync(join(bin, "gh"), `#!/bin/sh\ntouch ${marker}\nexit 97\n`, { mode: 0o755 });
+      const r = spawnSync("bun", [join(import.meta.dir, "../factory/checks/pr-gates.ts")], {
+        cwd: ctx.root, encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EFK_ARTIFACTS_DIR: dir, EFK_RUN_DIR: run, EFK_RUN_ID: "r1" },
+      });
+      expect(r.status).toBe(1);
+      expect(readFileSync(join(run, "pr-gates.log"), "utf8")).toContain("PR_JSON_INVALID");
+      expect(existsSync(marker)).toBe(false);
+    });
+
+  test("pr-gates: draft PR -> exit 1 PR_IS_DRAFT (no clone)", () => {
+    const ctx = mkCtx();
+    const dir = join(ctx.root, "art"); const run = join(ctx.root, "run");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: SHA }));
+    const bin = join(ctx.root, "bin"); mkdirSync(bin, { recursive: true });
+    const gitMarker = join(ctx.root, "git-called");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '{"headRefOid":"${SHA}","headRefName":"efk/x","state":"OPEN","isDraft":true}'\nexit 0\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch ${gitMarker}\nexit 98\n`, { mode: 0o755 });
+    const r = spawnSync("bun", [join(import.meta.dir, "../factory/checks/pr-gates.ts")], {
+      cwd: ctx.root, encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EFK_ARTIFACTS_DIR: dir, EFK_RUN_DIR: run, EFK_RUN_ID: "r1" },
+    });
+    expect(r.status).toBe(1);
+    expect(readFileSync(join(run, "pr-gates.log"), "utf8")).toContain("PR_IS_DRAFT");
+    expect(existsSync(gitMarker)).toBe(false);
+  });
+
+  test("pr-gates: branch mismatch -> exit 1 BRANCH_MISMATCH (no clone)", () => {
+    const ctx = mkCtx();
+    const dir = join(ctx.root, "art"); const run = join(ctx.root, "run");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: SHA }));
+    const bin = join(ctx.root, "bin"); mkdirSync(bin, { recursive: true });
+    const gitMarker = join(ctx.root, "git-called");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '{"headRefOid":"${SHA}","headRefName":"other","state":"OPEN","isDraft":false}'\nexit 0\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch ${gitMarker}\nexit 98\n`, { mode: 0o755 });
+    const r = spawnSync("bun", [join(import.meta.dir, "../factory/checks/pr-gates.ts")], {
+      cwd: ctx.root, encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EFK_ARTIFACTS_DIR: dir, EFK_RUN_DIR: run, EFK_RUN_ID: "r1" },
+    });
+    expect(r.status).toBe(1);
+    expect(readFileSync(join(run, "pr-gates.log"), "utf8")).toContain("BRANCH_MISMATCH");
+    expect(existsSync(gitMarker)).toBe(false);
   });
 });
 

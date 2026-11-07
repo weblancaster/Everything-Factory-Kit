@@ -25,7 +25,10 @@ type Pr = { number: number; branch: string; head_sha: string };
 function readPr(): Pr | null {
   try {
     const p = JSON.parse(readFileSync(join(artifacts, "pr.json"), "utf8")) as Partial<Pr>;
-    const ok = Number.isInteger(p.number) && typeof p.branch === "string" && p.branch !== "" && typeof p.head_sha === "string" && /^[0-9a-f]{40}$/.test(p.head_sha);
+    const ok =
+      typeof p.number === "number" && Number.isInteger(p.number) && p.number > 0 &&
+      typeof p.branch === "string" && p.branch !== "" && p.branch === p.branch.trim() && p.branch !== "main" &&
+      typeof p.head_sha === "string" && /^[0-9a-f]{40}$/.test(p.head_sha);
     return ok ? (p as Pr) : null;
   } catch {
     return null;
@@ -34,18 +37,20 @@ function readPr(): Pr | null {
 
 function main(dir: string): number {
   const pr = readPr();
-  if (!pr) return fail("PR_JSON_INVALID pr.json missing or not {number, branch, head_sha(40 hex)}");
+  if (!pr) return fail("PR_JSON_INVALID pr.json missing or not {number>0, branch(non-blank, not main), head_sha(40 lowercase hex)}");
 
-  const view = spawnSync("gh", ["pr", "view", String(pr.number), "--json", "headRefOid,state,isDraft"], { encoding: "utf8" });
+  const view = spawnSync("gh", ["pr", "view", String(pr.number), "--json", "headRefOid,headRefName,state,isDraft"], { encoding: "utf8" });
   if (view.status !== 0) return fail(`GH_VIEW_FAILED exit ${view.status}`);
-  let info: { headRefOid?: string; state?: string; isDraft?: boolean };
+  let info: { headRefOid?: string; headRefName?: string; state?: string; isDraft?: boolean };
   try {
     info = JSON.parse(view.stdout) as typeof info;
   } catch {
     return fail("GH_VIEW_UNPARSEABLE");
   }
   if (info.headRefOid !== pr.head_sha) return fail(`HEAD_SHA_MISMATCH pr=${info.headRefOid} pr.json=${pr.head_sha}`);
+  if (info.headRefName !== pr.branch) return fail(`BRANCH_MISMATCH pr=${info.headRefName} pr.json=${pr.branch}`);
   if (info.state !== "OPEN") return fail(`PR_NOT_OPEN state=${info.state}`);
+  if (info.isDraft) return fail("PR_IS_DRAFT");
 
   const src = process.env.EFK_GATE_REPO ?? spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" }).stdout.trim();
   if (!src) return fail("NO_CLONE_SOURCE no origin remote and EFK_GATE_REPO unset");

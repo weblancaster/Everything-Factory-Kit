@@ -49,6 +49,10 @@
               "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
             },
             "description": "env var NAMES visible to run-loop workers"
+          },
+          "requires_pr": {
+            "type": "boolean",
+            "description": "PRODUCE roles only. submit requires .factory/artifacts/<run>/pr.json listed in result.json and containing syntactically valid PR metadata {number>0, branch non-blank and not main, head_sha 40 lowercase hex}. Existence/state of the PR is checked by an L1 gate, not here."
           }
         }
       }
