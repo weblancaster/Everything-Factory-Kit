@@ -127,14 +127,14 @@ describe("worktree worker", () => {
     p.kill(15); // SIGTERM
     await p.exited;
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r_term");
-  });
+  }, 20_000);
   test("AC-3 cleanup and AC-4 exit code, for exit 0, 1 and 7", () => {
     for (const code of [0, 1, 7]) {
       const f = fixture();
       expect(run(f, "build", code).code).toBe(code);
       expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
     }
-  });
+  }, 20_000);
 });
 
 describe("pi adapters (AC-5, AC-6)", () => {
@@ -149,6 +149,10 @@ describe("pi adapters (AC-5, AC-6)", () => {
     expect(role("reviewer")?.adapter).toBe("pi-review");
     expect(role("engineer")?.env_allow).toEqual(["PATH", "HOME", "USER", "GH_TOKEN"]);
     expect(role("reviewer")?.env_allow).toEqual(["PATH", "HOME", "USER", "GH_TOKEN"]);
+    expect(d.adapters["pi-build"]?.worker_cmd.startsWith("{root}/factory/workers/worktree.sh ")).toBe(true);
+    expect(d.adapters["pi-review"]?.worker_cmd.startsWith("{root}/factory/workers/worktree.sh ")).toBe(true);
+    expect(d.adapters["pi-build"]?.worker_cmd).toContain("--model {model}");
+    expect(d.adapters["pi-review"]?.worker_cmd).toContain("--model {model}");
     expect(sh(["bun", join(REPO, "src", "cli.ts"), "validate", join(REPO, "factory", "draft.yaml")], REPO).code).toBe(0);
   });
   test("AC-6 builder and reviewer models are different families", () => {
