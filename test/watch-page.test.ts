@@ -139,4 +139,18 @@ describe("watch page", () => {
     const header = PAGE.slice(start, end);
     expect((header.match(/>Live</g) || []).length).toBe(1);
   });
+
+  test("AC-1 no literal arrow escapes", () => {
+    expect(PAGE).not.toContain("\\u2192");
+    expect(PAGE).toContain("claimed&rarr;submitted");
+    expect(PAGE).toContain("submitted&rarr;verified");
+  });
+
+  test("AC-2 header count wording", () => {
+    expect(PAGE).toContain('" planning \\u00B7 "');
+    expect(PAGE).toContain('" producing \\u00B7 "');
+    expect(PAGE).toContain('" verifying \\u00B7 "');
+    expect(PAGE).toContain('" releasing \\u00B7 "');
+    expect(PAGE).toContain('" released"');
+  });
 });
