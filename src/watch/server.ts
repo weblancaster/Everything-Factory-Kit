@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { existsSync, lstatSync, realpathSync, statSync, watch as fsWatch } from "node:fs";
 import { basename, join, sep } from "node:path";
 import type { Ctx } from "../ctx";
@@ -18,6 +19,8 @@ type Verdict = {
   l2: unknown[] | null;
   unreadable: boolean;
 };
+
+type GithubRepo = { owner: string; repo: string };
 
 const TASK_ID_RE = /^[A-Za-z0-9._-]{1,200}$/;
 const FILE_LIMIT = 64 * 1024;
@@ -83,7 +86,25 @@ function parsePrNumber(raw: string | null): number | null {
   }
 }
 
-function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
+function parseGithubRepo(remote: string | null): GithubRepo | null {
+  if (!remote) return null;
+  const value = remote.trim();
+  const https = /^https:\/\/github\.com\/([^/]+)\/([^/.]+)(?:\.git)?$/i.exec(value);
+  if (https) return { owner: https[1] ?? "", repo: https[2] ?? "" };
+  const ssh = /^git@github\.com:([^/]+)\/([^/.]+)(?:\.git)?$/i.exec(value);
+  if (ssh) return { owner: ssh[1] ?? "", repo: ssh[2] ?? "" };
+  return null;
+}
+
+function readOriginRemote(root: string): string | null {
+  try {
+    return execSync("git remote get-url origin", { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function taskDetails(ctx: Ctx, taskId: string, prBaseUrl: string | null, seq?: number) {
   const upto = seq ?? Number.POSITIVE_INFINITY;
   const allEvents = readEvents(ctx);
   const events = allEvents.filter((e) => e.seq <= upto);
@@ -123,6 +144,17 @@ function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
 
     const model = claimed?.model ?? submitted?.model ?? verified?.model ?? null;
 
+    const unreadableFiles: string[] = [];
+    if (verdict.unreadable || verdictRead.unreadable) unreadableFiles.push("verdict.json");
+    if (reviewRead.unreadable) unreadableFiles.push("review.json");
+    if (reviewRead.text !== null) {
+      try {
+        JSON.parse(reviewRead.text);
+      } catch {
+        if (!unreadableFiles.includes("review.json")) unreadableFiles.push("review.json");
+      }
+    }
+
     return {
       run_id: runId,
       model,
@@ -132,6 +164,7 @@ function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
       l1: verdict.l1,
       l2: verdict.l2,
       unreadable,
+      unreadable_files: unreadableFiles,
       _meta: { plan_id, tier },
     };
   });
@@ -139,7 +172,6 @@ function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
   const latestRunId = runIds[runIds.length - 1] ?? null;
   const progressRead = latestRunId ? safeReadTail(factoryDir(ctx), "runs", latestRunId, "progress.md") : { text: null, unreadable: false };
   const workerRead = latestRunId ? safeReadTail(factoryDir(ctx), "runs", latestRunId, "worker.log") : { text: null, unreadable: false };
-  void workerRead;
   const prRead = latestRunId ? safeReadTail(factoryDir(ctx), "artifacts", latestRunId, "pr.json") : { text: null, unreadable: false };
 
   const plan_id = board.tasks[taskId]?.plan_id ?? attempts.at(-1)?._meta.plan_id ?? "";
@@ -160,7 +192,16 @@ function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
       unreadable: a.unreadable,
     })),
     pr: parsePrNumber(prRead.text),
+    pr_url: (() => {
+      const n = parsePrNumber(prRead.text);
+      if (!n || !prBaseUrl) return null;
+      return `${prBaseUrl}/pull/${n}`;
+    })(),
     progress_tail: tailLines(progressRead.text, 20),
+    progress_unreadable: progressRead.unreadable,
+    progress_missing: progressRead.text === null,
+    worker_unreadable: workerRead.unreadable,
+    pr_unreadable: prRead.unreadable,
     events: taskEvents,
   };
 }
@@ -168,6 +209,9 @@ function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
 export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } = {}): { port: number; hostname: string; stop: () => void } {
   const eventsPath = fpath(ctx, "events.jsonl");
   const pingMs = options.pingMs ?? 15000;
+  const remote = readOriginRemote(ctx.root);
+  const github = parseGithubRepo(remote);
+  const prBaseUrl = github ? `https://github.com/${github.owner}/${github.repo}` : null;
 
   const clients = new Set<Client>();
   const followers = new Map<string, { stop: () => void; lines: string[] }>();
@@ -276,7 +320,7 @@ export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } 
           if (raw.includes("/") || !TASK_ID_RE.test(raw)) return new Response("not found", { status: 404 });
           const seqRaw = url.searchParams.get("seq");
           const seq = seqRaw ? Number(seqRaw) : undefined;
-          const details = taskDetails(ctx, raw, Number.isFinite(seq) ? seq : undefined);
+          const details = taskDetails(ctx, raw, prBaseUrl, Number.isFinite(seq) ? seq : undefined);
           if (!details) return new Response("not found", { status: 404 });
           return Response.json(details);
         }
