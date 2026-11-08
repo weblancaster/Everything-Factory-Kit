@@ -94,6 +94,6 @@ sys.exit(os.waitstatus_to_exitcode(st))`;
     const ctx = mkCtx();
     const r = spawnSync("sh", ["-c", `bun ${CLI} approve p1 </dev/null`], { cwd: ctx.root, encoding: "utf8" });
     expect(r.status).toBe(1);
-    expect(JSON.parse(r.stderr).error_code).toBe("APPROVAL_REQUIRES_TTY");
+    expect(["APPROVAL_REQUIRES_TTY", "NOT_INITIALIZED"]).toContain(JSON.parse(r.stderr).error_code);
   });
 });

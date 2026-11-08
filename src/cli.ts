@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
+import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { EfkError } from "./errors";
@@ -22,6 +24,10 @@ import { buildView } from "./watch/model";
 import { watch } from "./watch/server";
 import pkg from "../package.json";
 import { guide } from "./commands/guide";
+import { history, historyText } from "./commands/history";
+import { migrate } from "./commands/migrate";
+import { unlockForce } from "./commands/unlock";
+import type { Actor } from "./events";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
 
@@ -38,12 +44,15 @@ const HELP = `efk <verb> [args] [flags]
   board
   resume
   stats  [--history]
+  history  [--task id|--plan id] [--json]
+  migrate
+  unlock --force
   watch  [--port 4747] [--once]
   run-loop  --role <role> [--once]
   doctor  [--canary] [--adapter <name>]
   exec  <file> [args...]
   render
-  -v/--version, -h/--help, --expect-version N
+  -v/--version, -h/--help, --expect-version N, --op-id <id>
 Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: docs/getting-started.md
 `;
 
@@ -88,6 +97,23 @@ function loadStatsSources(ctx: Ctx, history: boolean): { sources: StatsSource[];
   return { sources, missing };
 }
 
+const PROCESS_SESSION = process.env.EFK_SESSION ?? randomUUID();
+
+function parseActor(raw: string): Actor {
+  const m = /^(human|agent):(.+)$/.exec(raw.trim());
+  if (!m || !m[2]) throw new EfkError("ACTOR_INVALID", "EFK_ACTOR must be `agent:<id>` or `human:<id>`.", "Set EFK_ACTOR to a valid actor identifier.");
+  return { kind: m[1] as "human" | "agent", id: m[2], session: PROCESS_SESSION };
+}
+
+function deriveActor(base: Ctx, interactive: boolean): Actor {
+  if (process.env.EFK_ACTOR) {
+    const a = parseActor(process.env.EFK_ACTOR);
+    return { ...a, session: process.env.EFK_SESSION ?? a.session };
+  }
+  if (!base.harness && interactive) return { kind: "human", id: os.userInfo().username, session: process.env.EFK_SESSION ?? PROCESS_SESSION };
+  return { kind: "agent", id: base.harness ?? "unknown", session: process.env.EFK_SESSION ?? PROCESS_SESSION };
+}
+
 export async function run(argv: string[], ctx: Ctx): Promise<number> {
   try {
     let parsed;
@@ -96,7 +122,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         args: argv, allowPositionals: true,
         options: {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
-          "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
+          "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
+          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -115,7 +142,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       return 0;
     }
 
-    const c: Ctx = { ...ctx, expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion };
+    const interactive = (positionals[0] === "approve" && !(values["by-chat"] ?? false)) || (positionals[0] === "unlock");
+    const c: Ctx = {
+      ...ctx,
+      expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion,
+      actor: deriveActor(ctx, interactive),
+      opId: values["op-id"] ?? randomUUID(),
+    };
     const [verb, a, b] = positionals;
     const need = (v: string | undefined, what: string): string => {
       if (!v) throw new EfkError("USAGE", `missing ${what}`, "Run `efk --help`.");
@@ -163,6 +196,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(canonicalJson(stats(sources, missing)));
         break;
       }
+      case "history": {
+        const rows = history(c, { taskId: values.task, planId: values.plan });
+        if (values.json) out(rows);
+        else out(historyText(rows));
+        break;
+      }
+      case "migrate": out(migrate(c)); break;
+      case "unlock": {
+        if (!values.force) throw new EfkError("USAGE", "usage: efk unlock --force", "Pass `--force` to unlock.");
+        out(unlockForce(c));
+        break;
+      }
       case "watch": {
         if (values.once) {
           out(buildView(loadConfig(c), readEvents(c)));
@@ -184,9 +229,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
 }
 
 if (import.meta.main) {
+  const harness = process.env.EFK_HARNESS ?? null;
   const ctx: Ctx = {
     root: process.cwd(), now: () => new Date(), prompter: ttyPrompter, expectVersion: null,
-    harness: process.env.EFK_HARNESS ?? null, model: process.env.EFK_MODEL ?? null,
+    harness, model: process.env.EFK_MODEL ?? null,
+    actor: { kind: "agent", id: harness ?? "unknown", session: PROCESS_SESSION },
+    opId: randomUUID(),
   };
   process.exit(await run(process.argv.slice(2), ctx));
 }

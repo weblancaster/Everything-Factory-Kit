@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Prompter } from "./prompter";
+import type { Actor } from "./events";
 
 export type Ctx = {
   root: string;
@@ -9,6 +10,8 @@ export type Ctx = {
   expectVersion: number | null;
   harness: string | null;
   model: string | null;
+  actor: Actor;
+  opId: string;
   /** Test seams for worker timing. */
   graceMs?: number;
   canaryTimeoutMs?: number;

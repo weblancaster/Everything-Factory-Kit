@@ -1,21 +1,32 @@
 import type { Envelope } from "./events";
 
 export type TaskStatus =
-  | "queued" | "claimed" | "submitted" | "verified_pass" | "verified_fail" | "released" | "blocked_founder" | "blocked";
+  | "queued" | "claimed" | "submitted" | "verified_pass" | "verified_fail" | "released" | "blocked_founder" | "blocked" | "cancelled";
 
 export type TaskState = {
   task_id: string; plan_id: string; role: string; lineage_id: string; status: TaskStatus; tier: string;
   attempt: number; run_id: string | null; contract_sha256: string | null; artifacts_sha256: string | null;
   claimed_at: string | null; queued_seq: number; last_error: string | null;
 };
+
+export type PlanState = {
+  approved_at: string | null;
+  approved_via: "chat" | "tty" | null;
+  latest_sha256: string | null;
+  approved_sha256: string | null;
+  plan_body: string | null;
+  challenge_sha256: string | null;
+  quote: string | null;
+};
+
 export type Board = {
   state_version: number;
-  plans: Record<string, { approved_at: string | null; approved_via: "chat" | "tty" | null }>;
+  plans: Record<string, PlanState>;
   tasks: Record<string, TaskState>;
 };
 
 const STATUSES: readonly string[] = [
-  "queued", "claimed", "submitted", "verified_pass", "verified_fail", "released", "blocked_founder", "blocked",
+  "queued", "claimed", "submitted", "verified_pass", "verified_fail", "released", "blocked_founder", "blocked", "cancelled",
 ];
 
 /** Pure fold: the board is nothing but a function of the event log. */
@@ -23,23 +34,56 @@ export function replay(events: readonly Envelope[]): Board {
   const board: Board = { state_version: 0, plans: {}, tasks: {} };
   for (const e of events) {
     board.state_version = e.state_version;
-    if (e.event === "plan_added" && e.plan_id) board.plans[e.plan_id] = { approved_at: null, approved_via: null };
+    if ((e.event === "plan_added" || e.event === "plan_revised") && e.plan_id) {
+      const prev = board.plans[e.plan_id] ?? {
+        approved_at: null,
+        approved_via: null,
+        latest_sha256: null,
+        approved_sha256: null,
+        plan_body: null,
+        challenge_sha256: null,
+        quote: null,
+      };
+      board.plans[e.plan_id] = {
+        ...prev,
+        latest_sha256: e.plan_sha256 ?? prev.latest_sha256,
+        plan_body: e.plan_body ?? prev.plan_body,
+      };
+    }
     if (e.event === "plan_approved" && e.plan_id) {
       const via = e.approved_via === "chat" || e.approved_via === "tty" ? e.approved_via : null;
-      board.plans[e.plan_id] = { approved_at: e.ts, approved_via: via };
+      const prev = board.plans[e.plan_id] ?? {
+        approved_at: null,
+        approved_via: null,
+        latest_sha256: null,
+        approved_sha256: null,
+        plan_body: null,
+        challenge_sha256: null,
+        quote: null,
+      };
+      board.plans[e.plan_id] = {
+        ...prev,
+        approved_at: e.ts,
+        approved_via: via,
+        approved_sha256: e.plan_sha256 ?? prev.approved_sha256,
+        challenge_sha256: e.challenge_sha256 ?? null,
+        quote: e.quote ?? null,
+      };
     }
     if (!e.task_id) continue;
     if (e.event === "task_queued") {
+      const prev = board.tasks[e.task_id];
       board.tasks[e.task_id] = {
-        task_id: e.task_id, plan_id: e.plan_id ?? "", role: e.role ?? "", lineage_id: e.lineage_id ?? e.task_id,
-        status: "queued", tier: e.tier ?? "AUTO", attempt: 0, run_id: null, contract_sha256: null,
-        artifacts_sha256: null, claimed_at: null, queued_seq: e.seq, last_error: null,
+        task_id: e.task_id, plan_id: e.plan_id ?? prev?.plan_id ?? "", role: e.role ?? prev?.role ?? "", lineage_id: e.lineage_id ?? prev?.lineage_id ?? e.task_id,
+        status: "queued", tier: e.tier ?? prev?.tier ?? "AUTO", attempt: prev?.attempt ?? 0, run_id: prev?.run_id ?? null, contract_sha256: prev?.contract_sha256 ?? null,
+        artifacts_sha256: prev?.artifacts_sha256 ?? null, claimed_at: null, queued_seq: e.seq, last_error: null,
       };
       continue;
     }
     const t = board.tasks[e.task_id];
     if (!t) continue;
     if (e.tier) t.tier = e.tier;
+    if (e.role) t.role = e.role;
     if (e.attempt !== null) t.attempt = e.attempt;
     if (e.run_id) t.run_id = e.run_id;
     if (e.status && STATUSES.includes(e.status)) t.status = e.status as TaskStatus;
@@ -51,6 +95,7 @@ export function replay(events: readonly Envelope[]): Board {
     }
     if (e.event === "submitted") t.artifacts_sha256 = e.artifacts_sha256;
     if (e.status === "queued") t.queued_seq = e.seq;
+    if (e.event === "task_cancelled") t.status = "cancelled";
   }
   return board;
 }

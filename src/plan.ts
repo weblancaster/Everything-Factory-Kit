@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { EfkError } from "./errors";
 import { parseYaml, type Config } from "./config";
-import { TIERS, type Tier } from "./events";
+import { TIERS, readEvents, type Tier } from "./events";
 import type { Ctx } from "./ctx";
 import { planPath } from "./state";
+import { replay } from "./replay";
 
 export type PlanTask = { id: string; role: string; description: string; checks: string[]; rubric: { id: string; criterion: string }[] };
 export type Plan = { id: string; tier: Tier; tasks: PlanTask[] };
@@ -33,5 +34,8 @@ export function parsePlan(text: string, cfg: Config): Plan {
 }
 
 export function loadPlan(ctx: Ctx, cfg: Config, planId: string): Plan {
-  return parsePlan(readFileSync(planPath(ctx, planId), "utf8"), cfg);
+  const fromLog = replay(readEvents(ctx)).plans[planId]?.plan_body;
+  if (typeof fromLog === "string" && fromLog.trim() !== "") return parsePlan(fromLog, cfg);
+  if (existsSync(planPath(ctx, planId))) return parsePlan(readFileSync(planPath(ctx, planId), "utf8"), cfg);
+  throw new EfkError("PLAN_NOT_FOUND", `No plan ${planId}.`, "Run `efk plan add <file>` first.");
 }

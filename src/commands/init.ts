@@ -30,6 +30,7 @@ export function init(ctx: Ctx, draftPath: string): void {
   writeFileSync(join(ctx.root, "FACTORY.md"), factoryMd);
   if (!existsSync(join(ctx.root, "AGENTS.md"))) writeFileSync(join(ctx.root, "AGENTS.md"), renderAgentsMd(factoryMd)); // never clobbers a hand-written AGENTS.md
   writeFileSync(fpath(ctx, "events.jsonl"), "");
+  writeFileSync(fpath(ctx, "format"), "2\n");
   writeFileSync(fpath(ctx, "lessons.jsonl"), "");
   writeFileSync(fpath(ctx, "board.json"), canonicalJson({ state_version: 0, plans: {}, tasks: {} }));
   const gi = join(ctx.root, ".gitignore");

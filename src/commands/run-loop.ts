@@ -37,7 +37,7 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
   for (;;) {
     const claimed = Object.values(replay(readEvents(ctx)).tasks).filter((t) => t.status === "claimed").length;
     if (claimed >= cfg.budgets.max_active_runs) throw new EfkError("MAX_ACTIVE_RUNS", `${claimed} runs already claimed (max_active_runs ${cfg.budgets.max_active_runs}).`, "Submit or let those claims expire first.");
-    const runCtx = { ...ctx, harness: role.adapter ?? null, model: adapter.model ?? null };
+    const runCtx = { ...ctx, harness: role.adapter ?? null, model: adapter.model ?? null, opId: `${ctx.opId || "run-loop"}-${Date.now()}-${Math.random().toString(16).slice(2)}` };
     const n = next(runCtx, roleId) as { task: string | null; run_id?: string; capsule?: string };
     if (!n.task || !n.run_id || !n.capsule) return results;
 
@@ -49,7 +49,7 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
       root: resolve(ctx.root),
       model: adapter.model ?? "",
     });
-    const env = filterEnv(process.env, role.env_allow, { EFK_RUN_ID: n.run_id, EFK_RUN_DIR: dir });
+    const env = filterEnv(process.env, role.env_allow, { EFK_RUN_ID: n.run_id, EFK_RUN_DIR: dir, EFK_SESSION: n.run_id });
     const started = Date.now();
     const workerLogPath = resolve(fpath(ctx, "runs", n.run_id, "worker.log"));
     const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: workerLogPath });

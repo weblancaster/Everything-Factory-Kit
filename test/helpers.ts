@@ -14,7 +14,17 @@ export const echoPhrase = (p: string) => /phrase to confirm: (.*)\n/.exec(p)?.[1
 
 export function mkCtx(over: Partial<Ctx> = {}): Ctx {
   const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "efk-"));
-  return { root, now: () => new Date(), prompter: fakePrompter(echoPhrase), expectVersion: null, harness: "test", model: null, ...over };
+  return {
+    root,
+    now: () => new Date(),
+    prompter: fakePrompter(echoPhrase),
+    expectVersion: null,
+    harness: "test",
+    model: null,
+    actor: { kind: "agent", id: "test", session: "test-session" },
+    opId: "",
+    ...over,
+  };
 }
 
 export async function cli(ctx: Ctx, ...argv: string[]): Promise<{ code: number; out: string; err: string }> {

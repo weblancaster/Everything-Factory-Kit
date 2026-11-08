@@ -9,7 +9,7 @@ import { loadPlan } from "../plan";
 import { canonicalJson, replay, type TaskState } from "../replay";
 import { readEvents } from "../events";
 import { scrubString } from "../scrub";
-import { artifactsDir, assertPlanIntact, effectiveTier, mutate, runDir, type Tx } from "../state";
+import { artifactsDir, assertPlanIntact, effectiveTier, mutate, needsMigrate, runDir, type Tx } from "../state";
 import { prependOwnExecDirToPath, rewriteSelfEfkCommand, runShell } from "../shell";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -161,6 +161,21 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
       task: t.task_id, run_id, attempt, state_version: tx.board().state_version,
       capsule: `.factory/runs/${run_id}/capsule.md`, rubric: `.factory/runs/${run_id}/rubric.json`, artifacts_dir: `.factory/artifacts/${run_id}`,
     };
+  }, {
+    onDuplicate: (events, b) => {
+      const claimed = [...events].reverse().find((e) => e.op_id === ctx.opId && e.event === "claimed");
+      if (!claimed?.run_id || !claimed.task_id || claimed.attempt === null)
+        return { task: null, state_version: b.state_version };
+      return {
+        task: claimed.task_id,
+        run_id: claimed.run_id,
+        attempt: claimed.attempt,
+        state_version: b.state_version,
+        capsule: `.factory/runs/${claimed.run_id}/capsule.md`,
+        rubric: `.factory/runs/${claimed.run_id}/rubric.json`,
+        artifacts_dir: `.factory/artifacts/${claimed.run_id}`,
+      };
+    },
   });
 }
 
@@ -364,5 +379,6 @@ export function resume(ctx: Ctx): string {
 
 /** Runs the claim-expiry sweep, then prints the derived board. */
 export function board(ctx: Ctx): string {
+  if (needsMigrate(ctx)) return canonicalJson(replay(readEvents(ctx)));
   return mutate(ctx, (tx) => canonicalJson(tx.board()));
 }
