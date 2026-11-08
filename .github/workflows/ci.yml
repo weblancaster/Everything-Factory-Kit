@@ -75,10 +75,10 @@ jobs:
         shell: pwsh
         run: |
           $binDir = Split-Path -Parent (Resolve-Path "${{ matrix.binary }}")
-          $env:Path = "$binDir"
+          $env:Path = "$binDir;C:\Windows\System32"
           Write-Host "Restricted PATH=$env:Path"
-          where.exe bun 2>$null; if ($LASTEXITCODE -ne 0) { Write-Host "bun not found" }
-          where.exe git 2>$null; if ($LASTEXITCODE -ne 0) { Write-Host "git not found" }
-          where.exe sh 2>$null; if ($LASTEXITCODE -ne 0) { Write-Host "sh not found" }
+          C:\Windows\System32\where.exe bun 2>$null; if ($LASTEXITCODE -ne 0) { Write-Host "bun not found" }
+          C:\Windows\System32\where.exe git 2>$null; if ($LASTEXITCODE -ne 0) { Write-Host "git not found" }
+          C:\Windows\System32\where.exe sh 2>$null; if ($LASTEXITCODE -ne 0) { Write-Host "sh not found" }
       - name: Portable smoke
         run: bun scripts/portable-smoke.ts ${{ matrix.binary }}
