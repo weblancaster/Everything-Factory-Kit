@@ -233,12 +233,12 @@ export const PAGE = String.raw`<!doctype html>
       <article class="card metric" aria-describedby="m-build-help">
         <h3>Median build</h3>
         <div id="m-build" class="big mono">—</div>
-        <p id="m-build-help" class="sub">How computed: median claimed→submitted duration for attempts with both timestamps.</p>
+        <p id="m-build-help" class="sub">How computed: median claimed&rarr;submitted duration for attempts with both timestamps.</p>
       </article>
       <article class="card metric" aria-describedby="m-check-help">
         <h3>Median check</h3>
         <div id="m-check" class="big mono">—</div>
-        <p id="m-check-help" class="sub">How computed: median submitted→verified duration for attempts with both timestamps.</p>
+        <p id="m-check-help" class="sub">How computed: median submitted&rarr;verified duration for attempts with both timestamps.</p>
       </article>
       <article class="card metric" aria-describedby="m-fail-help">
         <h3>Top failing checks</h3>
@@ -543,7 +543,7 @@ export const PAGE = String.raw`<!doctype html>
     byId("health").textContent = health;
     byId("health").className = "pill " + (view.health === "needs_you" ? "bad" : (view.health === "running" ? "warn" : "ok"));
     byId("fresh").textContent = "Last event " + fmtAgo(view.last_event_ts);
-    byId("counts").textContent = "P " + view.counts.planning + " · B " + view.counts.producing + " · V " + view.counts.verifying + " · R " + view.counts.releasing + " · S " + view.counts.released;
+    byId("counts").textContent = view.counts.planning + " planning · " + view.counts.producing + " producing · " + view.counts.verifying + " verifying · " + view.counts.releasing + " releasing · " + view.counts.released + " released";
 
     var scrub = byId("scrub");
     scrub.max = String(Math.max(1, view.seq || 1));

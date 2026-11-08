@@ -151,6 +151,16 @@ const median = (vals: number[]): number | null => {
   return (a + b) / 2;
 };
 
+const planPrefix = (planId: string): string => {
+  const idx = planId.indexOf("-");
+  return idx === -1 ? planId : planId.slice(0, idx);
+};
+
+const supersedingPlanPattern = (planId: string): RegExp => {
+  const prefix = planPrefix(planId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${prefix}r\\d+-`);
+};
+
 const posFromStatus = (status: TaskStatus, role: string | null, verifyRole: string | null): TokenPos => {
   switch (status) {
     case "queued":
@@ -211,7 +221,10 @@ function lastWorkerLine(root: string | undefined, runId: string | null): string 
     const line = lines[i];
     if (!line) continue;
     const parsed = parseActivityLine(line);
-    if (parsed.line.trim() !== "") return parsed.line;
+    const trimmed = parsed.line.trim();
+    if (trimmed === "") continue;
+    if (/^[a-z_]+$/.test(trimmed)) continue;
+    return parsed.line;
   }
   return null;
 }
@@ -361,9 +374,28 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   tokens.sort((a, b) => a.task_id.localeCompare(b.task_id));
 
   const approveWaiting = [...planAdded.keys()].filter((id) => !planApproved.has(id));
-  const founderWaiting = tokens.filter((t) => t.status === "blocked_founder").map((t) => t.task_id);
 
   const nowMs = now.getTime();
+
+  const releasedPlans: Array<{ plan_id: string; task_id: string; released_at_ms: number }> = [];
+  for (const e of picked) {
+    if (e.event !== "released" || !e.plan_id || !e.task_id) continue;
+    releasedPlans.push({ plan_id: e.plan_id, task_id: e.task_id, released_at_ms: Date.parse(e.ts) });
+  }
+  releasedPlans.sort((a, b) => a.released_at_ms - b.released_at_ms || a.task_id.localeCompare(b.task_id));
+
+  const supersededByTask = new Map<string, string>();
+  for (const t of tokens) {
+    if (t.status !== "blocked" && t.status !== "blocked_founder") continue;
+    const blockedAt = Date.parse(t.since);
+    const planMatcher = supersedingPlanPattern(t.plan_id);
+    const hit = releasedPlans.find((c) => c.released_at_ms > blockedAt && c.plan_id !== t.plan_id && planMatcher.test(c.plan_id));
+    if (hit) supersededByTask.set(t.task_id, hit.task_id);
+  }
+
+  const founderWaiting = tokens
+    .filter((t) => t.status === "blocked_founder" && !supersededByTask.has(t.task_id))
+    .map((t) => t.task_id);
 
   const readFailReason = (taskId: string, runId: string | null, fallback: string | null): string => {
     if (!runId || !options.root) return fallback ?? "unknown";
@@ -418,7 +450,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
         waited_ms: Math.max(0, nowMs - Date.parse(t.since)),
       })),
     ...tokens
-      .filter((t) => t.status === "blocked_founder" || t.status === "blocked")
+      .filter((t) => (t.status === "blocked_founder" || t.status === "blocked") && !supersededByTask.has(t.task_id))
       .map((t) => {
         const runId = taskMeta.get(t.task_id)?.run_id ?? t.task_id;
         const failCount = taskFailCount.get(t.task_id) ?? 0;
@@ -547,17 +579,23 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       bucket = "producing";
       stateLabel = "Failed checks";
     } else if (status === "blocked" || status === "blocked_founder") {
-      const stage = taskLastStage.get(t.task_id);
-      if (stage === "PLAN") bucket = "planning";
-      else if (stage === "PRODUCE") bucket = "producing";
-      else if (stage === "VERIFY") bucket = "verifying";
-      else if (stage === "RELEASE") bucket = "releasing";
-      else bucket = "producing";
-      stateLabel = "Blocked";
+      const supersededBy = supersededByTask.get(t.task_id);
+      if (supersededBy) {
+        bucket = "released";
+        stateLabel = `Superseded by ${supersededBy}`;
+      } else {
+        const stage = taskLastStage.get(t.task_id);
+        if (stage === "PLAN") bucket = "planning";
+        else if (stage === "PRODUCE") bucket = "producing";
+        else if (stage === "VERIFY") bucket = "verifying";
+        else if (stage === "RELEASE") bucket = "releasing";
+        else bucket = "producing";
+        stateLabel = "Blocked";
+      }
     }
 
     let look: RowLook = null;
-    if (status === "blocked" || status === "blocked_founder") look = "blocked";
+    if ((status === "blocked" || status === "blocked_founder") && !supersededByTask.has(t.task_id)) look = "blocked";
     else if (status === "claimed" && hbMs !== null && hbMs > QUIET_MS) look = "quiet";
     else if (usualMs !== null && elapsed > usualMs * 2) look = "slow";
 
@@ -681,7 +719,8 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   for (const e of picked) {
     if (e.event === "claimed" && e.task_id && e.run_id) {
       const role = e.role ?? "unknown";
-      const modelName = e.model ?? (roleToAdapter.get(role) ? cfg.adapters[roleToAdapter.get(role) ?? ""]?.model ?? null : null);
+      const adapter = roleToAdapter.get(role) ?? null;
+      const modelName = e.model ?? (adapter ? cfg.adapters[adapter]?.model ?? null : null);
       const bucket = ensureModel(role, modelName ?? null);
       const attemptKey = `${e.task_id}\u0000${e.attempt ?? 0}`;
       bucket.attempts.add(attemptKey);
@@ -691,27 +730,46 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     if (e.event === "submitted" && e.run_id) runSubmittedAt.set(e.run_id, Date.parse(e.ts));
     if ((e.event === "verified_pass" || e.event === "verified_fail") && e.task_id) {
       const attemptKey = `${e.task_id}\u0000${e.attempt ?? 0}`;
-      const key = attemptToModel.get(attemptKey);
-      if (!key) continue;
-      const bucket = byModel.get(key);
-      if (!bucket) continue;
-      if (e.event === "verified_pass") bucket.pass += 1;
-      else bucket.fail += 1;
 
-      const taskKey = e.task_id;
-      if (!firstVerdictByTask.has(taskKey) && (e.attempt ?? 0) === 1) {
-        firstVerdictByTask.add(taskKey);
-        bucket.firstPassDen += 1;
-        if (e.event === "verified_pass") bucket.firstPassNum += 1;
+      const key = attemptToModel.get(attemptKey);
+      if (key) {
+        const buildBucket = byModel.get(key);
+        if (buildBucket) {
+          if (e.event === "verified_pass") buildBucket.pass += 1;
+          else buildBucket.fail += 1;
+
+          const taskKey = e.task_id;
+          if (!firstVerdictByTask.has(taskKey) && (e.attempt ?? 0) === 1) {
+            firstVerdictByTask.add(taskKey);
+            buildBucket.firstPassDen += 1;
+            if (e.event === "verified_pass") buildBucket.firstPassNum += 1;
+          }
+
+          const runId = e.run_id;
+          if (runId) {
+            const started = runClaimedAt.get(runId);
+            const submitted = runSubmittedAt.get(runId);
+            if (started !== undefined && submitted !== undefined) {
+              buildBucket.durations.push(Date.parse(e.ts) - started);
+            }
+          }
+        }
       }
 
-      const runId = e.run_id;
-      if (runId) {
-        const started = runClaimedAt.get(runId);
-        const submitted = runSubmittedAt.get(runId);
-        if (started !== undefined && submitted !== undefined) {
-          bucket.durations.push(Date.parse(e.ts) - started);
-        }
+      const verifyRoleId = e.role ?? verifyRole ?? "unknown";
+      const verifyAdapter = roleToAdapter.get(verifyRoleId) ?? null;
+      const verifyModel = verifyAdapter ? cfg.adapters[verifyAdapter]?.model ?? null : e.model ?? null;
+      const verifyBucket = ensureModel(verifyRoleId, verifyModel);
+      verifyBucket.attempts.add(attemptKey);
+      if (e.event === "verified_pass") verifyBucket.pass += 1;
+      else verifyBucket.fail += 1;
+      if ((e.attempt ?? 0) === 1) {
+        verifyBucket.firstPassDen += 1;
+        if (e.event === "verified_pass") verifyBucket.firstPassNum += 1;
+      }
+      if (e.run_id) {
+        const submitted = runSubmittedAt.get(e.run_id);
+        if (submitted !== undefined) verifyBucket.durations.push(Date.parse(e.ts) - submitted);
       }
     }
   }
@@ -757,7 +815,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       verifying: pipeline.verifying.length,
       releasing: pipeline.releasing.length,
       released: pipeline.released.length,
-      blocked: tokens.filter((t) => t.status === "blocked" || t.status === "blocked_founder").length,
+      blocked: tokens.filter((t) => (t.status === "blocked" || t.status === "blocked_founder") && !supersededByTask.has(t.task_id)).length,
     },
     pipeline,
     metrics: {
