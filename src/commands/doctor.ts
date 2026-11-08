@@ -21,6 +21,11 @@ const isExecutableFile = (p: string) => {
   }
 };
 
+export function modelFamily(model: string): string {
+  const tail = (model.split("/").pop() ?? model).toLowerCase();
+  return /^[^-.]+/.exec(tail)?.[0] ?? tail;
+}
+
 /** Static checks: config loads, adapters resolve, worker binaries exist, pull-mode env exposure is flagged. */
 export function doctor(ctx: Ctx): Finding[] {
   const cfg = loadConfig(ctx);
@@ -31,6 +36,31 @@ export function doctor(ctx: Ctx): Finding[] {
     const bin = firstWord(cmd);
     const ok = bin.includes("/") ? isExecutableFile(bin) : onPath(bin);
     out.push(ok ? { level: "OK", code: "ADAPTER_BIN_FOUND", message: `adapter ${name}: ${bin}` } : { level: "ERROR", code: "ADAPTER_BIN_MISSING", message: `adapter ${name}: ${bin.includes("/") ? `\`${bin}\` is not an executable file` : `\`${bin}\` is not on PATH`}` });
+  }
+  const produceWithModel = cfg.roles
+    .filter((x) => x.stage === "PRODUCE")
+    .flatMap((r) => {
+      const a = r.adapter ? cfg.adapters[r.adapter] : undefined;
+      if (a?.mode !== "run" || !a.model) return [];
+      return [{ roleId: r.id, family: modelFamily(a.model) }];
+    });
+  if (produceWithModel.length > 0) {
+    for (const v of cfg.roles.filter((x) => x.stage === "VERIFY")) {
+      const a = v.adapter ? cfg.adapters[v.adapter] : undefined;
+      if (a?.mode !== "run") continue;
+      if (!a.model) {
+        out.push({ level: "WARN", code: "MODEL_FAMILY_UNKNOWN", message: `role ${v.id}: set adapters.${v.adapter}.model so doctor can check the checker uses a different model family` });
+        continue;
+      }
+      const fv = modelFamily(a.model);
+      for (const p of produceWithModel) {
+        out.push(
+          p.family === fv
+            ? { level: "WARN", code: "SAME_MODEL_FAMILY", message: `role ${p.roleId} and role ${v.id} both use ${fv} models; use a different model family for the checker` }
+            : { level: "OK", code: "MODEL_FAMILY_SPLIT", message: `role ${p.roleId} (${p.family}) vs role ${v.id} (${fv})` },
+        );
+      }
+    }
   }
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE" || x.stage === "VERIFY")) {
     const a = r.adapter ? cfg.adapters[r.adapter] : undefined;
