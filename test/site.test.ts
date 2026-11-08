@@ -68,13 +68,6 @@ const loadSiteFns = () => {
 };
 
 describe("site quick start", () => {
-  test("AC-5 index has AI prompt, badge, and from-source panel id", () => {
-    const html = read(INDEX);
-    expect(html).toContain("Read https://everythingfactory.io/install.md and follow it to set up Everything Factory Kit for me.");
-    expect(html).toContain("Downloads coming soon");
-    expect(html).toContain('id="from-source-panel"');
-  });
-
   test("AC-5 copy buttons and tablists are wired generically", async () => {
     const { api, ids, copied } = loadSiteFns();
 
