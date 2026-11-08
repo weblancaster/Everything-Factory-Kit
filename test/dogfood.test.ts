@@ -42,6 +42,11 @@ describe("dogfood factory", () => {
   });
 
   test("AC-6 doctor on factory/draft.yaml reports MODEL_FAMILY_SPLIT for build vs review", async () => {
+    const draftText = readFileSync(DRAFT, "utf8");
+    expect(draftText).toContain("--model {model}");
+    expect(draftText).not.toContain("--model github-copilot/gpt-5.3-codex");
+    expect(draftText).not.toContain("--model github-copilot/claude-sonnet-5.5");
+
     const ctx = mkCtx();
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
     expect((await cli(ctx, "init", "--from", join(ctx.root, "factory", "draft.yaml"))).code).toBe(0);

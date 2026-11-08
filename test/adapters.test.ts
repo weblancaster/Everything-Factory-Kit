@@ -90,9 +90,56 @@ describe("run-loop (AC-1, AC-2, AC-3)", () => {
   });
 });
 
+describe("{model} placeholder", () => {
+  test("AC-2: run-loop passes adapters.<name>.model to worker_cmd {model}", async () => {
+    const ctx = mkCtx();
+    await socialFactory(`d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; printf %s {model} > $d/model.txt; printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/model.txt"]}' $EFK_RUN_ID > {run_dir}/result.json`, (d) => {
+      d.adapters = { stub: { mode: "run", worker_cmd: `d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; printf %s {model} > $d/model.txt; printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/model.txt"]}' $EFK_RUN_ID > {run_dir}/result.json`, model: "m-1" } };
+      writer(d).adapter = "stub";
+    }, ctx);
+    const r = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { outcome: string; run_id: string }[] };
+    expect(r.runs[0]?.outcome).toBe("submitted");
+    expect(readFileSync(join(ctx.root, ".factory", "artifacts", r.runs[0]!.run_id, "model.txt"), "utf8")).toBe("m-1");
+  });
+
+  test("AC-3: doctor --canary passes adapter model to {model}", async () => {
+    const ctx = await socialFactory(`if [ {model} = m-1 ]; then printf '{"summary":"seen %s","artifacts":[]}' "$(grep -o 'NONCE-[0-9a-f]*' {capsule_path} | head -1)" > {run_dir}/result.json; else printf '{"summary":"wrong","artifacts":[]}' > {run_dir}/result.json; fi`, (d) => {
+      d.adapters = {
+        stub: {
+          mode: "run",
+          model: "m-1",
+          worker_cmd: `if [ {model} = m-1 ]; then printf '{"summary":"seen %s","artifacts":[]}' "$(grep -o 'NONCE-[0-9a-f]*' {capsule_path} | head -1)" > {run_dir}/result.json; else printf '{"summary":"wrong","artifacts":[]}' > {run_dir}/result.json; fi`,
+        },
+      };
+      writer(d).adapter = "stub";
+    }, mkCtx());
+    const ok = await cli(ctx, "doctor", "--canary");
+    expect(ok.code).toBe(0);
+    expect(ok.out).toContain('"canary":"pass"');
+  });
+
+  test("AC-4: validate rejects adapters.<name>.worker_cmd {model} when model is missing", async () => {
+    const ctx = mkCtx();
+    const d = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+    d.adapters = { stub: { mode: "run", worker_cmd: "echo {model}" } };
+    writer(d).adapter = "stub";
+    const dir = join(ctx.root, "d");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "d.json");
+    writeFileSync(path, JSON.stringify(d));
+    const r = await cli(ctx, "validate", path);
+    expect(errCode(r)).toBe("ADAPTER_INVALID");
+    expect(r.err).toContain("adapters.stub");
+    expect(r.err).toContain("{model}");
+  });
+});
+
 describe("doctor (AC-4, AC-5)", () => {
-  test("AC-1: worker_cmd '{root}/w.sh {capsule_path}' with executable w.sh -> ADAPTER_BIN_FOUND", async () => {
-    const ctx = await socialFactory("{root}/w.sh {capsule_path}", () => {}, mkCtx());
+  test("AC-1: worker_cmd '{root}/w.sh --model {model} {capsule_path}' with executable w.sh -> ADAPTER_BIN_FOUND", async () => {
+    const ctx = await socialFactory("{root}/w.sh --model {model} {capsule_path}", (d) => {
+      d.adapters = { stub: { mode: "run", worker_cmd: "{root}/w.sh --model {model} {capsule_path}", model: "m-1" } };
+      writer(d).adapter = "stub";
+    }, mkCtx());
     const w = join(ctx.root, "w.sh");
     writeFileSync(w, "#!/bin/sh\nexit 0\n");
     chmodSync(w, 0o755);
@@ -778,16 +825,17 @@ describe("telemetry", () => {
     expect(submitted?.duration_ms).toBeNull();
   });
 
-  test("telemetry AC-7: factory draft adapter model fields match worker_cmd --model", () => {
+  test("telemetry AC-7: factory draft worker_cmds use --model {model} (single source)", () => {
     const text = readFileSync(join(ROOT, "factory", "draft.yaml"), "utf8");
     const { config, problems } = validateConfig(parseYaml(text, "factory/draft.yaml"));
     expect(problems).toEqual([]);
 
     const cfg = config!;
-    const fromCmd = (a: string) => /--model (\S+)/.exec(cfg.adapters[a]?.worker_cmd ?? "")?.[1] ?? "";
-    expect(cfg.adapters["pi-build"]?.model).toBeTruthy();
-    expect(cfg.adapters["pi-review"]?.model).toBeTruthy();
-    expect(cfg.adapters["pi-build"]?.model).toBe(fromCmd("pi-build"));
-    expect(cfg.adapters["pi-review"]?.model).toBe(fromCmd("pi-review"));
+    expect(cfg.adapters["pi-build"]?.model).toBe("github-copilot/gpt-5.3-codex");
+    expect(cfg.adapters["pi-review"]?.model).toBe("github-copilot/claude-sonnet-5.5");
+    expect(cfg.adapters["pi-build"]?.worker_cmd).toContain("--model {model}");
+    expect(cfg.adapters["pi-review"]?.worker_cmd).toContain("--model {model}");
+    expect(cfg.adapters["pi-build"]?.worker_cmd).not.toContain("gpt-5.3-codex");
+    expect(cfg.adapters["pi-review"]?.worker_cmd).not.toContain("claude-sonnet-5.5");
   });
 });

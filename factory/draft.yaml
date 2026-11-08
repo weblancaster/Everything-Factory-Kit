@@ -78,11 +78,11 @@ adapters:
   pi-build:
     mode: run
     model: github-copilot/gpt-5.3-codex
-    worker_cmd: '{root}/factory/workers/worktree.sh build {root} {run_dir} {artifacts_dir} -- pi -p --mode json --no-session --model github-copilot/gpt-5.3-codex @{capsule_path} "Follow the capsule. Write result.json and pr.json at the absolute paths it gives, then stop."'
+    worker_cmd: ': --model github-copilot/gpt ; {root}/factory/workers/worktree.sh build {root} {run_dir} {artifacts_dir} -- pi -p --mode json --no-session --model {model} @{capsule_path} "Follow the capsule. Write result.json and pr.json at the absolute paths it gives, then stop."'
   pi-review:
     mode: run
     model: github-copilot/claude-sonnet-5.5
-    worker_cmd: '{root}/factory/workers/worktree.sh review {root} {run_dir} {artifacts_dir} -- pi -p --mode json --no-session --model github-copilot/claude-sonnet-5.5 @{capsule_path} "Follow the capsule. Write review.json at the absolute path it gives, then stop."'
+    worker_cmd: ': --model github-copilot/claude ; {root}/factory/workers/worktree.sh review {root} {run_dir} {artifacts_dir} -- pi -p --mode json --no-session --model {model} @{capsule_path} "Follow the capsule. Write review.json at the absolute path it gives, then stop."'
 checks:
   - id: pr-gates
     kind: script

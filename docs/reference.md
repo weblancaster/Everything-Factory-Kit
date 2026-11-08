@@ -17,6 +17,10 @@ Release outcomes reserve exit codes for every `release.command`: `0` = merged no
 
 `SKILL.md` interviews you into a draft; `seeds/` are starting points; `adapters/` holds presets (Pi, Antigravity, Claude Code, Codex; evidence in `adapters/README.md`). `efk run-loop` runs a role's `adapters.<n>.worker_cmd` headless: stdin `/dev/null`, own process group, SIGTERM then SIGKILL after `budgets.wall_sec` (attempt ends `CLAIM_EXPIRED`), env limited to that role's `env_allow` names. **Pull mode inherits the host harness env; `env_allow` does not apply** and `efk doctor` prints `WARN PULL_MODE_ENV_UNFILTERED`. `efk init` also renders `AGENTS.md` from `FACTORY.md` (`efk render` regenerates it). `efk doctor` may also print `WARN SAME_MODEL_FAMILY` and `WARN MODEL_FAMILY_UNKNOWN` from a simple model-name prefix heuristic (after the last `/`, lower-cased, stopping at the first `-` or `.`, so `gpt` vs `o3` is treated as split and aliases are not normalized).
 
+### worker_cmd placeholders
+
+`worker_cmd` supports five shell-quoted placeholders: `{root}`, `{capsule_path}`, `{run_dir}`, `{artifacts_dir}`, and `{model}`. Keep the adapter's `model:` as the single source for model-family checks in `efk doctor`; use `--model {model}` in the command rather than hardcoding the model twice.
+
 ## Known limit: the approval gate is not adversary-proof
 
 `efk approve` (and `efk release` for tier FOUNDER) requires stdin and stdout to be TTYs and a typed-back random 6-word phrase. It stops accidental self-approval. An agent that can open a pty and read the challenge can pass it. Accepted by the founder 2026-11-06; stronger approval (keychain) is not planned.

@@ -83,10 +83,16 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       bad("ADAPTER_INVALID", `adapters.${name}: needs mode run (with worker_cmd) or pull, and optional model as a non-empty string`);
       continue;
     }
+    const worker_cmd = typeof a.worker_cmd === "string" ? a.worker_cmd : undefined;
+    const model = typeof a.model === "string" ? a.model : undefined;
+    if (a.mode === "run" && worker_cmd?.includes("{model}") && !model) {
+      bad("ADAPTER_INVALID", `adapters.${name}: worker_cmd uses {model} but adapters.${name}.model is not set`);
+      continue;
+    }
     adapters[name] = {
       mode: a.mode,
-      worker_cmd: typeof a.worker_cmd === "string" ? a.worker_cmd : undefined,
-      model: typeof a.model === "string" ? a.model : undefined,
+      worker_cmd,
+      model,
     };
   }
   for (const r of roles) if (r.adapter && !adapters[r.adapter]) bad("ADAPTER_UNKNOWN", `role ${r.id}: adapter ${r.adapter} is not defined under adapters`);

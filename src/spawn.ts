@@ -6,8 +6,16 @@ export type WorkerResult = { code: number | null; timedOut: boolean };
 /** Single-quotes a value for safe interpolation into a `sh -c` command. */
 export const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
-export function interpolate(cmd: string, vars: Record<string, string>): string {
-  return cmd.replace(/\{(capsule_path|run_dir|artifacts_dir|root)\}/g, (_m, k: string) => shq(vars[k] ?? ""));
+export type InterpolateVars = {
+  capsule_path: string;
+  run_dir: string;
+  artifacts_dir: string;
+  root: string;
+  model: string;
+};
+
+export function interpolate(cmd: string, vars: InterpolateVars): string {
+  return cmd.replace(/\{(capsule_path|run_dir|artifacts_dir|root|model)\}/g, (_m, k: keyof InterpolateVars) => shq(vars[k]));
 }
 
 /** Env for a worker: exactly the allowlisted names present in the parent env, plus efk's own EFK_* vars. */

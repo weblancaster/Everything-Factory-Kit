@@ -8,6 +8,7 @@ import pkg from "../package.json";
 import { buildEvent, readEvents, validateEvent } from "../src/events";
 import { replay } from "../src/replay";
 import { reviewFailed } from "../src/commands/work";
+import { interpolate } from "../src/spawn";
 import type { Ctx } from "../src/ctx";
 
 const role = (id: string, stage: string) => ({ id, stage });
@@ -109,6 +110,28 @@ test("unknown flag -> JSON USAGE on stderr", async () => {
   expect(r.code).not.toBe(0);
   expect(errCode(r)).toBe("USAGE");
   expect(r.out).toBe("");
+});
+
+describe("interpolate", () => {
+  test("AC-1: {model} is shell-quoted", () => {
+    expect(interpolate("x --model {model}", {
+      capsule_path: "",
+      run_dir: "",
+      artifacts_dir: "",
+      root: "",
+      model: "github-copilot/gpt-5.3-codex",
+    })).toBe("x --model 'github-copilot/gpt-5.3-codex'");
+  });
+
+  test("AC-1: apostrophes in {model} are escaped safely", () => {
+    expect(interpolate("x --model {model}", {
+      capsule_path: "",
+      run_dir: "",
+      artifacts_dir: "",
+      root: "",
+      model: "o'hai",
+    })).toBe("x --model 'o'\\''hai'");
+  });
 });
 
 describe("plan integrity (AC-7)", () => {
