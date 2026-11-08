@@ -41,6 +41,14 @@ describe("dogfood factory", () => {
     expect(JSON.parse(r.out)).toEqual({ ok: true });
   });
 
+  test("AC-6 doctor on factory/draft.yaml reports MODEL_FAMILY_SPLIT for build vs review", async () => {
+    const ctx = mkCtx();
+    cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
+    expect((await cli(ctx, "init", "--from", join(ctx.root, "factory", "draft.yaml"))).code).toBe(0);
+    const r = await cli(ctx, "doctor");
+    expect(r.out).toContain("OK MODEL_FAMILY_SPLIT role engineer (gpt) vs role reviewer (claude)");
+  });
+
   test("AC-3 runtime state is ignored, factory source is not", () => {
     const ignored = [".factory/efk.yaml", ".factory/events.jsonl", ".factory/plans", ".factory/lock", ".worktrees/x"];
     const r = sh(["git", "check-ignore", ...ignored], REPO);

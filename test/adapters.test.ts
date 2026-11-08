@@ -7,6 +7,7 @@ import { replay } from "../src/replay";
 import { readEvents } from "../src/events";
 import { loadConfig, parseYaml, validateConfig } from "../src/config";
 import type { Ctx } from "../src/ctx";
+import { modelFamily } from "../src/commands/doctor";
 
 const ROOT = join(import.meta.dir, "..");
 const board = (ctx: Ctx) => replay(readEvents(ctx));
@@ -159,6 +160,72 @@ describe("doctor (AC-4, AC-5)", () => {
     const o = (await cli(run, "doctor")).out;
     expect(o).not.toContain("PULL_MODE_ENV_UNFILTERED");
     expect(o).toContain("OK ADAPTER_BIN_FOUND");
+  });
+});
+
+describe("doctor model family", () => {
+  test("parser heuristic: modelFamily extracts the lower-cased family prefix", () => {
+    expect(modelFamily("github-copilot/gpt-5.3-codex")).toBe("gpt");
+    expect(modelFamily("github-copilot/claude-sonnet-5.5")).toBe("claude");
+    expect(modelFamily("gemini-2.5-pro")).toBe("gemini");
+    expect(modelFamily("o3")).toBe("o3");
+  });
+
+  test("AC-1/AC-4: same family warns and keeps doctor exit code 0", async () => {
+    const ctx = await socialFactory("true", (d) => {
+      d.adapters = {
+        p: { mode: "run", worker_cmd: "true", model: "claude-opus-5" },
+        v: { mode: "run", worker_cmd: "true", model: "anthropic/claude-sonnet-5.5" },
+      };
+      writer(d).adapter = "p";
+      for (const r of d.roles as Obj[]) if (r.id === "brand-checker") r.adapter = "v";
+    });
+    const r = await cli(ctx, "doctor");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("WARN SAME_MODEL_FAMILY");
+    expect(r.out).toContain("role writer and role brand-checker both use claude models");
+  });
+
+  test("AC-2: split family prints MODEL_FAMILY_SPLIT and no SAME_MODEL_FAMILY", async () => {
+    const ctx = await socialFactory("true", (d) => {
+      d.adapters = {
+        p: { mode: "run", worker_cmd: "true", model: "github-copilot/gpt-5.3-codex" },
+        v: { mode: "run", worker_cmd: "true", model: "github-copilot/claude-sonnet-5.5" },
+      };
+      writer(d).adapter = "p";
+      for (const r of d.roles as Obj[]) if (r.id === "brand-checker") r.adapter = "v";
+    });
+    const r = await cli(ctx, "doctor");
+    expect(r.out).toContain("OK MODEL_FAMILY_SPLIT role writer (gpt) vs role brand-checker (claude)");
+    expect(r.out).not.toContain("SAME_MODEL_FAMILY");
+  });
+
+  test("AC-3: verify adapter without model warns MODEL_FAMILY_UNKNOWN", async () => {
+    const ctx = await socialFactory("true", (d) => {
+      d.adapters = {
+        p: { mode: "run", worker_cmd: "true", model: "claude-opus-5" },
+        v: { mode: "run", worker_cmd: "true" },
+      };
+      writer(d).adapter = "p";
+      for (const r of d.roles as Obj[]) if (r.id === "brand-checker") r.adapter = "v";
+    });
+    const r = await cli(ctx, "doctor");
+    expect(r.out).toContain("WARN MODEL_FAMILY_UNKNOWN role brand-checker: set adapters.v.model");
+  });
+
+  test("AC-5: when neither adapter declares model, no model-family doctor codes appear", async () => {
+    const ctx = await socialFactory("true", (d) => {
+      d.adapters = {
+        p: { mode: "run", worker_cmd: "true" },
+        v: { mode: "run", worker_cmd: "true" },
+      };
+      writer(d).adapter = "p";
+      for (const r of d.roles as Obj[]) if (r.id === "brand-checker") r.adapter = "v";
+    });
+    const out = (await cli(ctx, "doctor")).out;
+    expect(out).not.toContain("SAME_MODEL_FAMILY");
+    expect(out).not.toContain("MODEL_FAMILY_SPLIT");
+    expect(out).not.toContain("MODEL_FAMILY_UNKNOWN");
   });
 });
 
