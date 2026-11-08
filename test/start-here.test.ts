@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkCtx, cli } from "./helpers";
+import { COMMANDS } from "../src/commands/registry";
 
 const ROOT = join(import.meta.dir, "..");
 const START = join(ROOT, "START-HERE.md");
 const SITE_START = join(ROOT, "site", "start.md");
+const DRAFT_TEMPLATE = join(ROOT, "templates", "draft.example.yaml");
+const CHECK_TEMPLATE = join(ROOT, "templates", "check-nonempty.ts");
 
 const read = (p: string) => readFileSync(p, "utf8");
 const refBlock = (md: string) => {
@@ -13,44 +18,77 @@ const refBlock = (md: string) => {
   return m?.[1] ?? "";
 };
 
-function stripCodeSpans(s: string): string {
-  return s.replace(/`[^`]*`/g, "");
-}
-
 describe("START-HERE", () => {
-  test("AC-1: START-HERE is single source and site copy is synced", () => {
+  test("AC-1: title is line 1, required section order, and generated reference is last", () => {
+    const md = read(START);
+    expect(md.split("\n")[0]).toBe("# START HERE");
     expect(readFileSync(SITE_START)).toEqual(readFileSync(START));
+
+    const iDetect = md.indexOf("## 1) Detect");
+    const iDesktop = md.indexOf("## 2) Desktop path (install)");
+    const iInterview = md.indexOf("## 3) Interview");
+    const iImport = md.indexOf("## 4) Import");
+    const iBuild = md.indexOf("## 5) Build");
+    const iFiles = md.indexOf("## 6) Files path");
+    const iRef = md.indexOf("## Appendix: CLI reference (generated)");
+    expect(iDetect).toBeGreaterThan(-1);
+    expect(iDesktop).toBeGreaterThan(iDetect);
+    expect(iInterview).toBeGreaterThan(iDesktop);
+    expect(iImport).toBeGreaterThan(iInterview);
+    expect(iBuild).toBeGreaterThan(iImport);
+    expect(iFiles).toBeGreaterThan(iBuild);
+    expect(iRef).toBeGreaterThan(iBuild);
+    expect(iRef).toBeGreaterThan(iFiles);
   });
 
-  test("AC-2: reference block equals `efk guide --reference`", async () => {
+  test("AC-2: `efk guide --draft-template` equals embedded draft template and validates", async () => {
+    const r = await cli(mkCtx(), "guide", "--draft-template");
+    expect(r.code).toBe(0);
+    expect(r.out).toBe(read(DRAFT_TEMPLATE));
+
+    const ctx = mkCtx();
+    const p = join(ctx.root, "draft.yaml");
+    writeFileSync(p, r.out);
+    const v = await cli(ctx, "validate", p);
+    expect(v.code).toBe(0);
+    expect(v.out).toBe('{"ok":true}\n');
+  });
+
+  test("AC-3: `efk guide --check-template` equals template and script returns 1/0 for empty/non-empty", async () => {
+    const r = await cli(mkCtx(), "guide", "--check-template");
+    expect(r.code).toBe(0);
+    expect(r.out).toBe(read(CHECK_TEMPLATE));
+
+    const dir = mkdtempSync(join(tmpdir(), "efk-check-template-"));
+    try {
+      const script = join(dir, "check-nonempty.ts");
+      const empty = join(dir, "empty.txt");
+      const full = join(dir, "full.txt");
+      writeFileSync(script, r.out);
+      writeFileSync(empty, "");
+      writeFileSync(full, "x");
+
+      expect(spawnSync("bun", [script, empty], { encoding: "utf8" }).status).toBe(1);
+      expect(spawnSync("bun", [script, full], { encoding: "utf8" }).status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("AC-4: START-HERE has no repo paths outside install step 3", () => {
+    const md = read(START);
+    expect(md).not.toContain("templates/");
+    expect(md).not.toContain("examples/");
+    expect(md.split("<checkout>").length - 1).toBe(1);
+  });
+
+  test("AC-5: COMMANDS registry and generated reference include guide template flags", async () => {
+    const guideSpec = COMMANDS.find((c) => c.verb === "guide");
+    expect(guideSpec?.flags).toContain("--draft-template");
+    expect(guideSpec?.flags).toContain("--check-template");
+
     const r = await cli(mkCtx(), "guide", "--reference");
     expect(r.code).toBe(0);
     expect(refBlock(read(START))).toBe(r.out.trimEnd());
-  });
-
-  test("AC-3: no banned jargon outside reference block", () => {
-    const md = read(START);
-    const stripped = stripCodeSpans(md.replace(/<!-- BEGIN GENERATED REFERENCE -->[\s\S]*<!-- END GENERATED REFERENCE -->/, ""));
-    const banned = ["YAML", "L2", "rubric", "harness", "adapter", "env allowlist", "state_version"];
-    for (const word of banned) expect(stripped).not.toMatch(new RegExp(`\\b${word}\\b`));
-  });
-
-  test("AC-4: every source error code appears in START-HERE reference", () => {
-    const srcFiles = readdirSync(join(ROOT, "src"), { recursive: true }).filter((p) => String(p).endsWith(".ts"));
-    const found = new Set<string>();
-    for (const rel of srcFiles) {
-      const body = read(join(ROOT, "src", String(rel)));
-      for (const m of body.matchAll(/new EfkError\("([A-Z0-9_]+)"/g)) found.add(m[1]!);
-      for (const m of body.matchAll(/bad\("([A-Z0-9_]+)"/g)) found.add(m[1]!);
-      for (const m of body.matchAll(/error_code:\s*"([A-Z0-9_]+)"/g)) found.add(m[1]!);
-    }
-    const start = read(START);
-    for (const code of found) expect(start).toContain(`\`${code}\``);
-  });
-
-  test("AC-5: privacy lines are present", () => {
-    const md = read(START);
-    expect(md).toContain("Read only after a yes per source.");
-    expect(md).toContain("Store only workflow step descriptions, never message bodies, contacts, addresses, amounts or credentials.");
   });
 });

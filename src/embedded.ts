@@ -1,5 +1,7 @@
 // @ts-nocheck
 import startHereMd from "../START-HERE.md" with { type: "text" };
+import draftTemplate from "../templates/draft.example.yaml" with { type: "text" };
+import checkTemplate from "../templates/check-nonempty.ts" with { type: "text" };
 import contentFactory from "../examples/content-marketing/factory.yaml" with { type: "text" };
 import contentCheck from "../examples/content-marketing/checks/post-rules.ts" with { type: "text" };
 import supportFactory from "../examples/customer-support/factory.yaml" with { type: "text" };
@@ -46,5 +48,7 @@ const EXAMPLES: Record<string, EmbeddedExample> = {
 };
 
 export const embeddedGuide = (): string => startHereMd;
+export const embeddedDraftTemplate = (): string => draftTemplate;
+export const embeddedCheckTemplate = (): string => checkTemplate;
 export const embeddedExampleNames = (): string[] => Object.keys(EXAMPLES).sort();
 export const embeddedExample = (name: string): EmbeddedExample | null => EXAMPLES[name] ?? null;

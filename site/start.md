@@ -1,13 +1,13 @@
-# START HERE — set up Everything Factory Kit with one prompt
+# START HERE
 
 Use this single guide in any AI app.
 
-## 1) Detect your environment
+## 1) Detect
 
 - **If you can run terminal commands in this chat**: follow the **Desktop path**.
 - **If you cannot run terminal commands (ChatGPT app / Claude app)**: follow the **Files path**.
 
-## 2) Desktop path
+## 2) Desktop path (install)
 
 ### Install order (must use this order)
 
@@ -36,7 +36,69 @@ Workspace folder:
 Set actor for this session:
 - `export EFK_ACTOR=agent:<app name>`
 
-### CLI reference (generated)
+## 3) Interview (plain words only)
+
+Resume rule: if `workflows.md` already exists in this folder, or the user gives you one, skip interview/import and go to Build.
+
+Ask one question at a time:
+1. What do you do?
+2. What recurring work do you do?
+3. For each workflow: trigger, steps, who/what checks it, what done means, where it ships.
+4. What must never happen without you?
+
+Then reflect back a numbered workflow list and ask for confirmation.
+
+## 4) Import
+
+Ask permission before every source. Read only what the AI can access: pasted text, user-selected files, and connected tools.
+
+Privacy rules:
+- Read only after a yes per source.
+- Store only workflow step descriptions, never message bodies, contacts, addresses, amounts or credentials.
+- Show the user every extracted workflow before saving.
+- Keep source labels in this format: `email:"subject pattern"` or `doc:<title>`.
+
+`workflows.md` format (literal):
+
+```text
+## <title>
+Trigger: <text>
+Steps:
+1. <step>
+2. <step>
+Checked by: <text>
+Done when: <text>
+Ships to: <text>
+Never without me: <text>   # optional
+Source: <text>
+```
+
+## 5) Build
+
+Run this order:
+1. Run `efk guide --draft-template`, fill it from the confirmed workflows using the mapping table below, then save it as `draft.yaml`.
+2. Run `efk validate draft.yaml` until it returns `{"ok":true}`.
+3. Run `efk init --from draft.yaml`.
+4. Run `efk import-workflows workflows.md`.
+5. Add one smoke task, run it through to `released`, then run `efk watch`.
+
+Mapping rules:
+
+| Input | Rule |
+| :-- | :-- |
+| Approval | chat approval |
+| Pull mode | use pull mode workers |
+| Budgets | `wall_sec: 1800`, `claim_ttl_sec: 3600`, `max_active_runs: 2` |
+| Check | run `efk guide --check-template`, save it (for example as `.factory/checks/check-nonempty.ts`), and wire a deterministic script check that verifies an artifact exists and is non-empty |
+| More than 3 workflows | group similar workflows into at most 3 producer roles; ask only if grouping is unclear |
+
+## 6) Files path
+
+Create only `workflows.md` for download. Do not create other files.
+
+Then say: “Open a desktop coding agent (Codex or Claude Code), share START-HERE.md, and continue from the Build section.”
+
+## Appendix: CLI reference (generated)
 
 <!-- BEGIN GENERATED REFERENCE -->
 ## CLI reference
@@ -46,7 +108,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 ### Commands
 ### guide
 - Usage: `efk guide`
-- Flags: --reference
+- Flags: --reference, --draft-template, --check-template
 - JSON output: Markdown text
 - Supports --op-id: no
 
@@ -246,64 +308,3 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `--by-chat` is only for factories set to chat approval.
 - Workers never approve plans or releases.
 <!-- END GENERATED REFERENCE -->
-
-## 3) Interview (plain words only)
-
-Resume rule: if `workflows.md` already exists in this folder, or the user gives you one, skip interview/import and go to Build.
-
-Ask one question at a time:
-1. What do you do?
-2. What recurring work do you do?
-3. For each workflow: trigger, steps, who/what checks it, what done means, where it ships.
-4. What must never happen without you?
-
-Then reflect back a numbered workflow list and ask for confirmation.
-
-## 4) Import workflows (with permission)
-
-Ask permission before every source. Read only what the AI can access: pasted text, user-selected files, and connected tools.
-
-Privacy rules:
-- Read only after a yes per source.
-- Store only workflow step descriptions, never message bodies, contacts, addresses, amounts or credentials.
-- Show the user every extracted workflow before saving.
-- Keep source labels in this format: `email:"subject pattern"` or `doc:<title>`.
-
-`workflows.md` format (literal):
-
-```text
-## <title>
-Trigger: <text>
-Steps:
-1. <step>
-2. <step>
-Checked by: <text>
-Done when: <text>
-Ships to: <text>
-Never without me: <text>   # optional
-Source: <text>
-```
-
-## 5) Build
-
-Run this order:
-1. `efk validate draft.yaml` until it returns `{\"ok\":true}`.
-2. `efk init --from draft.yaml`
-3. `efk import-workflows workflows.md`
-4. Add smoke task, run it through to `released`, then `efk watch`.
-
-Mapping rules:
-
-| Input | Rule |
-| :-- | :-- |
-| Approval | chat approval |
-| Pull mode | use pull mode workers |
-| Budgets | `wall_sec: 1800`, `claim_ttl_sec: 3600`, `max_active_runs: 2` |
-| Check | add at least one deterministic script that verifies artifact exists and is non-empty |
-| More than 3 workflows | group similar workflows into at most 3 producer roles; ask only if grouping is unclear |
-
-## 6) Files path (no terminal)
-
-Create only `workflows.md` for download. Do not create other files.
-
-Then say: “Open a desktop coding agent (Codex or Claude Code), share START-HERE.md, and continue from the Build section.”

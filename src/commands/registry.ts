@@ -7,7 +7,7 @@ export type CommandSpec = {
 };
 
 export const COMMANDS: readonly CommandSpec[] = [
-  { verb: "guide", args: "", flags: ["--reference"], json: "Markdown text", supportsOpId: false },
+  { verb: "guide", args: "", flags: ["--reference", "--draft-template", "--check-template"], json: "Markdown text", supportsOpId: false },
   { verb: "validate", args: "<draft>", flags: [], json: "{\"ok\":true}", supportsOpId: false },
   { verb: "init", args: "(--from <draft> | --example <name>)", flags: [], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N}", supportsOpId: true },
