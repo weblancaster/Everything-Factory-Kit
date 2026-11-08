@@ -8,14 +8,14 @@ addEventListener('scroll',sweep,{passive:true});addEventListener('resize',sweep)
 function onView(el,fn){var done=false;function c(){if(!done&&el.getBoundingClientRect().top<innerHeight*.8){done=true;fn(el);removeEventListener('scroll',c)}}addEventListener('scroll',c,{passive:true});c();}
 
 var EX={
- support:{ask:'A refund reply',make:'Drafted from your policy',check:'Wrong date caught',yes:'Refund approved',done:'Ready to send',
-  s:['You ask for a refund reply.','Your AI drafts it.','Caught: it promised a date you can\u2019t keep.','Fixed and passed.','Refunds need your yes.','Done. Ready to send.']},
- post:{ask:'A launch post',make:'Researched and drafted',check:'Off-brand line caught',yes:'Approved',done:'Ready to publish',
-  s:['You ask for a launch post.','Your AI researches and drafts it.','Caught: a line that doesn\u2019t sound like you.','Rewritten and passed.','You give it a yes.','Done. Ready to publish.']},
- report:{ask:'This week\u2019s numbers',make:'Pulled and summed up',check:'Bad total caught',yes:'Approved',done:'Ready to share',
-  s:['You ask for this week\u2019s numbers.','Your AI pulls and sums them up.','Caught: a total that doesn\u2019t add up.','Corrected and passed.','You give it a yes.','Done. Ready to share.']}
+ launch:{ask:'Launch the new product',make:'Page, emails, ads, help answers',check:'Price mismatch caught',yes:'Price approved',done:'Everything goes live together',
+  s:['You ask your AI to launch the new product.','It makes the page, the emails, the ads and the help answers.','Caught: the ads say $49, the page says $59.','Fixed in every piece and passed.','The price needs your yes.','Done. Everything goes live together.']},
+ onboard:{ask:'Get Maya ready for Monday',make:'Accounts, first-week plan, welcome pack',check:'Missing access caught',yes:'Access approved',done:'Ready for day one',
+  s:['You ask your AI to get your new hire ready for Monday.','It sets up accounts, plans her first week and writes the welcome pack.','Caught: the plan books a training she has no access to.','Access added and passed.','New access needs your yes.','Done. Maya is ready for day one.']},
+ trip:{ask:'Plan our family trip to Lisbon',make:'Flights, hotel, day-by-day plan, packing list',check:'Date clash caught',yes:'Bookings approved',done:'Trip ready to book',
+  s:['You ask your AI to plan your family trip to Lisbon.','It finds flights and a hotel, plans each day and writes the packing list.','Caught: the hotel starts a day after you land.','Dates fixed and passed.','Anything you pay for needs your yes.','Done. Your trip is ready to book.']}
 };
-var ORDER=['support','post','report'],SEQ=[[0,'on',0],[1,'on',1],[2,'bad',2],[1,'on',null],[2,'fin',3],[3,'on',4],[4,'fin',5]];
+var ORDER=['launch','onboard','trip'],SEQ=[[0,'on',0],[1,'on',1],[2,'bad',2],[1,'on',null],[2,'fin',3],[3,'on',4],[4,'fin',5]];
 var demo=document.getElementById('demo'),cap=document.getElementById('cap'),pause=document.getElementById('pause');
 var st=[].slice.call(demo.querySelectorAll('.st')),picks=[].slice.call(demo.querySelectorAll('.pick'));
 var cur=0,step=0,timer=null,paused=false;

@@ -43,6 +43,7 @@
   <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></symbol>
+  <symbol id="i-plane" viewBox="0 0 24 24"><path d="M2 16l20-7-3-3-7 3-5-4-2 1 3 5-4 2-2-1-1 1z"/><path d="M3 21h18"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
@@ -56,8 +57,8 @@
 <main>
 <section class="hero"><div class="wrap hero-grid">
   <div>
-    <h1>Your AI, with a team that checks its work.</h1>
-    <p class="lede">You ask. It's made. It's checked. You say yes.</p>
+    <h1>Turn your AI into a team that finishes the job.</h1>
+    <p class="lede">Everything Factory takes big, many-step work off your plate. Your AI does every part, each part is checked, and you approve what matters.</p>
     <ul class="chips">
       <li><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Checked first</li>
       <li><svg class="ico" aria-hidden="true"><use href="#i-thumb"/></svg>You approve</li>
@@ -68,21 +69,21 @@
   <figure class="demo" id="demo" aria-label="Example: one job going through the factory">
     <div class="bar">
       <div class="picks" role="group" aria-label="Choose an example">
-        <button class="pick" aria-pressed="true" data-ex="support"><svg class="ico" aria-hidden="true"><use href="#i-mail"/></svg>Reply</button>
-        <button class="pick" aria-pressed="false" data-ex="post"><svg class="ico" aria-hidden="true"><use href="#i-pen"/></svg>Post</button>
-        <button class="pick" aria-pressed="false" data-ex="report"><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg>Report</button>
+        <button class="pick" aria-pressed="true" data-ex="launch"><svg class="ico" aria-hidden="true"><use href="#i-sparkle"/></svg>Launch</button>
+        <button class="pick" aria-pressed="false" data-ex="onboard"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg>New hire</button>
+        <button class="pick" aria-pressed="false" data-ex="trip"><svg class="ico" aria-hidden="true"><use href="#i-plane"/></svg>Trip</button>
       </div>
       <button class="pause" id="pause" aria-label="Pause the example" aria-pressed="false"><svg class="ico p1" aria-hidden="true"><use href="#i-pause"/></svg><svg class="ico p2" aria-hidden="true"><use href="#i-play"/></svg></button>
     </div>
     <ol class="line">
       <div class="rail" aria-hidden="true"></div>
-      <li class="st you"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg></span><span><h3>You ask</h3><p data-t="ask">A refund reply</p></span></li>
-      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg></span><span><h3>It's made</h3><p data-t="make">Drafted from your policy</p></span></li>
-      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg></span><span><h3>It's checked<span class="flag b">Sent back</span><span class="flag f">Passed</span></h3><p data-t="check">Wrong date caught</p></span></li>
-      <li class="st you"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-thumb"/></svg></span><span><h3>You say yes</h3><p data-t="yes">Refund approved</p></span></li>
-      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg></span><span><h3>Ready</h3><p data-t="done">Ready to send</p></span></li>
+      <li class="st you"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg></span><span><h3>You ask</h3><p data-t="ask">Launch the new product</p></span></li>
+      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg></span><span><h3>It's made</h3><p data-t="make">Page, emails, ads, help answers</p></span></li>
+      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg></span><span><h3>It's checked<span class="flag b">Sent back</span><span class="flag f">Passed</span></h3><p data-t="check">Price mismatch caught</p></span></li>
+      <li class="st you"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-thumb"/></svg></span><span><h3>You say yes</h3><p data-t="yes">Price approved</p></span></li>
+      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg></span><span><h3>Ready</h3><p data-t="done">Everything goes live together</p></span></li>
     </ol>
-    <p class="caption" aria-live="polite"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg><span id="cap">You ask for a refund reply.</span></p>
+    <p class="caption" aria-live="polite"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg><span id="cap">You ask your AI to launch the new product.</span></p>
   </figure>
 </div></section>
 
