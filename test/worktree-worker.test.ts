@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { modelFamily } from "../src/commands/doctor";
 
 const REPO = join(import.meta.dir, "..");
 const SCRIPT = join(REPO, "factory", "workers", "worktree.sh");
@@ -139,11 +140,9 @@ describe("worktree worker", () => {
 describe("pi adapters (AC-5, AC-6)", () => {
   const d = Bun.YAML.parse(readFileSync(join(REPO, "factory", "draft.yaml"), "utf8")) as {
     roles: { id: string; adapter?: string; env_allow?: string[] }[];
-    adapters: Record<string, { mode: string; worker_cmd: string }>;
+    adapters: Record<string, { mode: string; worker_cmd: string; model?: string }>;
   };
   const role = (id: string) => d.roles.find((r) => r.id === id);
-  const model = (adapter: string) => /--model (\S+)/.exec(d.adapters[adapter]?.worker_cmd ?? "")?.[1] ?? "";
-  const family = (m: string) => (m.split("/")[1] ?? "").split("-")[0];
 
   test("AC-5 engineer -> pi-build, reviewer -> pi-review; efk validate ok", () => {
     expect(role("engineer")?.adapter).toBe("pi-build");
@@ -153,15 +152,11 @@ describe("pi adapters (AC-5, AC-6)", () => {
     expect(sh(["bun", join(REPO, "src", "cli.ts"), "validate", join(REPO, "factory", "draft.yaml")], REPO).code).toBe(0);
   });
   test("AC-6 builder and reviewer models are different families", () => {
-    expect(family(model("pi-build"))).toBe("gpt");
-    expect(family(model("pi-review"))).toBe("claude");
-    // Verify AC-6 fails if builder and reviewer model families are made equal
-    expect(() => {
-      const sameFamilyReviewer = "github-copilot/gpt-4o";
-      if (family(model("pi-build")) === family(sameFamilyReviewer)) {
-        throw new Error("models share same family");
-      }
-    }).toThrow("models share same family");
+    const buildFamily = modelFamily(d.adapters["pi-build"]?.model ?? "");
+    const reviewFamily = modelFamily(d.adapters["pi-review"]?.model ?? "");
+    expect(buildFamily).toBe("gpt");
+    expect(reviewFamily).toBe("claude");
+    expect(buildFamily).not.toBe(reviewFamily);
   });
 });
 

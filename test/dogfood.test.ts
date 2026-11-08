@@ -51,6 +51,9 @@ describe("dogfood factory", () => {
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
     expect((await cli(ctx, "init", "--from", join(ctx.root, "factory", "draft.yaml"))).code).toBe(0);
     const r = await cli(ctx, "doctor");
+    expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter pi-build:");
+    expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter pi-review:");
+    expect(r.out).toContain("factory/workers/worktree.sh");
     expect(r.out).toContain("OK MODEL_FAMILY_SPLIT role engineer (gpt) vs role reviewer (claude)");
   });
 
