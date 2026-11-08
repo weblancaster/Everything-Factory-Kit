@@ -3,6 +3,7 @@
 Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory/events.jsonl`; `board.json` is `replay(events)`.
 
 Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
+Chat mode adds `--by-chat --quote "..."` on `approve` and `release` when `approval: chat` is enabled.
 Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved.
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
@@ -24,3 +25,7 @@ Release outcomes reserve exit codes for every `release.command`: `0` = merged no
 ## Known limit: the approval gate is not adversary-proof
 
 `efk approve` (and `efk release` for tier FOUNDER) requires stdin and stdout to be TTYs and a typed-back random 6-word phrase. It stops accidental self-approval. An agent that can open a pty and read the challenge can pass it. Accepted by the founder 2026-11-06; stronger approval (keychain) is not planned.
+
+Default mode is `approval: tty`.
+
+Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."` and `efk release <run> --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged, and `approvals.json` records the quote text (founder decision 2026-11-07).

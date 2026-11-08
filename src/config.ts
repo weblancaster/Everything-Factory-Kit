@@ -7,9 +7,12 @@ export type Role = { id: string; stage: Stage; body?: string; adapter?: string; 
 export type Adapter = { mode: "run" | "pull"; worker_cmd?: string; model?: string };
 export type Check = { id: string; kind: "script"; command: string; timeout_sec: number; file?: string };
 export type TierRule = { match: { role?: string; artifact?: string; check?: string }; min_tier: Tier };
+export type ApprovalMode = "tty" | "chat";
+
 export type Config = {
   name: string;
   index?: string;
+  approval: ApprovalMode;
   roles: Role[];
   checks: Check[];
   budgets: { claim_ttl_sec: number; wall_sec: number; max_active_runs: number };
@@ -136,6 +139,9 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       min_tier: r.min_tier as Tier,
     });
   }
+  if (raw.approval !== undefined && raw.approval !== "tty" && raw.approval !== "chat")
+    bad("APPROVAL_INVALID", "approval must be tty or chat");
+
   const release = isObj(raw.release) && typeof raw.release.command === "string" ? raw.release.command : "";
   if (problems.length) return { problems, config: null };
   return {
@@ -143,6 +149,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
     config: {
       name: typeof raw.name === "string" ? raw.name : "factory",
       index: typeof raw.index === "string" ? raw.index : undefined,
+      approval: raw.approval === "chat" ? "chat" : "tty",
       roles, checks,
       budgets: {
         claim_ttl_sec: typeof budgets.claim_ttl_sec === "number" ? budgets.claim_ttl_sec : 3600,

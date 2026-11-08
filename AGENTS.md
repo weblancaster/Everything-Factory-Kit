@@ -5,7 +5,7 @@ This repo runs an efk factory. Read `FACTORY.md` (below), then work only through
 
 - `efk next --role <role> --json` claims a task and returns the capsule path. Read only that capsule.
 - Write artifacts and `result.json` where the capsule says, then `efk submit <run_id>`.
-- Never edit `.factory/` files by hand. Plan approval and FOUNDER releases are typed by a human in a terminal.
+- Never edit `.factory/` files by hand. Plan approval and FOUNDER releases are typed by a human in a terminal by default; chat approval is only where a factory opts in.
 
 ---
 
@@ -28,7 +28,7 @@ and lists it in `result.json` artifacts, so the submit hash covers it.
 - L1 `pr-gates`: PR head equals `head_sha`, PR is OPEN, then a fresh clone of the branch runs
   `bun install --frozen-lockfile && bun run lint && bun run typecheck && bun test`.
 - L2 rubric: the reviewer scores every criterion 1 or 0 with a non-empty citation.
-- Tier: every engineer task is FOUNDER. Release needs the founder's yes (a typed challenge in a terminal).
+- Tier: every engineer task is FOUNDER. Release needs the founder's yes (typed challenge in a terminal by default; chat approval only where a factory opts in, founder 2026-11-07).
 
 ## Release
 `factory/release.ts` squash-merges the PR only if its head equals `head_sha` and its base is `main`.

@@ -7,7 +7,14 @@ import { acquireLock } from "./lock";
 import { canonicalJson, replay, type Board, type TaskState } from "./replay";
 import { sha256 } from "./hash";
 
-export type Approval = { plan_id: string; plan_sha256: string; approved_at: string; challenge_sha256: string };
+export type Approval = {
+  plan_id: string;
+  plan_sha256: string;
+  approved_at: string;
+  challenge_sha256: string | null;
+  approved_via?: "chat" | "tty";
+  quote?: string;
+};
 
 export const planPath = (ctx: Ctx, id: string) => fpath(ctx, "plans", `${id}.yaml`);
 export const runDir = (ctx: Ctx, run: string) => fpath(ctx, "runs", run);
@@ -28,7 +35,7 @@ export const planSha = (ctx: Ctx, id: string): string => sha256(readFileSync(pla
 /** Throws if the plan is unapproved or edited since approval. */
 export function assertPlanIntact(ctx: Ctx, planId: string): void {
   const a = readApprovals(ctx).find((x) => x.plan_id === planId);
-  if (!a) throw new EfkError("PLAN_NOT_APPROVED", `Plan ${planId} is not approved.`, `Run \`efk approve ${planId}\` in a terminal.`);
+  if (!a) throw new EfkError("PLAN_NOT_APPROVED", `Plan ${planId} is not approved.`, `Run \`efk approve ${planId}\`.`);
   if (!existsSync(planPath(ctx, planId)) || planSha(ctx, planId) !== a.plan_sha256)
     throw new EfkError("PLAN_CHANGED_SINCE_APPROVAL", `Plan ${planId} changed after approval.`, `Review the edit, then re-run \`efk approve ${planId}\`.`);
 }

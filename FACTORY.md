@@ -19,7 +19,7 @@ and lists it in `result.json` artifacts, so the submit hash covers it.
   `bun install --frozen-lockfile && bun run lint && bun run typecheck && bun test`.
   On pass it writes `.factory/runs/<run>/verified-head.json` with the gated head.
 - L2 rubric: the reviewer scores every criterion 1 or 0 with a non-empty citation.
-- Tier: every engineer task is FOUNDER. Release needs the founder's yes (a typed challenge in a terminal).
+- Tier: every engineer task is FOUNDER. Release needs the founder's yes (typed challenge in a terminal by default; chat approval only where a factory opts in, founder 2026-11-07).
 
 ## Retries
 On attempt 2, the producer capsule now includes a scrubbed `Previous attempt` summary from the prior run (failed L1 checks, failed L2 citations, or the prior terminal error code if no verdict), and if the prior `pr.json` has a branch, `.factory/runs/<run>/continue.json` records it so build worktrees can continue from `origin/<branch>` when that remote branch still exists.

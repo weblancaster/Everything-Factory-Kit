@@ -28,11 +28,11 @@ const HELP = `efk <verb> [args] [flags]
   init  --from <draft>
   validate  <draft>
   plan  add <file>
-  approve  <plan>
+  approve  <plan> [--by-chat --quote "..."]
   next  --role <role>
   submit  <run>
   verify  <run> --verdict <file>
-  release  <run>
+  release  <run> [--by-chat --quote "..."]
   board
   resume
   stats  [--history]
@@ -95,6 +95,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         options: {
           from: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
           "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
+          "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -127,11 +128,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (a !== "add") throw new EfkError("USAGE", "usage: efk plan add <file>", "Use `efk plan add <file>`." );
         out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
         break;
-      case "approve": await approve(c, need(a, "plan id")); out({ ok: true }); break;
+      case "approve": await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote }); out({ ok: true }); break;
       case "next": out(next(c, need(values.role, "--role <role>"))); break;
       case "submit": submit(c, need(a, "run id")); out({ ok: true }); break;
       case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
-      case "release": await release(c, need(a, "run id")); out({ ok: true }); break;
+      case "release": await release(c, need(a, "run id"), { byChat: values["by-chat"] ?? false, quote: values.quote }); out({ ok: true }); break;
       case "run-loop": {
         const runs = await runLoop(c, need(values.role, "--role <role>"), { once: values.once });
         out({ runs });
