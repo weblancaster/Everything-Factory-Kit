@@ -34,7 +34,13 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
     if (!n.task || !n.run_id || !n.capsule) return results;
 
     const dir = runDir(ctx, n.run_id);
-    const cmd = interpolate(adapter.worker_cmd, { capsule_path: join(ctx.root, n.capsule), run_dir: resolve(dir), artifacts_dir: resolve(artifactsDir(ctx, n.run_id)), root: resolve(ctx.root) });
+    const cmd = interpolate(adapter.worker_cmd, {
+      capsule_path: join(ctx.root, n.capsule),
+      run_dir: resolve(dir),
+      artifacts_dir: resolve(artifactsDir(ctx, n.run_id)),
+      root: resolve(ctx.root),
+      model: adapter.model ?? "",
+    });
     const env = filterEnv(process.env, role.env_allow, { EFK_RUN_ID: n.run_id, EFK_RUN_DIR: dir });
     const started = Date.now();
     const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: fpath(ctx, "runs", n.run_id, "worker.log") });
