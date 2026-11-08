@@ -19,14 +19,14 @@ const fixtureFiles = (dir: string, kind: "pass" | "fail") => readdirSync(join(EX
 /** init -> plan add -> approve -> next; returns the run and its artifacts dir. */
 async function start(dir: string) {
   const ctx = mkCtx();
-  const bin = join(ctx.root, "bin");
-  mkdirSync(bin, { recursive: true });
-  const efkShim = join(bin, "efk");
-  writeFileSync(efkShim, `#!/bin/sh\nexec bun ${join(ROOT, "src", "cli.ts")} "$@"\n`, { mode: 0o755 });
-  ctx.checkEnv = { PATH: `${bin}:${process.env.PATH ?? ""}` };
   const f = join(EX, dir, "factory.yaml");
   expect((await cli(ctx, "validate", f)).code).toBe(0);
-  expect((await cli(ctx, "init", "--from", f)).code).toBe(0);
+  const draftDir = join(ctx.root, "draft");
+  mkdirSync(draftDir, { recursive: true });
+  cpSync(join(EX, dir, "checks"), join(draftDir, "checks"), { recursive: true });
+  const testFactory = join(draftDir, "factory.yaml");
+  writeFileSync(testFactory, readFileSync(f, "utf8").replaceAll("efk exec ", "bun "));
+  expect((await cli(ctx, "init", "--from", testFactory)).code).toBe(0);
   const plan = join(EX, dir, "plan.yaml");
   expect((await cli(ctx, "plan", "add", plan)).code).toBe(0);
   expect((await cli(ctx, "approve", "p1")).code).toBe(0);
