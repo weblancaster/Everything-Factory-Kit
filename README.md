@@ -3,6 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 An agent team that plans, builds, checks, and ships, with you approving the plan.
+Website: https://everythingfactory.io
 
 ## Why
 

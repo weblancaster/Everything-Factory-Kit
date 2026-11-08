@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Everything Factory Kit — an agent team you sign off on</title>
+  <meta name="description" content="EFK runs AI agents through a fixed loop: plan, produce, verify, release. You approve the plan. Checks decide the rest." />
+  <meta property="og:title" content="Everything Factory Kit — an agent team you sign off on" />
+  <meta property="og:description" content="EFK runs AI agents through a fixed loop: plan, produce, verify, release. You approve the plan. Checks decide the rest." />
+  <meta property="og:image" content="https://everythingfactory.io/og.svg" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero" id="top">
+      <div>
+        <p class="wordmark">Everything Factory Kit</p>
+        <h1>An agent team<br /><em>you sign off on.</em></h1>
+        <p class="lede">Your agent team, with you approving the plan. PLAN → PRODUCE → VERIFY → RELEASE, with one event log for every step.</p>
+        <div class="cta">
+          <a class="btn primary" href="https://github.com/weblancaster/Everything-Factory-Kit#quick-start">Get started</a>
+          <a class="btn" href="#loop">See how it works</a>
+        </div>
+      </div>
+
+      <figure class="ledger" aria-label="A real run from EFK's own event log">
+        <header>
+          <span class="mono">.factory/events.jsonl</span>
+          <span class="mono">s13 · 7 Nov</span>
+        </header>
+        <ol id="ledger-rows">
+          <li class="you" data-stage="plan"><span class="t">19:24:10</span><b>plan_approved</b><span>by the founder</span></li>
+          <li data-stage="produce"><span class="t">19:24:16</span><b>claimed</b><span>builder · attempt 1</span></li>
+          <li data-stage="produce"><span class="t">19:33:00</span><b>submitted</b><span>PR opened · 8m 44s</span></li>
+          <li class="fail" data-stage="verify"><span class="t">19:34:25</span><b>verified_fail</b><span>checker sends notes back</span></li>
+          <li data-stage="produce"><span class="t">19:34:26</span><b>claimed</b><span>builder · attempt 2</span></li>
+          <li data-stage="produce"><span class="t">19:36:15</span><b>submitted</b><span>fixes pushed · 1m 49s</span></li>
+          <li class="pass" data-stage="verify"><span class="t">19:37:39</span><b>verified_pass</b><span>all criteria cited</span></li>
+          <li class="rel" data-stage="release"><span class="t">19:38:39</span><b>released</b><span>merged to main</span></li>
+        </ol>
+        <footer>Builder and checker ran on different model families.</footer>
+      </figure>
+    </header>
+  </div>
+
+  <main>
+    <section id="loop">
+      <div class="wrap">
+        <div class="sec">
+          <p class="label">How it works</p>
+          <div>
+            <h2>One loop for every task. <em>No shortcuts through it.</em></h2>
+            <p class="body">The stages are fixed. What runs inside each one is yours: any roles, any checks, any agent harness. A task only moves forward when the stage before it says so.</p>
+          </div>
+        </div>
+        <div class="loop">
+          <div class="stage h"><span class="label">01</span><h3>PLAN</h3><p>You approve the criteria before work starts.</p><span class="mono who">human</span></div>
+          <div class="stage"><span class="label">02</span><h3>PRODUCE</h3><p>The builder role works in a task branch and submits results.</p><span class="mono who">agent</span></div>
+          <div class="stage"><span class="label">03</span><h3>VERIFY</h3><p>Deterministic checks run, then a separate checker scores with citations.</p><span class="mono who">checks + agent</span></div>
+          <div class="stage h"><span class="label">04</span><h3>RELEASE</h3><p>High-risk only tasks wait for a human release gate.</p><span class="mono who">human if high-risk only</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="approvals">
+      <div class="wrap">
+        <div class="sec">
+          <p class="label">What you get</p>
+          <div>
+            <h2>Checked outputs with two human gates.</h2>
+            <div class="cards">
+              <article class="card"><p>Plan approval and high-risk (tier FOUNDER) releases need a human typing in a terminal.</p></article>
+              <article class="card"><p>Every result is checked by deterministic checks, then by a separate reviewer role that never sees the builder's notes.</p></article>
+              <article class="card"><p>Every step is appended to one event log you can replay.</p></article>
+            </div>
+          </div>
+        </div>
+
+        <div class="yes">
+          <div class="you">
+            <span class="label">Where you say yes</span>
+            <p class="big">Approve the plan.</p>
+            <p>You read what will be built and how it will be judged, then type a confirmation phrase.</p>
+          </div>
+          <div class="you">
+            <span class="label">Where you say yes</span>
+            <p class="big">Release tier FOUNDER tasks.</p>
+            <p>Only high-risk work waits at release. Everything else moves forward after checks pass.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="industries">
+      <div class="wrap">
+        <div class="sec">
+          <p class="label">Not just software</p>
+          <div>
+            <h2>Any team that ships work <em>someone should check.</em></h2>
+            <p class="body">Three shipped examples are below. They map to the factories in examples/.</p>
+          </div>
+        </div>
+
+        <div class="tabs">
+          <div class="tablist" role="tablist" aria-label="Example factories by industry">
+            <button role="tab" id="t-support" aria-controls="p-support" aria-selected="true" tabindex="0"><span class="f">Customer support</span><span class="s">Support</span></button>
+            <button role="tab" id="t-content" aria-controls="p-content" aria-selected="false" tabindex="-1"><span class="f">Content marketing</span><span class="s">Marketing</span></button>
+            <button role="tab" id="t-research" aria-controls="p-research" aria-selected="false" tabindex="-1"><span class="f">Research reports</span><span class="s">Research</span></button>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-support" aria-labelledby="t-support" tabindex="0">
+            <div class="intro"><p>A support team answering tickets, including refunds.</p></div>
+            <div>
+              <span class="label">Agents in the loop</span>
+              <ul class="flow">
+                <li><span>plan</span><span><b data-role="triage-lead">triage-lead</b></span></li>
+                <li><span>produce</span><span><b data-role="support-agent">support-agent</b> · <b data-role="refund-agent">refund-agent</b></span></li>
+                <li><span>verify</span><span><b data-role="qa-reviewer">qa-reviewer</b></span></li>
+                <li><span>release</span><span><b data-role="sender">sender</b></span></li>
+              </ul>
+            </div>
+            <div class="chk">
+              <span class="label">Check id + rule</span>
+              <code data-check="reply-rules">reply-rules</code>
+              <p class="t">Under 200 words, uses the customer name, no dollar amount unless a refund is approved, no email address but support@.</p>
+              <div class="gate"><span class="label">Where you say yes</span><p>Every refund reply waits for you.</p></div>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-content" aria-labelledby="t-content" tabindex="0">
+            <div class="intro"><p>A marketing team publishing researched posts.</p></div>
+            <div>
+              <span class="label">Agents in the loop</span>
+              <ul class="flow">
+                <li><span>plan</span><span><b data-role="editor">editor</b></span></li>
+                <li><span>produce</span><span><b data-role="researcher">researcher</b> · <b data-role="writer">writer</b></span></li>
+                <li><span>verify</span><span><b data-role="brand-reviewer">brand-reviewer</b></span></li>
+                <li><span>release</span><span><b data-role="publisher">publisher</b></span></li>
+              </ul>
+            </div>
+            <div class="chk">
+              <span class="label">Check id + rule</span>
+              <code data-check="post-rules">post-rules</code>
+              <p class="t">300–1,500 words, every citation resolves, and no banned phrase is present.</p>
+              <div class="gate"><span class="label">Where you say yes</span><p>You approve the brief. Writer tasks are tier REVIEWED.</p></div>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-research" aria-labelledby="t-research" tabindex="0">
+            <div class="intro"><p>Analysts writing reports that must show their sources.</p></div>
+            <div>
+              <span class="label">Agents in the loop</span>
+              <ul class="flow">
+                <li><span>plan</span><span><b data-role="research-lead">research-lead</b></span></li>
+                <li><span>produce</span><span><b data-role="analyst">analyst</b></span></li>
+                <li><span>verify</span><span><b data-role="fact-checker">fact-checker</b></span></li>
+                <li><span>release</span><span><b data-role="publisher">publisher</b></span></li>
+              </ul>
+            </div>
+            <div class="chk">
+              <span class="label">Check id + rule</span>
+              <code data-check="claims-grounded">claims-grounded</code>
+              <p class="t">Every claim has a URL and a quote found in the report.</p>
+              <div class="gate"><span class="label">Where you say yes</span><p>You approve the research question.</p></div>
+            </div>
+          </div>
+        </div>
+
+        <p class="ind-note">Other examples: sales outreach, data analytics, software.</p>
+      </div>
+    </section>
+
+    <section id="agents">
+      <div class="wrap">
+        <div class="sec">
+          <p class="label">Bring your own agents</p>
+          <div>
+            <h2>Use your harness. Keep the loop.</h2>
+            <p class="chips"><span>Pi</span><span>Antigravity</span><span>Claude Code</span><span>Codex</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="built-by-itself">
+      <div class="wrap">
+        <div class="sec">
+          <p class="label">Built by itself</p>
+          <div>
+            <h2>EFK's own features are planned, built, checked and released by EFK.</h2>
+            <p class="body"><a href="https://github.com/weblancaster/Everything-Factory-Kit/blob/main/docs/dogfood.md">Read docs/dogfood.md</a></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="start">
+      <div class="wrap">
+        <div class="sec">
+          <p class="label">Quick start</p>
+          <div>
+            <h2>Clone, install, link.</h2>
+            <pre><button class="copy" type="button">Copy</button>git clone https://github.com/weblancaster/Everything-Factory-Kit.git
+cd Everything-Factory-Kit
+bun install &amp;&amp; bun link</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="wrap">
+    <footer>
+      <span><a href="https://github.com/weblancaster/Everything-Factory-Kit">GitHub</a> · MIT</span>
+      <span>No keys. No telemetry.</span>
+    </footer>
+  </div>
+
+  <script src="/main.js"></script>
+</body>
+</html>
