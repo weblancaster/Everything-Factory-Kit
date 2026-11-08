@@ -12,11 +12,11 @@ roles:
   - { id: releaser, stage: RELEASE }
 # Deterministic L1 checks; exit 0 means pass. `file` is copied to .factory/checks/.
 checks:
-  - { id: tests-pass, kind: script, command: "bun .factory/checks/tests-pass.ts", timeout_sec: 20, file: checks/tests-pass.ts }
+  - { id: tests-pass, kind: script, command: "efk exec .factory/checks/tests-pass.ts", timeout_sec: 20, file: checks/tests-pass.ts }
 # Seconds a claimed run may sit idle before it is reclaimed.
 budgets: { claim_ttl_sec: 3600 }
 # Rules raise the approval tier by role or artifact path; empty means plans decide.
 tiers:
   rules: []
-# Command run on release; `true` keeps the factory draft-only.
-release: { command: "true" }
+# Command run on release; empty (`{}`) keeps the factory draft-only.
+release: {}

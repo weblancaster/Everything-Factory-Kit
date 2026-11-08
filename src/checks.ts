@@ -1,12 +1,15 @@
-import { spawnSync } from "node:child_process";
 import type { Check } from "./config";
+import { runShell, withEfkBinOnPath } from "./shell";
 
 export type CheckResult = { id: string; code: number; timedOut: boolean };
 
 /** Runs one deterministic check. Exit 0 within timeout_sec = pass; a timeout is never a pass. */
 export function runCheck(check: Check, cwd: string, env: Record<string, string>): CheckResult {
-  const r = spawnSync("sh", ["-c", check.command], {
-    cwd, env: { ...process.env, ...env }, timeout: check.timeout_sec * 1000, stdio: "ignore",
+  const r = runShell(check.command, {
+    cwd,
+    env: withEfkBinOnPath({ ...process.env, ...env } as Record<string, string>),
+    timeout: check.timeout_sec * 1000,
+    stdio: "ignore",
   });
   const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
   return { id: check.id, code: timedOut ? 124 : (r.status ?? 1), timedOut };

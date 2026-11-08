@@ -14,7 +14,7 @@ What needs FOUNDER:
   Nothing is FOUNDER by default. Tasks by role `writer` are floored at REVIEWED.
   Raise the floor to FOUNDER on the publisher once release is a real publish.
 
-Release is `true` (draft-only): replace it with a real publish/send command only after
+Release is empty (`release: {}`; draft-only): replace it with a real publish/send command only after
 you have reviewed the factory with the founder.
 
 Run it:

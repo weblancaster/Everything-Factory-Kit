@@ -13,7 +13,7 @@ What needs FOUNDER:
   Any artifact matching **/migration*.sql (for example a migration.sql in the run's
   artifacts). Rules match artifact paths, not diff contents.
 
-Release is `true` (draft-only): replace it with a real publish/send command only after
+Release is empty (`release: {}`; draft-only): replace it with a real publish/send command only after
 you have reviewed the factory with the founder.
 
 Run it:

@@ -13,7 +13,7 @@ What needs FOUNDER:
   Nothing is FOUNDER by default. Tasks by role `copywriter` are floored at REVIEWED.
   Make the sequencer FOUNDER before wiring a real send.
 
-Release is `true` (draft-only): replace it with a real publish/send command only after
+Release is empty (`release: {}`; draft-only): replace it with a real publish/send command only after
 you have reviewed the factory with the founder.
 
 Run it:

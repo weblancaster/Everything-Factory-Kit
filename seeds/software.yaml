@@ -1,3 +1,4 @@
+# POSIX-only seed commands (uses shell features like test/grep/variable expansion).
 # Interview starting point. Not a finished factory: the interview edits every field.
 name: software-seed
 index: |

@@ -11,6 +11,7 @@ import { planAdd } from "./commands/plan";
 import { approve } from "./commands/approve";
 import { runLoop } from "./commands/run-loop";
 import { canary, doctor } from "./commands/doctor";
+import { execWithRuntime } from "./commands/exec";
 import { renderAgents } from "./render";
 import { board, next, release, resume, submit, verify } from "./commands/work";
 import { canonicalJson } from "./replay";
@@ -36,6 +37,7 @@ const HELP = `efk <verb> [args] [flags]
   watch  [--port 4747] [--once]
   run-loop  --role <role> [--once]
   doctor  [--canary] [--adapter <name>]
+  exec  <file.ts|file.js> [args]
   render
   -v/--version, -h/--help, --expect-version N
 Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: docs/getting-started.md
@@ -140,6 +142,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (values.canary) out({ canary: "pass", ...(await canary(c, values.adapter)) });
         break;
       }
+      case "exec": return await execWithRuntime(need(a, "script path"), positionals.slice(2));
       case "render": renderAgents(c); out({ ok: true }); break;
       case "board": out(board(c)); break;
       case "resume": out(resume(c)); break;

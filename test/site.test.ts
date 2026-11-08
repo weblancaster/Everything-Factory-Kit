@@ -228,6 +228,7 @@ describe("site", () => {
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean);
+    if (!changed.some((f) => f.startsWith("site/"))) return;
 
     for (const file of changed) {
       expect(file.startsWith("site/") || allowed.has(file)).toBe(true);

@@ -14,7 +14,7 @@ What needs FOUNDER:
   Every task by role `refund-agent` (triage routes refund tickets to that role).
   Content-based rules are not expressible, so the role is the gate.
 
-Release is `true` (draft-only): replace it with a real publish/send command only after
+Release is empty (`release: {}`; draft-only): replace it with a real publish/send command only after
 you have reviewed the factory with the founder.
 
 Run it:

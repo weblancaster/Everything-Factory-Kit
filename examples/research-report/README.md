@@ -12,7 +12,7 @@ What the check proves (exit 0 = pass):
 What needs FOUNDER:
   Nothing. Add a FOUNDER tier rule on the publisher if reports go to clients.
 
-Release is `true` (draft-only): replace it with a real publish/send command only after
+Release is empty (`release: {}`; draft-only): replace it with a real publish/send command only after
 you have reviewed the factory with the founder.
 
 Run it:

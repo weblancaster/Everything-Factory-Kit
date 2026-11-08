@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
+import { spawnShell } from "./shell";
 
 export type WorkerResult = { code: number | null; timedOut: boolean };
 
@@ -28,33 +29,44 @@ export function filterEnv(parent: NodeJS.ProcessEnv, allow: readonly string[], e
   return { ...env, ...extra };
 }
 
+export function killProcessTree(
+  pid: number | undefined,
+  sig: NodeJS.Signals,
+  platform: NodeJS.Platform = process.platform,
+  spawnSyncFn: (command: string, args: readonly string[], options: { stdio: "ignore"; windowsHide: true }) => unknown = spawnSync,
+): void {
+  if (!pid) return;
+  if (platform === "win32") {
+    spawnSyncFn("taskkill", ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+    return;
+  }
+  try {
+    process.kill(-pid, sig);
+  } catch {
+    /* group already gone */
+  }
+}
+
 /**
- * Runs `sh -c cmd` in its own process group with stdin = /dev/null and a hard wall clock.
+ * Runs a shell command in its own process group with stdin ignored and a hard wall clock.
  * On timeout: SIGTERM the whole group, SIGKILL after graceMs. Resolves once the shell has exited.
  */
-export function runWorker(o: { cmd: string; cwd: string; env: Record<string, string>; timeoutMs: number; graceMs?: number; logPath?: string }): Promise<WorkerResult> {
+export function runWorker(o: { cmd: string; cwd: string; env: Record<string, string>; timeoutMs: number; graceMs?: number; logPath?: string; platform?: NodeJS.Platform }): Promise<WorkerResult> {
   const out = o.logPath ? openSync(o.logPath, "a") : "ignore";
+  const platform = o.platform ?? process.platform;
   return new Promise((done) => {
-    const child = spawn("/bin/sh", ["-c", o.cmd], { cwd: o.cwd, env: o.env, detached: true, stdio: ["ignore", out, out] });
-    const pgid = child.pid;
-    const killGroup = (sig: NodeJS.Signals) => {
-      try {
-        if (pgid) process.kill(-pgid, sig);
-      } catch {
-        /* group already gone */
-      }
-    };
+    const child = spawnShell(o.cmd, { cwd: o.cwd, env: o.env, detached: true, stdio: ["ignore", out, out], platform });
     let timedOut = false;
     let hard: ReturnType<typeof setTimeout> | undefined;
     const soft = setTimeout(() => {
       timedOut = true;
-      killGroup("SIGTERM");
-      hard = setTimeout(() => killGroup("SIGKILL"), o.graceMs ?? 5000);
+      killProcessTree(child.pid, "SIGTERM", platform);
+      hard = setTimeout(() => killProcessTree(child.pid, "SIGKILL", platform), o.graceMs ?? 5000);
     }, o.timeoutMs);
     const finish = (code: number | null) => {
       clearTimeout(soft);
       if (hard) clearTimeout(hard);
-      killGroup("SIGKILL"); // stragglers that outlived the shell
+      killProcessTree(child.pid, "SIGKILL", platform); // stragglers that outlived the shell
       if (typeof out === "number") closeSync(out);
       done({ code, timedOut });
     };

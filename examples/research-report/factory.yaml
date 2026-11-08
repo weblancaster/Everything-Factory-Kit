@@ -8,8 +8,8 @@ roles:
   - { id: fact-checker, stage: VERIFY }
   - { id: publisher, stage: RELEASE }
 checks:
-  - { id: claims-grounded, kind: script, command: "bun .factory/checks/claims-grounded.ts", timeout_sec: 20, file: checks/claims-grounded.ts }
+  - { id: claims-grounded, kind: script, command: "efk exec .factory/checks/claims-grounded.ts", timeout_sec: 20, file: checks/claims-grounded.ts }
 budgets: { claim_ttl_sec: 3600 }
 tiers:
   rules: []
-release: { command: "true" }
+release: {}

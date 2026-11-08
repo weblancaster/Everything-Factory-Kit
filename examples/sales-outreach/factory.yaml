@@ -9,9 +9,9 @@ roles:
   - { id: compliance-reviewer, stage: VERIFY }
   - { id: sequencer, stage: RELEASE }
 checks:
-  - { id: email-rules, kind: script, command: "bun .factory/checks/email-rules.ts", timeout_sec: 20, file: checks/email-rules.ts }
+  - { id: email-rules, kind: script, command: "efk exec .factory/checks/email-rules.ts", timeout_sec: 20, file: checks/email-rules.ts }
 budgets: { claim_ttl_sec: 3600 }
 tiers:
   rules:
     - { match: { role: "copywriter" }, min_tier: REVIEWED }
-release: { command: "true" }
+release: {}

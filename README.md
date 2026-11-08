@@ -54,7 +54,7 @@ For the full walkthrough (including submit, verify, and release), see [docs/gett
 
 ## Examples
 
-Runnable references in `examples/<dir>/` (factory.yaml, plan.yaml, checks, pass/fail fixtures). Release is `true` in all of them: draft-only.
+Runnable references in `examples/<dir>/` (factory.yaml, plan.yaml, checks, pass/fail fixtures). Release is empty (`release: {}`) in all of them: draft-only.
 
 | Dir | Who it is for | Check |
 | :-- | :-- | :-- |

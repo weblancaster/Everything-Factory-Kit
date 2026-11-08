@@ -18,7 +18,11 @@ const fixtureFiles = (dir: string, kind: "pass" | "fail") => readdirSync(join(EX
 
 /** init -> plan add -> approve -> next; returns the run and its artifacts dir. */
 async function start(dir: string) {
-  const ctx = mkCtx();
+  const bin = join(ROOT, "test", "bin");
+  mkdirSync(bin, { recursive: true });
+  const efkShim = join(bin, "efk");
+  writeFileSync(efkShim, `#!/bin/sh\nexec bun ${join(ROOT, "src", "cli.ts")} "$@"\n`, { mode: 0o755 });
+  const ctx = mkCtx({ checkEnv: { PATH: `${bin}:${process.env.PATH ?? ""}` } });
   const f = join(EX, dir, "factory.yaml");
   expect((await cli(ctx, "validate", f)).code).toBe(0);
   expect((await cli(ctx, "init", "--from", f)).code).toBe(0);
@@ -100,7 +104,7 @@ describe("examples", () => {
   });
 
   test("AC-6 every example is draft-only", () => {
-    for (const dir of DIRS) expect(yaml(join(EX, dir, "factory.yaml")).release.command).toBe("true");
+    for (const dir of DIRS) expect(yaml(join(EX, dir, "factory.yaml")).release.command ?? "").toBe("");
   });
 
   test("AC-7 SKILL.md points at examples/", () => {
