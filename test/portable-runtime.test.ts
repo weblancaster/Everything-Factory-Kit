@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { runCheck } from "../src/checks";
 import { pathVarKey, shellLaunch, withEfkBinOnPath } from "../src/shell";
 import { killProcessTree } from "../src/spawn";
 
@@ -30,20 +29,9 @@ describe("portable runtime shell helpers", () => {
     expect(hideSeen).toBe(true);
   });
 
-  test("checks prepend efk executable directory to PATH", () => {
-    const dir = mkdtempSync(join(tmpdir(), "efk-path-"));
-    const bin = join(dir, "bin");
-    mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "efk"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    const prevExecPath = process.execPath;
-    process.execPath = join(bin, "efk-self");
-    try {
-      const r = runCheck({ id: "path", kind: "script", command: "efk --version >/dev/null", timeout_sec: 5 }, dir, { PATH: "/usr/bin:/bin" });
-      expect(r.code).toBe(0);
-    } finally {
-      process.execPath = prevExecPath;
-      rmSync(dir, { recursive: true, force: true });
-    }
+  test("PATH prepend puts efk executable directory first", () => {
+    const out = withEfkBinOnPath({ PATH: "/usr/bin:/bin" }, { execPath: "/opt/efk/bin/efk" });
+    expect(out.PATH).toBe("/opt/efk/bin:/usr/bin:/bin");
   });
 
   test("PATH key case is preserved (Path on win32)", () => {

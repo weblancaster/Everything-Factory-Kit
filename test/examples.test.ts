@@ -18,11 +18,12 @@ const fixtureFiles = (dir: string, kind: "pass" | "fail") => readdirSync(join(EX
 
 /** init -> plan add -> approve -> next; returns the run and its artifacts dir. */
 async function start(dir: string) {
-  const bin = join(ROOT, "test", "bin");
+  const ctx = mkCtx();
+  const bin = join(ctx.root, "bin");
   mkdirSync(bin, { recursive: true });
   const efkShim = join(bin, "efk");
   writeFileSync(efkShim, `#!/bin/sh\nexec bun ${join(ROOT, "src", "cli.ts")} "$@"\n`, { mode: 0o755 });
-  const ctx = mkCtx({ checkEnv: { PATH: `${bin}:${process.env.PATH ?? ""}` } });
+  ctx.checkEnv = { PATH: `${bin}:${process.env.PATH ?? ""}` };
   const f = join(EX, dir, "factory.yaml");
   expect((await cli(ctx, "validate", f)).code).toBe(0);
   expect((await cli(ctx, "init", "--from", f)).code).toBe(0);
