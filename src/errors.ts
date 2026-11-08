@@ -35,6 +35,7 @@ export const ERROR_CODES = {
   NO_PRODUCER: "Define at least one PRODUCE role.",
   NO_RELEASER: "Define at least one RELEASE role.",
   NO_VERIFIER: "Define at least one VERIFY role.",
+  PROPOSAL_EXISTS: "Wait a minute or delete the old proposal in .factory/proposals/.",
   PLAN_CHANGED_SINCE_APPROVAL: "Re-approve the plan and retry.",
   PLAN_HAS_SECRET: "Remove secret values from the plan.",
   PLAN_INVALID: "Fix plan YAML and rerun the command.",

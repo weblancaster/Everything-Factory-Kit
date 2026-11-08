@@ -190,6 +190,24 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - JSON output: rows JSON or text
 - Supports --op-id: no
 
+### audit
+- Usage: `efk audit`
+- Flags: (none)
+- JSON output: findings JSON
+- Supports --op-id: no
+
+### introspect
+- Usage: `efk introspect`
+- Flags: --since <ISO>
+- JSON output: metrics JSON (read-only)
+- Supports --op-id: no
+
+### improve
+- Usage: `efk improve`
+- Flags: --since <ISO>
+- JSON output: draft plan path in .factory/proposals/ (never approves)
+- Supports --op-id: no
+
 ### migrate
 - Usage: `efk migrate`
 - Flags: (none)
@@ -281,6 +299,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `PLAN_ROLE_COUNT`: Define exactly one PLAN role.
 - `PORT_IN_USE`: Pick another port with `--port`.
 - `PRODUCERS_GT_3`: Use at most three PRODUCE roles.
+- `PROPOSAL_EXISTS`: Wait a minute or delete the old proposal in .factory/proposals/.
 - `RELEASE_HOOK_FAILED`: Check release hook logs and fix the hook command.
 - `RESULT_INVALID`: Write `.factory/runs/<run>/result.json` with valid shape and paths.
 - `REVIEW_FAILED_TWICE`: A founder must intervene before retrying this workflow.

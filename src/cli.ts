@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { EfkError } from "./errors";
 import { ttyPrompter } from "./prompter";
-import type { Ctx } from "./ctx";
+import { fpath, type Ctx } from "./ctx";
 import { validateDraft } from "./commands/validate";
 import { init, initExample } from "./commands/init";
 import { planAdd } from "./commands/plan";
@@ -29,13 +29,16 @@ import { COMMANDS } from "./commands/registry";
 import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
+import { auditFactory } from "./audit";
+import { clusters, readRunFiles, runRows } from "./introspect";
+import { proposal } from "./improve";
 import type { Actor } from "./events";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
 
 const HELP = [
   "efk <verb> [args] [flags]",
-  ...COMMANDS.map((c) => `  ${[c.verb, c.args].filter(Boolean).join("  ")}`),
+  ...COMMANDS.map((c) => `  ${c.help ?? [c.verb, c.args].filter(Boolean).join("  ")}`),
   "  -v/--version, -h/--help, --expect-version N, --op-id <id>",
   "Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: START-HERE.md",
   "",
@@ -82,6 +85,20 @@ function loadStatsSources(ctx: Ctx, history: boolean): { sources: StatsSource[];
   return { sources, missing };
 }
 
+const parseIsoMs = (value: string): number => {
+  const raw = value.trim();
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw) ? `${raw}Z` : raw;
+  return Date.parse(normalized);
+};
+
+function loadIntrospectRows(ctx: Ctx, opts: { since?: string; history?: boolean }) {
+  const sinceMs = opts.since === undefined ? null : parseIsoMs(opts.since);
+  if (sinceMs !== null && Number.isNaN(sinceMs)) throw new EfkError("USAGE", "invalid --since timestamp", "Pass an ISO-8601 timestamp.");
+  const { sources } = loadStatsSources(ctx, opts.history ?? false);
+  const allRows = runRows(sources.flatMap((s) => s.events), readRunFiles(fpath(ctx, "runs")));
+  return allRows.filter((r) => sinceMs === null || parseIsoMs(r.claimed_ts) >= sinceMs);
+}
+
 const PROCESS_SESSION = process.env.EFK_SESSION ?? randomUUID();
 
 function parseActor(raw: string): Actor {
@@ -108,7 +125,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         options: {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
-          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" },
+          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -191,6 +208,33 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         const rows = history(c, { taskId: values.task, planId: values.plan });
         if (values.json) out(rows);
         else out(historyText(rows));
+        break;
+      }
+      case "audit": {
+        const findings = auditFactory(c);
+        out({ ok: findings.length === 0, findings });
+        break;
+      }
+      case "introspect": {
+        const rows = loadIntrospectRows(c, { since: values.since, history: values.history });
+        out(canonicalJson({ runs: rows.length, clusters: clusters(rows), rows }));
+        break;
+      }
+      case "improve": {
+        const cfg = loadConfig(c);
+        const role = cfg.roles.find((r) => r.stage === "PRODUCE");
+        if (!role) throw new EfkError("USAGE", "no PRODUCE role in this factory", "Add one to efk.yaml.");
+        const p = proposal(c.now().toISOString(), role.id, clusters(loadIntrospectRows(c, { since: values.since, history: values.history })), auditFactory(c));
+        if (!p) {
+          out({ ok: true, proposal: null });
+          break;
+        }
+        const path = fpath(c, "proposals", `${p.id}.plan.yaml`);
+        if (existsSync(path)) throw new EfkError("PROPOSAL_EXISTS", `${relative(c.root, path)} already exists`, "Wait a minute or delete the old proposal.");
+        mkdirSync(fpath(c, "proposals"), { recursive: true });
+        writeFileSync(path, p.yaml);
+        const rel = relative(c.root, path);
+        out({ ok: true, proposal: rel, next: `review and edit it, then: efk plan add ${rel} && efk approve ${p.id}` });
         break;
       }
       case "migrate": out(migrate(c)); break;

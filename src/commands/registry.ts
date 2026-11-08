@@ -4,6 +4,7 @@ export type CommandSpec = {
   flags: string[];
   json: string;
   supportsOpId: boolean;
+  help?: string;
 };
 
 export const COMMANDS: readonly CommandSpec[] = [
@@ -21,6 +22,9 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "resume", args: "", flags: [], json: "{state_version,plans,tasks}", supportsOpId: false },
   { verb: "stats", args: "", flags: ["--history"], json: "stats JSON", supportsOpId: false },
   { verb: "history", args: "", flags: ["--task <id>", "--plan <id>", "--json"], json: "rows JSON or text", supportsOpId: false },
+  { verb: "audit", args: "", flags: [], json: "findings JSON", supportsOpId: false, help: "audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt" },
+  { verb: "introspect", args: "", flags: ["--since <ISO>"], json: "metrics JSON (read-only)", supportsOpId: false, help: "introspect [--since ISO] per-run metrics and failure clusters (read-only)" },
+  { verb: "improve", args: "", flags: ["--since <ISO>"], json: "draft plan path in .factory/proposals/ (never approves)", supportsOpId: false, help: "improve [--since ISO]    write a draft improvement plan to .factory/proposals/ (never approves)" },
   { verb: "migrate", args: "", flags: [], json: "{ok:true,...}", supportsOpId: true },
   { verb: "unlock", args: "--force", flags: [], json: "{\"ok\":true,...}", supportsOpId: true },
   { verb: "watch", args: "", flags: ["--port <n>", "--once"], json: "view text with --once", supportsOpId: false },
