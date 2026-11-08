@@ -27,6 +27,7 @@ import { guide } from "./commands/guide";
 import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
+import { auditFactory } from "./audit";
 import type { Actor } from "./events";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
@@ -45,6 +46,7 @@ const HELP = `efk <verb> [args] [flags]
   resume
   stats  [--history]
   history  [--task id|--plan id] [--json]
+  audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt
   migrate
   unlock --force
   watch  [--port 4747] [--once]
@@ -200,6 +202,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         const rows = history(c, { taskId: values.task, planId: values.plan });
         if (values.json) out(rows);
         else out(historyText(rows));
+        break;
+      }
+      case "audit": {
+        const findings = auditFactory(c);
+        out({ ok: findings.length === 0, findings });
         break;
       }
       case "migrate": out(migrate(c)); break;
