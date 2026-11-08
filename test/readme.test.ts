@@ -102,6 +102,16 @@ describe("oss README/docs package", () => {
     }
   });
 
+  test("AC-8 quick start has AI prompt and keeps first sh block", () => {
+    const md = read(README);
+    const i = md.indexOf("## Quick start");
+    expect(i).toBeGreaterThanOrEqual(0);
+    const quick = md.slice(i, md.indexOf("## Bring your own agents"));
+    expect(quick).toContain("```text\nRead https://everythingfactory.io/install.md and follow it to set up Everything Factory Kit for me.\n```");
+    const firstSh = quick.match(/```sh\n([\s\S]*?)```/);
+    expect(firstSh?.[1] ?? "").toContain("git clone https://github.com/weblancaster/Everything-Factory-Kit.git");
+  });
+
   test("AC-7 copy register", () => {
     const files = [README, CONTRIBUTING, SECURITY, join(ROOT, "docs", "getting-started.md"), REFERENCE];
     const banned = /\b(revolutionary|magic|10x|seamless|effortless)\b/i;

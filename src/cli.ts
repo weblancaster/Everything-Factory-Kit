@@ -6,7 +6,7 @@ import { EfkError } from "./errors";
 import { ttyPrompter } from "./prompter";
 import type { Ctx } from "./ctx";
 import { validateDraft } from "./commands/validate";
-import { init } from "./commands/init";
+import { init, initExample } from "./commands/init";
 import { planAdd } from "./commands/plan";
 import { approve } from "./commands/approve";
 import { runLoop } from "./commands/run-loop";
@@ -21,11 +21,13 @@ import { loadConfig } from "./config";
 import { buildView } from "./watch/model";
 import { watch } from "./watch/server";
 import pkg from "../package.json";
+import { guide } from "./commands/guide";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
 
 const HELP = `efk <verb> [args] [flags]
-  init  --from <draft>
+  guide
+  init  (--from <draft> | --example <name>)
   validate  <draft>
   plan  add <file>
   approve  <plan> [--by-chat --quote "..."]
@@ -93,7 +95,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       parsed = parseArgs({
         args: argv, allowPositionals: true,
         options: {
-          from: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
+          from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
           "expect-version": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
@@ -122,8 +124,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
 
     const out = (x: unknown) => process.stdout.write(typeof x === "string" ? x : `${JSON.stringify(x)}\n`);
     switch (verb) {
+      case "guide": out(guide()); break;
       case "validate": validateDraft(need(a, "draft path")); out({ ok: true }); break;
-      case "init": init(c, resolve(need(values.from, "--from <draft>"))); out({ ok: true }); break;
+      case "init": {
+        if (values.from && values.example) throw new EfkError("USAGE", "use either --from or --example", "Run `efk --help`.");
+        if (values.example) initExample(c, values.example);
+        else init(c, resolve(need(values.from, "--from <draft>")));
+        out({ ok: true });
+        break;
+      }
       case "plan":
         if (a !== "add") throw new EfkError("USAGE", "usage: efk plan add <file>", "Use `efk plan add <file>`." );
         out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
