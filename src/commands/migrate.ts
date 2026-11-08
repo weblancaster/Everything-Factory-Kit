@@ -55,6 +55,54 @@ export function migrate(ctx: Ctx): { ok: true; noop?: boolean; backup?: string }
     out.push(ev);
   }
 
+  // If approvals claim a different sha than the latest logged plan and there is no logged revision after approval,
+  // append a synthetic plan_revised so history explicitly records the mismatch.
+  const byPlan = replay(out).plans;
+  for (const [planId, p] of Object.entries(byPlan)) {
+    if (!p.approved_sha256 || !p.latest_sha256 || p.approved_sha256 === p.latest_sha256) continue;
+    const lastApproved = out.filter((e) => e.plan_id === planId && e.event === "plan_approved").at(-1)?.seq ?? 0;
+    const lastRevised = out.filter((e) => e.plan_id === planId && (e.event === "plan_revised" || e.event === "plan_added")).at(-1)?.seq ?? 0;
+    if (lastRevised > lastApproved) continue;
+    const prev = out[out.length - 1];
+    const seq = (prev?.seq ?? 0) + 1;
+    const parent = prev?.state_version ?? 0;
+    out.push({
+      ts: ctx.now().toISOString(),
+      seq,
+      event: "plan_revised",
+      state_version: seq,
+      v: 2,
+      actor: { kind: "agent", id: "migrate", session: "migrated" },
+      op_id: `migrate-plan-revised-${planId}`,
+      parent_version: parent,
+      plan_id: planId,
+      task_id: null,
+      run_id: null,
+      lineage_id: null,
+      role: null,
+      stage: null,
+      tier: null,
+      status: null,
+      contract_sha256: null,
+      harness: "migrate",
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      approved_via: null,
+      quote_sha256: null,
+      plan_body: p.plan_body,
+      plan_sha256: p.latest_sha256,
+      challenge_sha256: null,
+      quote: null,
+      attempt: null,
+      duration_ms: null,
+      merged_externally: null,
+      head_matches: null,
+    });
+  }
+
   writeFileSync(fpath(ctx, "events.jsonl"), `${out.map((e) => JSON.stringify(e)).join("\n")}\n`);
   writeFileSync(fpath(ctx, "format"), "2\n");
   const b = replay(out);

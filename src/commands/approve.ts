@@ -8,13 +8,16 @@ import { replay } from "../replay";
 import { readEvents } from "../events";
 import { sha256 } from "../hash";
 
-export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string } = { byChat: false }): Promise<void> {
+export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
   // Preflight before founder challenge.
   if (needsMigrate(ctx)) throw new EfkError("LOG_NEEDS_MIGRATE", "This log is v1.", "Run `efk migrate` before mutating commands.");
   const cfg = loadConfig(ctx);
-  const planState = replay(readEvents(ctx)).plans[planId];
+  const events = readEvents(ctx);
+  const board = replay(events);
+  const planState = board.plans[planId];
   if (!planState?.plan_body) throw new EfkError("PLAN_NOT_FOUND", `No plan ${planId}.`, "Run `efk plan add <file>` first.");
-  const current = replay(readEvents(ctx)).state_version;
+  if (ctx.opId && events.some((e) => e.event === "plan_approved" && e.op_id === ctx.opId)) return { ok: true, duplicate: true };
+  const current = board.state_version;
   if (ctx.expectVersion !== null && current !== ctx.expectVersion)
     throw new EfkError("STATE_VERSION_CONFLICT", `Board is at state_version ${current}, caller had ${ctx.expectVersion}.`, "Re-read the board and retry.");
 
@@ -26,7 +29,7 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
     proof = { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
   }
 
-  mutate(ctx, (tx) => {
+  return mutate(ctx, (tx) => {
     const plan = loadPlan(ctx, tx.cfg, planId);
     const body = tx.board().plans[planId]?.plan_body ?? "";
     const plan_sha256 = sha256(body);
@@ -60,5 +63,8 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
       if (!t || t.status !== "queued") continue;
       tx.emit({ event: "task_cancelled", task_id: id, plan_id: t.plan_id, lineage_id: t.lineage_id, role: t.role, status: "cancelled", tier: t.tier, attempt: t.attempt, run_id: t.run_id });
     }
+    return { ok: true };
+  }, {
+    onDuplicate: () => ({ ok: true }),
   });
 }

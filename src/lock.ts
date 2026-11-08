@@ -63,8 +63,16 @@ export function acquireLock(ctx: Ctx): Lock {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       const m = readLock(path);
       if (m && m.pid > 0 && (m.host === null || m.host === host)) {
-        if (pidAlive(m.pid))
-          throw new EfkError("BOARD_LOCKED", `Board is locked by live pid ${m.pid}.`, "Wait for it to finish, then retry.", 75);
+        if (pidAlive(m.pid)) {
+          if (m.pid === process.pid)
+            throw new EfkError("BOARD_LOCKED", `Board is locked by live pid ${m.pid}.`, "Wait for it to finish, then retry.", 75);
+          if (Date.now() >= deadline)
+            throw new EfkError("BOARD_LOCKED", `Board is locked by live pid ${m.pid}.`, "Wait for it to finish, then retry.", 75);
+          const wait = Math.min(250, Math.max(25, deadline - Date.now()));
+          // eslint-disable-next-line no-await-in-loop
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+          continue;
+        }
         try {
           unlinkSync(path);
           recovered = true;

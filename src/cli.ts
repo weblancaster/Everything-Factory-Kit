@@ -170,7 +170,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (a !== "add") throw new EfkError("USAGE", "usage: efk plan add <file>", "Use `efk plan add <file>`." );
         out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
         break;
-      case "approve": await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote }); out({ ok: true }); break;
+      case "approve": out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote })); break;
       case "next": out(next(c, need(values.role, "--role <role>"))); break;
       case "submit": submit(c, need(a, "run id")); out({ ok: true }); break;
       case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;

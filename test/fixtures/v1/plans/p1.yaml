@@ -1,0 +1,9 @@
+id: p1
+tier: FOUNDER
+tasks:
+  - id: build
+    role: engineer
+    description: build
+    checks: [tests-pass]
+    rubric:
+      - { id: R1, criterion: ok }
