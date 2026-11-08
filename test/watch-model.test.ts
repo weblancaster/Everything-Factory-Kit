@@ -633,7 +633,7 @@ describe("buildView", () => {
     expect(attempts).toBe(2);
   });
 
-  test("AC-3 reviewer model row uses adapter model", () => {
+  test("AC-1 models split builder/checker by harness+model", () => {
     const base = {
       state_version: 1,
       duration_ms: null,
@@ -651,18 +651,26 @@ describe("buildView", () => {
       { ts: "2026-01-14T10:00:00.000Z", seq: 1, event: "task_queued", task_id: "eng-pass", plan_id: "p1", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng", ...base },
       { ts: "2026-01-14T10:00:01.000Z", seq: 2, event: "claimed", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng", ...base },
       { ts: "2026-01-14T10:00:02.000Z", seq: 3, event: "submitted", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng", ...base },
-      { ts: "2026-01-14T10:00:03.000Z", seq: 4, event: "verified_fail", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "reviewer", stage: "VERIFY", status: "verified_fail", tier: "FOUNDER", attempt: 1, harness: "pi-review", model: null, ...base },
-      { ts: "2026-01-14T10:00:04.000Z", seq: 5, event: "requeued", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng", ...base },
-      { ts: "2026-01-14T10:00:05.000Z", seq: 6, event: "claimed", task_id: "eng-pass", plan_id: "p1", run_id: "m2", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", attempt: 2, harness: "pi-build", model: "m-eng", ...base },
-      { ts: "2026-01-14T10:00:06.000Z", seq: 7, event: "submitted", task_id: "eng-pass", plan_id: "p1", run_id: "m2", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", attempt: 2, harness: "pi-build", model: "m-eng", ...base },
-      { ts: "2026-01-14T10:00:07.000Z", seq: 8, event: "verified_pass", task_id: "eng-pass", plan_id: "p1", run_id: "m2", role: "reviewer", stage: "VERIFY", status: "verified_pass", tier: "FOUNDER", attempt: 2, harness: "pi-review", model: null, ...base },
+      { ts: "2026-01-14T10:00:03.000Z", seq: 4, event: "verified_fail", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "engineer", stage: "VERIFY", status: "verified_fail", tier: "FOUNDER", attempt: 1, harness: "pi-review", model: null, ...base },
+      { ts: "2026-01-14T10:00:04.000Z", seq: 5, event: "verified_pass", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "engineer", stage: "VERIFY", status: "verified_pass", tier: "FOUNDER", attempt: 1, harness: "pi-review", model: null, ...base },
+      { ts: "2026-01-14T10:00:05.000Z", seq: 6, event: "requeued", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng", ...base },
+      { ts: "2026-01-14T10:00:06.000Z", seq: 7, event: "claimed", task_id: "eng-pass", plan_id: "p1", run_id: "m2", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", attempt: 2, harness: "pi-build", model: "m-eng", ...base },
+      { ts: "2026-01-14T10:00:07.000Z", seq: 8, event: "submitted", task_id: "eng-pass", plan_id: "p1", run_id: "m2", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", attempt: 2, harness: "pi-build", model: "m-eng", ...base },
+      { ts: "2026-01-14T10:00:08.000Z", seq: 9, event: "verified_pass", task_id: "eng-pass", plan_id: "p1", run_id: "m2", role: "engineer", stage: "VERIFY", status: "verified_pass", tier: "FOUNDER", attempt: 2, harness: "pi-review", model: null, ...base },
     ];
 
     const v = buildView(cfg, events);
-    const reviewer = v.models.find((m) => m.role === "reviewer" && m.model === "github-copilot/claude-sonnet-5.5");
-    expect(reviewer).toBeDefined();
-    expect(reviewer?.pass).toBe(1);
-    expect(reviewer?.fail).toBe(1);
+    const builder = v.models.find((m) => m.role === "engineer" && m.adapter === "pi-build" && m.model === "m-eng");
+    const checker = v.models.find((m) => m.role === "reviewer" && m.adapter === "pi-review" && m.model === "github-copilot/claude-sonnet-5.5");
+
+    expect(builder).toBeDefined();
+    expect(builder?.attempts).toBe(2);
+    expect((builder?.pass ?? 0) + (builder?.fail ?? 0)).toBeLessThanOrEqual(builder?.attempts ?? 0);
+
+    expect(checker).toBeDefined();
+    expect(checker?.attempts).toBe(3);
+    expect(checker?.pass).toBe(2);
+    expect(checker?.fail).toBe(1);
   });
 
   test("AC-4 latest hides bare worker event tokens", () => {
@@ -702,7 +710,69 @@ describe("buildView", () => {
     expect(v.pipeline.producing.find((r) => r.task_id === "latest")?.latest).toBe("edit src/x.ts");
   });
 
-  test("AC-5 blocked task can be superseded by retried plan release", () => {
+  test("AC-2 pipeline row model sticks to claimed model", () => {
+    const base = {
+      state_version: 1,
+      duration_ms: null,
+      lineage_id: null,
+      contract_sha256: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+
+    const events: Envelope[] = [
+      { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "task_queued", task_id: "t1", plan_id: "p1", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "github-copilot/gpt-5.3-codex", ...base },
+      { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "claimed", task_id: "t1", plan_id: "p1", run_id: "r1", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "github-copilot/gpt-5.3-codex", ...base },
+      { ts: "2026-01-01T00:00:02.000Z", seq: 3, event: "submitted", task_id: "t1", plan_id: "p1", run_id: "r1", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "github-copilot/gpt-5.3-codex", ...base },
+      { ts: "2026-01-01T00:00:03.000Z", seq: 4, event: "verified_pass", task_id: "t1", plan_id: "p1", run_id: "r1", role: "engineer", stage: "VERIFY", status: "verified_pass", tier: "FOUNDER", attempt: 1, harness: "pi-review", model: "github-copilot/claude-sonnet-5.5", ...base },
+    ];
+
+    const v = buildView(cfg, events);
+    const row = v.pipeline.releasing.find((r) => r.task_id === "t1");
+    expect(row?.role).toBe("engineer");
+    expect(row?.model).toBe("github-copilot/gpt-5.3-codex");
+  });
+
+  test("AC-5 released row includes build/check durations", () => {
+    const base = {
+      state_version: 1,
+      duration_ms: null,
+      lineage_id: null,
+      role: "engineer",
+      stage: "PRODUCE",
+      tier: "FOUNDER",
+      contract_sha256: null,
+      harness: "pi-build",
+      model: "github-copilot/gpt-5.3-codex",
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+
+    const events: Envelope[] = [
+      { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "task_queued", task_id: "t-released", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "claimed", task_id: "t-released", plan_id: "p1", run_id: "run-r", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:04:34.000Z", seq: 3, event: "submitted", task_id: "t-released", plan_id: "p1", run_id: "run-r", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:05:51.000Z", seq: 4, event: "verified_pass", task_id: "t-released", plan_id: "p1", run_id: "run-r", status: "verified_pass", attempt: 1, ...base, harness: "pi-review", model: "github-copilot/claude-sonnet-5.5" },
+      { ts: "2026-01-01T00:05:52.000Z", seq: 5, event: "released", task_id: "t-released", plan_id: "p1", run_id: "run-r", status: "released", attempt: 1, ...base, role: "releaser", stage: "RELEASE", harness: null, model: null },
+      { ts: "2026-01-01T00:06:00.000Z", seq: 6, event: "released", task_id: "t-missing", plan_id: "p2", run_id: "run-m", status: "released", attempt: 1, ...base, role: "releaser", stage: "RELEASE", harness: null, model: null },
+    ];
+
+    const v = buildView(cfg, events, undefined, new Date("2026-01-01T00:10:00.000Z"));
+    expect(v.pipeline.released.find((r) => r.task_id === "t-released")?.build_ms).toBe(273000);
+    expect(v.pipeline.released.find((r) => r.task_id === "t-released")?.verify_ms).toBe(77000);
+    expect(v.pipeline.released.find((r) => r.task_id === "t-missing")?.build_ms ?? null).toBeNull();
+    expect(v.pipeline.released.find((r) => r.task_id === "t-missing")?.verify_ms ?? null).toBeNull();
+  });
+
+  test("AC-3 blocked and verified-pass tasks can be superseded by later released plan", () => {
     const base = {
       state_version: 1,
       duration_ms: null,
@@ -726,17 +796,31 @@ describe("buildView", () => {
       { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "claimed", task_id: "s20-x", plan_id: "s20-alpha", run_id: "run-s20", status: "claimed", attempt: 1, ...base },
       { ts: "2026-01-01T00:00:02.000Z", seq: 3, event: "blocked_founder", task_id: "s20-x", plan_id: "s20-alpha", run_id: "run-s20", status: "blocked_founder", attempt: 1, ...base },
 
-      { ts: "2026-01-01T00:01:00.000Z", seq: 4, event: "task_queued", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: null, status: "queued", attempt: 1, ...base },
-      { ts: "2026-01-01T00:01:01.000Z", seq: 5, event: "claimed", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: "run-s20r2", status: "claimed", attempt: 1, ...base },
-      { ts: "2026-01-01T00:01:02.000Z", seq: 6, event: "submitted", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: "run-s20r2", status: "submitted", attempt: 1, ...base },
-      { ts: "2026-01-01T00:01:03.000Z", seq: 7, event: "verified_pass", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: "run-s20r2", status: "verified_pass", attempt: 1, ...base },
-      { ts: "2026-01-01T00:01:04.000Z", seq: 8, event: "released", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: "run-s20r2", status: "released", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:10.000Z", seq: 4, event: "task_queued", task_id: "s26b-x", plan_id: "s26b-alpha", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:11.000Z", seq: 5, event: "claimed", task_id: "s26b-x", plan_id: "s26b-alpha", run_id: "run-s26b", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:12.000Z", seq: 6, event: "submitted", task_id: "s26b-x", plan_id: "s26b-alpha", run_id: "run-s26b", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:13.000Z", seq: 7, event: "verified_pass", task_id: "s26b-x", plan_id: "s26b-alpha", run_id: "run-s26b", status: "verified_pass", attempt: 1, ...base },
+
+      { ts: "2026-01-01T00:01:00.000Z", seq: 8, event: "task_queued", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:01.000Z", seq: 9, event: "claimed", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: "run-s20r2", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:02.000Z", seq: 10, event: "submitted", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: "run-s20r2", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:03.000Z", seq: 11, event: "verified_pass", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: "run-s20r2", status: "verified_pass", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:04.000Z", seq: 12, event: "released", task_id: "s20r2-x", plan_id: "s20r2-alpha", run_id: "run-s20r2", status: "released", attempt: 1, ...base },
+
+      { ts: "2026-01-01T00:01:10.000Z", seq: 13, event: "task_queued", task_id: "s26b2-x", plan_id: "s26b2-alpha", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:11.000Z", seq: 14, event: "claimed", task_id: "s26b2-x", plan_id: "s26b2-alpha", run_id: "run-s26b2", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:12.000Z", seq: 15, event: "submitted", task_id: "s26b2-x", plan_id: "s26b2-alpha", run_id: "run-s26b2", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:13.000Z", seq: 16, event: "verified_pass", task_id: "s26b2-x", plan_id: "s26b2-alpha", run_id: "run-s26b2", status: "verified_pass", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:14.000Z", seq: 17, event: "released", task_id: "s26b2-x", plan_id: "s26b2-alpha", run_id: "run-s26b2", status: "released", attempt: 1, ...base },
     ];
 
     const v = buildView(cfg, events, undefined, new Date("2026-01-01T00:03:00.000Z"));
     expect(v.needs_you.find((n) => n.id === "s20-x")).toBeUndefined();
     expect(v.pipeline.released.find((r) => r.task_id === "s20-x")?.state_label).toBe("Superseded by s20r2-x");
-    expect(v.pipeline.producing.find((r) => r.task_id === "s20-x")).toBeUndefined();
+
+    expect(v.needs_you.find((n) => n.id === "s26b-x")).toBeUndefined();
+    expect(v.pipeline.releasing.find((r) => r.task_id === "s26b-x")).toBeUndefined();
+    expect(v.pipeline.released.find((r) => r.task_id === "s26b-x")?.state_label).toBe("Superseded by s26b2-x");
   });
 
   test("watch once prints view json", async () => {

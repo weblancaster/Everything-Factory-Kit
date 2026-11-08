@@ -18,6 +18,8 @@ type Row = {
   latest: string;
   pr: number | null;
   attempts: Array<"pass" | "fail" | "running">;
+  build_ms?: number | null;
+  verify_ms?: number | null;
 };
 
 const mkRow = (patch: Partial<Row>): Row => ({
@@ -37,6 +39,8 @@ const mkRow = (patch: Partial<Row>): Row => ({
   latest: "updated",
   pr: null,
   attempts: ["running"],
+  build_ms: null,
+  verify_ms: null,
   ...patch,
 });
 
@@ -99,6 +103,23 @@ describe("watch page", () => {
     expect(html).toContain("Blocked");
   });
 
+  test("AC-5 released rows show build/check and relative when", () => {
+    const now = Date.now;
+    Date.now = () => Date.parse("2026-11-08T02:00:00.000Z");
+    try {
+      const html = renderRows("released" as TabId, [
+        mkRow({ task_id: "r1", state_label: "Released", since: "2026-11-08T01:00:00.000Z", build_ms: 273000, verify_ms: 77000, attempts: ["pass"] }),
+        mkRow({ task_id: "r2", state_label: "Released", since: "2026-11-08T01:30:00.000Z", build_ms: null, verify_ms: null, attempts: ["pass"] }),
+      ] as never);
+      expect(html).toContain("build 4m 33s · check 1m 17s");
+      expect(html).toContain("<td data-k=\"Time\">—</td>");
+      expect(html).toContain("title=");
+      expect(html).toContain("1h 0m ago");
+    } finally {
+      Date.now = now;
+    }
+  });
+
   test("AC-4 banner and AC-5 drawer", () => {
     expect(PAGE).toContain('id="needs"');
     expect(PAGE).toContain("n.title");
@@ -113,6 +134,7 @@ describe("watch page", () => {
 
   test("AC-6 responsive css", () => {
     expect(PAGE).toContain("@media (max-width:760px)");
+    expect(PAGE).toContain(".tab-strip-wrap");
     expect(PAGE).toContain("min-width:0");
     expect(PAGE).toContain("overflow-x:auto");
   });

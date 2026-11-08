@@ -45,6 +45,8 @@ export type PipelineRow = {
   latest: string;
   pr: number | null;
   attempts: ("pass" | "fail" | "running")[];
+  build_ms?: number | null;
+  verify_ms?: number | null;
 };
 
 export type View = {
@@ -158,7 +160,7 @@ const planPrefix = (planId: string): string => {
 
 const supersedingPlanPattern = (planId: string): RegExp => {
   const prefix = planPrefix(planId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${prefix}r\\d+-`);
+  return new RegExp(`^${prefix}(?:r?\\d+)-`);
 };
 
 const posFromStatus = (status: TaskStatus, role: string | null, verifyRole: string | null): TokenPos => {
@@ -246,6 +248,11 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const board = replay(picked);
 
   const roleToAdapter = new Map(cfg.roles.map((r) => [r.id, r.adapter ?? null]));
+  const adapterToRole = new Map<string, string>();
+  for (const role of cfg.roles) {
+    if (!role.adapter) continue;
+    if (!adapterToRole.has(role.adapter)) adapterToRole.set(role.adapter, role.id);
+  }
 
   const stages = STAGES.map((stage) => ({
     id: stage,
@@ -262,6 +269,8 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const claimedAt = new Map<string, number>();
   const claimedAtByTask = new Map<string, number>();
   const submittedAt = new Map<string, number>();
+  const verifiedAt = new Map<string, number>();
+  const claimedAttemptMeta = new Map<string, { role: string; model: string | null }>();
   const buildDurations: number[] = [];
   const verifyDurations: number[] = [];
   const verifiedSeen = new Set<string>();
@@ -308,6 +317,9 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       const claimedTs = Date.parse(e.ts);
       if (e.run_id) claimedAt.set(e.run_id, claimedTs);
       claimedAtByTask.set(e.task_id, claimedTs);
+      const role = (e.harness ? adapterToRole.get(e.harness) : null) ?? e.role ?? "unknown";
+      const model = e.model ?? (e.harness ? cfg.adapters[e.harness]?.model ?? null : null);
+      claimedAttemptMeta.set(`${e.task_id}\u0000${attempt}`, { role, model });
       const states = attemptsByTask.get(e.task_id) ?? new Map<number, AttemptState>();
       states.set(attempt, "running");
       attemptsByTask.set(e.task_id, states);
@@ -321,8 +333,10 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       attemptsByTask.set(e.task_id, states);
     }
     if ((e.event === "verified_pass" || e.event === "verified_fail") && e.run_id) {
+      const verifiedTs = Date.parse(e.ts);
+      verifiedAt.set(e.run_id, verifiedTs);
       const s = submittedAt.get(e.run_id);
-      if (s !== undefined) verifyDurations.push(Date.parse(e.ts) - s);
+      if (s !== undefined) verifyDurations.push(verifiedTs - s);
       verifiedSeen.add(e.task_id);
       if (e.event === "verified_pass" && (e.attempt ?? 0) === 1) firstPass.add(e.task_id);
       if (e.event === "verified_fail") taskFailCount.set(e.task_id, (taskFailCount.get(e.task_id) ?? 0) + 1);
@@ -386,7 +400,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
 
   const supersededByTask = new Map<string, string>();
   for (const t of tokens) {
-    if (t.status !== "blocked" && t.status !== "blocked_founder") continue;
+    if (t.status !== "blocked" && t.status !== "blocked_founder" && t.status !== "verified_pass") continue;
     const blockedAt = Date.parse(t.since);
     const planMatcher = supersedingPlanPattern(t.plan_id);
     const hit = releasedPlans.find((c) => c.released_at_ms > blockedAt && c.plan_id !== t.plan_id && planMatcher.test(c.plan_id));
@@ -439,7 +453,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       waited_ms: Math.max(0, nowMs - Date.parse(planAdded.get(plan_id)?.ts ?? now.toISOString())),
     })),
     ...tokens
-      .filter((t) => t.status === "verified_pass" && releaseTier.has(t.tier))
+      .filter((t) => t.status === "verified_pass" && releaseTier.has(t.tier) && !supersededByTask.has(t.task_id))
       .map((t) => ({
         kind: "founder_release" as const,
         id: t.task_id,
@@ -545,8 +559,10 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     const status = t.status;
     const since = meta?.since ?? t.claimed_at ?? picked[picked.length - 1]?.ts ?? now.toISOString();
     const elapsed = Math.max(0, nowMs - Date.parse(since));
-    const role = meta?.role ?? t.role ?? "unknown";
-    const model = meta?.model ?? null;
+    const attempt = meta?.attempt ?? t.attempt;
+    const claimMeta = claimedAttemptMeta.get(`${t.task_id}\u0000${attempt}`);
+    const role = claimMeta?.role ?? meta?.role ?? t.role ?? "unknown";
+    const model = claimMeta?.model ?? meta?.model ?? null;
     const runId = meta?.run_id ?? t.run_id;
     const hbMs = heartbeatMs(options.root, runId, nowMs);
     const stateAttempts = attemptsByTask.get(t.task_id);
@@ -570,8 +586,14 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       stateLabel = "Checking";
       usualMs = verifyUsual;
     } else if (status === "verified_pass") {
-      bucket = "releasing";
-      stateLabel = releaseTier.has(meta?.tier ?? t.tier) ? "Waiting for you" : "Releasing";
+      const supersededBy = supersededByTask.get(t.task_id);
+      if (supersededBy) {
+        bucket = "released";
+        stateLabel = `Superseded by ${supersededBy}`;
+      } else {
+        bucket = "releasing";
+        stateLabel = releaseTier.has(meta?.tier ?? t.tier) ? "Waiting for you" : "Releasing";
+      }
     } else if (status === "released") {
       bucket = "released";
       stateLabel = "Released";
@@ -608,7 +630,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       state_label: stateLabel,
       role,
       model,
-      attempt: meta?.attempt ?? t.attempt,
+      attempt,
       max_attempts: MAX_ATTEMPTS,
       since,
       elapsed_ms: elapsed,
@@ -618,6 +640,18 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       latest,
       pr: readPrNumber(options.root, runId),
       attempts,
+      build_ms: runId ? (() => {
+        const c = claimedAt.get(runId);
+        const s = submittedAt.get(runId);
+        if (c === undefined || s === undefined) return null;
+        return Math.max(0, s - c);
+      })() : null,
+      verify_ms: runId ? (() => {
+        const s = submittedAt.get(runId);
+        const v = verifiedAt.get(runId);
+        if (s === undefined || v === undefined) return null;
+        return Math.max(0, v - s);
+      })() : null,
     });
   }
 
@@ -681,20 +715,21 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     role: string;
     adapter: string | null;
     model: string | null;
-    attempts: Set<string>;
+    attempts: number;
     pass: number;
     fail: number;
     firstPassNum: number;
     firstPassDen: number;
     durations: number[];
+    attemptKeys: Set<string>;
+    builderVerdicts: Map<string, "pass" | "fail">;
   };
   const byModel = new Map<string, ModelRollup>();
-  const attemptToModel = new Map<string, string>();
+  const attemptToBuilder = new Map<string, string>();
   const firstVerdictByTask = new Set<string>();
 
   const modelKey = (role: string, adapter: string | null, modelName: string | null) => `${role}\u0000${adapter ?? ""}\u0000${modelName ?? ""}`;
-  const ensureModel = (role: string, modelName: string | null): ModelRollup => {
-    const adapter = roleToAdapter.get(role) ?? null;
+  const ensureModel = (role: string, adapter: string | null, modelName: string | null): ModelRollup => {
     const key = modelKey(role, adapter, modelName);
     const existing = byModel.get(key);
     if (existing) return existing;
@@ -702,12 +737,14 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       role,
       adapter,
       model: modelName,
-      attempts: new Set(),
+      attempts: 0,
       pass: 0,
       fail: 0,
       firstPassNum: 0,
       firstPassDen: 0,
       durations: [],
+      attemptKeys: new Set(),
+      builderVerdicts: new Map(),
     };
     byModel.set(key, created);
     return created;
@@ -718,37 +755,36 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
 
   for (const e of picked) {
     if (e.event === "claimed" && e.task_id && e.run_id) {
-      const role = e.role ?? "unknown";
-      const adapter = roleToAdapter.get(role) ?? null;
-      const modelName = e.model ?? (adapter ? cfg.adapters[adapter]?.model ?? null : null);
-      const bucket = ensureModel(role, modelName ?? null);
+      const builderAdapter = e.harness ?? ((e.role ? roleToAdapter.get(e.role) : null) ?? null);
+      const builderRole = (builderAdapter ? adapterToRole.get(builderAdapter) : null) ?? e.role ?? "unknown";
+      const builderModel = e.model ?? (builderAdapter ? cfg.adapters[builderAdapter]?.model ?? null : null);
+      const bucket = ensureModel(builderRole, builderAdapter, builderModel ?? null);
       const attemptKey = `${e.task_id}\u0000${e.attempt ?? 0}`;
-      bucket.attempts.add(attemptKey);
-      attemptToModel.set(attemptKey, modelKey(role, bucket.adapter, bucket.model));
+      bucket.attemptKeys.add(attemptKey);
+      bucket.attempts = bucket.attemptKeys.size;
+      attemptToBuilder.set(attemptKey, modelKey(bucket.role, bucket.adapter, bucket.model));
       runClaimedAt.set(e.run_id, Date.parse(e.ts));
     }
     if (e.event === "submitted" && e.run_id) runSubmittedAt.set(e.run_id, Date.parse(e.ts));
     if ((e.event === "verified_pass" || e.event === "verified_fail") && e.task_id) {
       const attemptKey = `${e.task_id}\u0000${e.attempt ?? 0}`;
+      const verdict: "pass" | "fail" = e.event === "verified_pass" ? "pass" : "fail";
 
-      const key = attemptToModel.get(attemptKey);
+      const key = attemptToBuilder.get(attemptKey);
       if (key) {
         const buildBucket = byModel.get(key);
         if (buildBucket) {
-          if (e.event === "verified_pass") buildBucket.pass += 1;
-          else buildBucket.fail += 1;
-
+          buildBucket.builderVerdicts.set(attemptKey, verdict);
           const taskKey = e.task_id;
           if (!firstVerdictByTask.has(taskKey) && (e.attempt ?? 0) === 1) {
             firstVerdictByTask.add(taskKey);
             buildBucket.firstPassDen += 1;
-            if (e.event === "verified_pass") buildBucket.firstPassNum += 1;
+            if (verdict === "pass") buildBucket.firstPassNum += 1;
           }
 
-          const runId = e.run_id;
-          if (runId) {
-            const started = runClaimedAt.get(runId);
-            const submitted = runSubmittedAt.get(runId);
+          if (e.run_id) {
+            const started = runClaimedAt.get(e.run_id);
+            const submitted = runSubmittedAt.get(e.run_id);
             if (started !== undefined && submitted !== undefined) {
               buildBucket.durations.push(Date.parse(e.ts) - started);
             }
@@ -756,16 +792,16 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
         }
       }
 
-      const verifyRoleId = e.role ?? verifyRole ?? "unknown";
-      const verifyAdapter = roleToAdapter.get(verifyRoleId) ?? null;
-      const verifyModel = verifyAdapter ? cfg.adapters[verifyAdapter]?.model ?? null : e.model ?? null;
-      const verifyBucket = ensureModel(verifyRoleId, verifyModel);
-      verifyBucket.attempts.add(attemptKey);
-      if (e.event === "verified_pass") verifyBucket.pass += 1;
+      const verifyAdapter = e.harness ?? (verifyRole ? roleToAdapter.get(verifyRole) ?? null : null);
+      const verifyRoleId = (verifyAdapter ? adapterToRole.get(verifyAdapter) : null) ?? e.role ?? verifyRole ?? "unknown";
+      const verifyModel = e.model ?? (verifyAdapter ? cfg.adapters[verifyAdapter]?.model ?? null : null);
+      const verifyBucket = ensureModel(verifyRoleId, verifyAdapter, verifyModel ?? null);
+      verifyBucket.attempts += 1;
+      if (verdict === "pass") verifyBucket.pass += 1;
       else verifyBucket.fail += 1;
       if ((e.attempt ?? 0) === 1) {
         verifyBucket.firstPassDen += 1;
-        if (e.event === "verified_pass") verifyBucket.firstPassNum += 1;
+        if (verdict === "pass") verifyBucket.firstPassNum += 1;
       }
       if (e.run_id) {
         const submitted = runSubmittedAt.get(e.run_id);
@@ -774,12 +810,25 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     }
   }
 
+  for (const bucket of byModel.values()) {
+    if (bucket.builderVerdicts.size === 0) continue;
+    let pass = 0;
+    let fail = 0;
+    for (const verdict of bucket.builderVerdicts.values()) {
+      if (verdict === "pass") pass += 1;
+      else fail += 1;
+    }
+    bucket.pass = pass;
+    bucket.fail = fail;
+    bucket.attempts = Math.max(bucket.attempts, bucket.attemptKeys.size);
+  }
+
   const models = [...byModel.values()]
     .map((m) => ({
       role: m.role,
       adapter: m.adapter,
       model: m.model,
-      attempts: m.attempts.size,
+      attempts: m.attempts,
       pass: m.pass,
       fail: m.fail,
       first_pass_rate: m.firstPassDen === 0 ? null : m.firstPassNum / m.firstPassDen,
