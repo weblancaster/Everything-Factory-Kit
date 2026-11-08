@@ -1,3 +1,7 @@
+import type { PipelineRow, View } from "./model";
+
+export type TabId = "planning" | "producing" | "verifying" | "releasing" | "released";
+
 export const STATUS_LABELS = {
   awaiting_approval: "needs approval",
   queued: "queued",
@@ -10,6 +14,78 @@ export const STATUS_LABELS = {
   released: "shipped",
 } as const;
 
+const TAB_ORDER: TabId[] = ["planning", "producing", "verifying", "releasing", "released"];
+
+const esc = (s: unknown): string =>
+  String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+
+const fmtDuration = (ms: number | null): string => {
+  if (ms === null || !Number.isFinite(ms)) return "—";
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${min}m ${rem}s`;
+};
+
+const rowNeedsYou = (row: PipelineRow): boolean => row.state_label.toLowerCase().includes("waiting for you");
+
+export function defaultTab(view: Pick<View, "pipeline">): TabId {
+  for (const tab of TAB_ORDER) {
+    const rows = view.pipeline[tab];
+    if (rows.some((r) => r.look === "blocked" || r.look === "quiet" || r.look === "slow" || rowNeedsYou(r))) return tab;
+  }
+  return "producing";
+}
+
+function stageBar(status: string): string {
+  const lower = status.toLowerCase();
+  const done = lower.includes("released") ? 4 : lower.includes("waiting for you") || lower.includes("releasing") ? 3 : lower.includes("checking") ? 2 : lower.includes("building") || lower.includes("failed") ? 1 : 0;
+  return `<span class="stagebar" aria-hidden="true">${[0, 1, 2, 3].map((i) => `<i${i < done ? ' class="on"' : ""}></i>`).join("")}</span>`;
+}
+
+export function renderRows(stage: TabId, rows: PipelineRow[]): string {
+  if (rows.length === 0) return '<div class="empty">Nothing here right now.</div>';
+  if (stage === "released") {
+    return rows
+      .map((row) => {
+        const attempts = row.attempts
+          .map((a) => `<span class="dot ${a}"></span>`)
+          .join("");
+        return `<tr class="row look-${row.look ?? "none"}" data-task-id="${esc(row.task_id)}" tabindex="0">` +
+          `<td data-k="Task"><span class="mono">${esc(row.task_id)}</span><div class="sub">PR ${row.pr ? `#${row.pr}` : "—"} <span class="attempts">${attempts}</span></div></td>` +
+          `<td data-k="State">${esc(row.state_label)}</td>` +
+          `<td data-k="Time">${esc(fmtDuration(row.elapsed_ms))}</td>` +
+          `<td data-k="When">${esc(new Date(row.since).toLocaleString())}</td>` +
+          `</tr>`;
+      })
+      .join("");
+  }
+
+  return rows
+    .map((row) => {
+      const roleModel = [row.role, row.model].filter(Boolean).join(" · ");
+      const tries = `try ${row.attempt}/${row.max_attempts}`;
+      const usual = row.usual_ms === null ? "usual —" : `usual ${fmtDuration(row.usual_ms)}`;
+      const ratio = row.usual_ms && row.usual_ms > 0 ? Math.max(1, row.elapsed_ms / row.usual_ms) : null;
+      const slowFlag = row.look === "slow" && ratio ? `${ratio.toFixed(1)}× usual` : "";
+      const workerFlag = row.look === "blocked"
+        ? "Blocked"
+        : row.look === "quiet"
+          ? `Quiet ${fmtDuration(row.heartbeat_ms)}`
+          : slowFlag;
+
+      return `<tr class="row look-${row.look ?? "none"}" data-task-id="${esc(row.task_id)}" tabindex="0">` +
+        `<td data-k="Task"><span class="mono">${esc(row.task_id)}</span><div class="sub">${esc(roleModel)} · ${esc(tries)}</div></td>` +
+        `<td data-k="Stage">${esc(row.state_label)} ${stageBar(row.state_label)}</td>` +
+        `<td data-k="Time vs usual"><div>${esc(fmtDuration(row.elapsed_ms))}</div><div class="sub ${row.look === "slow" ? "warn" : ""}">${esc(usual)}</div></td>` +
+        `<td data-k="Worker">${workerFlag ? `<span class="flag">${esc(workerFlag)}</span>` : `<span class="sub">${esc(fmtDuration(row.heartbeat_ms))} ago</span>`}</td>` +
+        `<td data-k="Latest" class="mono ellipsis">${esc(row.latest || "—")}</td>` +
+        `</tr>`;
+    })
+    .join("");
+}
+
 export function animationDurationMs(animate: boolean, prefersReducedMotion: boolean): number {
   if (!animate) return 0;
   return prefersReducedMotion ? 0 : 900;
@@ -19,361 +95,648 @@ export function stackedTokenY(baseY: number, index: number, count: number): numb
   return baseY + (index - (count - 1) / 2) * 22;
 }
 
-const STATUS_META = {
-  awaiting_approval: { label: STATUS_LABELS.awaiting_approval, icon: "⏳", stroke: "var(--muted)", fill: "transparent", pulse: false },
-  queued: { label: STATUS_LABELS.queued, icon: "⏳", stroke: "var(--text)", fill: "transparent", pulse: false },
-  claimed: { label: STATUS_LABELS.claimed, icon: "⏳", stroke: "var(--warn)", fill: "transparent", pulse: true },
-  submitted: { label: STATUS_LABELS.submitted, icon: "⏳", stroke: "var(--text)", fill: "var(--card)", pulse: false },
-  verified_pass: { label: STATUS_LABELS.verified_pass, icon: "✓", stroke: "var(--ok)", fill: "var(--card)", pulse: false },
-  verified_fail: { label: STATUS_LABELS.verified_fail, icon: "✕", stroke: "var(--bad)", fill: "var(--card)", pulse: false },
-  blocked_founder: { label: STATUS_LABELS.blocked_founder, icon: "!", stroke: "var(--human)", fill: "var(--card)", pulse: false },
-  blocked: { label: STATUS_LABELS.blocked, icon: "!", stroke: "var(--bad)", fill: "var(--card)", pulse: false },
-  released: { label: STATUS_LABELS.released, icon: "✓", stroke: "var(--ok)", fill: "var(--card)", pulse: false },
-} as const;
-
-export const PAGE = `<!doctype html>
+export const PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>efk watch</title>
   <style>
-    :root { --bg:#0b0d12; --card:#141824; --line:#2a3142; --text:#e6e9ef; --muted:#8b93a7; --ok:#3ddc97; --warn:#f5b14c; --bad:#ff5d6c; --human:#9b8cff; }
+    :root { --bg:#0b0d12; --card:#141824; --line:#2a3142; --text:#e6e9ef; --muted:#8b93a7; --ok:#3ddc97; --warn:#f5b14c; --bad:#ff5d6c; --human:#9b8cff; --run:#5aa9ff; }
     * { box-sizing: border-box; }
-    body { margin:0; background:var(--bg); color:var(--text); font-family:ui-sans-serif,system-ui; }
-    header { display:flex; justify-content:space-between; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); gap:12px; }
-    .left { display:flex; align-items:center; gap:10px; }
-    .pill { border:1px solid var(--line); border-radius:999px; padding:2px 8px; color:var(--muted); }
-    button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:4px 8px; cursor:pointer; }
-    .wrap { display:grid; grid-template-columns:1fr 320px; gap:12px; padding:12px; }
-    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; }
-    section h2 { margin:0 0 8px; font-size:14px; }
-    svg { width:100%; height:auto; display:block; border:1px solid var(--line); border-radius:10px; background:#0f1320; }
-    .mono { font-variant-numeric: tabular-nums; }
-    ul { margin:0; padding-left:18px; }
-    .timeline { margin-top:12px; }
-    #banner { display:none; margin:0 12px; padding:8px 12px; background:#2f2846; color:#ddd3ff; border:1px solid #493f6c; border-radius:8px; }
-    .error { display:none; margin:0 12px; padding:8px 12px; background:#3a1118; color:#ffd7dc; border:1px solid #5a1b26; border-radius:8px; }
+    html,body { margin:0; background:var(--bg); color:var(--text); font-family:ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { min-height:100vh; }
+    .page { max-width:1400px; margin:0 auto; padding:16px; display:grid; gap:8px; }
+    .page > * { min-width:0; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+    .top { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+    .left { display:flex; align-items:center; gap:8px; min-width:0; }
+    .right { display:flex; align-items:center; gap:8px; color:var(--muted); }
+    .pill { border:1px solid var(--line); border-radius:999px; padding:2px 8px; font-size:12px; color:var(--muted); white-space:nowrap; }
+    .pill.run { color:var(--run); border-color:var(--run); }
+    .pill.ok { color:var(--ok); border-color:var(--ok); }
+    .pill.warn { color:var(--warn); border-color:var(--warn); }
+    .pill.bad { color:var(--bad); border-color:var(--bad); }
+    .mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric:tabular-nums; }
     .muted { color:var(--muted); }
+    .error { display:none; border:1px solid #5a1b26; background:#3a1118; color:#ffd7dc; padding:8px 10px; border-radius:8px; }
+    .reconnect { display:none; color:var(--warn); font-size:12px; }
+    .needs { display:none; border:1px solid #493f6c; background:#2f2846; border-radius:10px; padding:12px; }
+    .needs h2 { margin:0 0 8px; font-size:14px; }
+    .needs-item { border-top:1px solid #463a67; padding-top:8px; margin-top:8px; }
+    .metrics { display:grid; gap:8px; grid-template-columns:repeat(5,minmax(0,1fr)); }
+    .metric h3 { margin:0 0 4px; font-size:12px; color:var(--muted); }
+    .metric .big { font-size:20px; font-weight:600; }
+    .spark { width:100%; height:34px; display:block; margin-top:6px; }
+    .tab-strip { overflow-x:auto; display:flex; align-items:center; gap:8px; padding-bottom:4px; }
+    .gate { color:var(--human); border:1px dashed var(--human); border-radius:6px; padding:2px 6px; font-size:12px; white-space:nowrap; }
+    [role="tab"] { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
+    [role="tab"][aria-selected="true"] { border-color:var(--run); color:#d9ecff; }
+    .tab-note { display:block; color:var(--muted); font-size:12px; }
+    .pipe-tools { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0; }
+    .pipe-tools label { font-size:12px; color:var(--muted); }
+    table { width:100%; border-collapse:collapse; }
+    th,td { padding:8px; border-top:1px solid var(--line); text-align:left; vertical-align:top; }
+    th { color:var(--muted); font-size:12px; }
+    .row { cursor:pointer; outline:none; }
+    .row:focus { box-shadow:inset 0 0 0 1px var(--run); }
+    .look-quiet td:first-child, .look-slow td:first-child { border-left:4px solid var(--warn); }
+    .look-blocked td:first-child { border-left:4px solid var(--bad); }
+    .sub { color:var(--muted); font-size:12px; }
+    .warn { color:var(--warn); }
+    .flag { border:1px solid var(--line); border-radius:999px; padding:1px 8px; font-size:12px; }
+    .ellipsis { max-width:34ch; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .stagebar { display:inline-grid; grid-auto-flow:column; gap:3px; margin-left:6px; vertical-align:middle; }
+    .stagebar i { display:block; width:16px; height:5px; background:#283044; border-radius:999px; }
+    .stagebar i.on { background:var(--run); }
+    .empty { color:var(--muted); padding:12px 0; }
+    .split { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:8px; }
+    .activity-filters { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+    .activity-filters button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:4px 8px; }
+    .activity-filters button.on { border-color:var(--run); }
+    .activity-day { margin:10px 0 0; color:var(--muted); font-size:12px; }
+    .activity-row { display:flex; gap:8px; border-top:1px solid var(--line); padding:6px 0; cursor:pointer; }
+    .models table td,.models table th { padding:6px; }
+    .drawer-backdrop { position:fixed; inset:0; background:rgba(6,8,12,.65); display:none; align-items:flex-end; justify-content:flex-end; }
+    .drawer { width:min(760px,100%); height:min(100%,100vh); background:var(--card); border-left:1px solid var(--line); padding:12px; overflow:auto; }
+    .drawer-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .btn { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 10px; cursor:pointer; }
+    .attempt { border-top:1px solid var(--line); margin-top:10px; padding-top:10px; }
+    .chip { border:1px solid var(--line); border-radius:999px; padding:1px 8px; font-size:12px; }
+    .chip.pass { color:var(--ok); border-color:var(--ok); }
+    .chip.fail { color:var(--bad); border-color:var(--bad); }
+    .attempts { display:inline-flex; gap:3px; margin-left:4px; }
+    .dot { width:8px; height:8px; border-radius:999px; display:inline-block; background:#364059; }
+    .dot.pass { background:var(--ok); }
+    .dot.fail { background:var(--bad); }
+    .dot.running { background:var(--warn); }
+    .replay { display:flex; align-items:center; gap:8px; }
+    .replay input { width:220px; }
+    @media (max-width:1100px) {
+      .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .split { grid-template-columns:1fr; }
+    }
+    @media (max-width:760px) {
+      .metrics { grid-template-columns:1fr; }
+      .top { flex-direction:column; align-items:flex-start; }
+      table, thead, tbody, tr, td { display:block; width:100%; }
+      thead { display:none; }
+      tr { border-top:1px solid var(--line); padding:6px 0; }
+      td { border:0; padding:4px 0; }
+      td::before { content:attr(data-k); display:block; color:var(--muted); font-size:12px; margin-bottom:2px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { animation:none !important; transition:none !important; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div class="left">
-      <strong id="factory">efk</strong>
-      <span class="pill" id="mode">Live</span>
-      <button id="live">Go live</button>
-    </div>
-    <div class="mono" id="fresh">Last event never</div>
-  </header>
-  <div id="banner" role="status"></div>
-  <div id="err" class="error" role="alert"></div>
-  <div class="wrap">
-    <main>
-      <svg id="canvas" viewBox="0 0 1200 560" role="img" aria-label="Factory pipeline view"></svg>
-      <section class="card timeline" aria-label="Timeline">
-        <h2>Timeline</h2>
-        <ul id="timeline"></ul>
-        <input id="scrub" type="range" min="1" max="1" value="1" style="width:100%" />
-      </section>
-    </main>
-    <aside>
-      <section class="card" aria-label="Now"><h2>Now</h2><ul id="now"></ul></section>
-      <section class="card" aria-label="Needs you"><h2>Needs you</h2><ul id="needs-you"></ul></section>
-      <section class="card" aria-label="Stats"><h2>Stats</h2><div id="stats"></div></section>
+  <div class="page">
+    <header class="card top">
+      <div class="left">
+        <strong id="factory">efk</strong>
+        <span id="health" class="pill">Idle</span>
+        <span id="mode" class="pill run">Live</span>
+        <span id="fresh" class="muted mono">Last event never</span>
+      </div>
+      <div class="right">
+        <span id="counts" class="mono"></span>
+        <span id="reconnect" class="reconnect">Reconnecting…</span>
+        <div class="replay">
+          <input id="scrub" type="range" min="1" max="1" value="1" aria-label="Replay position" />
+          <button id="go-live" class="btn">Go live</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="err" class="error" role="alert"></div>
+
+    <section id="needs" class="needs" aria-live="polite">
+      <h2>Needs you</h2>
+      <div id="needs-list"></div>
+    </section>
+
+    <section class="metrics" id="metrics">
+      <article class="card metric" aria-describedby="m-shipped-help">
+        <h3>Shipped</h3>
+        <div id="m-shipped" class="big mono">0</div>
+        <div id="m-shipped-sub" class="sub"></div>
+        <svg id="m-shipped-spark" class="spark" viewBox="0 0 140 34" role="img" aria-label="Shipped in the last 14 days"></svg>
+        <p id="m-shipped-help" class="sub">How computed: released tasks grouped by day over the latest 14 days.</p>
+      </article>
+      <article class="card metric" aria-describedby="m-fp-help">
+        <h3>First-pass rate</h3>
+        <div id="m-fp" class="big mono">—</div>
+        <div id="m-fp-bar" class="sub"></div>
+        <p id="m-fp-help" class="sub">How computed: tasks whose first verify verdict passed divided by tasks with verify verdicts.</p>
+      </article>
+      <article class="card metric" aria-describedby="m-build-help">
+        <h3>Median build</h3>
+        <div id="m-build" class="big mono">—</div>
+        <p id="m-build-help" class="sub">How computed: median claimed→submitted duration for attempts with both timestamps.</p>
+      </article>
+      <article class="card metric" aria-describedby="m-check-help">
+        <h3>Median check</h3>
+        <div id="m-check" class="big mono">—</div>
+        <p id="m-check-help" class="sub">How computed: median submitted→verified duration for attempts with both timestamps.</p>
+      </article>
+      <article class="card metric" aria-describedby="m-fail-help">
+        <h3>Top failing checks</h3>
+        <div id="m-fail" class="mono">—</div>
+        <p id="m-fail-help" class="sub">How computed: non-zero L1 and non-one L2 verdict rows counted across runs.</p>
+      </article>
+    </section>
+
+    <section class="card" id="pipeline">
+      <div id="pipeline-tablist" class="tab-strip" role="tablist" aria-label="Pipeline stages">
+        <button role="tab" id="tab-planning" aria-selected="false" aria-controls="panel-planning" tabindex="-1" data-tab="planning">Planning <span class="tab-note" id="count-planning">0</span></button>
+        <span class="gate">you approve</span>
+        <button role="tab" id="tab-producing" aria-selected="false" aria-controls="panel-producing" tabindex="-1" data-tab="producing">Producing <span class="tab-note" id="count-producing">0</span></button>
+        <button role="tab" id="tab-verifying" aria-selected="false" aria-controls="panel-verifying" tabindex="-1" data-tab="verifying">Verifying <span class="tab-note" id="count-verifying">0</span></button>
+        <span class="gate">you release</span>
+        <button role="tab" id="tab-releasing" aria-selected="false" aria-controls="panel-releasing" tabindex="-1" data-tab="releasing">Releasing <span class="tab-note" id="count-releasing">0</span></button>
+        <button role="tab" id="tab-released" aria-selected="false" aria-controls="panel-released" tabindex="-1" data-tab="released">Released <span class="tab-note" id="count-released">0</span></button>
+      </div>
+      <div class="pipe-tools">
+        <label><input id="look-only" type="checkbox" /> Need a look only</label>
+      </div>
+      <section id="panel-planning" role="tabpanel" aria-labelledby="tab-planning" hidden></section>
+      <section id="panel-producing" role="tabpanel" aria-labelledby="tab-producing" hidden></section>
+      <section id="panel-verifying" role="tabpanel" aria-labelledby="tab-verifying" hidden></section>
+      <section id="panel-releasing" role="tabpanel" aria-labelledby="tab-releasing" hidden></section>
+      <section id="panel-released" role="tabpanel" aria-labelledby="tab-released" hidden></section>
+    </section>
+
+    <section class="split">
+      <article class="card" id="activity-card">
+        <h2>Activity</h2>
+        <div class="activity-filters" role="group" aria-label="Activity filter">
+          <button class="on" data-filter="all">All</button>
+          <button data-filter="fail">Failures</button>
+          <button data-filter="release">Releases</button>
+          <button data-filter="approval">Approvals</button>
+        </div>
+        <div id="activity"></div>
+      </article>
+      <article class="card models" id="models-card">
+        <h2>Models</h2>
+        <div id="models"></div>
+      </article>
+    </section>
+  </div>
+
+  <div id="drawer-backdrop" class="drawer-backdrop">
+    <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" tabindex="-1">
+      <div class="drawer-head">
+        <h2 id="drawer-title">Task details</h2>
+        <button id="drawer-close" class="btn">Close</button>
+      </div>
+      <div id="drawer-body"></div>
     </aside>
   </div>
+
 <script>
 (function () {
-  var STAGE_X = { PLAN: 120, PRODUCE: 420, VERIFY: 720, RELEASE: 1020 };
-  var GATE_X = { approve_plan: 270, founder_release: 870 };
-  var STATUS_META = ${JSON.stringify(STATUS_META)};
-
-  var EMPTY_NOW_MSG = 'No work yet. Run \`efk plan add <file>\`.';
-  function byId(id) { return document.getElementById(id); }
-  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] || c; }); }
-  function minsAgo(ts) { return Math.max(0, Math.floor((Date.now() - Date.parse(ts)) / 60000)); }
-  function fmtAgo(ts) {
-    var m = minsAgo(ts);
-    if (m < 1) return 'just now';
-    if (m < 60) return m + 'm ago';
-    var h = Math.floor(m / 60);
-    return h + 'h ' + (m % 60) + 'm ago';
-  }
-
-  var svg = byId('canvas');
-  var fresh = byId('fresh');
-  var timeline = byId('timeline');
-  var nowList = byId('now');
-  var needsList = byId('needs-you');
-  var stats = byId('stats');
-  var scrub = byId('scrub');
-  var err = byId('err');
-  var liveBtn = byId('live');
-  var banner = byId('banner');
-
-  var latest = null;
-  var live = true;
+  var LABELS = ${JSON.stringify(STATUS_LABELS)};
+  var TABS = ["planning", "producing", "verifying", "releasing", "released"];
+  var state = { view: null, live: true, selected: null, filter: "all", lookOnly: false, reconnecting: false };
   var es = null;
-  var rolePos = new Map();
-  var prevPos = new Map();
-  var activityByRun = new Map();
+  var lastFocus = null;
 
-  function animationDuration(animate, reduce) { return animate ? (reduce ? 0 : 900) : 0; }
-
-  function setError(msg) {
-    err.textContent = msg;
-    err.style.display = msg ? 'block' : 'none';
+  function byId(id) { return document.getElementById(id); }
+  function esc(s) { return String(s).replace(/[&<>\"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] || c; }); }
+  function fmtMs(ms) {
+    if (ms === null || ms === undefined || !isFinite(ms)) return "—";
+    var sec = Math.max(0, Math.floor(ms / 1000));
+    if (sec < 60) return sec + "s";
+    var min = Math.floor(sec / 60);
+    return min + "m " + (sec % 60) + "s";
+  }
+  function fmtAgo(ts) {
+    if (!ts) return "never";
+    var ms = Date.now() - Date.parse(ts);
+    var sec = Math.max(0, Math.floor(ms / 1000));
+    if (sec < 60) return sec + "s ago";
+    var min = Math.floor(sec / 60);
+    if (min < 60) return min + "m ago";
+    var h = Math.floor(min / 60);
+    return h + "h " + (min % 60) + "m ago";
   }
 
-  function markHeartbeat(runId) {
-    var dot = document.querySelector('[data-heart="' + runId + '"]');
-    if (!dot) return;
-    dot.setAttribute('fill', 'var(--ok)');
-    setTimeout(function () { if (dot) dot.setAttribute('fill', 'var(--line)'); }, 200);
-  }
-
-  function edgePath(from, to) {
-    var cx = (from[0] + to[0]) / 2;
-    return 'M' + from[0] + ' ' + from[1] + ' C' + cx + ' ' + from[1] + ',' + cx + ' ' + to[1] + ',' + to[0] + ' ' + to[1];
-  }
-
-  function posXY(pos) {
-    if (pos.at === 'stage_inbox') return [STAGE_X[pos.stage] || 120, 70];
-    if (pos.at === 'gate') return [GATE_X[pos.gate] || 270, 160];
-    if (pos.at === 'shipped') return [1150, 260];
-    return rolePos.get(pos.role) || [420, 180];
-  }
-
-  function posKey(pos) {
-    if (pos.at === 'stage_inbox') return 'stage:' + pos.stage;
-    if (pos.at === 'gate') return 'gate:' + pos.gate;
-    if (pos.at === 'shipped') return 'shipped';
-    return 'role:' + pos.role;
-  }
-
-  function computeTokenCoords(tokens) {
-    var groups = new Map();
-    for (var i = 0; i < tokens.length; i++) {
-      var t = tokens[i];
-      var key = posKey(t.pos);
-      var row = groups.get(key) || [];
-      row.push(t);
-      groups.set(key, row);
+  function tabNote(tab, rows) {
+    if (tab === "released") {
+      var today = new Date().toDateString();
+      var todayCount = rows.filter(function (r) { return new Date(r.since).toDateString() === today; }).length;
+      return "+" + todayCount + " today";
     }
-    var coords = new Map();
-    groups.forEach(function (group) {
-      for (var i = 0; i < group.length; i++) {
-        var t = group[i];
-        var base = posXY(t.pos);
-        var y = base[1] + (i - (group.length - 1) / 2) * 22;
-        coords.set(t.task_id, [base[0], y]);
+    var look = rows.filter(function (r) { return r.look; }).length;
+    var waits = rows.filter(function (r) { return String(r.state_label || "").toLowerCase().indexOf("waiting for you") >= 0; }).length;
+    if (look > 0) return look + " need a look";
+    if (waits > 0) return waits + " waits for you";
+    return rows.length + " active";
+  }
+
+  function chooseDefault(view) {
+    for (var i = 0; i < TABS.length; i++) {
+      var tab = TABS[i];
+      var rows = view.pipeline[tab] || [];
+      for (var j = 0; j < rows.length; j++) {
+        var row = rows[j];
+        var waiting = String(row.state_label || "").toLowerCase().indexOf("waiting for you") >= 0;
+        if (row.look === "blocked" || row.look === "quiet" || row.look === "slow" || waiting) return tab;
       }
+    }
+    return "producing";
+  }
+
+  function renderBanner(view) {
+    var box = byId("needs");
+    var list = byId("needs-list");
+    if (!view.needs_you || view.needs_you.length === 0) {
+      box.style.display = "none";
+      list.innerHTML = "";
+      return;
+    }
+    box.style.display = "block";
+    list.innerHTML = view.needs_you.map(function (n, i) {
+      return "<div class=\"needs-item\">" +
+        "<div><strong>" + esc(n.title || "Needs you") + "</strong></div>" +
+        "<div class=\"sub\">" + esc(n.reason || "") + "</div>" +
+        "<div class=\"sub\">Waiting " + esc(fmtMs(n.waited_ms)) + "</div>" +
+        "<div><code class=\"mono\">" + esc(n.command || "") + "</code> <button class=\"btn\" data-copy=\"" + i + "\">Copy</button></div>" +
+      "</div>";
+    }).join("");
+    list.querySelectorAll("button[data-copy]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var idx = Number(btn.getAttribute("data-copy"));
+        var item = view.needs_you[idx];
+        if (!item) return;
+        navigator.clipboard.writeText(String(item.command || "")).catch(function () {});
+      });
     });
-    return coords;
   }
 
-  function animateMove(el, from, to, duration) {
-    if (duration === 0) return;
-    var ns = 'http://www.w3.org/2000/svg';
-    var p = document.createElementNS(ns, 'path');
-    p.setAttribute('d', edgePath(from, to));
-    p.setAttribute('fill', 'none');
-    p.setAttribute('stroke', 'none');
-    svg.appendChild(p);
-    var len = p.getTotalLength();
-    var start = performance.now();
-    function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
-    function tick(now) {
-      var k = Math.min(1, (now - start) / duration);
-      var pt = p.getPointAtLength(len * ease(k));
-      el.setAttribute('transform', 'translate(' + pt.x + ' ' + pt.y + ')');
-      if (k < 1) requestAnimationFrame(tick);
-      else p.remove();
+  function renderMetrics(view) {
+    byId("m-shipped").textContent = String(view.metrics.shipped_total || 0);
+    byId("m-shipped-sub").textContent = (view.metrics.shipped_7d || 0) + " in the last 7 days";
+    var pts = view.metrics.shipped_per_day || [];
+    var max = pts.reduce(function (m, n) { return Math.max(m, n); }, 1);
+    var path = "";
+    for (var i = 0; i < pts.length; i++) {
+      var x = pts.length <= 1 ? 0 : (i * 136) / (pts.length - 1);
+      var y = 30 - ((pts[i] || 0) / max) * 26;
+      path += (i === 0 ? "M" : " L") + x.toFixed(1) + " " + y.toFixed(1);
     }
-    requestAnimationFrame(tick);
+    byId("m-shipped-spark").innerHTML = "<path d=\"" + path + "\" stroke=\"var(--run)\" fill=\"none\" stroke-width=\"2\"></path>";
+
+    var fp = view.metrics.first_pass_rate;
+    byId("m-fp").textContent = fp == null ? "—" : Math.round(fp * 100) + "%";
+    byId("m-fp-bar").innerHTML = "<span class=\"stagebar\"><i class=\"on\" style=\"width:" + (fp == null ? 0 : Math.round(fp * 64)) + "px\"></i></span>";
+
+    byId("m-build").textContent = fmtMs(view.metrics.median_build_ms);
+    byId("m-check").textContent = fmtMs(view.metrics.median_verify_ms);
+
+    var fails = view.metrics.top_failing_checks || [];
+    byId("m-fail").innerHTML = fails.length ? fails.map(function (f) { return "<div>" + esc(f.id) + " · " + esc(f.count) + "</div>"; }).join("") : "—";
   }
 
-  function draw(v, animate) {
-    latest = v;
-    byId('factory').textContent = v.factory;
-    byId('mode').textContent = live ? 'Live' : 'Replay';
-    scrub.max = String(Math.max(1, v.seq));
-    if (live) scrub.value = String(Math.max(1, v.seq));
+  function stageBar(status) {
+    var lower = String(status || "").toLowerCase();
+    var done = lower.indexOf("released") >= 0 ? 4 : (lower.indexOf("waiting for you") >= 0 || lower.indexOf("releasing") >= 0 ? 3 : (lower.indexOf("checking") >= 0 ? 2 : (lower.indexOf("building") >= 0 || lower.indexOf("failed") >= 0 ? 1 : 0)));
+    return "<span class=\"stagebar\">" + [0,1,2,3].map(function (i) { return "<i" + (i < done ? " class=\"on\"" : "") + "></i>"; }).join("") + "</span>";
+  }
 
-    fresh.textContent = v.last_event_ts ? ('Last event ' + fmtAgo(v.last_event_ts)) : 'Last event never';
-
-    if (v.reset) {
-      banner.textContent = 'Factory was reset — new board';
-      banner.style.display = 'block';
-    } else {
-      banner.style.display = 'none';
+  function renderRows(tab, rows) {
+    if (!rows.length) return "<div class=\"empty\">Nothing here right now.</div>";
+    if (tab === "released") {
+      var firstTen = rows.slice(0, 10);
+      var rest = rows.slice(10);
+      var body = firstTen.map(function (row) {
+        var dots = (row.attempts || []).map(function (a) { return "<span class=\"dot " + esc(a) + "\"></span>"; }).join("");
+        return "<tr class=\"row look-" + esc(row.look || "none") + "\" data-task-id=\"" + esc(row.task_id) + "\" tabindex=\"0\">" +
+          "<td data-k=\"Task\"><span class=\"mono\">" + esc(row.task_id) + "</span><div class=\"sub\">PR " + (row.pr ? "#" + row.pr : "—") + " <span class=\"attempts\">" + dots + "</span></div></td>" +
+          "<td data-k=\"State\">" + esc(row.state_label) + "</td>" +
+          "<td data-k=\"Time\">build · check</td>" +
+          "<td data-k=\"When\">" + esc(new Date(row.since).toLocaleString()) + "</td>" +
+        "</tr>";
+      }).join("");
+      var more = rest.length ? "<button id=\"show-all-released\" class=\"btn\">Show all (" + rest.length + ")</button><div id=\"released-more\" hidden>" + renderRows("released", rest) + "</div>" : "";
+      return "<table><thead><tr><th>Task</th><th>State</th><th>Time</th><th>When</th></tr></thead><tbody>" + body + "</tbody></table>" + more;
     }
 
-    timeline.innerHTML = v.timeline.map(function (t) {
-      return '<li class="mono">#' + t.seq + ' ' + esc(t.label) + '</li>';
-    }).join('');
+    var bodyRows = rows.map(function (row) {
+      var tries = "try " + row.attempt + "/" + row.max_attempts;
+      var usual = row.usual_ms == null ? "usual —" : "usual " + fmtMs(row.usual_ms);
+      var ratio = row.usual_ms && row.usual_ms > 0 ? Math.max(1, row.elapsed_ms / row.usual_ms) : null;
+      var workerFlag = "";
+      if (row.look === "blocked") workerFlag = "Blocked";
+      else if (row.look === "quiet") workerFlag = "Quiet " + fmtMs(row.heartbeat_ms);
+      else if (row.look === "slow" && ratio) workerFlag = ratio.toFixed(1) + "× usual";
+      return "<tr class=\"row look-" + esc(row.look || "none") + "\" data-task-id=\"" + esc(row.task_id) + "\" tabindex=\"0\">" +
+        "<td data-k=\"Task\"><span class=\"mono\">" + esc(row.task_id) + "</span><div class=\"sub\">" + esc(row.role || "") + " · " + esc(row.model || "") + " · " + esc(tries) + "</div></td>" +
+        "<td data-k=\"Stage\">" + esc(row.state_label) + " " + stageBar(row.state_label) + "</td>" +
+        "<td data-k=\"Time vs usual\">" + esc(fmtMs(row.elapsed_ms)) + "<div class=\"sub " + (row.look === "slow" ? "warn" : "") + "\">" + esc(usual) + "</div></td>" +
+        "<td data-k=\"Worker\">" + (workerFlag ? "<span class=\"flag\">" + esc(workerFlag) + "</span>" : "<span class=\"sub\">" + esc(fmtAgo(row.since)) + "</span>") + "</td>" +
+        "<td data-k=\"Latest\" class=\"mono ellipsis\">" + esc(row.latest || "") + "</td>" +
+      "</tr>";
+    }).join("");
 
-    needsList.innerHTML = v.needs_you.map(function (n) {
-      return '<li><code>' + esc(n.command) + '</code></li>';
-    }).join('') || '<li>None</li>';
-
-    if (v.seq === 0) {
-      nowList.innerHTML = '<li>' + esc(EMPTY_NOW_MSG) + '</li>';
-    } else {
-      nowList.innerHTML = v.now.map(function (n) {
-        var a = n.run_id && activityByRun.get(n.run_id);
-        var lines = a ? a.lines.slice(-3) : [];
-        var quiet = a && Date.now() - a.lastTs > 120000 ? (' <span class="muted">Quiet for ' + Math.floor((Date.now() - a.lastTs) / 60000) + 'm</span>') : '';
-        var stale = n.stuck ? ' <strong>Possibly stuck</strong>' : '';
-        var ticker = lines.length ? ('<div class="muted">' + lines.map(esc).join('<br/>') + '</div>') : '';
-        return '<li><span class="mono">' + esc(n.task_id) + '</span> @ ' + esc(n.role) + stale + quiet + ticker + '</li>';
-      }).join('') || '<li>Idle</li>';
+    if (tab === "planning" || tab === "releasing") {
+      return "<table><thead><tr><th>Task</th><th>State</th><th>Waiting</th><th>Latest</th></tr></thead><tbody>" + bodyRows + "</tbody></table>";
     }
+    return "<table><thead><tr><th>Task</th><th>Stage</th><th>Time vs usual</th><th>Worker</th><th>Latest</th></tr></thead><tbody>" + bodyRows + "</tbody></table>";
+  }
 
-    stats.textContent = 'Shipped: ' + v.stats.shipped + ' • First pass: ' + (v.stats.first_pass_rate == null ? 'n/a' : Math.round(v.stats.first_pass_rate * 100) + '%');
-
-    rolePos = new Map();
-    var roleCards = [];
-    for (var s = 0; s < v.stages.length; s++) {
-      var stage = v.stages[s];
-      var x = STAGE_X[stage.id];
-      for (var r = 0; r < stage.roles.length; r++) {
-        var role = stage.roles[r];
-        var y = 120 + r * 88;
-        rolePos.set(role.id, [x, y + 32]);
-        var current = v.now.find(function (n) { return n.role === role.id; });
-        var run = current && current.run_id ? activityByRun.get(current.run_id) : null;
-        var lines = run ? run.lines.slice(-3) : [];
-        var quietText = run && Date.now() - run.lastTs > 120000 ? ('Quiet for ' + Math.floor((Date.now() - run.lastTs) / 60000) + 'm') : '';
-        var blip = current && current.run_id ? '<circle data-heart="' + esc(current.run_id) + '" cx="' + (x + 182) + '" cy="' + (y + 12) + '" r="5" fill="var(--line)" />' : '';
-        var ticker = lines.map(function (line, i) {
-          return '<text x="' + (x - 94) + '" y="' + (y + 48 + i * 11) + '" font-size="10" fill="var(--muted)">' + esc(line) + '</text>';
-        }).join('');
-        var quietLine = quietText ? '<text x="' + (x - 94) + '" y="' + (y + 82) + '" font-size="10" fill="var(--muted)">' + esc(quietText) + '</text>' : '';
-        roleCards.push(
-          '<rect x="' + (x - 100) + '" y="' + y + '" width="200" height="64" rx="8" fill="var(--card)" stroke="var(--line)" />' +
-          '<text x="' + (x - 92) + '" y="' + (y + 16) + '" font-size="12" fill="var(--text)">' + esc(role.id) + '</text>' +
-          '<text x="' + (x - 92) + '" y="' + (y + 30) + '" font-size="10" fill="var(--muted)">' + esc(role.adapter || 'manual') + ' · ' + esc(role.model || 'n/a') + '</text>' +
-          blip + ticker + quietLine
-        );
-      }
-    }
-
-    var gateApprove = v.gates.find(function (g) { return g.id === 'approve_plan'; });
-    var gateRelease = v.gates.find(function (g) { return g.id === 'founder_release'; });
-    var gateAClass = gateApprove && gateApprove.waiting.length ? 'gate-glow' : '';
-    var gateRClass = gateRelease && gateRelease.waiting.length ? 'gate-glow' : '';
-    var tokenCoords = computeTokenCoords(v.tokens);
-
-    var tokens = v.tokens.map(function (t) {
-      var meta = STATUS_META[t.status] || STATUS_META.queued;
-      var p = tokenCoords.get(t.task_id) || posXY(t.pos);
-      var pulse = meta.pulse ? 'token-pulse' : '';
-      var label = t.task_id + ': ' + meta.label;
-      return '<g data-task="' + esc(t.task_id) + '" class="' + pulse + ' fade-in" transform="translate(' + p[0] + ' ' + p[1] + ')" aria-label="' + esc(label) + '">' +
-        '<circle cx="0" cy="0" r="10" fill="' + meta.fill + '" stroke="' + meta.stroke + '" stroke-width="2" />' +
-        '<text x="-4" y="4" font-size="12">' + meta.icon + '</text>' +
-        '<text x="14" y="4" font-size="12" fill="var(--text)">' + esc(t.task_id) + '</text>' +
-        '</g>';
-    }).join('');
-
-    svg.innerHTML = '<style>' +
-      '.token-pulse{animation:pulse 1200ms ease-in-out infinite;} .gate-glow{filter:drop-shadow(0 0 4px var(--human));} .fade-in{animation:fade-in 250ms ease-out;}' +
-      '@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}} @keyframes fade-in{from{opacity:0}to{opacity:1}}' +
-      '@media (prefers-reduced-motion: reduce){.token-pulse{animation:none;} .fade-in{animation:none;}}' +
-      '</style>' +
-      '<text x="120" y="40" fill="var(--muted)">PLAN</text>' +
-      '<text x="420" y="40" fill="var(--muted)">PRODUCE</text>' +
-      '<text x="720" y="40" fill="var(--muted)">VERIFY</text>' +
-      '<text x="1020" y="40" fill="var(--muted)">RELEASE</text>' +
-      '<path d="M120 160 C220 160,320 160,420 160" stroke="var(--line)" fill="none"/>' +
-      '<path d="M420 160 C520 160,620 160,720 160" stroke="var(--line)" fill="none"/>' +
-      '<path d="M720 160 C820 160,920 160,1020 160" stroke="var(--line)" fill="none"/>' +
-      '<path d="M720 180 C620 220,520 220,420 180" stroke="var(--line)" stroke-dasharray="5 4" fill="none" opacity="0.45"/>' +
-      '<rect class="' + gateAClass + '" x="260" y="150" width="20" height="20" transform="rotate(45 270 160)" fill="none" stroke="var(--human)" />' +
-      '<rect class="' + gateRClass + '" x="860" y="150" width="20" height="20" transform="rotate(45 870 160)" fill="none" stroke="var(--human)" />' +
-      '<text x="248" y="190" font-size="10" fill="var(--muted)">Approve plan</text>' +
-      '<text x="836" y="190" font-size="10" fill="var(--muted)">Founder release</text>' +
-      '<text x="1108" y="300" fill="var(--muted)">Shipped</text>' +
-      roleCards.join('') +
-      tokens;
-
-    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var duration = animationDuration(animate, reduce);
-    var moved = v.tokens.map(function (t) {
-      return { id: t.task_id, to: tokenCoords.get(t.task_id) || posXY(t.pos) };
+  function renderPipeline(view) {
+    TABS.forEach(function (tab) {
+      var rows = view.pipeline[tab] || [];
+      byId("count-" + tab).textContent = rows.length + " · " + tabNote(tab, rows);
     });
 
-    for (var i = 0; i < moved.length; i++) {
-      var m = moved[i];
-      var el = svg.querySelector('[data-task="' + CSS.escape(m.id) + '"]');
-      if (!el) continue;
-      var from = prevPos.get(m.id);
-      if (!from) {
-        if (duration > 0) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, easing: 'ease-out' });
-      } else if (from[0] !== m.to[0] || from[1] !== m.to[1]) {
-        animateMove(el, from, m.to, duration);
-      }
-      prevPos.set(m.id, m.to);
+    var selected = state.selected || chooseDefault(view);
+    if (TABS.indexOf(selected) === -1) selected = "producing";
+    state.selected = selected;
+
+    TABS.forEach(function (tab) {
+      var btn = byId("tab-" + tab);
+      var panel = byId("panel-" + tab);
+      var selectedTab = tab === selected;
+      btn.setAttribute("aria-selected", selectedTab ? "true" : "false");
+      btn.setAttribute("tabindex", selectedTab ? "0" : "-1");
+      panel.hidden = !selectedTab;
+
+      var rows = (view.pipeline[tab] || []).slice();
+      if (state.lookOnly) rows = rows.filter(function (r) { return !!r.look; });
+      panel.innerHTML = renderRows(tab, rows);
+    });
+
+    var showAll = byId("show-all-released");
+    if (showAll) {
+      showAll.addEventListener("click", function () {
+        var more = byId("released-more");
+        if (!more) return;
+        more.hidden = !more.hidden;
+        showAll.textContent = more.hidden ? "Show all" : "Show less";
+      });
     }
-    var ids = new Set(moved.map(function (m) { return m.id; }));
-    Array.from(prevPos.keys()).forEach(function (id) { if (!ids.has(id)) prevPos.delete(id); });
+
+    document.querySelectorAll("[data-task-id]").forEach(function (row) {
+      row.addEventListener("click", function () {
+        openDrawer(row.getAttribute("data-task-id"));
+      });
+      row.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") openDrawer(row.getAttribute("data-task-id"));
+      });
+    });
   }
 
-  function loadSeq(n) {
-    fetch('/api/view?seq=' + n).then(function (r) { return r.ok ? r.json() : null; }).then(function (v) { if (v) draw(v, false); });
+  function renderActivity(view) {
+    var root = byId("activity");
+    var rows = (view.timeline || []).slice();
+    rows = rows.filter(function (r) {
+      if (state.filter === "all") return true;
+      if (state.filter === "fail") return r.event === "verified_fail" || r.event === "blocked" || r.event === "blocked_founder";
+      if (state.filter === "release") return r.event === "released";
+      if (state.filter === "approval") return r.event === "plan_approved" || r.event === "blocked_founder";
+      return true;
+    });
+
+    var out = [];
+    var day = "";
+    rows.forEach(function (r) {
+      var d = new Date(r.ts).toDateString();
+      if (d !== day) {
+        day = d;
+        out.push("<div class=\"activity-day\">" + esc(day) + "</div>");
+      }
+      out.push("<div class=\"activity-row\" tabindex=\"0\" data-task-id=\"" + esc(r.task_id || "") + "\">" +
+        "<span class=\"mono\">#" + esc(r.seq) + "</span><span>" + esc(r.label) + "</span><span class=\"sub\">" + esc(fmtAgo(r.ts)) + "</span>" +
+      "</div>");
+    });
+    root.innerHTML = out.join("") || "<div class=\"empty\">No plans yet — add one with efk plan add</div>";
+
+    root.querySelectorAll("[data-task-id]").forEach(function (el) {
+      var id = el.getAttribute("data-task-id");
+      if (!id) return;
+      el.addEventListener("click", function () { openDrawer(id); });
+      el.addEventListener("keydown", function (ev) { if (ev.key === "Enter") openDrawer(id); });
+    });
+  }
+
+  function renderModels(view) {
+    var rows = view.models || [];
+    if (!rows.length) {
+      byId("models").innerHTML = "<div class=\"empty\">Nothing here right now.</div>";
+      return;
+    }
+    byId("models").innerHTML = "<table><thead><tr><th>Role</th><th>Model</th><th>Attempts</th><th>Pass</th><th>Fail</th><th>Median</th></tr></thead><tbody>" + rows.map(function (m) {
+      return "<tr><td>" + esc(m.role) + "</td><td>" + esc(m.model || "manual") + "</td><td class=\"mono\">" + esc(m.attempts) + "</td><td class=\"mono\">" + esc(m.pass) + "</td><td class=\"mono\">" + esc(m.fail) + "</td><td class=\"mono\">" + esc(fmtMs(m.median_ms)) + "</td></tr>";
+    }).join("") + "</tbody></table>";
+  }
+
+  function render(view) {
+    state.view = view;
+    byId("factory").textContent = view.factory || "efk";
+    byId("mode").textContent = state.live ? "Live" : "Replay";
+    byId("mode").className = "pill run";
+    var health = view.health === "needs_you" ? "Needs you" : (view.health === "running" ? "Running" : "Idle");
+    byId("health").textContent = health;
+    byId("health").className = "pill " + (view.health === "needs_you" ? "bad" : (view.health === "running" ? "warn" : "ok"));
+    byId("fresh").textContent = "Last event " + fmtAgo(view.last_event_ts);
+    byId("counts").textContent = "P " + view.counts.planning + " · B " + view.counts.producing + " · V " + view.counts.verifying + " · R " + view.counts.releasing + " · S " + view.counts.released;
+
+    var scrub = byId("scrub");
+    scrub.max = String(Math.max(1, view.seq || 1));
+    if (state.live) scrub.value = String(Math.max(1, view.seq || 1));
+
+    renderBanner(view);
+    renderMetrics(view);
+    renderPipeline(view);
+    renderActivity(view);
+    renderModels(view);
+
+    if ((view.seq || 0) === 0) {
+      byId("activity").innerHTML = "<div class=\"empty\">No plans yet — add one with efk plan add</div>";
+    }
+  }
+
+  function setError(message) {
+    var box = byId("err");
+    box.textContent = message || "";
+    box.style.display = message ? "block" : "none";
   }
 
   function connect() {
     if (es) es.close();
-    es = new EventSource('/api/stream');
-    es.addEventListener('view', function (ev) {
-      var v = JSON.parse(ev.data);
-      if (!live) { scrub.max = String(Math.max(1, v.seq)); return; }
-      setError('');
-      draw(v, true);
-    });
-    es.addEventListener('activity', function (ev) {
-      var a = JSON.parse(ev.data);
-      var runId = String(a.run_id || '');
-      if (!runId) return;
-      var row = activityByRun.get(runId) || { lines: [], lastTs: Date.now() };
-      row.lines.push(String(a.line || '').slice(0, 200));
-      if (row.lines.length > 3) row.lines.shift();
-      row.lastTs = Date.now();
-      activityByRun.set(runId, row);
-      markHeartbeat(runId);
-      if (latest) draw(latest, false);
-    });
-    es.addEventListener('error', function (ev) {
-      try {
-        var d = JSON.parse(ev.data);
-        setError('Event log unreadable: ' + d.message);
-      } catch (_e) {
-        setError('Event log unreadable: unknown error');
+    state.reconnecting = false;
+    byId("reconnect").style.display = "none";
+    es = new EventSource("/api/stream");
+
+    es.addEventListener("view", function (ev) {
+      var view = JSON.parse(ev.data);
+      if (!state.live) {
+        byId("scrub").max = String(Math.max(1, view.seq || 1));
+        return;
       }
+      setError("");
+      render(view);
+    });
+
+    es.addEventListener("error", function (ev) {
+      var msg = "Event log unreadable";
+      if (ev && ev.data) {
+        try {
+          var data = JSON.parse(ev.data);
+          if (data && data.message) msg = "Event log unreadable: " + data.message;
+        } catch (_ignore) {
+          msg = "Event log unreadable: unknown error";
+        }
+      }
+      setError(msg);
+      state.reconnecting = true;
+      byId("reconnect").style.display = "inline";
+      setTimeout(function () { if (state.reconnecting) connect(); }, 1000);
     });
   }
 
-  scrub.addEventListener('input', function () {
-    live = false;
-    loadSeq(scrub.value);
+  function closeDrawer() {
+    byId("drawer-backdrop").style.display = "none";
+    if (lastFocus && typeof lastFocus.focus === "function") lastFocus.focus();
+  }
+
+  function trapFocus(ev) {
+    if (ev.key !== "Tab") return;
+    var drawer = byId("drawer");
+    var items = drawer.querySelectorAll("button,[href],input,select,textarea,[tabindex]:not([tabindex='-1'])");
+    if (!items.length) return;
+    var first = items[0];
+    var last = items[items.length - 1];
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  }
+
+  function openDrawer(taskId) {
+    if (!taskId) return;
+    lastFocus = document.activeElement;
+    var backdrop = byId("drawer-backdrop");
+    var body = byId("drawer-body");
+    byId("drawer-title").textContent = "Task " + taskId;
+    body.innerHTML = "<p class=\"sub\">Loading…</p>";
+    backdrop.style.display = "flex";
+    byId("drawer").focus();
+
+    var seq = state.live ? "" : ("?seq=" + encodeURIComponent(byId("scrub").value));
+    fetch("/api/task/" + encodeURIComponent(taskId) + seq).then(function (r) {
+      if (!r.ok) throw new Error("not found");
+      return r.json();
+    }).then(function (data) {
+      var html = [];
+      if (typeof data.pr === "number") {
+        if (data.pr_url) html.push("<div>PR <a class=\"mono\" href=\"" + esc(data.pr_url) + "\" target=\"_blank\" rel=\"noreferrer\">#" + esc(data.pr) + "</a></div>");
+        else html.push("<div>PR <span class=\"mono\">#" + esc(data.pr) + "</span></div>");
+      }
+      (data.attempts || []).slice().reverse().forEach(function (a) {
+        var chip = a.pass === true ? "<span class=\"chip pass\">Passed</span>" : (a.pass === false ? "<span class=\"chip fail\">Failed</span>" : "<span class=\"chip\">Unknown</span>");
+        var l2 = Array.isArray(a.l2) && a.l2.length
+          ? "<ul>" + a.l2.map(function (row) { return "<li class=\"mono\">" + esc(row.id) + " · " + esc(row.score) + " · " + esc(row.citation || "") + "</li>"; }).join("") + "</ul>"
+          : "<div class=\"sub\">not run (L1 failed)</div>";
+        var unread = a.unreadable_files && a.unreadable_files.length
+          ? a.unreadable_files.map(function (f) { return "<div class=\"sub\">Couldn't read " + esc(f) + "</div>"; }).join("")
+          : (a.unreadable ? "<div class=\"sub\">Couldn't read verdict.json</div>" : "");
+        html.push("<section class=\"attempt\"><div><strong class=\"mono\">" + esc(a.run_id) + "</strong> " + chip + "</div>" +
+          "<div class=\"sub\">model " + esc(a.model || "—") + " · build " + esc(fmtMs(a.build_ms)) + " · check " + esc(fmtMs(a.verify_ms)) + "</div>" +
+          "<h4>L1</h4>" + (Array.isArray(a.l1) && a.l1.length ? "<ul>" + a.l1.map(function (row) { return "<li class=\"mono\">" + esc(row.id) + " · exit " + esc(row.code) + " · timed out " + esc(!!row.timedOut) + "</li>"; }).join("") + "</ul>" : "<div class=\"sub\">No rows</div>") +
+          "<h4>L2</h4>" + l2 + unread + "</section>");
+      });
+      if (data.progress_unreadable) html.push("<div class=\"sub\">Couldn't read progress.md</div>");
+      if (Array.isArray(data.progress_tail) && data.progress_tail.length) {
+        html.push("<h4>Builder notes</h4><pre class=\"mono\">" + esc(data.progress_tail.join("\n")) + "</pre>");
+      }
+      body.innerHTML = html.join("") || "<div class=\"sub\">No details.</div>";
+    }).catch(function () {
+      body.innerHTML = "<div class=\"sub\">Could not load task details.</div>";
+    });
+  }
+
+  TABS.forEach(function (tab) {
+    byId("tab-" + tab).addEventListener("click", function () {
+      state.selected = tab;
+      if (state.view) renderPipeline(state.view);
+    });
   });
 
-  liveBtn.addEventListener('click', function () {
-    live = true;
-    if (latest) draw(latest, false);
+  byId("pipeline-tablist").addEventListener("keydown", function (ev) {
+    var idx = TABS.indexOf(state.selected || "producing");
+    if (idx < 0) idx = 1;
+    if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+    ev.preventDefault();
+    var next = ev.key === "ArrowRight" ? (idx + 1) % TABS.length : (idx - 1 + TABS.length) % TABS.length;
+    state.selected = TABS[next];
+    if (state.view) renderPipeline(state.view);
+    byId("tab-" + state.selected).focus();
   });
 
-  window.addEventListener('keydown', function (e) {
-    var current = Number(scrub.value);
-    if (e.key === 'ArrowLeft') { live = false; scrub.value = String(Math.max(1, current - 1)); loadSeq(scrub.value); }
-    if (e.key === 'ArrowRight') { live = false; scrub.value = String(Math.min(Number(scrub.max), current + 1)); loadSeq(scrub.value); }
-    if (e.key.toLowerCase() === 'l') { live = true; if (latest) draw(latest, false); }
+  byId("look-only").addEventListener("change", function (ev) {
+    state.lookOnly = !!ev.target.checked;
+    if (state.view) renderPipeline(state.view);
   });
 
-  setInterval(function () { if (latest) draw(latest, false); }, 1000);
+  byId("go-live").addEventListener("click", function () {
+    state.live = true;
+    byId("mode").textContent = "Live";
+    if (state.view) render(state.view);
+  });
+
+  byId("scrub").addEventListener("input", function (ev) {
+    state.live = false;
+    byId("mode").textContent = "Replay";
+    fetch("/api/view?seq=" + encodeURIComponent(ev.target.value)).then(function (r) { return r.json(); }).then(function (view) {
+      setError("");
+      render(view);
+    }).catch(function () {
+      setError("Unable to load replay frame");
+    });
+  });
+
+  document.querySelectorAll(".activity-filters button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll(".activity-filters button").forEach(function (b) { b.classList.remove("on"); });
+      btn.classList.add("on");
+      state.filter = btn.getAttribute("data-filter") || "all";
+      if (state.view) renderActivity(state.view);
+    });
+  });
+
+  byId("drawer-close").addEventListener("click", closeDrawer);
+  byId("drawer-backdrop").addEventListener("click", function (ev) {
+    if (ev.target === byId("drawer-backdrop")) closeDrawer();
+  });
+
+  window.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") closeDrawer();
+    if (byId("drawer-backdrop").style.display === "flex") trapFocus(ev);
+    if (ev.key === "ArrowLeft") {
+      var scrub = byId("scrub");
+      var v = Math.max(1, Number(scrub.value) - 1);
+      scrub.value = String(v);
+      scrub.dispatchEvent(new Event("input"));
+    }
+    if (ev.key === "ArrowRight") {
+      var scrub2 = byId("scrub");
+      var vmax = Number(scrub2.max) || 1;
+      var v2 = Math.min(vmax, Number(scrub2.value) + 1);
+      scrub2.value = String(v2);
+      scrub2.dispatchEvent(new Event("input"));
+    }
+  });
+
+  byId("factory").textContent = "efk";
+  byId("m-fail").textContent = [LABELS.awaiting_approval, LABELS.queued, LABELS.claimed, LABELS.submitted, LABELS.verified_pass, LABELS.verified_fail, LABELS.blocked, LABELS.released].join(" · ");
   connect();
 })();
 </script>

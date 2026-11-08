@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { execSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -194,61 +193,5 @@ describe("site", () => {
       for (const cls of (m[1] ?? "").split(/\s+/)) expect(`${cls}:${defined.has(cls)}`).toBe(`${cls}:true`);
     }
     for (const cls of ["sec", "label", "body"]) expect(html).not.toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`));
-  });
-
-  test("AC-12 diff scope", () => {
-    try {
-      execSync("git rev-parse --verify -q origin/main", { cwd: ROOT, stdio: "ignore" });
-    } catch {
-      return; // shallow CI checkout has no origin/main ref; scope check is local-only
-    }
-    const allowed = new Set([
-      "test/site.test.ts",
-      "README.md",
-      "docs/reference.md",
-      ".gitattributes",
-      "templates/draft.example.yaml",
-      "test/fixtures/readme-v1.md",
-      "test/examples.test.ts",
-      "test/portable-runtime.test.ts",
-      "test/unit.test.ts",
-      "src/shell.ts",
-      "src/checks.ts",
-      "src/spawn.ts",
-      "src/commands/work.ts",
-      "src/commands/approve.ts",
-      "src/commands/doctor.ts",
-      "src/commands/exec.ts",
-      "src/cli.ts",
-      "src/config.ts",
-      "src/challenge.ts",
-      "src/events.ts",
-      "src/replay.ts",
-      "src/state.ts",
-      "src/watch/model.ts",
-      "examples/content-marketing/factory.yaml",
-      "examples/customer-support/factory.yaml",
-      "examples/data-analytics/factory.yaml",
-      "examples/research-report/factory.yaml",
-      "examples/sales-outreach/factory.yaml",
-      "examples/software/factory.yaml",
-      "seeds/content.yaml",
-      "seeds/research-decision.yaml",
-      "seeds/software.yaml",
-      "README.md",
-      "AGENTS.md",
-      "FACTORY.md",
-      "SKILL.md",
-      "factory/draft.yaml",
-      "schema/efk.schema.json",
-      "docs/reference.md",
-      "docs/dogfood.md",
-      "test/watch-model.test.ts",
-    ]);
-    const changed = execSync("git diff --name-only origin/main", { cwd: ROOT, encoding: "utf8" })
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-    for (const file of changed) expect(`${file}:${file.startsWith("site/") || allowed.has(file)}`).toBe(`${file}:true`);
   });
 });

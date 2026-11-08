@@ -1,54 +1,142 @@
 import { describe, expect, test } from "bun:test";
-import { PAGE, STATUS_LABELS, animationDurationMs, stackedTokenY } from "../src/watch/page";
+import { PAGE, defaultTab, renderRows, type TabId } from "../src/watch/page";
+
+type Row = {
+  task_id: string;
+  plan_id: string;
+  tier: string;
+  state_label: string;
+  role: string;
+  model: string | null;
+  attempt: number;
+  max_attempts: number;
+  since: string;
+  elapsed_ms: number;
+  usual_ms: number | null;
+  heartbeat_ms: number | null;
+  look: "quiet" | "slow" | "blocked" | null;
+  latest: string;
+  pr: number | null;
+  attempts: Array<"pass" | "fail" | "running">;
+};
+
+const mkRow = (patch: Partial<Row>): Row => ({
+  task_id: "t-1",
+  plan_id: "p-1",
+  tier: "FOUNDER",
+  state_label: "Building",
+  role: "engineer",
+  model: "gpt-test",
+  attempt: 1,
+  max_attempts: 2,
+  since: "2026-11-08T00:00:00.000Z",
+  elapsed_ms: 60_000,
+  usual_ms: 30_000,
+  heartbeat_ms: 10_000,
+  look: null,
+  latest: "updated",
+  pr: null,
+  attempts: ["running"],
+  ...patch,
+});
+
+const emptyPipeline = () => ({
+  planning: [] as Row[],
+  producing: [] as Row[],
+  verifying: [] as Row[],
+  releasing: [] as Row[],
+  released: [] as Row[],
+});
 
 describe("watch page", () => {
-  test("exports status labels map", () => {
-    expect(STATUS_LABELS).toMatchObject({
-      queued: "queued",
-      claimed: "building",
-      submitted: "checking",
-      verified_pass: "passed checks",
-      verified_fail: "failed checks",
-      blocked: "needs you",
-      blocked_founder: "needs you",
-      released: "shipped",
-    });
+  test("AC-12 script parses", () => {
+    const bodies = [...PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "");
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of bodies) expect(() => new Function(body)).not.toThrow();
   });
 
-  test("reduced motion yields zero animation duration", () => {
-    expect(animationDurationMs(true, true)).toBe(0);
-    expect(animationDurationMs(true, false)).toBe(900);
-    expect(animationDurationMs(false, false)).toBe(0);
+  test("AC-1 tabs and order", () => {
+    const iMetrics = PAGE.indexOf('id="metrics"');
+    const iTablist = PAGE.indexOf('role="tablist"');
+    const iActivity = PAGE.indexOf('id="activity-card"');
+    expect(iMetrics).toBeGreaterThan(-1);
+    expect(iTablist).toBeGreaterThan(iMetrics);
+    expect(iActivity).toBeGreaterThan(iTablist);
+
+    const tabs = [...PAGE.matchAll(/<button role="tab"[^>]*>([^<]+)/g)].map((m) => (m[1] ?? "").trim());
+    expect(tabs).toEqual(["Planning", "Producing", "Verifying", "Releasing", "Released"]);
+    expect(PAGE).toContain("you approve");
+    expect(PAGE).toContain("you release");
+    for (const tab of ["planning", "producing", "verifying", "releasing", "released"]) {
+      expect(PAGE).toContain(`id="panel-${tab}" role="tabpanel"`);
+    }
   });
 
-  test("stacked tokens at same position get distinct y, 22px apart", () => {
-    const y0 = stackedTokenY(160, 0, 2);
-    const y1 = stackedTokenY(160, 1, 2);
-    expect(y0).not.toBe(y1);
-    expect(Math.abs(y1 - y0)).toBe(22);
+  test("AC-2 default tab", () => {
+    const oneBlocked = emptyPipeline();
+    oneBlocked.verifying.push(mkRow({ task_id: "verify-1", look: "blocked" }));
+    expect(defaultTab({ pipeline: oneBlocked } as never)).toBe("verifying");
+
+    const none = emptyPipeline();
+    expect(defaultTab({ pipeline: none } as never)).toBe("producing");
   });
 
-  test("page includes animation and ticker primitives", () => {
-    expect(PAGE).toContain("getPointAtLength");
-    expect(PAGE).toContain("900");
-    expect(PAGE).toContain("fade-in");
-    expect(PAGE).toContain("token-pulse");
-    expect(PAGE).toContain("gate-glow");
-    expect(PAGE).toContain("data-heart");
-    expect(PAGE).toContain("Quiet for");
-    expect(PAGE).toContain("slice(-3)");
+  test("AC-3 rows render and look flags", () => {
+    const rows: Row[] = [
+      mkRow({ task_id: "quiet-1", look: "quiet", heartbeat_ms: 40_000 }),
+      mkRow({ task_id: "slow-1", look: "slow", elapsed_ms: 120_000, usual_ms: 40_000 }),
+      mkRow({ task_id: "blocked-1", look: "blocked", state_label: "Blocked" }),
+      mkRow({ task_id: "no-usual", usual_ms: null, look: null }),
+    ];
+    const html = renderRows("producing" as TabId, rows as never);
+    expect(html).toContain("quiet-1");
+    expect(html).toContain("slow-1");
+    expect(html).toContain("blocked-1");
+    expect(html).toContain("try 1/2");
+    expect(html).toContain("usual —");
+    expect(html).toContain("Quiet");
+    expect(html).toContain("× usual");
+    expect(html).toContain("Blocked");
   });
 
-  test("token aria-label format is '<task_id>: <label>'", () => {
-    expect(PAGE).toContain("var label = t.task_id + ': ' + meta.label;");
-    expect(PAGE).toMatch(/aria-label=.*esc\(label\)/);
+  test("AC-4 banner and AC-5 drawer", () => {
+    expect(PAGE).toContain('id="needs"');
+    expect(PAGE).toContain("n.title");
+    expect(PAGE).toContain("n.reason");
+    expect(PAGE).toContain("n.command");
+
+    expect(PAGE).toContain('role="dialog"');
+    expect(PAGE).toContain('aria-modal="true"');
+    expect(PAGE).toContain('if (ev.key === "Escape") closeDrawer();');
+    expect(PAGE).toContain("not run (L1 failed)");
   });
 
-  test("header includes Live exactly once", () => {
-    const start = PAGE.indexOf("<header>");
+  test("AC-6 responsive css", () => {
+    expect(PAGE).toContain("@media (max-width:760px)");
+    expect(PAGE).toContain("min-width:0");
+    expect(PAGE).toContain("overflow-x:auto");
+  });
+
+  test("AC-7 no external urls", () => {
+    expect(PAGE).not.toMatch(/<link\s+rel="stylesheet"/i);
+    expect(PAGE).not.toMatch(/@import/i);
+    expect(PAGE).not.toMatch(/(?:src|href)="https?:\/\//i);
+  });
+
+  test("AC-8 size", () => {
+    expect(Buffer.byteLength(PAGE, "utf8")).toBeLessThan(120000);
+  });
+
+  test("AC-9 metrics aria-describedby", () => {
+    const refs = [...PAGE.matchAll(/aria-describedby="([^"]+)"/g)].map((m) => m[1] ?? "");
+    expect(refs.length).toBeGreaterThanOrEqual(5);
+    for (const id of refs) expect(PAGE).toContain(`id="${id}"`);
+  });
+
+  test("AC-10 live appears exactly once in header", () => {
+    const start = PAGE.indexOf("<header");
     const end = PAGE.indexOf("</header>");
     const header = PAGE.slice(start, end);
-    const count = (header.match(/>Live</g) || []).length;
-    expect(count).toBe(1);
+    expect((header.match(/>Live</g) || []).length).toBe(1);
   });
 });
