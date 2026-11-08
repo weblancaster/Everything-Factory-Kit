@@ -2,39 +2,69 @@ import { EfkError } from "../errors";
 import type { Ctx } from "../ctx";
 import { founderApprovalProof, founderChallenge, type ApprovalProof } from "../challenge";
 import { loadPlan } from "../plan";
-import { mutate, planPath, planSha, readApprovals, writeApprovals, effectiveTier } from "../state";
-import { existsSync } from "node:fs";
+import { mutate, effectiveTier, needsMigrate } from "../state";
 import { loadConfig } from "../config";
+import { replay } from "../replay";
+import { readEvents } from "../events";
+import { sha256 } from "../hash";
 
-export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string } = { byChat: false }): Promise<void> {
+export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
+  // Preflight before founder challenge.
+  if (needsMigrate(ctx)) throw new EfkError("LOG_NEEDS_MIGRATE", "This log is v1.", "Run `efk migrate` before mutating commands.");
+  const cfg = loadConfig(ctx);
+  const events = readEvents(ctx);
+  const board = replay(events);
+  const planState = board.plans[planId];
+  if (!planState?.plan_body) throw new EfkError("PLAN_NOT_FOUND", `No plan ${planId}.`, "Run `efk plan add <file>` first.");
+  if (ctx.opId && events.some((e) => e.event === "plan_approved" && e.op_id === ctx.opId)) return { ok: true, duplicate: true };
+  const current = board.state_version;
+  if (ctx.expectVersion !== null && current !== ctx.expectVersion)
+    throw new EfkError("STATE_VERSION_CONFLICT", `Board is at state_version ${current}, caller had ${ctx.expectVersion}.`, "Re-read the board and retry.");
+
   let proof: ApprovalProof;
   if (opts.byChat) {
-    const cfg = loadConfig(ctx);
-    proof = await founderApprovalProof(ctx, cfg, `Approve plan ${planId}?`, opts); // approval check first: nothing is touched when refused
+    proof = await founderApprovalProof(ctx, cfg, `Approve plan ${planId}?`, opts);
   } else {
-    const challenge_sha256 = await founderChallenge(ctx, `Approve plan ${planId}?`); // keep legacy refusal order for non-initialized/non-TTY calls
+    const challenge_sha256 = await founderChallenge(ctx, `Approve plan ${planId}?`);
     proof = { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
   }
-  if (!existsSync(planPath(ctx, planId))) throw new EfkError("PLAN_NOT_FOUND", `No plan ${planId}.`, "Run `efk plan add <file>` first.");
-  mutate(ctx, (tx) => {
+
+  return mutate(ctx, (tx) => {
     const plan = loadPlan(ctx, tx.cfg, planId);
-    const approved_at = ctx.now().toISOString();
-    writeApprovals(ctx, [...readApprovals(ctx).filter((a) => a.plan_id !== planId), {
+    const body = tx.board().plans[planId]?.plan_body ?? "";
+    const plan_sha256 = sha256(body);
+    tx.emit({
+      event: "plan_approved",
       plan_id: planId,
-      plan_sha256: planSha(ctx, planId),
-      approved_at,
-      challenge_sha256: proof.challenge_sha256,
+      tier: plan.tier,
       approved_via: proof.approved_via,
+      quote_sha256: proof.quote_sha256,
+      challenge_sha256: proof.challenge_sha256,
       quote: proof.quote,
-    }]);
-    tx.emit({ event: "plan_approved", plan_id: planId, tier: plan.tier, approved_via: proof.approved_via, quote_sha256: proof.quote_sha256 });
+      plan_sha256,
+    });
+
+    const existingIds = new Set(Object.keys(tx.board().tasks).filter((id) => id.startsWith(`${planId}.`)));
+    const planTaskIds = new Set(plan.tasks.map((t) => `${planId}.${t.id}`));
+
     for (const t of plan.tasks) {
       const task_id = `${planId}.${t.id}`;
-      if (tx.board().tasks[task_id]) continue; // re-approval after an edit keeps existing tasks
+      const existing = tx.board().tasks[task_id];
+      if (existing && existing.status !== "queued") continue;
       tx.emit({
         event: "task_queued", plan_id: planId, task_id, lineage_id: task_id, role: t.role, status: "queued",
         tier: effectiveTier(tx.cfg, plan.tier, t.role, t.checks, []),
       });
     }
+
+    for (const id of existingIds) {
+      if (planTaskIds.has(id)) continue;
+      const t = tx.board().tasks[id];
+      if (!t || t.status !== "queued") continue;
+      tx.emit({ event: "task_cancelled", task_id: id, plan_id: t.plan_id, lineage_id: t.lineage_id, role: t.role, status: "cancelled", tier: t.tier, attempt: t.attempt, run_id: t.run_id });
+    }
+    return { ok: true };
+  }, {
+    onDuplicate: () => ({ ok: true }),
   });
 }

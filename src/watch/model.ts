@@ -140,6 +140,10 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   RESULT_INVALID: (e) => `${e.task_id ?? "(task)"} invalid result`,
   CLAIM_EXPIRED: (e) => `${e.task_id ?? "(task)"} claim expired`,
   LOCK_RECOVERED: () => "Lock recovered",
+  LOCK_FORCED: () => "Lock force-unlocked",
+  conflict_rejected: () => "State-version conflict rejected",
+  plan_revised: (e) => `Plan ${e.plan_id ?? "(unknown)"} revised`,
+  task_cancelled: (e) => `${e.task_id ?? "(task)"} cancelled`,
 };
 
 const median = (vals: number[]): number | null => {
@@ -181,6 +185,8 @@ const posFromStatus = (status: TaskStatus, role: string | null, verifyRole: stri
       return { at: "role", role: role ?? "unknown" };
     case "released":
       return { at: "shipped" };
+    case "cancelled":
+      return { at: "stage_inbox", stage: "PLAN" };
   }
 };
 

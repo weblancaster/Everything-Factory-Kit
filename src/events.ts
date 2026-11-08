@@ -10,21 +10,23 @@ export const STAGES = ["PLAN", "PRODUCE", "VERIFY", "RELEASE"] as const;
 export type Stage = (typeof STAGES)[number];
 
 export const EVENT_NAMES = [
-  "plan_added", "plan_approved", "task_queued", "claimed", "submitted", "verified_pass",
+  "plan_added", "plan_revised", "plan_approved", "task_queued", "task_cancelled", "claimed", "submitted", "verified_pass",
   "verified_fail", "requeued", "reverify", "blocked_founder", "blocked", "released",
-  "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED",
+  "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
 /** Events that do not move the board's state_version. */
-const NON_MUTATING: readonly EventName[] = ["LOCK_RECOVERED"];
+const NON_MUTATING: readonly EventName[] = ["LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected"];
+
+export type Actor = { kind: "human" | "agent"; id: string; session: string };
 
 // harness/model identify the process that emitted the event.
 export const STRING_FIELDS = [
   "plan_id", "task_id", "run_id", "lineage_id", "role", "stage", "tier", "status", "contract_sha256",
   "harness", "model", "gate_status", "error_code", "missing_capability", "artifacts_sha256",
 ] as const;
-export const OPTIONAL_STRING_FIELDS = ["approved_via", "quote_sha256"] as const;
+export const OPTIONAL_STRING_FIELDS = ["approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id"] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
 export const BOOLEAN_FIELDS = ["merged_externally", "head_matches"] as const;
 
@@ -33,34 +35,46 @@ export type Envelope = {
   seq: number;
   event: EventName;
   state_version: number;
+  v?: 2;
+  actor?: Actor;
+  parent_version?: number | null;
 } &
   Record<(typeof STRING_FIELDS)[number], string | null> &
   Partial<Record<(typeof OPTIONAL_STRING_FIELDS)[number], string | null>> &
   Record<(typeof NUMBER_FIELDS)[number], number | null> &
   Partial<Record<(typeof BOOLEAN_FIELDS)[number], boolean | null>>;
 
-export type EmitInput = { event: EventName } & Partial<Omit<Envelope, "ts" | "seq" | "state_version" | "event">>;
+export type EmitInput = { event: EventName } & Partial<Omit<Envelope, "ts" | "seq" | "state_version" | "event" | "v" | "actor">>;
 
 export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): Envelope {
   const seq = (prev?.seq ?? 0) + 1;
   const mutating = !NON_MUTATING.includes(p.event);
+  const parentVersion = ctx.expectVersion ?? (prev?.state_version ?? 0);
   const base: Envelope = {
     ts: ctx.now().toISOString(), seq, event: p.event,
     state_version: mutating ? seq : (prev?.state_version ?? 0),
+    v: 2,
+    actor: ctx.actor,
+    parent_version: parentVersion,
+    op_id: ctx.opId,
     attempt: null, duration_ms: null,
     plan_id: null, task_id: null, run_id: null, lineage_id: null, role: null, stage: null, tier: null,
     status: null, contract_sha256: null, harness: null, model: null, gate_status: null,
     error_code: null, missing_capability: null, artifacts_sha256: null,
-    approved_via: null, quote_sha256: null,
+    approved_via: null, quote_sha256: null, plan_body: null, plan_sha256: null, challenge_sha256: null, quote: null,
     merged_externally: null, head_matches: null,
   };
-  return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version });
+  return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version, v: 2, actor: ctx.actor, op_id: ctx.opId, parent_version: parentVersion });
 }
 
 /** Returns an error message, or null when the event is a valid envelope. */
 export function validateEvent(e: unknown): string | null {
   if (typeof e !== "object" || e === null) return "not an object";
   const r = e as Record<string, unknown>;
+  if (r.v !== 2) return "v";
+  if (typeof r.actor !== "object" || r.actor === null) return "actor";
+  const a = r.actor as Record<string, unknown>;
+  if ((a.kind !== "human" && a.kind !== "agent") || typeof a.id !== "string" || typeof a.session !== "string") return "actor";
   if (typeof r.ts !== "string" || Number.isNaN(Date.parse(r.ts))) return "ts";
   if (!Number.isInteger(r.seq)) return "seq";
   if (!Number.isInteger(r.state_version)) return "state_version";
@@ -68,8 +82,42 @@ export function validateEvent(e: unknown): string | null {
   for (const f of STRING_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "string")) return f;
   for (const f of OPTIONAL_STRING_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "string") return f;
   for (const f of NUMBER_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "number")) return f;
+  if (!("op_id" in r) || (r.op_id !== null && typeof r.op_id !== "string")) return "op_id";
+  if (!("parent_version" in r) || (r.parent_version !== null && typeof r.parent_version !== "number")) return "parent_version";
   for (const f of BOOLEAN_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "boolean") return f;
   return null;
+}
+
+export function validateEventV1(e: unknown): string | null {
+  if (typeof e !== "object" || e === null) return "not an object";
+  const r = e as Record<string, unknown>;
+  if (typeof r.ts !== "string" || Number.isNaN(Date.parse(r.ts))) return "ts";
+  if (!Number.isInteger(r.seq)) return "seq";
+  if (!Number.isInteger(r.state_version)) return "state_version";
+  if (typeof r.event !== "string" || !(EVENT_NAMES as readonly string[]).includes(r.event)) return "event";
+  for (const f of STRING_FIELDS)
+    if (!(f in r) || (r[f] !== null && typeof r[f] !== "string")) return f;
+  for (const f of ["approved_via", "quote_sha256"] as const)
+    if (f in r && r[f] !== null && typeof r[f] !== "string") return f;
+  for (const f of ["attempt", "duration_ms"] as const)
+    if (!(f in r) || (r[f] !== null && typeof r[f] !== "number")) return f;
+  for (const f of BOOLEAN_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "boolean") return f;
+  return null;
+}
+
+export function upcastV1Event(e: Record<string, unknown>, opId: string): Envelope {
+  const out = {
+    ...e,
+    v: 2,
+    actor: { kind: "agent", id: "unknown", session: "migrated" } as Actor,
+    op_id: opId,
+    parent_version: 0,
+    plan_body: null,
+    plan_sha256: null,
+    challenge_sha256: null,
+    quote: null,
+  } as Envelope;
+  return out;
 }
 
 export function readEventsAt(file: string): Envelope[] {
@@ -89,8 +137,14 @@ export function readEventsAt(file: string): Envelope[] {
       throw corrupt("unparsable JSON");
     }
     const bad = validateEvent(parsed);
-    if (bad) throw corrupt(`invalid field ${bad}`);
-    const e = parsed as Envelope;
+    let e: Envelope;
+    if (!bad) {
+      e = parsed as Envelope;
+    } else {
+      const v1Bad = validateEventV1(parsed);
+      if (v1Bad) throw corrupt(`invalid field ${bad}`);
+      e = upcastV1Event(parsed as Record<string, unknown>, `migrated-${(parsed as { seq: number }).seq}`);
+    }
     const last = out[out.length - 1];
     if (last && e.seq <= last.seq) throw corrupt("seq not strictly increasing");
     out.push(e);
