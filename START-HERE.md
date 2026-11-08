@@ -89,7 +89,7 @@ Mapping rules:
 | Approval | chat approval |
 | Pull mode | use pull mode workers |
 | Budgets | `wall_sec: 1800`, `claim_ttl_sec: 3600`, `max_active_runs: 2` |
-| Check | run `efk guide --check-template`, save it (for example as `.factory/checks/check-nonempty.ts`), and wire a deterministic script check that verifies an artifact exists and is non-empty |
+| Check | save `efk guide --check-template` output to `checks/check-nonempty.ts` unchanged, and set checks to exactly `{ id: artifact-nonempty, kind: script, command: "bun .factory/checks/check-nonempty.ts", timeout_sec: 20, file: checks/check-nonempty.ts }` |
 | More than 3 workflows | group similar workflows into at most 3 producer roles; ask only if grouping is unclear |
 
 ## 6) Files path

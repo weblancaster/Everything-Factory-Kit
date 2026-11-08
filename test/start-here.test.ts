@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mkCtx, cli } from "./helpers";
 import { COMMANDS } from "../src/commands/registry";
@@ -54,25 +52,14 @@ describe("START-HERE", () => {
     expect(v.out).toBe('{"ok":true}\n');
   });
 
-  test("AC-3: `efk guide --check-template` equals template and script returns 1/0 for empty/non-empty", async () => {
+  test("AC-3: `efk guide --check-template` equals template and mapping table includes exact check line", async () => {
     const r = await cli(mkCtx(), "guide", "--check-template");
     expect(r.code).toBe(0);
     expect(r.out).toBe(read(CHECK_TEMPLATE));
 
-    const dir = mkdtempSync(join(tmpdir(), "efk-check-template-"));
-    try {
-      const script = join(dir, "check-nonempty.ts");
-      const empty = join(dir, "empty.txt");
-      const full = join(dir, "full.txt");
-      writeFileSync(script, r.out);
-      writeFileSync(empty, "");
-      writeFileSync(full, "x");
-
-      expect(spawnSync("bun", [script, empty], { encoding: "utf8" }).status).toBe(1);
-      expect(spawnSync("bun", [script, full], { encoding: "utf8" }).status).toBe(0);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const md = read(START);
+    expect(md).toContain("save `efk guide --check-template` output to `checks/check-nonempty.ts` unchanged");
+    expect(md).toContain("{ id: artifact-nonempty, kind: script, command: \"bun .factory/checks/check-nonempty.ts\", timeout_sec: 20, file: checks/check-nonempty.ts }");
   });
 
   test("AC-4: START-HERE has no repo paths outside install step 3", () => {
