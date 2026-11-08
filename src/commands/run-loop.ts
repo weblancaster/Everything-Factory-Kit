@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
@@ -8,8 +8,16 @@ import { expireAttempt, next, reviewFailed, submit, verify } from "./work";
 import { artifactsDir, runDir } from "../state";
 import { replay } from "../replay";
 import { readEvents } from "../events";
+import { scrubValue } from "../scrub";
 
-export type LoopRun = { run_id: string; outcome: "submitted" | "verified" | "review_failed" | "blocked" | "timeout" | "worker_failed" | "invalid"; exit_code: number | null; error_code?: string };
+export type ReviewFailureReason = "timeout" | "exit_nonzero" | "review_missing" | "review_not_json" | "criteria_not_array";
+export type LoopRun = {
+  run_id: string;
+  outcome: "submitted" | "verified" | "review_failed" | "blocked" | "timeout" | "worker_failed" | "invalid";
+  exit_code: number | null;
+  error_code?: string;
+  reason?: ReviewFailureReason;
+};
 
 /**
  * Headless worker loop for one PRODUCE role: claim -> spawn adapter worker -> submit, until the queue is empty.
@@ -43,15 +51,23 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
     });
     const env = filterEnv(process.env, role.env_allow, { EFK_RUN_ID: n.run_id, EFK_RUN_DIR: dir });
     const started = Date.now();
-    const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: fpath(ctx, "runs", n.run_id, "worker.log") });
+    const workerLogPath = resolve(fpath(ctx, "runs", n.run_id, "worker.log"));
+    const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: workerLogPath });
     const durationMs = Math.max(0, Math.round(Date.now() - started));
 
     if (role.stage === "VERIFY") {
       const review = join(dir, "review.json");
-      const bad = w.timedOut ? "REVIEW_TIMEOUT" : w.code !== 0 || !validReview(review) ? "REVIEW_INVALID" : null;
-      if (bad) {
+      const reason = reviewFailureReason(review, w.timedOut, w.code);
+      const bad = reason === "timeout" ? "REVIEW_TIMEOUT" : reason ? "REVIEW_INVALID" : null;
+      if (bad && reason) {
+        writeReviewFailureFile(dir, {
+          reason,
+          exit_code: w.code,
+          error_code: bad,
+          worker_log: workerLogPath,
+        });
         const { blocked } = reviewFailed(runCtx, n.run_id, bad, durationMs);
-        results.push({ run_id: n.run_id, outcome: blocked ? "blocked" : "review_failed", exit_code: w.code, error_code: blocked ? "REVIEW_FAILED_TWICE" : bad });
+        results.push({ run_id: n.run_id, outcome: blocked ? "blocked" : "review_failed", exit_code: w.code, error_code: blocked ? "REVIEW_FAILED_TWICE" : bad, reason });
       } else {
         verify(runCtx, n.run_id, review, durationMs);
         results.push({ run_id: n.run_id, outcome: "verified", exit_code: w.code });
@@ -72,12 +88,24 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
   }
 }
 
-function validReview(path: string): boolean {
-  if (!existsSync(path)) return false;
+function reviewFailureReason(path: string, timedOut: boolean, code: number | null): ReviewFailureReason | null {
+  if (timedOut) return "timeout";
+  if (code !== 0) return "exit_nonzero";
+  if (!existsSync(path)) return "review_missing";
   try {
     const v = JSON.parse(readFileSync(path, "utf8")) as { criteria?: unknown };
-    return Array.isArray(v.criteria);
+    if (!Array.isArray(v.criteria)) return "criteria_not_array";
+    return null;
   } catch {
-    return false;
+    return "review_not_json";
   }
+}
+
+function writeReviewFailureFile(
+  dir: string,
+  payload: { reason: ReviewFailureReason; exit_code: number | null; error_code: "REVIEW_INVALID" | "REVIEW_TIMEOUT"; worker_log: string },
+): void {
+  const n = readdirSync(dir).filter((name) => /^review-failure-\d+\.json$/.test(name)).length + 1;
+  const out = join(dir, `review-failure-${n}.json`);
+  writeFileSync(out, `${JSON.stringify(scrubValue(payload), null, 2)}\n`);
 }

@@ -460,7 +460,7 @@ describe("task probes: tamper, plan edit, replay, secrets, lineage, verifier iso
 });
 
 describe("run-loop VERIFY roles (dogfood 2a)", () => {
-  type Loop = { runs: { run_id: string; outcome: string; error_code?: string }[] };
+  type Loop = { runs: { run_id: string; outcome: string; error_code?: string; reason?: string }[] };
   const review = (score: number) => `printf '{"criteria":[{"id":"R1","score":${score},"citation":"post.txt:1"}]}' > "$EFK_RUN_DIR/review.json"`;
   /** Producer run (checks pass), then a reviewer role bound to its own stub adapter. */
   async function verifyFactory(reviewer: string) {
@@ -476,8 +476,11 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
 
   test("AC-1: all-1 review.json -> verified_pass", async () => {
     const ctx = await verifyFactory(review(1));
-    expect((await loop(ctx)).runs[0]?.outcome).toBe("verified");
+    const out = await loop(ctx);
+    expect(out.runs[0]?.outcome).toBe("verified");
     expect(board(ctx).tasks["s1.post"]?.status).toBe("verified_pass");
+    const runDir = join(ctx.root, ".factory/runs", out.runs[0]!.run_id);
+    expect(readdirSync(runDir).filter((n) => /^review-failure-\d+\.json$/.test(n))).toHaveLength(0);
   });
   test("AC-2: a 0 score -> verified_fail, requeued", async () => {
     const ctx = await verifyFactory(review(0));
@@ -488,23 +491,47 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
   test("AC-3: reviewer exits 1 -> stays submitted, 1 review_failed, attempt unchanged", async () => {
     const ctx = await verifyFactory("exit 1");
     const r = await loop(ctx, "--once");
-    expect(r.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID" });
+    const runId = r.runs[0]!.run_id;
+    expect(r.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID", reason: "exit_nonzero" });
     expect(board(ctx).tasks["s1.post"]).toMatchObject({ status: "submitted", attempt: 1 });
     expect(readEvents(ctx).filter((e) => e.event === "review_failed")).toHaveLength(1);
+
+    const fail1 = JSON.parse(readFileSync(join(ctx.root, ".factory/runs", runId, "review-failure-1.json"), "utf8")) as {
+      reason: string;
+      exit_code: number | null;
+      error_code: string;
+      worker_log: string;
+    };
+    expect(fail1.reason).toBe("exit_nonzero");
+    expect(fail1.exit_code).toBe(1);
+    expect(fail1.error_code).toBe("REVIEW_INVALID");
+    expect(fail1.worker_log).toBe(resolve(join(ctx.root, ".factory/runs", runId, "worker.log")));
+    expect(existsSync(fail1.worker_log)).toBe(true);
   });
   test("reviewer timeout -> REVIEW_TIMEOUT", async () => {
     const ctx = await verifyFactory("sleep 999");
     ctx.graceMs = 100;
     const cfgPath = join(ctx.root, ".factory/efk.yaml");
     writeFileSync(cfgPath, readFileSync(cfgPath, "utf8").replace(/"wall_sec": \d+/, '"wall_sec": 1'));
-    expect((await loop(ctx, "--once")).runs[0]?.error_code).toBe("REVIEW_TIMEOUT");
+    expect((await loop(ctx, "--once")).runs[0]).toMatchObject({ error_code: "REVIEW_TIMEOUT", reason: "timeout" });
   });
   test("AC-4: 2 crashes on one run -> blocked_founder REVIEW_FAILED_TWICE, loop exits 0", async () => {
     const ctx = await verifyFactory("exit 1");
     const r = await cli(ctx, "run-loop", "--role", "brand-checker");
     expect(r.code).toBe(0);
+    const runs = (JSON.parse(r.out) as Loop).runs;
+    expect(runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID", reason: "exit_nonzero" });
+    expect(runs[1]).toMatchObject({ outcome: "blocked", error_code: "REVIEW_FAILED_TWICE", reason: "exit_nonzero" });
     expect(board(ctx).tasks["s1.post"]).toMatchObject({ status: "blocked_founder", last_error: "REVIEW_FAILED_TWICE", attempt: 1 });
     expect(readEvents(ctx).filter((e) => e.event === "review_failed")).toHaveLength(2);
+
+    const runId = runs[0]!.run_id;
+    const fail2 = JSON.parse(readFileSync(join(ctx.root, ".factory/runs", runId, "review-failure-2.json"), "utf8")) as {
+      reason: string;
+      error_code: string;
+    };
+    expect(fail2.reason).toBe("exit_nonzero");
+    expect(fail2.error_code).toBe("REVIEW_INVALID");
   });
   test("AC-5/AC-6: placeholders are absolute existing paths; capsules name absolute paths", async () => {
     const ctx = mkCtx();
@@ -570,17 +597,22 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
     // 1. Bad JSON
     const ctxBadJson = await verifyFactory(`printf 'not-json' > "$EFK_RUN_DIR/review.json"`);
     const r1 = await loop(ctxBadJson, "--once");
-    expect(r1.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID" });
+    expect(r1.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID", reason: "review_not_json" });
 
-    // 2. Missing criteria key / invalid shape
-    const ctxNoCriteria = await verifyFactory(`printf '{"foo": 123}' > "$EFK_RUN_DIR/review.json"`);
-    const r2 = await loop(ctxNoCriteria, "--once");
-    expect(r2.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID" });
+    // 2. Missing file
+    const ctxMissing = await verifyFactory("true");
+    const r2 = await loop(ctxMissing, "--once");
+    expect(r2.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID", reason: "review_missing" });
 
-    // 3. Criteria missing required rubric id -> run-loop sees valid review file array, passes to verify(), verify() scores as 0 -> verified_fail
+    // 3. Invalid criteria shape
+    const ctxNoCriteria = await verifyFactory(`printf '{"criteria":1}' > "$EFK_RUN_DIR/review.json"`);
+    const r3 = await loop(ctxNoCriteria, "--once");
+    expect(r3.runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID", reason: "criteria_not_array" });
+
+    // 4. Criteria missing required rubric id -> run-loop sees valid review file array, passes to verify(), verify() scores as 0 -> verified_fail
     const ctxMissingId = await verifyFactory(`printf '{"criteria":[{"id":"OTHER","score":1,"citation":"cite"}]}' > "$EFK_RUN_DIR/review.json"`);
-    const r3 = await loop(ctxMissingId, "--once");
-    expect(r3.runs[0]).toMatchObject({ outcome: "verified" });
+    const r4 = await loop(ctxMissingId, "--once");
+    expect(r4.runs[0]).toMatchObject({ outcome: "verified" });
     expect(board(ctxMissingId).tasks["s1.post"]?.status).toBe("queued"); // L2 failed, requeued
     expect(readEvents(ctxMissingId).some((e) => e.event === "verified_fail")).toBe(true);
   });
