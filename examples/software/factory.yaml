@@ -8,9 +8,9 @@ roles:
   - { id: reviewer, stage: VERIFY }
   - { id: releaser, stage: RELEASE }
 checks:
-  - { id: tests-pass, kind: script, command: "bun .factory/checks/tests-pass.ts", timeout_sec: 20, file: checks/tests-pass.ts }
+  - { id: tests-pass, kind: script, command: "efk exec .factory/checks/tests-pass.ts", timeout_sec: 20, file: checks/tests-pass.ts }
 budgets: { claim_ttl_sec: 3600 }
 tiers:
   rules:
     - { match: { artifact: "**/migration*.sql" }, min_tier: FOUNDER }
-release: { command: "true" }
+release: {}

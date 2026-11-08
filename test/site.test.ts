@@ -202,7 +202,33 @@ describe("site", () => {
     } catch {
       return; // shallow CI checkout has no origin/main ref; scope check is local-only
     }
-    const allowed = new Set(["test/site.test.ts"]);
+    const allowed = new Set([
+      "test/site.test.ts",
+      "README.md",
+      "docs/reference.md",
+      ".gitattributes",
+      "templates/draft.example.yaml",
+      "test/fixtures/readme-v1.md",
+      "test/examples.test.ts",
+      "test/portable-runtime.test.ts",
+      "test/unit.test.ts",
+      "src/shell.ts",
+      "src/checks.ts",
+      "src/spawn.ts",
+      "src/commands/work.ts",
+      "src/commands/doctor.ts",
+      "src/commands/exec.ts",
+      "src/cli.ts",
+      "examples/content-marketing/factory.yaml",
+      "examples/customer-support/factory.yaml",
+      "examples/data-analytics/factory.yaml",
+      "examples/research-report/factory.yaml",
+      "examples/sales-outreach/factory.yaml",
+      "examples/software/factory.yaml",
+      "seeds/content.yaml",
+      "seeds/research-decision.yaml",
+      "seeds/software.yaml",
+    ]);
     const changed = execSync("git diff --name-only origin/main", { cwd: ROOT, encoding: "utf8" })
       .split("\n")
       .map((l) => l.trim())

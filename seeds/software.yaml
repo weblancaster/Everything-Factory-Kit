@@ -1,3 +1,4 @@
+# POSIX-only seed (uses POSIX shell commands in checks/release; Windows users should adapt commands).
 # Interview starting point. Not a finished factory: the interview edits every field.
 name: software-seed
 index: |

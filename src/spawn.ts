@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
+import { killProcessTree, spawnShell } from "./shell";
 
 export type WorkerResult = { code: number | null; timedOut: boolean };
 
@@ -29,17 +29,18 @@ export function filterEnv(parent: NodeJS.ProcessEnv, allow: readonly string[], e
 }
 
 /**
- * Runs `sh -c cmd` in its own process group with stdin = /dev/null and a hard wall clock.
- * On timeout: SIGTERM the whole group, SIGKILL after graceMs. Resolves once the shell has exited.
+ * Runs one platform shell command in its own process group with stdin = /dev/null and a hard wall clock.
+ * On timeout: terminate the process tree; on POSIX SIGTERM then SIGKILL after graceMs.
  */
-export function runWorker(o: { cmd: string; cwd: string; env: Record<string, string>; timeoutMs: number; graceMs?: number; logPath?: string }): Promise<WorkerResult> {
+export function runWorker(o: { cmd: string; cwd: string; env: Record<string, string>; timeoutMs: number; graceMs?: number; logPath?: string; platform?: NodeJS.Platform }): Promise<WorkerResult> {
   const out = o.logPath ? openSync(o.logPath, "a") : "ignore";
   return new Promise((done) => {
-    const child = spawn("/bin/sh", ["-c", o.cmd], { cwd: o.cwd, env: o.env, detached: true, stdio: ["ignore", out, out] });
+    const platform = o.platform ?? process.platform;
+    const child = spawnShell(o.cmd, { cwd: o.cwd, env: o.env, detached: true, stdio: ["ignore", out, out], platform });
     const pgid = child.pid;
     const killGroup = (sig: NodeJS.Signals) => {
       try {
-        if (pgid) process.kill(-pgid, sig);
+        if (pgid) killProcessTree(pgid, sig, { platform });
       } catch {
         /* group already gone */
       }
