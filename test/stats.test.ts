@@ -1,46 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { EventName, Envelope } from "../src/events";
+import type { Envelope } from "../src/events";
 import { stats } from "../src/stats";
-import { cli, errCode, mkCtx } from "./helpers";
-
-const env = (seq: number, event: EventName, over: Partial<Envelope> = {}): Envelope => ({
-  ts: `2024-01-01T00:00:${String(seq).padStart(2, "0")}.000Z`,
-  seq,
-  event,
-  state_version: seq,
-  v: 2,
-  actor: { kind: "agent", id: "test", session: "s" },
-  op_id: `op-${seq}`,
-  parent_version: Math.max(0, seq - 1),
-  attempt: null,
-  duration_ms: null,
-  plan_id: null,
-  task_id: null,
-  run_id: null,
-  lineage_id: null,
-  role: null,
-  stage: null,
-  tier: null,
-  status: null,
-  contract_sha256: null,
-  harness: null,
-  model: null,
-  gate_status: null,
-  error_code: null,
-  missing_capability: null,
-  artifacts_sha256: null,
-  approved_via: null,
-  quote_sha256: null,
-  plan_body: null,
-  plan_sha256: null,
-  challenge_sha256: null,
-  quote: null,
-  merged_externally: null,
-  head_matches: null,
-  ...over,
-});
+import { cli, env, errCode, mkCtx } from "./helpers";
 
 const writeEvents = (path: string, events: Envelope[]) => {
   mkdirSync(dirname(path), { recursive: true });
