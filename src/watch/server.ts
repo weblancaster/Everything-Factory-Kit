@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, realpathSync, statSync, watch as fsWatch } from "node:fs";
 import { basename, join, sep } from "node:path";
 import type { Ctx } from "../ctx";
@@ -83,7 +84,7 @@ function parsePrNumber(raw: string | null): number | null {
   }
 }
 
-function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
+function taskDetails(ctx: Ctx, taskId: string, seq: number | undefined, githubRepoBase: string | null) {
   const upto = seq ?? Number.POSITIVE_INFINITY;
   const allEvents = readEvents(ctx);
   const events = allEvents.filter((e) => e.seq <= upto);
@@ -144,6 +145,7 @@ function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
 
   const plan_id = board.tasks[taskId]?.plan_id ?? attempts.at(-1)?._meta.plan_id ?? "";
   const tier = board.tasks[taskId]?.tier ?? attempts.at(-1)?._meta.tier ?? "AUTO";
+  const pr = parsePrNumber(prRead.text);
 
   return {
     task_id: taskId,
@@ -159,7 +161,8 @@ function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
       l2: a.l2,
       unreadable: a.unreadable,
     })),
-    pr: parsePrNumber(prRead.text),
+    pr,
+    pr_url: pr !== null && githubRepoBase ? `${githubRepoBase}/pull/${pr}` : null,
     progress_tail: tailLines(progressRead.text, 20),
     events: taskEvents,
   };
@@ -168,6 +171,18 @@ function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
 export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } = {}): { port: number; hostname: string; stop: () => void } {
   const eventsPath = fpath(ctx, "events.jsonl");
   const pingMs = options.pingMs ?? 15000;
+  const githubRepoBase = (() => {
+    try {
+      const out = spawnSync("git", ["remote", "get-url", "origin"], { cwd: ctx.root, encoding: "utf8" });
+      if (out.status !== 0) return null;
+      const raw = String(out.stdout ?? "").trim();
+      const m = raw.match(/github\.com[:/]([^/]+)\/([^/.]+)(?:\.git)?$/i);
+      if (!m) return null;
+      return `https://github.com/${m[1]}/${m[2]}`;
+    } catch {
+      return null;
+    }
+  })();
 
   const clients = new Set<Client>();
   const followers = new Map<string, { stop: () => void; lines: string[] }>();
@@ -276,7 +291,7 @@ export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } 
           if (raw.includes("/") || !TASK_ID_RE.test(raw)) return new Response("not found", { status: 404 });
           const seqRaw = url.searchParams.get("seq");
           const seq = seqRaw ? Number(seqRaw) : undefined;
-          const details = taskDetails(ctx, raw, Number.isFinite(seq) ? seq : undefined);
+          const details = taskDetails(ctx, raw, Number.isFinite(seq) ? seq : undefined, githubRepoBase);
           if (!details) return new Response("not found", { status: 404 });
           return Response.json(details);
         }
