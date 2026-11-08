@@ -1,35 +1,55 @@
-# Everything-Factory-Kit
+# Everything Factory Kit (EFK)
 [![CI](https://github.com/weblancaster/Everything-Factory-Kit/actions/workflows/ci.yml/badge.svg)](https://github.com/weblancaster/Everything-Factory-Kit/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Portable agent factory: SKILL.md interview + deterministic `efk` CLI (Bun/TypeScript).
-v1-A is the engine: pull mode, no model client, no network.
+An agent team that plans, builds, checks, and ships, with you approving the plan.
 
-## Install
+## Why
+
+- Plan approval and high-risk (tier FOUNDER) releases need a human typing in a terminal.
+  [Known limit: approval gate](docs/reference.md#known-limit-the-approval-gate-is-not-adversary-proof)
+- Every result is checked by deterministic checks, then by a separate reviewer role that never sees the builder's notes.
+- Every step is appended to one event log you can replay.
+
+## How it works
+
+| Stage | Who | What is recorded |
+| :-- | :-- | :-- |
+| PLAN | Tech lead | Plan, checks, and rubric contract |
+| PRODUCE | Engineer | Artifacts plus `result.json` |
+| VERIFY | Reviewer | Rubric verdict and citations |
+| RELEASE | Releaser | Release log and final task outcome |
+
+Human approval happens before work starts (`efk approve`) and again for tier FOUNDER releases (`efk release`).
+
+## Quick start
 
 ```sh
-git clone <repo-url>
+git clone https://github.com/weblancaster/Everything-Factory-Kit.git
 cd Everything-Factory-Kit
 bun install && bun link
 ```
 
-Then run `efk --help`. See [docs/getting-started.md](docs/getting-started.md) for a full zero-to-release walkthrough.
+Shortest pass run (software example):
 
-Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory/events.jsonl`; `board.json` is `replay(events)`.
+```sh
+cp -r examples/software ./software
+efk validate software/factory.yaml
+efk init --from software/factory.yaml
+efk plan add software/plan.yaml
+efk approve p1
+```
 
-Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `render`.
-Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved.
+For the full walkthrough (including submit, verify, and release), see [docs/getting-started.md](docs/getting-started.md).
 
-Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
+## Bring your own agents
 
-Retries are attempt-aware: attempt 2 capsules include a scrubbed summary of the previous attempt's failed L1 checks and failed L2 citations (or the prior error code when no verdict exists), and when the prior `pr.json` branch is present, `.factory/runs/<run>/continue.json` lets build worktrees continue from `origin/<branch>` if that remote branch still exists.
-
-Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifacts/<run>/pr.json` ({number>0, branch≠main, head_sha 40 lowercase hex}) in result.json or `submit` ends the attempt `RESULT_INVALID`; the check is offline, remote PR verification belongs in an L1 check.
-
-Release outcomes reserve exit codes for every `release.command`: `0` = merged now (`released`), `10` = already merged externally (`released` with `merged_externally=true`; `MERGED_UNVERIFIED_HEAD` if verified head differs), `11` = head moved (`reverify`, task returns to `submitted`), any other non-zero = blocked with `RELEASE_HOOK_FAILED`.
-
-## Harness adapters (v1-B)
-
-`SKILL.md` interviews you into a draft; `seeds/` are starting points; `adapters/` holds presets (Pi, Antigravity, Claude Code, Codex; evidence in `adapters/README.md`). `efk run-loop` runs a role's `adapters.<n>.worker_cmd` headless: stdin `/dev/null`, own process group, SIGTERM then SIGKILL after `budgets.wall_sec` (attempt ends `CLAIM_EXPIRED`), env limited to that role's `env_allow` names. **Pull mode inherits the host harness env; `env_allow` does not apply** and `efk doctor` prints `WARN PULL_MODE_ENV_UNFILTERED`. `efk init` also renders `AGENTS.md` from `FACTORY.md` (`efk render` regenerates it).
+| Preset | Adapter |
+| :-- | :-- |
+| Pi | [adapters/pi.yaml](adapters/pi.yaml) |
+| Antigravity | [adapters/antigravity.yaml](adapters/antigravity.yaml) |
+| Claude Code | [adapters/claude-code.yaml](adapters/claude-code.yaml) |
+| Codex | [adapters/codex.yaml](adapters/codex.yaml) |
 
 ## Examples
 
@@ -44,24 +64,29 @@ Runnable references in `examples/<dir>/` (factory.yaml, plan.yaml, checks, pass/
 | `research-report` | Analysts who must show sources | every claim has a URL and a quote found in the report |
 | `data-analytics` | Analytics teams publishing readouts | header matches, no empty cells, key numbers in the CSV |
 
-## Watching the factory
+## Watch it run
 
 Run `efk watch` to open a read-only local view of the PLAN -> PRODUCE -> VERIFY -> RELEASE pipeline.
 
-- Default URL: `http://127.0.0.1:4747`
-- Change port: `efk watch --port 4800`
-- Snapshot JSON (for scripts/tests): `efk watch --once`
+The watch UI is localhost-only (`127.0.0.1` bind).
 
-The watch UI is read-only and localhost-only (`127.0.0.1` bind).
+## Built by itself
 
-## Dogfood
+EFK builds itself through its own factory.
+See [docs/dogfood.md](docs/dogfood.md).
 
-EFK builds itself through its own factory: see `docs/dogfood.md`.
+## Reference
 
-## Known limit: the approval gate is not adversary-proof
+Command verbs, error codes, retries, `requires_pr`, release outcomes, env warnings, and known limits are in [docs/reference.md](docs/reference.md).
 
-`efk approve` (and `efk release` for tier FOUNDER) requires stdin and stdout to be TTYs and a typed-back random 6-word phrase. It stops accidental self-approval. An agent that can open a pty and read the challenge can pass it. Accepted by the founder 2026-11-06; stronger approval (keychain) is not planned.
+## Contributing
 
-## Dev
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-`bun run lint && bun run typecheck && bun test && bun run build`
+## Security
+
+See [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
