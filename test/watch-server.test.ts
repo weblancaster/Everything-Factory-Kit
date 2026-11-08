@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fpath } from "../src/ctx";
 import { EfkError } from "../src/errors";
@@ -55,6 +55,30 @@ const servers: Array<{ stop: () => void }> = [];
 afterEach(() => {
   while (servers.length) servers.pop()!.stop();
 });
+
+function snapshotFactory(root: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, rel = "") => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      const nextRel = rel ? `${rel}/${e.name}` : e.name;
+      const abs = join(dir, e.name);
+      const st = lstatSync(abs);
+      if (e.isSymbolicLink()) {
+        out.push(`${nextRel}|symlink|${readlinkSync(abs)}`);
+        continue;
+      }
+      if (e.isDirectory()) {
+        out.push(`${nextRel}|dir|${Math.round(st.mtimeMs)}`);
+        walk(abs, nextRel);
+      } else {
+        out.push(`${nextRel}|file|${st.size}|${Math.round(st.mtimeMs)}`);
+      }
+    }
+  };
+  walk(join(root, ".factory"));
+  return out;
+}
 
 function trackUnhandled() {
   const uncaught: unknown[] = [];
@@ -388,6 +412,131 @@ describe("watch server", () => {
     const a = JSON.parse(frame.data) as { kind: string; line: string };
     expect(a.kind).toBe("tool");
     expect(a.line).toContain("edit src/x.ts");
+  });
+
+  test("/api/task returns attempts, pr and capped progress tail", async () => {
+    const ctx = await setupWithEvents(
+      [
+        JSON.stringify({
+          ts: "2026-11-07T00:00:00.000Z", seq: 1, event: "task_queued", state_version: 1, attempt: 1, duration_ms: null,
+          plan_id: "p1", task_id: "task-api", run_id: null, lineage_id: null, role: "engineer", stage: "PRODUCE", tier: "FOUNDER", status: "queued",
+          contract_sha256: null, harness: null, model: "gpt-a", gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+        }),
+        JSON.stringify({
+          ts: "2026-11-07T00:00:01.000Z", seq: 2, event: "claimed", state_version: 2, attempt: 1, duration_ms: null,
+          plan_id: "p1", task_id: "task-api", run_id: "run-api", lineage_id: null, role: "engineer", stage: "PRODUCE", tier: "FOUNDER", status: "claimed",
+          contract_sha256: null, harness: null, model: "gpt-a", gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+        }),
+        JSON.stringify({
+          ts: "2026-11-07T00:00:03.000Z", seq: 3, event: "submitted", state_version: 3, attempt: 1, duration_ms: null,
+          plan_id: "p1", task_id: "task-api", run_id: "run-api", lineage_id: null, role: "engineer", stage: "VERIFY", tier: "FOUNDER", status: "submitted",
+          contract_sha256: null, harness: null, model: "gpt-a", gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+        }),
+        JSON.stringify({
+          ts: "2026-11-07T00:00:06.000Z", seq: 4, event: "verified_fail", state_version: 4, attempt: 1, duration_ms: null,
+          plan_id: "p1", task_id: "task-api", run_id: "run-api", lineage_id: null, role: "reviewer", stage: "VERIFY", tier: "FOUNDER", status: "verified_fail",
+          contract_sha256: null, harness: null, model: "gpt-v", gate_status: "fail", error_code: null, missing_capability: null, artifacts_sha256: null,
+        }),
+      ].join("\n"),
+    );
+
+    mkdirSync(fpath(ctx, "runs", "run-api"), { recursive: true });
+    mkdirSync(fpath(ctx, "artifacts", "run-api"), { recursive: true });
+    writeFileSync(fpath(ctx, "runs", "run-api", "verdict.json"), JSON.stringify({ pass: false, l1: [{ id: "pr-gates", code: 1 }], l2: [{ id: "rubric-a", score: 0 }] }));
+    writeFileSync(fpath(ctx, "artifacts", "run-api", "pr.json"), JSON.stringify({ number: 42, branch: "efk/x", head_sha: "0123456789abcdef0123456789abcdef01234567" }));
+    const huge = `${"x".repeat(1024)}\n`.repeat(1025) + "THE_LAST_LINE\n";
+    writeFileSync(fpath(ctx, "runs", "run-api", "progress.md"), huge);
+
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    const task = await fetch(`${base}/api/task/task-api`);
+    expect(task.status).toBe(200);
+    const body = (await task.json()) as {
+      attempts: Array<{ run_id: string; pass: boolean | null; l1: unknown[] | null; l2: unknown[] | null; unreadable: boolean }>;
+      pr: number | null;
+      progress_tail: string[];
+    };
+    expect(body.attempts[0]?.run_id).toBe("run-api");
+    expect(body.attempts[0]?.pass).toBe(false);
+    expect((body.attempts[0]?.l1 as Array<{ id: string }>)?.[0]?.id).toBe("pr-gates");
+    expect(body.pr).toBe(42);
+    expect(body.progress_tail.at(-1)).toBe("THE_LAST_LINE");
+
+    writeFileSync(fpath(ctx, "runs", "run-api", "verdict.json"), "{broken");
+    const broken = await fetch(`${base}/api/task/task-api`);
+    const brokenBody = (await broken.json()) as { attempts: Array<{ unreadable: boolean }> };
+    expect(brokenBody.attempts[0]?.unreadable).toBe(true);
+  });
+
+  test("/api/task safety checks", async () => {
+    const ctx = await setupWithEvents(
+      [
+        JSON.stringify({
+          ts: "2026-11-07T00:00:00.000Z", seq: 1, event: "task_queued", state_version: 1, attempt: 1, duration_ms: null,
+          plan_id: "p1", task_id: "safe-task", run_id: null, lineage_id: null, role: "engineer", stage: "PRODUCE", tier: "FOUNDER", status: "queued",
+          contract_sha256: null, harness: null, model: null, gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+        }),
+        JSON.stringify({
+          ts: "2026-11-07T00:00:01.000Z", seq: 2, event: "claimed", state_version: 2, attempt: 1, duration_ms: null,
+          plan_id: "p1", task_id: "safe-task", run_id: "bad/run", lineage_id: null, role: "engineer", stage: "PRODUCE", tier: "FOUNDER", status: "claimed",
+          contract_sha256: null, harness: null, model: null, gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+        }),
+        JSON.stringify({
+          ts: "2026-11-07T00:00:02.000Z", seq: 3, event: "claimed", state_version: 3, attempt: 2, duration_ms: null,
+          plan_id: "p1", task_id: "safe-task", run_id: "goodrun", lineage_id: null, role: "engineer", stage: "PRODUCE", tier: "FOUNDER", status: "claimed",
+          contract_sha256: null, harness: null, model: null, gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+        }),
+      ].join("\n"),
+    );
+
+    mkdirSync(fpath(ctx, "runs", "goodrun"), { recursive: true });
+    writeFileSync(fpath(ctx, "runs", "outside.json"), JSON.stringify({ pass: true, l1: [], l2: [] }));
+    symlinkSync(fpath(ctx, "runs", "outside.json"), fpath(ctx, "runs", "goodrun", "verdict.json"));
+
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    expect((await fetch(`${base}/api/task/..%2F..`)).status).toBe(404);
+    expect((await fetch(`${base}/api/task/not-here`)).status).toBe(404);
+
+    const ok = await fetch(`${base}/api/task/safe-task`);
+    expect(ok.status).toBe(200);
+    const json = (await ok.json()) as { attempts: Array<{ run_id: string; unreadable: boolean }> };
+    expect(json.attempts.map((a) => a.run_id)).toEqual(["goodrun"]);
+    expect(json.attempts[0]?.unreadable).toBe(true);
+  });
+
+  test("watch routes are read-only on .factory", async () => {
+    const ctx = await setupWithEvents(
+      [
+        JSON.stringify({
+          ts: "2026-11-07T00:00:00.000Z", seq: 1, event: "task_queued", state_version: 1, attempt: 1, duration_ms: null,
+          plan_id: "p1", task_id: "readonly", run_id: null, lineage_id: null, role: "engineer", stage: "PRODUCE", tier: "FOUNDER", status: "queued",
+          contract_sha256: null, harness: null, model: null, gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+        }),
+      ].join("\n"),
+    );
+    mkdirSync(fpath(ctx, "runs", "readonly-run"), { recursive: true });
+
+    const before = snapshotFactory(ctx.root);
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    expect((await fetch(`${base}/`)).status).toBe(200);
+    expect((await fetch(`${base}/api/view`)).status).toBe(200);
+    expect((await fetch(`${base}/api/task/readonly`)).status).toBe(200);
+
+    const stream = await fetch(`${base}/api/stream`);
+    const reader = stream.body!.getReader();
+    await nextFrame(reader);
+    await reader.cancel();
+
+    const after = snapshotFactory(ctx.root);
+    expect(after).toEqual(before);
   });
 
   test("stop after first stream frame leaves no ping errors", async () => {
