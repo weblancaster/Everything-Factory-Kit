@@ -25,6 +25,10 @@ Human approval happens before work starts (`efk approve`) and again for tier FOU
 
 ## Quick start
 
+```text
+Read https://everythingfactory.io/install.md and follow it to set up Everything Factory Kit for me.
+```
+
 ```sh
 git clone https://github.com/weblancaster/Everything-Factory-Kit.git
 cd Everything-Factory-Kit

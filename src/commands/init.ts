@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { parseYaml } from "../config";
 import { fpath, type Ctx } from "../ctx";
+import { embeddedExample, embeddedExampleNames } from "../embedded";
 import { canonicalJson } from "../replay";
 import { renderAgentsMd } from "../render";
 import { validateDraft } from "./validate";
@@ -34,4 +35,20 @@ export function init(ctx: Ctx, draftPath: string): void {
   const gi = join(ctx.root, ".gitignore");
   const cur = existsSync(gi) ? readFileSync(gi, "utf8") : "";
   if (!cur.includes(".factory/artifacts")) writeFileSync(gi, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}.factory/artifacts/\n.factory/lock\n.factory/runs/*/worker.log\n.worktrees/\n`);
+}
+
+export function initExample(ctx: Ctx, name: string): void {
+  const ex = embeddedExample(name);
+  if (!ex)
+    throw new EfkError("EXAMPLE_NOT_FOUND", `unknown example ${name}`, `Use one of: ${embeddedExampleNames().join(", ")}`);
+
+  const draftPath = join(ctx.root, "factory.yaml");
+  if (existsSync(draftPath)) throw new EfkError("EXAMPLE_DEST_EXISTS", "factory.yaml already exists.", "Run in an empty directory, or remove factory.yaml.");
+  const checkDir = join(ctx.root, "checks");
+  if (existsSync(checkDir)) throw new EfkError("EXAMPLE_DEST_EXISTS", "checks/ already exists.", "Run in an empty directory, or remove checks/.");
+
+  writeFileSync(draftPath, ex["factory.yaml"]);
+  mkdirSync(checkDir, { recursive: true });
+  for (const [file, content] of Object.entries(ex.checks)) writeFileSync(join(checkDir, file), content);
+  init(ctx, draftPath);
 }

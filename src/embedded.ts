@@ -1,0 +1,50 @@
+// @ts-nocheck
+import skillMd from "../SKILL.md" with { type: "text" };
+import contentFactory from "../examples/content-marketing/factory.yaml" with { type: "text" };
+import contentCheck from "../examples/content-marketing/checks/post-rules.ts" with { type: "text" };
+import supportFactory from "../examples/customer-support/factory.yaml" with { type: "text" };
+import supportCheck from "../examples/customer-support/checks/reply-rules.ts" with { type: "text" };
+import analyticsFactory from "../examples/data-analytics/factory.yaml" with { type: "text" };
+import analyticsCheck from "../examples/data-analytics/checks/metrics-valid.ts" with { type: "text" };
+import researchFactory from "../examples/research-report/factory.yaml" with { type: "text" };
+import researchCheck from "../examples/research-report/checks/claims-grounded.ts" with { type: "text" };
+import salesFactory from "../examples/sales-outreach/factory.yaml" with { type: "text" };
+import salesCheck from "../examples/sales-outreach/checks/email-rules.ts" with { type: "text" };
+import softwareFactory from "../examples/software/factory.yaml" with { type: "text" };
+import softwareCheck from "../examples/software/checks/tests-pass.ts" with { type: "text" };
+
+type EmbeddedExample = {
+  "factory.yaml": string;
+  checks: Record<string, string>;
+};
+
+const EXAMPLES: Record<string, EmbeddedExample> = {
+  "content-marketing": {
+    "factory.yaml": contentFactory,
+    checks: { "post-rules.ts": contentCheck },
+  },
+  "customer-support": {
+    "factory.yaml": supportFactory,
+    checks: { "reply-rules.ts": supportCheck },
+  },
+  "data-analytics": {
+    "factory.yaml": analyticsFactory,
+    checks: { "metrics-valid.ts": analyticsCheck },
+  },
+  "research-report": {
+    "factory.yaml": researchFactory,
+    checks: { "claims-grounded.ts": researchCheck },
+  },
+  "sales-outreach": {
+    "factory.yaml": salesFactory,
+    checks: { "email-rules.ts": salesCheck },
+  },
+  software: {
+    "factory.yaml": softwareFactory,
+    checks: { "tests-pass.ts": softwareCheck },
+  },
+};
+
+export const embeddedGuide = (): string => skillMd;
+export const embeddedExampleNames = (): string[] => Object.keys(EXAMPLES).sort();
+export const embeddedExample = (name: string): EmbeddedExample | null => EXAMPLES[name] ?? null;

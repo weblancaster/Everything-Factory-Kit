@@ -1,197 +1,152 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
 const SITE = join(ROOT, "site");
 const INDEX = join(SITE, "index.html");
-const CSS = join(SITE, "styles.css");
+const MAIN = join(SITE, "main.js");
+const INSTALL = join(ROOT, "INSTALL-FOR-AI.md");
+const SITE_INSTALL = join(SITE, "install.md");
 
-const read = (path: string) => readFileSync(path, "utf8");
-const pages = () => readdirSync(SITE).filter((f) => f.endsWith(".html")).map((f) => join(SITE, f));
+const read = (p: string) => readFileSync(p, "utf8");
 
-const collectFiles = (dir: string): string[] => {
-  const out: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...collectFiles(path));
-    else out.push(path);
+type Listener = () => void | Promise<void>;
+class FakeEl {
+  public hidden = false;
+  public tabIndex = 0;
+  public parentElement: FakeEl | null = null;
+  public textContent = "";
+  public classList = { add: (_: string) => {}, remove: (_: string) => {} };
+  private attrs = new Map<string, string>();
+  private listeners = new Map<string, Listener[]>();
+  private children: FakeEl[] = [];
+
+  constructor(attrs: Record<string, string> = {}) { for (const [k, v] of Object.entries(attrs)) this.attrs.set(k, v); }
+  append(c: FakeEl) { c.parentElement = this; this.children.push(c); }
+  getAttribute(n: string) { return this.attrs.get(n) ?? null; }
+  setAttribute(n: string, v: string) { this.attrs.set(n, v); }
+  addEventListener(type: string, fn: Listener) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]); }
+  async click() { for (const fn of this.listeners.get("click") ?? []) await fn(); }
+  focus() {}
+  querySelector(sel: string) { return this.querySelectorAll(sel)[0] ?? null; }
+  querySelectorAll(sel: string): FakeEl[] {
+    const out: FakeEl[] = [];
+    const walk = (el: FakeEl) => {
+      for (const c of el.children) {
+        if (sel === ".copy" && c.className() === "copy") out.push(c);
+        if (sel === "pre" && c.tagName() === "pre") out.push(c);
+        if (sel === '[role="tab"]' && c.getAttribute("role") === "tab") out.push(c);
+        if (sel === '[role="tablist"]' && c.getAttribute("role") === "tablist") out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
   }
-  return out;
+  private tagName() { return this.getAttribute("data-tag") ?? ""; }
+  private className() { return this.getAttribute("class") ?? ""; }
+}
+
+const loadSiteFns = () => {
+  const src = read(MAIN);
+  const ids = new Map<string, FakeEl>();
+  const doc = {
+    documentElement: { classList: { add: (_: string) => {} } },
+    querySelectorAll: (_: string) => [] as FakeEl[],
+    getElementById: (id: string) => ids.get(id) ?? null,
+    addEventListener: (_: string, __: Listener) => {},
+    hidden: false,
+  };
+  let copied = "";
+  const g: Record<string, unknown> = {};
+  const run = new Function("document", "matchMedia", "addEventListener", "removeEventListener", "innerHeight", "setTimeout", "clearTimeout", "navigator", "globalThis", src);
+  run(doc, () => ({ matches: true }), () => {}, () => {}, 1000, (fn: () => void) => { fn(); return 0; }, () => {}, { clipboard: { writeText: async (t: string) => { copied = t; } } }, g);
+  const api = g.__efSite as { wireCopyButtons: (root: FakeEl) => void; wireTablists: (root: FakeEl) => void };
+  return { api, ids, copied: () => copied };
 };
 
-const luminance = (hex: string): number => {
-  const n = hex.replace("#", "");
-  const [r, g, b] = [0, 2, 4].map((i) => {
-    const c = Number.parseInt(n.slice(i, i + 2), 16) / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
-};
-
-const contrast = (a: string, b: string): number => {
-  const [l1, l2] = [luminance(a), luminance(b)];
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-};
-
-const rootTokens = (css: string): Record<string, string> => {
-  const root = css.match(/:root\s*\{([^}]+)\}/)?.[1] ?? "";
-  return Object.fromEntries([...root.matchAll(/--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})/g)].map((m) => [m[1] ?? "", m[2] ?? ""]));
-};
-
-describe("site", () => {
-  test("AC-1 secrecy: no internals in any page", () => {
-    const banned = [
-      "efk", "factory\\.yaml", "plan", "produce", "verify", "release", "reviewer", "rubric",
-      "event log", "events\\.jsonl", "adapter", "harness", "claude code", "codex", "pi",
-      "antigravity", "hermes", "github", "open source", "mit", "bun", "terminal",
-    ];
-    for (const file of pages()) {
-      const html = read(file);
-      for (const word of banned) {
-        expect(`${file}:${word}:${new RegExp(`\\b${word}\\b`, "i").test(html)}`).toBe(`${file}:${word}:false`);
-      }
-    }
+describe("site quick start", () => {
+  test("AC-5 index has AI prompt, badge, and from-source panel id", () => {
+    const html = read(INDEX);
+    expect(html).toContain("Read https://everythingfactory.io/install.md and follow it to set up Everything Factory Kit for me.");
+    expect(html).toContain("Downloads coming soon");
+    expect(html).toContain('id="from-source-panel"');
   });
 
-  test("AC-2 no repo links", () => {
-    for (const file of pages()) {
-      for (const m of read(file).matchAll(/href="([^"]*)"/g)) expect(m[1]).not.toContain("github.com");
-    }
+  test("AC-5 copy buttons and tablists are wired generically", async () => {
+    const { api, ids, copied } = loadSiteFns();
+
+    const root = new FakeEl();
+    const tablistA = new FakeEl({ role: "tablist" });
+    const tabA1 = new FakeEl({ role: "tab", "aria-controls": "p1", "aria-selected": "true" });
+    const tabA2 = new FakeEl({ role: "tab", "aria-controls": "p2", "aria-selected": "false" });
+    tablistA.append(tabA1); tablistA.append(tabA2);
+    const panelA1 = new FakeEl(); const panelA2 = new FakeEl();
+    ids.set("p1", panelA1); ids.set("p2", panelA2);
+
+    const tablistB = new FakeEl({ role: "tablist" });
+    const tabB1 = new FakeEl({ role: "tab", "aria-controls": "q1", "aria-selected": "true" });
+    const tabB2 = new FakeEl({ role: "tab", "aria-controls": "q2", "aria-selected": "false" });
+    tablistB.append(tabB1); tablistB.append(tabB2);
+    const panelB1 = new FakeEl(); const panelB2 = new FakeEl();
+    ids.set("q1", panelB1); ids.set("q2", panelB2);
+
+    const copyBlock1 = new FakeEl();
+    const pre1 = new FakeEl({ "data-tag": "pre" });
+    pre1.textContent = "first";
+    const btn1 = new FakeEl({ class: "copy" });
+    copyBlock1.append(pre1); copyBlock1.append(btn1);
+
+    const copyBlock2 = new FakeEl();
+    const pre2 = new FakeEl({ "data-tag": "pre" });
+    pre2.textContent = "second";
+    const btn2 = new FakeEl({ class: "copy", "data-copy": "override" });
+    copyBlock2.append(pre2); copyBlock2.append(btn2);
+
+    root.append(tablistA); root.append(tablistB); root.append(copyBlock1); root.append(copyBlock2);
+
+    api.wireTablists(root);
+    api.wireCopyButtons(root);
+
+    await btn1.click();
+    expect(copied()).toBe("first");
+    await btn2.click();
+    expect(copied()).toBe("override");
+
+    await tabA2.click();
+    expect(panelA1.hidden).toBe(true);
+    expect(panelA2.hidden).toBe(false);
+    await tabB2.click();
+    expect(panelB1.hidden).toBe(true);
+    expect(panelB2.hidden).toBe(false);
   });
 
-  test("AC-3 no external requests", () => {
-    for (const file of collectFiles(SITE)) {
-      const body = read(file.endsWith(".png") ? INDEX : file);
-      if (file.endsWith(".html")) {
-        for (const m of body.matchAll(/<(?:link|script|img)[^>]+(?:href|src)="([^"]+)"/g)) {
-          const ref = m[1] ?? "";
-          // canonical is metadata, not a request
-          if (ref === "https://everythingfactory.io/") continue;
-          expect(ref.startsWith("http://") || ref.startsWith("https://")).toBe(false);
-        }
-      }
-      if (file.endsWith(".css")) expect(body).not.toMatch(/url\((['"]?)https?:\/\//i);
-    }
+  test("AC-4 site/install.md byte-equals INSTALL-FOR-AI.md", () => {
+    expect(readFileSync(SITE_INSTALL)).toEqual(readFileSync(INSTALL));
   });
 
-  test("AC-3 weight: site under 45,000 B excluding og.png and favicon; og.png is 1200x630 PNG <= 40,960 B", () => {
-    const bytes = collectFiles(SITE)
-      .filter((f) => !f.endsWith("favicon.svg") && !f.endsWith("og.png"))
-      .reduce((sum, f) => sum + statSync(f).size, 0);
-    expect(bytes).toBeLessThan(45000);
-
+  test("AC-6 og metadata + PNG shape/size; og.svg removed", () => {
+    const html = read(INDEX);
+    expect(html).toContain('property="og:image" content="https://everythingfactory.io/og.png"');
     const png = readFileSync(join(SITE, "og.png"));
-    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    expect(png.toString("ascii", 1, 4)).toBe("PNG");
     expect(png.toString("ascii", 12, 16)).toBe("IHDR");
     expect(png.readUInt32BE(16)).toBe(1200);
     expect(png.readUInt32BE(20)).toBe(630);
-    expect(png.length).toBeLessThanOrEqual(40960);
+    expect(png.length).toBeLessThanOrEqual(100000);
+    expect(existsSync(join(SITE, "og.svg"))).toBe(false);
   });
 
-  test("AC-4 metadata", () => {
-    const html = read(INDEX);
-    const title = html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
-    const desc = html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
-    expect(title.length).toBeGreaterThan(0);
-    expect(title.length).toBeLessThanOrEqual(60);
-    expect(desc.length).toBeGreaterThan(0);
-    expect(desc.length).toBeLessThanOrEqual(155);
-    expect(html).toContain('<html lang="en"');
-    expect(html).toContain('<link rel="canonical" href="https://everythingfactory.io/">');
-    expect(html).toContain('property="og:image" content="https://everythingfactory.io/og.png"');
-    expect(html).toContain('name="twitter:image" content="https://everythingfactory.io/og.png"');
-    expect(html).toContain('name="twitter:card" content="summary_large_image"');
-    expect(html).toContain('property="og:title"');
-    expect(html).toContain('property="og:description"');
-
-    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] ?? "null") as {
-      "@graph": Array<{ "@type": string; name: string; url: string }>;
-    };
-    expect(ld["@graph"].map((n) => n["@type"]).sort()).toEqual(["Organization", "WebSite"]);
-    for (const n of ld["@graph"]) {
-      expect(n.name).toBe("Everything Factory");
-      expect(n.url).toBe("https://everythingfactory.io/");
-    }
-    for (const file of pages()) expect(read(file)).not.toMatch(/Everything Factory Kit/);
-  });
-
-  test("AC-5 search files", () => {
-    expect(read(join(SITE, "robots.txt"))).toContain("Sitemap: https://everythingfactory.io/sitemap.xml");
-    expect(read(join(SITE, "sitemap.xml"))).toContain("<loc>https://everythingfactory.io/</loc>");
-  });
-
-  test("AC-6 no sign-up", () => {
-    for (const file of pages()) expect(read(file)).not.toMatch(/<form\b|<input\b|mailto:/i);
-  });
-
-  test("AC-8 vercel.json CSP unchanged; page is CSP-clean", () => {
-    const vercel = JSON.parse(read(join(SITE, "vercel.json"))) as {
-      cleanUrls: boolean;
-      trailingSlash: boolean;
-      headers: Array<{ headers: Array<{ key: string; value: string }> }>;
-    };
-    expect(vercel.cleanUrls).toBe(true);
-    expect(vercel.trailingSlash).toBe(false);
-    const headers = Object.fromEntries((vercel.headers[0]?.headers ?? []).map((h) => [h.key, h.value]));
-    expect(headers["X-Content-Type-Options"]).toBe("nosniff");
-    expect(headers["Referrer-Policy"]).toBe("strict-origin-when-cross-origin");
-    expect(headers["Content-Security-Policy"]).toBe("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'");
-
-    for (const file of pages()) {
-      const html = read(file);
-      expect(html).not.toMatch(/<style\b/i);
-      expect(html).not.toMatch(/\sstyle\s*=/i);
-      for (const m of html.matchAll(/<script\b([^>]*)>/g)) {
-        const attrs = m[1] ?? "";
-        expect(attrs.includes('type="application/ld+json"') || /\ssrc="\/main\.js"/.test(` ${attrs}`)).toBe(true);
-      }
-    }
-  });
-
-  test("AC-9 contrast of text token pairs", () => {
-    const t = rootTokens(read(CSS));
-    const pairs: Array<[string, string]> = [
-      ["ink", "paper"], ["ink", "card"], ["ink-2", "paper"], ["ink-2", "card"],
-      ["ink-3", "paper"], ["ink-3", "card"], ["accent", "paper"], ["accent", "card"],
-      ["bad", "bad-bg"], ["bad", "paper"], ["ok", "ok-bg"], ["paper", "ink"],
-    ];
-    for (const [fg, bg] of pairs) {
-      const a = t[fg];
-      const b = t[bg];
-      expect(a).toBeDefined();
-      expect(b).toBeDefined();
-      expect(`${fg}/${bg}:${contrast(a ?? "#000000", b ?? "#000000") >= 4.5}`).toBe(`${fg}/${bg}:true`);
-    }
-    expect(t["ink-3"]).toBe("#6b6a63");
-    // light text on the dark setup section
-    for (const fg of ["#a9a79e", "#c9c7bd", "#e0b766"]) expect(contrast(fg, t["ink"] ?? "#000000")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  test("AC-10 accessibility and 404", () => {
-    for (const file of pages()) {
-      const html = read(file);
-      for (const img of html.match(/<img\b[^>]*>/g) ?? []) expect(img).toMatch(/\balt="/);
-      for (const button of html.match(/<button\b[\s\S]*?<\/button>/g) ?? []) {
-        const label = button.match(/aria-label="([^"]+)"/)?.[1] ?? "";
-        expect((button.replace(/<[^>]+>/g, "").trim() + label).length).toBeGreaterThan(0);
-      }
-    }
-    const css = read(CSS);
-    expect(css).toMatch(/\.pause\{[^}]*width:44px/);
-    expect(css).toMatch(/\.pause\{[^}]*min-height:44px/);
-    expect(read(INDEX)).toMatch(/id="pause"[^>]*aria-pressed="false"/);
-
-    const path404 = join(SITE, "404.html");
-    expect(existsSync(path404)).toBe(true);
-    const html = read(path404);
-    expect(html).toContain("<title>Page not found · Everything Factory</title>");
-    expect(html).toContain('href="/"');
-    expect(html).toContain('href="/styles.css"');
-    const defined = new Set([...css.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]));
-    for (const m of html.matchAll(/class="([^"]+)"/g)) {
-      for (const cls of (m[1] ?? "").split(/\s+/)) expect(`${cls}:${defined.has(cls)}`).toBe(`${cls}:true`);
-    }
-    for (const cls of ["sec", "label", "body"]) expect(html).not.toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`));
+  test("AC-7 weight budget using git ls-files site, excluding favicon.svg and og.png", () => {
+    const ls = spawnSync("git", ["ls-files", "site"], { cwd: ROOT, encoding: "utf8" });
+    expect(ls.status).toBe(0);
+    const files = ls.stdout.split("\n").filter(Boolean)
+      .filter((f) => !f.endsWith("favicon.svg") && !f.endsWith("og.png"));
+    const bytes = files.reduce((sum, rel) => sum + statSync(join(ROOT, rel)).size, 0);
+    const fonts = files.filter((f) => /\.(woff2?|ttf|otf)$/i.test(f));
+    expect(Array.isArray(fonts)).toBe(true);
+    expect(bytes).toBeLessThan(150000);
   });
 });

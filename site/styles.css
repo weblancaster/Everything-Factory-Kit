@@ -129,6 +129,15 @@ html:not(.js) .typing{display:none}
 .finale.in h2::after,html:not(.js) .finale h2::after{transform:scaleX(1)}
 footer{border-top:1px solid var(--rule);padding:24px 0 40px;font-size:14px;color:var(--ink-3)}
 
+.tabs{margin-top:26px;border:1px solid var(--rule);background:var(--card)}
+.tab-strip{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--rule)}
+.tab-strip [role=tab]{min-height:44px;padding:0 14px;border:1px solid transparent;background:none;color:var(--ink-2);font:600 14px/1 var(--sans);cursor:pointer}
+.tab-strip [role=tab][aria-selected=true]{border-color:var(--ink);color:var(--ink);background:var(--paper)}
+[role=tabpanel]{padding:14px}
+[role=tabpanel] pre{margin:0;padding:12px;border:1px solid var(--rule);background:var(--paper);white-space:pre-wrap;word-break:break-word;font:14px/1.45 var(--mono)}
+[role=tabpanel] .btn{margin-top:12px}
+.copy.done{background:var(--ok)}
+
 [data-d="1"]{--d:1}[data-d="2"]{--d:2}[data-d="3"]{--d:3}[data-d="4"]{--d:4}[data-d="5"]{--d:5}[data-d="6"]{--d:6}
 .js .rv{opacity:0;transform:translateY(16px);transition:opacity .6s ease,transform .6s cubic-bezier(.2,.7,.2,1);transition-delay:calc(var(--d,0) * 90ms)}
 .js .rv.in{opacity:1;transform:none}

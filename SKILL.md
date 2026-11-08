@@ -10,7 +10,13 @@ Never write secret values anywhere. Env allowlists hold variable NAMES only (`AN
 
 ## Step 1: Install check
 
-Run `efk --help`. If that fails, try `~/.bun/bin/efk --help`, because agent shells often lack `~/.bun/bin` on PATH. If that also fails, run `bun <efk-checkout>/src/cli.ts --help` (ask the user where they cloned the kit). If neither works, send the user to docs/getting-started.md#install and stop. Run `efk doctor` later, not now.
+Run install checks in this order:
+1. `~/.efk/bin/efk --help`
+2. `%LOCALAPPDATA%\\efk\\bin\\efk.exe --help` (Windows)
+3. `efk --help`
+4. `bun <efk-checkout>/src/cli.ts --help` (ask the user where they cloned the kit)
+
+If none works, send the user to docs/getting-started.md#install and stop. Run `efk doctor` later, not now.
 
 ## Step 2: Interview
 
