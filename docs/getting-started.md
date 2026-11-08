@@ -13,7 +13,7 @@ This guide installs `efk` from a local clone with `bun link`, then runs one pass
 ## Install
 
 ```sh
-git clone <repo-url>
+git clone https://github.com/weblancaster/Everything-Factory-Kit.git
 cd Everything-Factory-Kit
 bun install
 bun link
