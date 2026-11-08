@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="Everything Factory Kit">
-  <rect width="1200" height="630" fill="#0b0d12"/>
-  <rect x="72" y="72" width="1056" height="486" rx="20" fill="#141824" stroke="#2a3142"/>
-  <text x="120" y="250" fill="#e6e9ef" font-size="92" font-family="ui-serif, Georgia, serif">Everything Factory Kit</text>
-  <text x="120" y="340" fill="#8b93a7" font-size="48" font-family="ui-sans-serif, system-ui, sans-serif">Your agent team, with you approving the plan.</text>
-  <text x="120" y="430" fill="#9b8cff" font-size="36" font-family="ui-monospace, Menlo, monospace">PLAN → PRODUCE → VERIFY → RELEASE</text>
-</svg>
