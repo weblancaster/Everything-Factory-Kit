@@ -19,13 +19,23 @@ const TAB_ORDER: TabId[] = ["planning", "producing", "verifying", "releasing", "
 const esc = (s: unknown): string =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 
-const fmtDuration = (ms: number | null): string => {
-  if (ms === null || !Number.isFinite(ms)) return "—";
+const fmtDuration = (ms: number | null | undefined): string => {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 60) return `${sec}s`;
   const min = Math.floor(sec / 60);
   const rem = sec % 60;
   return `${min}m ${rem}s`;
+};
+
+const fmtAgo = (ts: string): string => {
+  const ms = Date.now() - Date.parse(ts);
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const h = Math.floor(min / 60);
+  return `${h}h ${min % 60}m ago`;
 };
 
 const rowNeedsYou = (row: PipelineRow): boolean => row.state_label.toLowerCase().includes("waiting for you");
@@ -52,11 +62,15 @@ export function renderRows(stage: TabId, rows: PipelineRow[]): string {
         const attempts = row.attempts
           .map((a) => `<span class="dot ${a}"></span>`)
           .join("");
+        const releasedTime = row.build_ms == null && row.verify_ms == null
+          ? "—"
+          : `build ${fmtDuration(row.build_ms)} · check ${fmtDuration(row.verify_ms)}`;
+        const absolute = new Date(row.since).toLocaleString();
         return `<tr class="row look-${row.look ?? "none"}" data-task-id="${esc(row.task_id)}" tabindex="0">` +
           `<td data-k="Task"><span class="mono">${esc(row.task_id)}</span><div class="sub">PR ${row.pr ? `#${row.pr}` : "—"} <span class="attempts">${attempts}</span></div></td>` +
           `<td data-k="State">${esc(row.state_label)}</td>` +
-          `<td data-k="Time">${esc(fmtDuration(row.elapsed_ms))}</td>` +
-          `<td data-k="When">${esc(new Date(row.since).toLocaleString())}</td>` +
+          `<td data-k="Time">${esc(releasedTime)}</td>` +
+          `<td data-k="When" title="${esc(absolute)}">${esc(fmtAgo(row.since))}</td>` +
           `</tr>`;
       })
       .join("");
@@ -111,7 +125,7 @@ export const PAGE = String.raw`<!doctype html>
     .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
     .top { display:flex; justify-content:space-between; gap:8px; align-items:center; }
     .left { display:flex; align-items:center; gap:8px; min-width:0; }
-    .right { display:flex; align-items:center; gap:8px; color:var(--muted); }
+    .right { display:flex; align-items:center; gap:8px; color:var(--muted); min-width:0; flex-wrap:wrap; }
     .pill { border:1px solid var(--line); border-radius:999px; padding:2px 8px; font-size:12px; color:var(--muted); white-space:nowrap; }
     .pill.run { color:var(--run); border-color:var(--run); }
     .pill.ok { color:var(--ok); border-color:var(--ok); }
@@ -128,7 +142,8 @@ export const PAGE = String.raw`<!doctype html>
     .metric h3 { margin:0 0 4px; font-size:12px; color:var(--muted); }
     .metric .big { font-size:20px; font-weight:600; }
     .spark { width:100%; height:34px; display:block; margin-top:6px; }
-    .tab-strip { overflow-x:auto; display:flex; align-items:center; gap:8px; padding-bottom:4px; }
+    .tab-strip-wrap { min-width:0; overflow-x:auto; }
+    .tab-strip { display:flex; align-items:center; gap:8px; padding-bottom:4px; width:max-content; min-width:100%; }
     .gate { color:var(--human); border:1px dashed var(--human); border-radius:6px; padding:2px 6px; font-size:12px; white-space:nowrap; }
     [role="tab"] { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
     [role="tab"][aria-selected="true"] { border-color:var(--run); color:#d9ecff; }
@@ -179,6 +194,7 @@ export const PAGE = String.raw`<!doctype html>
     @media (max-width:760px) {
       .metrics { grid-template-columns:1fr; }
       .top { flex-direction:column; align-items:flex-start; }
+      .right { width:100%; }
       table, thead, tbody, tr, td { display:block; width:100%; }
       thead { display:none; }
       tr { border-top:1px solid var(--line); padding:6px 0; }
@@ -248,14 +264,16 @@ export const PAGE = String.raw`<!doctype html>
     </section>
 
     <section class="card" id="pipeline">
-      <div id="pipeline-tablist" class="tab-strip" role="tablist" aria-label="Pipeline stages">
-        <button role="tab" id="tab-planning" aria-selected="false" aria-controls="panel-planning" tabindex="-1" data-tab="planning">Planning <span class="tab-note" id="count-planning">0</span></button>
-        <span class="gate">you approve</span>
-        <button role="tab" id="tab-producing" aria-selected="false" aria-controls="panel-producing" tabindex="-1" data-tab="producing">Producing <span class="tab-note" id="count-producing">0</span></button>
-        <button role="tab" id="tab-verifying" aria-selected="false" aria-controls="panel-verifying" tabindex="-1" data-tab="verifying">Verifying <span class="tab-note" id="count-verifying">0</span></button>
-        <span class="gate">you release</span>
-        <button role="tab" id="tab-releasing" aria-selected="false" aria-controls="panel-releasing" tabindex="-1" data-tab="releasing">Releasing <span class="tab-note" id="count-releasing">0</span></button>
-        <button role="tab" id="tab-released" aria-selected="false" aria-controls="panel-released" tabindex="-1" data-tab="released">Released <span class="tab-note" id="count-released">0</span></button>
+      <div class="tab-strip-wrap">
+        <div id="pipeline-tablist" class="tab-strip" role="tablist" aria-label="Pipeline stages">
+          <button role="tab" id="tab-planning" aria-selected="false" aria-controls="panel-planning" tabindex="-1" data-tab="planning">Planning <span class="tab-note" id="count-planning">0</span></button>
+          <span class="gate">you approve</span>
+          <button role="tab" id="tab-producing" aria-selected="false" aria-controls="panel-producing" tabindex="-1" data-tab="producing">Producing <span class="tab-note" id="count-producing">0</span></button>
+          <button role="tab" id="tab-verifying" aria-selected="false" aria-controls="panel-verifying" tabindex="-1" data-tab="verifying">Verifying <span class="tab-note" id="count-verifying">0</span></button>
+          <span class="gate">you release</span>
+          <button role="tab" id="tab-releasing" aria-selected="false" aria-controls="panel-releasing" tabindex="-1" data-tab="releasing">Releasing <span class="tab-note" id="count-releasing">0</span></button>
+          <button role="tab" id="tab-released" aria-selected="false" aria-controls="panel-released" tabindex="-1" data-tab="released">Released <span class="tab-note" id="count-released">0</span></button>
+        </div>
       </div>
       <div class="pipe-tools">
         <label><input id="look-only" type="checkbox" /> Need a look only</label>
@@ -413,11 +431,15 @@ export const PAGE = String.raw`<!doctype html>
       var rest = rows.slice(10);
       var body = firstTen.map(function (row) {
         var dots = (row.attempts || []).map(function (a) { return "<span class=\"dot " + esc(a) + "\"></span>"; }).join("");
+        var releasedTime = row.build_ms == null && row.verify_ms == null
+          ? "—"
+          : "build " + fmtMs(row.build_ms) + " · check " + fmtMs(row.verify_ms);
+        var absolute = new Date(row.since).toLocaleString();
         return "<tr class=\"row look-" + esc(row.look || "none") + "\" data-task-id=\"" + esc(row.task_id) + "\" tabindex=\"0\">" +
           "<td data-k=\"Task\"><span class=\"mono\">" + esc(row.task_id) + "</span><div class=\"sub\">PR " + (row.pr ? "#" + row.pr : "—") + " <span class=\"attempts\">" + dots + "</span></div></td>" +
           "<td data-k=\"State\">" + esc(row.state_label) + "</td>" +
-          "<td data-k=\"Time\">build · check</td>" +
-          "<td data-k=\"When\">" + esc(new Date(row.since).toLocaleString()) + "</td>" +
+          "<td data-k=\"Time\">" + esc(releasedTime) + "</td>" +
+          "<td data-k=\"When\" title=\"" + esc(absolute) + "\">" + esc(fmtAgo(row.since)) + "</td>" +
         "</tr>";
       }).join("");
       var more = rest.length ? "<button id=\"show-all-released\" class=\"btn\">Show all (" + rest.length + ")</button><div id=\"released-more\" hidden>" + renderRows("released", rest) + "</div>" : "";
@@ -426,6 +448,7 @@ export const PAGE = String.raw`<!doctype html>
 
     var bodyRows = rows.map(function (row) {
       var tries = "try " + row.attempt + "/" + row.max_attempts;
+      var roleModel = [row.role, row.model].filter(Boolean).join(" · ");
       var usual = row.usual_ms == null ? "usual —" : "usual " + fmtMs(row.usual_ms);
       var ratio = row.usual_ms && row.usual_ms > 0 ? Math.max(1, row.elapsed_ms / row.usual_ms) : null;
       var workerFlag = "";
@@ -433,7 +456,7 @@ export const PAGE = String.raw`<!doctype html>
       else if (row.look === "quiet") workerFlag = "Quiet " + fmtMs(row.heartbeat_ms);
       else if (row.look === "slow" && ratio) workerFlag = ratio.toFixed(1) + "× usual";
       return "<tr class=\"row look-" + esc(row.look || "none") + "\" data-task-id=\"" + esc(row.task_id) + "\" tabindex=\"0\">" +
-        "<td data-k=\"Task\"><span class=\"mono\">" + esc(row.task_id) + "</span><div class=\"sub\">" + esc(row.role || "") + " · " + esc(row.model || "") + " · " + esc(tries) + "</div></td>" +
+        "<td data-k=\"Task\"><span class=\"mono\">" + esc(row.task_id) + "</span><div class=\"sub\">" + esc(roleModel) + " · " + esc(tries) + "</div></td>" +
         "<td data-k=\"Stage\">" + esc(row.state_label) + " " + stageBar(row.state_label) + "</td>" +
         "<td data-k=\"Time vs usual\">" + esc(fmtMs(row.elapsed_ms)) + "<div class=\"sub " + (row.look === "slow" ? "warn" : "") + "\">" + esc(usual) + "</div></td>" +
         "<td data-k=\"Worker\">" + (workerFlag ? "<span class=\"flag\">" + esc(workerFlag) + "</span>" : "<span class=\"sub\">" + esc(fmtAgo(row.since)) + "</span>") + "</td>" +
