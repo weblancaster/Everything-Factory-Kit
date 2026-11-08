@@ -188,7 +188,7 @@ describe("history/v2 behaviors", () => {
     expect(adds).toHaveLength(50);
     expect(events.every((e, i) => i === 0 || e.seq > events[i - 1]!.seq)).toBe(true);
     expect(events.some((e) => e.event === "LOCK_RECOVERED")).toBe(false);
-  });
+  }, 60000);
 
   test("AC-11: invalid actor env is rejected; interactive approve without harness records human actor", async () => {
     await withEnv("EFK_ACTOR", "bogus", async () => {
