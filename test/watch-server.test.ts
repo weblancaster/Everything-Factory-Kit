@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fpath } from "../src/ctx";
 import { EfkError } from "../src/errors";
@@ -55,6 +55,27 @@ const servers: Array<{ stop: () => void }> = [];
 afterEach(() => {
   while (servers.length) servers.pop()!.stop();
 });
+
+function trackUnhandled() {
+  const uncaught: unknown[] = [];
+  const unhandled: unknown[] = [];
+  const onUncaught = (error: unknown) => {
+    uncaught.push(error);
+  };
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("uncaughtException", onUncaught);
+  process.on("unhandledRejection", onUnhandled);
+  return {
+    uncaught,
+    unhandled,
+    restore() {
+      process.off("uncaughtException", onUncaught);
+      process.off("unhandledRejection", onUnhandled);
+    },
+  };
+}
 
 describe("watch server", () => {
   test("serves page and api view", async () => {
@@ -367,5 +388,62 @@ describe("watch server", () => {
     const a = JSON.parse(frame.data) as { kind: string; line: string };
     expect(a.kind).toBe("tool");
     expect(a.line).toContain("edit src/x.ts");
+  });
+
+  test("stop after first stream frame leaves no ping errors", async () => {
+    const ctx = await setupWithEvents("");
+    const tracker = trackUnhandled();
+    const srv = startWatch(ctx, 0, { pingMs: 20 });
+    let stopped = false;
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const resp = await fetch(`${base}/api/stream`);
+      const reader = resp.body!.getReader();
+      await nextFrame(reader);
+
+      srv.stop();
+      stopped = true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      const afterStop = await Promise.race([
+        nextFrame(reader, 80).then(() => "frame"),
+        new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 80)),
+      ]).catch(() => "ended");
+      expect(afterStop).not.toBe("frame");
+      expect(tracker.uncaught).toHaveLength(0);
+      expect(tracker.unhandled).toHaveLength(0);
+    } finally {
+      tracker.restore();
+      if (!stopped) srv.stop();
+    }
+  });
+
+  test("cancelled stream does not throw when events append", async () => {
+    const ctx = await setupWithEvents("");
+    const tracker = trackUnhandled();
+    const srv = startWatch(ctx, 0, { pingMs: 20 });
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const resp = await fetch(`${base}/api/stream`);
+      const reader = resp.body!.getReader();
+      await nextFrame(reader);
+
+      await reader.cancel();
+
+      const line = JSON.stringify({
+        ts: "2026-11-07T00:00:00.000Z", seq: 1, event: "plan_added", state_version: 1, attempt: null, duration_ms: null,
+        plan_id: "p3", task_id: null, run_id: null, lineage_id: null, role: null, stage: null, tier: "FOUNDER", status: null,
+        contract_sha256: null, harness: null, model: null, gate_status: null, error_code: null, missing_capability: null, artifacts_sha256: null,
+      });
+      appendFileSync(fpath(ctx, "events.jsonl"), `${line}\n`);
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(tracker.uncaught).toHaveLength(0);
+      expect(tracker.unhandled).toHaveLength(0);
+    } finally {
+      tracker.restore();
+      srv.stop();
+    }
   });
 });

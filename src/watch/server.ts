@@ -10,7 +10,7 @@ import { buildView, type View } from "./model";
 import { PAGE } from "./page";
 import { followFile, parseActivityLine } from "./tail";
 
-type Client = { send: (event: string, data?: unknown) => void; close: () => void };
+type Client = { closed: boolean; send: (event: string, data?: unknown) => void; close: () => void };
 
 const sse = (event: string, data?: unknown) => {
   if (data === undefined) return `event: ${event}\n\n`;
@@ -29,9 +29,10 @@ function toView(ctx: Ctx, seq?: number): View {
   return buildView(cfg, events, seq);
 }
 
-export function startWatch(ctx: Ctx, port: number): { port: number; hostname: string; stop: () => void } {
+export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } = {}): { port: number; hostname: string; stop: () => void } {
   const eventsPath = fpath(ctx, "events.jsonl");
   const runsDir = fpath(ctx, "runs");
+  const pingMs = options.pingMs ?? 15000;
   mkdirSync(runsDir, { recursive: true });
 
   const clients = new Set<Client>();
@@ -41,7 +42,18 @@ export function startWatch(ctx: Ctx, port: number): { port: number; hostname: st
   let debounce: ReturnType<typeof setTimeout> | null = null;
 
   const sendAll = (event: string, data?: unknown) => {
-    for (const c of clients) c.send(event, data);
+    for (const c of clients) {
+      if (c.closed) {
+        clients.delete(c);
+        continue;
+      }
+      try {
+        c.send(event, data);
+      } catch {
+        c.close();
+        clients.delete(c);
+      }
+    }
   };
 
   const syncFollowers = () => {
@@ -126,32 +138,65 @@ export function startWatch(ctx: Ctx, port: number): { port: number; hostname: st
           }
         }
         if (url.pathname === "/api/stream") {
+          let cleanup: (() => void) | null = null;
           const stream = new ReadableStream<Uint8Array>({
             start(controller) {
               const enc = new TextEncoder();
-              const send = (event: string, data?: unknown) => controller.enqueue(enc.encode(sse(event, data)));
-              const client: Client = { send, close: () => controller.close() };
+              let ping: ReturnType<typeof setInterval> | null = null;
+              const client: Client = {
+                closed: false,
+                send(event: string, data?: unknown) {
+                  if (client.closed) return;
+                  try {
+                    controller.enqueue(enc.encode(sse(event, data)));
+                  } catch {
+                    cleanup?.();
+                  }
+                },
+                close() {
+                  cleanup?.();
+                },
+              };
+
+              cleanup = () => {
+                if (client.closed) return;
+                client.closed = true;
+                if (ping) {
+                  clearInterval(ping);
+                  ping = null;
+                }
+                clients.delete(client);
+                try {
+                  controller.close();
+                } catch {
+                  // stream already closed
+                }
+              };
+
               clients.add(client);
 
               try {
                 const view = toView(ctx);
                 lastSeq = Math.max(lastSeq, view.seq);
-                send("view", view);
+                client.send("view", view);
                 syncFollowers();
               } catch (e) {
                 const err = e instanceof EfkError ? { code: e.code, message: e.message } : { code: "WATCH_ERROR", message: (e as Error).message };
-                send("error", err);
+                client.send("error", err);
               }
 
-              const ping = setInterval(() => controller.enqueue(enc.encode(": ping\n\n")), 15000);
-              const close = () => {
-                clearInterval(ping);
-                clients.delete(client);
-              };
-              (controller as unknown as { _close?: () => void })._close = close;
+              ping = setInterval(() => {
+                if (client.closed) return;
+                try {
+                  controller.enqueue(enc.encode(": ping\n\n"));
+                } catch {
+                  cleanup?.();
+                }
+              }, pingMs);
             },
             cancel(reason) {
               void reason;
+              cleanup?.();
             },
           });
           return new Response(stream, {
