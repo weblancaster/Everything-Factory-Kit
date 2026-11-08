@@ -10,7 +10,8 @@ const end = "<!-- END GENERATED REFERENCE -->";
 const block = `${begin}\n${renderReference()}\n${end}`;
 
 const cur = readFileSync(startHere, "utf8");
-const next = cur.replace(new RegExp(`${begin}[\\s\\S]*?${end}`), block);
-if (next === cur) throw new Error(`markers not found in ${startHere}`);
+const markerPattern = new RegExp(`${begin}[\\s\\S]*?${end}`);
+if (!markerPattern.test(cur)) throw new Error(`markers not found in ${startHere}`);
+const next = cur.replace(markerPattern, block);
 writeFileSync(startHere, next);
 writeFileSync(siteStart, next);
