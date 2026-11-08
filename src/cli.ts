@@ -212,13 +212,18 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "introspect": {
-        const sinceMs = values.since === undefined ? null : Date.parse(values.since);
+        const parseIsoMs = (value: string): number => {
+          const raw = value.trim();
+          const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw) ? `${raw}Z` : raw;
+          return Date.parse(normalized);
+        };
+        const sinceMs = values.since === undefined ? null : parseIsoMs(values.since);
         if (sinceMs !== null && Number.isNaN(sinceMs)) {
           throw new EfkError("USAGE", "invalid --since timestamp", "Pass an ISO-8601 timestamp.");
         }
         const { sources } = loadStatsSources(c, values.history ?? false);
         const allRows = runRows(sources.flatMap((s) => s.events), readRunFiles(fpath(c, "runs")));
-        const rows = allRows.filter((r) => sinceMs === null || Date.parse(r.claimed_ts) >= sinceMs);
+        const rows = allRows.filter((r) => sinceMs === null || parseIsoMs(r.claimed_ts) >= sinceMs);
         out(canonicalJson({ runs: rows.length, clusters: clusters(rows), rows }));
         break;
       }

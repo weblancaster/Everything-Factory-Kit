@@ -160,6 +160,10 @@ describe("introspect", () => {
     expect(base.code).toBe(0);
     expect((JSON.parse(base.out) as { runs: number }).runs).toBe(2);
 
+    const sinceNoZone = await cli(ctx, "introspect", "--since", "2024-01-01T00:00:04");
+    expect(sinceNoZone.code).toBe(0);
+    expect((JSON.parse(sinceNoZone.out) as { runs: number }).runs).toBe(1);
+
     const since = await cli(ctx, "introspect", "--since", "2024-01-01T00:00:04Z");
     expect(since.code).toBe(0);
     expect((JSON.parse(since.out) as { runs: number }).runs).toBe(1);
