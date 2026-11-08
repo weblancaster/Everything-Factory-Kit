@@ -284,11 +284,10 @@ describe("seeds (AC-6) and SKILL.md (AC-7)", () => {
       expect(r.code).toBe(0);
     });
   test("AC-6: three seeds exist", () => expect(readdirSync(join(ROOT, "seeds")).sort()).toEqual(["content.yaml", "research-decision.yaml", "software.yaml"]));
-  test("AC-7: SKILL.md has each step heading and every interview field", () => {
+  test("AC-7: SKILL.md points to START-HERE.md", () => {
     const s = readFileSync(join(ROOT, "SKILL.md"), "utf8");
-    for (const h of ["## Step 1: Install check", "## Step 2: Interview", "## Step 3: Validate loop", "## Step 4: Init", "## Step 5: Smoke task"]) expect(s).toContain(h);
-    for (const f of ["Industry", "Roles and their stage", "Artifacts", "deterministic check", "rubric criteria", "scored examples", "Tier escalation", "wall_sec", "claim_ttl_sec", "max_active_runs", "Env allowlists", "Release command"]) expect(s).toContain(f);
-    expect(s).toContain("variable NAMES");
+    expect(s).toContain("name: efk-factory-interview");
+    expect(s).toContain("START-HERE.md");
   });
 });
 

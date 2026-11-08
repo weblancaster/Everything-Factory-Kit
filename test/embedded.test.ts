@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
-const SKILL = join(ROOT, "SKILL.md");
+const START = join(ROOT, "START-HERE.md");
+const DRAFT_TEMPLATE = join(ROOT, "templates", "draft.example.yaml");
+const CHECK_TEMPLATE = join(ROOT, "templates", "check-nonempty.ts");
 
 const target = (): string | null => {
   const p = process.platform;
@@ -19,7 +21,7 @@ const target = (): string | null => {
 };
 
 describe("embedded binary assets", () => {
-  test("AC-1 guide + init --example work from compiled binary outside repo", () => {
+  test("AC-1 guide templates + init --example work from compiled binary outside repo", () => {
     const t = target();
     if (!t) return;
 
@@ -32,7 +34,15 @@ describe("embedded binary assets", () => {
 
       const guide = spawnSync(bin, ["guide"], { cwd: dir, encoding: "utf8" });
       expect(guide.status).toBe(0);
-      expect(guide.stdout).toBe(readFileSync(SKILL, "utf8"));
+      expect(guide.stdout).toBe(readFileSync(START, "utf8"));
+
+      const draftTemplate = spawnSync(bin, ["guide", "--draft-template"], { cwd: dir, encoding: "utf8" });
+      expect(draftTemplate.status).toBe(0);
+      expect(draftTemplate.stdout).toBe(readFileSync(DRAFT_TEMPLATE, "utf8"));
+
+      const checkTemplate = spawnSync(bin, ["guide", "--check-template"], { cwd: dir, encoding: "utf8" });
+      expect(checkTemplate.status).toBe(0);
+      expect(checkTemplate.stdout).toBe(readFileSync(CHECK_TEMPLATE, "utf8"));
 
       const initDir = join(dir, "outside-repo");
       mkdirSync(initDir, { recursive: true });

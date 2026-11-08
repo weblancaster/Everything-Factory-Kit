@@ -24,6 +24,8 @@ import { buildView } from "./watch/model";
 import { watch } from "./watch/server";
 import pkg from "../package.json";
 import { guide } from "./commands/guide";
+import { importWorkflows } from "./commands/import-workflows";
+import { COMMANDS } from "./commands/registry";
 import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
@@ -34,33 +36,13 @@ import type { Actor } from "./events";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
 
-const HELP = `efk <verb> [args] [flags]
-  guide
-  init  (--from <draft> | --example <name>)
-  validate  <draft>
-  plan  add <file>
-  approve  <plan> [--by-chat --quote "..."]
-  next  --role <role>
-  submit  <run>
-  verify  <run> --verdict <file>
-  release  <run> [--by-chat --quote "..."]
-  board
-  resume
-  stats  [--history]
-  history  [--task id|--plan id] [--json]
-  audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt
-  introspect [--since ISO] per-run metrics and failure clusters (read-only)
-  improve [--since ISO]    write a draft improvement plan to .factory/proposals/ (never approves)
-  migrate
-  unlock --force
-  watch  [--port 4747] [--once]
-  run-loop  --role <role> [--once]
-  doctor  [--canary] [--adapter <name>]
-  exec  <file> [args...]
-  render
-  -v/--version, -h/--help, --expect-version N, --op-id <id>
-Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: docs/getting-started.md
-`;
+const HELP = [
+  "efk <verb> [args] [flags]",
+  ...COMMANDS.map((c) => `  ${c.help ?? [c.verb, c.args].filter(Boolean).join("  ")}`),
+  "  -v/--version, -h/--help, --expect-version N, --op-id <id>",
+  "Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: START-HERE.md",
+  "",
+].join("\n");
 
 function loadStatsSources(ctx: Ctx, history: boolean): { sources: StatsSource[]; missing: string[] } {
   const sourceEvents = (path: string, fullPath: string, sources: StatsSource[], missing: string[]) => {
@@ -141,7 +123,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       parsed = parseArgs({
         args: argv, allowPositionals: true,
         options: {
-          from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
+          from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
@@ -177,7 +159,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
 
     const out = (x: unknown) => process.stdout.write(typeof x === "string" ? x : `${JSON.stringify(x)}\n`);
     switch (verb) {
-      case "guide": out(guide()); break;
+      case "guide": {
+        const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false);
+        if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template", "Run `efk --help`.");
+        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"] }));
+        break;
+      }
       case "validate": validateDraft(need(a, "draft path")); out({ ok: true }); break;
       case "init": {
         if (values.from && values.example) throw new EfkError("USAGE", "use either --from or --example", "Run `efk --help`.");
@@ -186,6 +173,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out({ ok: true });
         break;
       }
+      case "import-workflows": out(importWorkflows(c, resolve(need(a, "workflows.md path")))); break;
       case "plan":
         if (a !== "add") throw new EfkError("USAGE", "usage: efk plan add <file>", "Use `efk plan add <file>`." );
         out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });

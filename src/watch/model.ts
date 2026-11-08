@@ -144,6 +144,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   conflict_rejected: () => "State-version conflict rejected",
   plan_revised: (e) => `Plan ${e.plan_id ?? "(unknown)"} revised`,
   task_cancelled: (e) => `${e.task_id ?? "(task)"} cancelled`,
+  workflow_imported: (e) => `Workflow imported: ${e.workflow_title ?? "(workflow)"}`,
 };
 
 const median = (vals: number[]): number | null => {

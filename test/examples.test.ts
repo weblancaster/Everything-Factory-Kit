@@ -108,8 +108,8 @@ describe("examples", () => {
     }
   });
 
-  test("AC-7 SKILL.md points at examples/", () => {
-    expect(readFileSync(join(ROOT, "SKILL.md"), "utf8")).toContain("examples/");
+  test("AC-7 SKILL.md points at START-HERE.md", () => {
+    expect(readFileSync(join(ROOT, "SKILL.md"), "utf8")).toContain("START-HERE.md");
   });
   test("AC-7 README Examples table has 6 data rows", () => {
     const md = readFileSync(join(ROOT, "README.md"), "utf8");

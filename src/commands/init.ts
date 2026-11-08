@@ -13,7 +13,7 @@ export function init(ctx: Ctx, draftPath: string): void {
   const cfg = validateDraft(draftPath);
   if (existsSync(fpath(ctx, "efk.yaml"))) throw new EfkError("ALREADY_INITIALIZED", ".factory/efk.yaml already exists.", "Delete .factory/ deliberately if you want to start over.");
   const raw = parseYaml(readFileSync(draftPath, "utf8"), draftPath) as Record<string, unknown>;
-  for (const d of ["roles", "checks", "plans", "runs", "artifacts"]) mkdirSync(fpath(ctx, d), { recursive: true });
+  for (const d of ["roles", "checks", "plans", "runs", "artifacts", "workflows"]) mkdirSync(fpath(ctx, d), { recursive: true });
 
   // Checks that name a file get it copied under .factory/checks so the contract hash covers a stable path.
   const checks = (raw.checks as Record<string, unknown>[]).map((c) => {

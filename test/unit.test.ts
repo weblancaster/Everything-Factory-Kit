@@ -149,14 +149,14 @@ const verdictFile = (ctx: Ctx, score: number, citation: string) => {
 const events = (ctx: Ctx) => readEvents(ctx);
 const task = (ctx: Ctx) => replay(events(ctx)).tasks["p1.build"]!;
 
-const VERBS = ["guide", "validate", "init", "plan", "approve", "next", "submit", "verify", "release", "run-loop", "doctor", "exec", "render", "board", "resume", "stats", "watch"];
+const VERBS = ["guide", "validate", "init", "import-workflows", "plan", "approve", "next", "submit", "verify", "release", "run-loop", "doctor", "exec", "render", "board", "resume", "stats", "history", "migrate", "unlock", "watch"];
 for (const flag of ["--version", "-v"]) test(`${flag} prints package version`, async () => {
   const r = await cli(mkCtx(), flag);
   expect(r.code).toBe(0);
   expect(r.out).toBe(`efk ${pkg.version}\n`);
   expect(r.err).toBe("");
 });
-for (const flag of ["--help", "-h"]) test(`${flag} lists all 17 verbs`, async () => {
+for (const flag of ["--help", "-h"]) test(`${flag} lists all verbs`, async () => {
   const r = await cli(mkCtx(), flag);
   expect(r.code).toBe(0);
   for (const v of VERBS) expect(r.out).toMatch(new RegExp(`^  ${v}\\b`, "m"));
@@ -168,10 +168,10 @@ test("unknown flag -> JSON USAGE on stderr", async () => {
   expect(r.out).toBe("");
 });
 
-test("guide prints SKILL.md", async () => {
+test("guide prints START-HERE.md", async () => {
   const r = await cli(mkCtx(), "guide");
   expect(r.code).toBe(0);
-  expect(r.out).toBe(readFileSync(join(import.meta.dir, "../SKILL.md"), "utf8"));
+  expect(r.out).toBe(readFileSync(join(import.meta.dir, "../START-HERE.md"), "utf8"));
 });
 
 test("init --example creates a factory", async () => {
