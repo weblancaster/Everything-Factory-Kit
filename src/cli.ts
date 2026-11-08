@@ -12,6 +12,7 @@ import { approve } from "./commands/approve";
 import { runLoop } from "./commands/run-loop";
 import { canary, doctor } from "./commands/doctor";
 import { renderAgents } from "./render";
+import { execScript } from "./commands/exec";
 import { board, next, release, resume, submit, verify } from "./commands/work";
 import { canonicalJson } from "./replay";
 import { readEvents, readEventsAt } from "./events";
@@ -20,6 +21,8 @@ import { loadConfig } from "./config";
 import { buildView } from "./watch/model";
 import { watch } from "./watch/server";
 import pkg from "../package.json";
+
+if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
 
 const HELP = `efk <verb> [args] [flags]
   init  --from <draft>
@@ -36,6 +39,7 @@ const HELP = `efk <verb> [args] [flags]
   watch  [--port 4747] [--once]
   run-loop  --role <role> [--once]
   doctor  [--canary] [--adapter <name>]
+  exec  <file> [args...]
   render
   -v/--version, -h/--help, --expect-version N
 Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: docs/getting-started.md
@@ -140,6 +144,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (values.canary) out({ canary: "pass", ...(await canary(c, values.adapter)) });
         break;
       }
+      case "exec": return await execScript(need(a, "script file"), positionals.slice(2));
       case "render": renderAgents(c); out({ ok: true }); break;
       case "board": out(board(c)); break;
       case "resume": out(resume(c)); break;

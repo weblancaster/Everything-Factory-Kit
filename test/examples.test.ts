@@ -99,8 +99,13 @@ describe("examples", () => {
     expect(submittedTier(ctx)).toBe("REVIEWED");
   });
 
-  test("AC-6 every example is draft-only", () => {
-    for (const dir of DIRS) expect(yaml(join(EX, dir, "factory.yaml")).release.command).toBe("true");
+  test("AC-6 every example uses efk exec checks and draft-only release", () => {
+    for (const dir of DIRS) {
+      const y = yaml(join(EX, dir, "factory.yaml"));
+      const cmd = String(y.checks?.[0]?.command ?? "");
+      expect(cmd.startsWith("efk exec ")).toBe(true);
+      expect(y.release?.command).toBeUndefined();
+    }
   });
 
   test("AC-7 SKILL.md points at examples/", () => {

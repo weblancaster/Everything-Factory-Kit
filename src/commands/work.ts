@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
@@ -11,6 +10,7 @@ import { canonicalJson, replay, type TaskState } from "../replay";
 import { readEvents } from "../events";
 import { scrubString } from "../scrub";
 import { artifactsDir, assertPlanIntact, effectiveTier, mutate, runDir, type Tx } from "../state";
+import { prependOwnExecDirToPath, rewriteSelfEfkCommand, runShell } from "../shell";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const rd = (ctx: Ctx, run: string) => runDir(ctx, run);
@@ -321,7 +321,13 @@ export async function release(ctx: Ctx, run: string): Promise<void> {
     assertPlanIntact(ctx, t.plan_id);
     const cmd = tx.cfg.release.command;
     // Reserved for every release.command: 10 = already merged externally, 11 = head moved (needs reverify).
-    const code = cmd ? (spawnSync("sh", ["-c", cmd], { cwd: ctx.root, env: { ...process.env, EFK_RUN_ID: run, EFK_TASK_ID: t.task_id }, stdio: "ignore" }).status ?? 1) : 0;
+    const code = cmd
+      ? (runShell(rewriteSelfEfkCommand(cmd), {
+          cwd: ctx.root,
+          env: prependOwnExecDirToPath({ ...process.env, EFK_RUN_ID: run, EFK_TASK_ID: t.task_id }),
+          stdio: "ignore",
+        }).status ?? 1)
+      : 0;
     if (code === 10) {
       const verifiedHead = readVerifiedHeadSha(ctx, run) ?? readPrHeadSha(ctx, run);
       const mergedHead = readPrHeadSha(ctx, run);

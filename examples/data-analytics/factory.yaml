@@ -8,8 +8,8 @@ roles:
   - { id: reviewer, stage: VERIFY }
   - { id: publisher, stage: RELEASE }
 checks:
-  - { id: metrics-valid, kind: script, command: "bun .factory/checks/metrics-valid.ts", timeout_sec: 20, file: checks/metrics-valid.ts }
+  - { id: metrics-valid, kind: script, command: "efk exec .factory/checks/metrics-valid.ts", timeout_sec: 20, file: checks/metrics-valid.ts }
 budgets: { claim_ttl_sec: 3600 }
 tiers:
   rules: []
-release: { command: "true" }
+release: {}

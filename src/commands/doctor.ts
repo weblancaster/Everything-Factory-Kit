@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -6,15 +5,16 @@ import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
 import { loadConfig } from "../config";
 import { filterEnv, interpolate, runWorker } from "../spawn";
+import { commandLookupCmd, runShell } from "../shell";
 
 export type Finding = { level: "OK" | "WARN" | "ERROR"; code: string; message: string };
 
 const firstWord = (cmd: string) => cmd.trim().split(/\s+/)[0] ?? "";
-const onPath = (bin: string) => spawnSync("sh", ["-c", `command -v ${JSON.stringify(bin)}`], { stdio: "ignore" }).status === 0;
-const isExecutableFile = (p: string) => {
+const onPath = (bin: string, platform: NodeJS.Platform = process.platform) => runShell(commandLookupCmd(bin, platform), { stdio: "ignore", platform }).status === 0;
+const isExecutableFile = (p: string, platform: NodeJS.Platform = process.platform) => {
   try {
     if (!statSync(p).isFile()) return false;
-    accessSync(p, constants.X_OK);
+    if (platform !== "win32") accessSync(p, constants.X_OK);
     return true;
   } catch {
     return false;
@@ -34,8 +34,9 @@ export function doctor(ctx: Ctx): Finding[] {
     if (a.mode !== "run" || !a.worker_cmd) continue;
     const cmd = a.worker_cmd.replaceAll("{root}", resolve(ctx.root)).replaceAll("{model}", a.model ?? "");
     const bin = firstWord(cmd);
-    const ok = bin.includes("/") ? isExecutableFile(bin) : onPath(bin);
-    out.push(ok ? { level: "OK", code: "ADAPTER_BIN_FOUND", message: `adapter ${name}: ${bin}` } : { level: "ERROR", code: "ADAPTER_BIN_MISSING", message: `adapter ${name}: ${bin.includes("/") ? `\`${bin}\` is not an executable file` : `\`${bin}\` is not on PATH`}` });
+    const explicitPath = bin.includes("/") || bin.includes("\\");
+    const ok = explicitPath ? isExecutableFile(bin) : onPath(bin);
+    out.push(ok ? { level: "OK", code: "ADAPTER_BIN_FOUND", message: `adapter ${name}: ${bin}` } : { level: "ERROR", code: "ADAPTER_BIN_MISSING", message: `adapter ${name}: ${explicitPath ? `\`${bin}\` is not an executable file` : `\`${bin}\` is not on PATH`}` });
   }
   const produceWithModel = cfg.roles
     .filter((x) => x.stage === "PRODUCE")
