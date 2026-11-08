@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { modelFamily } from "../src/commands/doctor";
 
 const REPO = join(import.meta.dir, "..");
 const SCRIPT = join(REPO, "factory", "workers", "worktree.sh");
@@ -139,29 +140,27 @@ describe("worktree worker", () => {
 describe("pi adapters (AC-5, AC-6)", () => {
   const d = Bun.YAML.parse(readFileSync(join(REPO, "factory", "draft.yaml"), "utf8")) as {
     roles: { id: string; adapter?: string; env_allow?: string[] }[];
-    adapters: Record<string, { mode: string; worker_cmd: string }>;
+    adapters: Record<string, { mode: string; model: string; worker_cmd: string }>;
   };
   const role = (id: string) => d.roles.find((r) => r.id === id);
-  const model = (adapter: string) => /--model (\S+)/.exec(d.adapters[adapter]?.worker_cmd ?? "")?.[1] ?? "";
-  const family = (m: string) => (m.split("/")[1] ?? "").split("-")[0];
 
-  test("AC-5 engineer -> pi-build, reviewer -> pi-review; efk validate ok", () => {
+  test("AC-5 engineer -> pi-build, reviewer -> pi-review; worker_cmd starts at worktree.sh; efk validate ok", () => {
     expect(role("engineer")?.adapter).toBe("pi-build");
     expect(role("reviewer")?.adapter).toBe("pi-review");
     expect(role("engineer")?.env_allow).toEqual(["PATH", "HOME", "USER", "GH_TOKEN"]);
     expect(role("reviewer")?.env_allow).toEqual(["PATH", "HOME", "USER", "GH_TOKEN"]);
+
+    expect(d.adapters["pi-build"]?.worker_cmd.startsWith("{root}/factory/workers/worktree.sh ")).toBe(true);
+    expect(d.adapters["pi-build"]?.worker_cmd).toContain("--model {model}");
+    expect(d.adapters["pi-review"]?.worker_cmd.startsWith("{root}/factory/workers/worktree.sh ")).toBe(true);
+    expect(d.adapters["pi-review"]?.worker_cmd).toContain("--model {model}");
+
     expect(sh(["bun", join(REPO, "src", "cli.ts"), "validate", join(REPO, "factory", "draft.yaml")], REPO).code).toBe(0);
   });
   test("AC-6 builder and reviewer models are different families", () => {
-    expect(family(model("pi-build"))).toBe("gpt");
-    expect(family(model("pi-review"))).toBe("claude");
-    // Verify AC-6 fails if builder and reviewer model families are made equal
-    expect(() => {
-      const sameFamilyReviewer = "github-copilot/gpt-4o";
-      if (family(model("pi-build")) === family(sameFamilyReviewer)) {
-        throw new Error("models share same family");
-      }
-    }).toThrow("models share same family");
+    expect(modelFamily(d.adapters["pi-build"]?.model ?? "")).toBe("gpt");
+    expect(modelFamily(d.adapters["pi-review"]?.model ?? "")).toBe("claude");
+    expect(modelFamily(d.adapters["pi-build"]?.model ?? "")).not.toBe(modelFamily(d.adapters["pi-review"]?.model ?? ""));
   });
 });
 

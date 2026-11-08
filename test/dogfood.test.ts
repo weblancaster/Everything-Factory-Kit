@@ -41,7 +41,7 @@ describe("dogfood factory", () => {
     expect(JSON.parse(r.out)).toEqual({ ok: true });
   });
 
-  test("AC-6 doctor on factory/draft.yaml reports MODEL_FAMILY_SPLIT for build vs review", async () => {
+  test("AC-3/AC-6 doctor on factory/draft.yaml reports worktree adapter binary and MODEL_FAMILY_SPLIT", async () => {
     const draftText = readFileSync(DRAFT, "utf8");
     expect(draftText).toContain("--model {model}");
     expect(draftText).not.toContain("--model github-copilot/gpt-5.3-codex");
@@ -51,6 +51,9 @@ describe("dogfood factory", () => {
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
     expect((await cli(ctx, "init", "--from", join(ctx.root, "factory", "draft.yaml"))).code).toBe(0);
     const r = await cli(ctx, "doctor");
+    expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter pi-build:");
+    expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter pi-review:");
+    expect(r.out).toContain("factory/workers/worktree.sh");
     expect(r.out).toContain("OK MODEL_FAMILY_SPLIT role engineer (gpt) vs role reviewer (claude)");
   });
 
