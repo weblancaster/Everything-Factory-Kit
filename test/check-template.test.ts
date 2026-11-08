@@ -20,7 +20,9 @@ describe("check template", () => {
       const script = join(dir, "check-nonempty.ts");
       writeFileSync(script, r.out);
 
-      const missingEnv = spawnSync("bun", [script], { encoding: "utf8" });
+      const envWithoutArtifacts = { ...process.env };
+      delete envWithoutArtifacts.EFK_ARTIFACTS_DIR;
+      const missingEnv = spawnSync("bun", [script], { encoding: "utf8", env: envWithoutArtifacts });
       expect(missingEnv.status).toBe(1);
       expect(missingEnv.stderr.trim()).toBe("missing EFK_ARTIFACTS_DIR");
 
