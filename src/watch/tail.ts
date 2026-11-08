@@ -28,6 +28,32 @@ export function parseActivityLine(input: string): Activity {
   return { kind: "text", line: clampLine(line) };
 }
 
+export function readLastBytes(path: string, maxBytes: number): string | null {
+  if (!existsSync(path) || maxBytes <= 0) return null;
+  const st = statSync(path);
+  if (st.size <= 0) return "";
+
+  const toRead = Math.min(st.size, maxBytes);
+  const start = st.size - toRead;
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(toRead);
+    const n = readSync(fd, buf, 0, toRead, start);
+    return buf.subarray(0, n).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function tailLines(input: string | null, count: number): string[] {
+  if (!input || count <= 0) return [];
+  const lines = input
+    .split("\n")
+    .map((line) => line.replace(/\r$/, ""))
+    .filter((line) => line.trim() !== "");
+  return lines.slice(-count);
+}
+
 export function followFile(path: string, onLine: (line: string) => void): () => void {
   let offset = 0;
   let carry = "";

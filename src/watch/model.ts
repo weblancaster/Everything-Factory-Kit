@@ -1,7 +1,10 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { Config } from "../config";
 import type { Envelope, EventName, Stage } from "../events";
 import { STAGES } from "../events";
 import { replay, type TaskStatus } from "../replay";
+import { parseActivityLine, readLastBytes, tailLines } from "./tail";
 
 export type GateId = "approve_plan" | "founder_release";
 export type TokenPos =
@@ -23,6 +26,27 @@ export type Token = {
   model: string | null;
 };
 
+export type RowLook = null | "quiet" | "slow" | "blocked";
+
+export type PipelineRow = {
+  task_id: string;
+  plan_id: string;
+  tier: string;
+  state_label: string;
+  role: string;
+  model: string | null;
+  attempt: number;
+  max_attempts: number;
+  since: string;
+  elapsed_ms: number;
+  usual_ms: number | null;
+  heartbeat_ms: number | null;
+  look: RowLook;
+  latest: string;
+  pr: number | null;
+  attempts: ("pass" | "fail" | "running")[];
+};
+
 export type View = {
   factory: string;
   seq: number;
@@ -33,9 +57,45 @@ export type View = {
   gates: { id: GateId; waiting: string[] }[];
   tokens: Token[];
   now: { task_id: string; run_id: string | null; role: string; since: string; stuck: boolean }[];
-  needs_you: { kind: "approve_plan" | "founder_release" | "attention"; id: string; command: string; since: string }[];
+  needs_you: {
+    kind: "approve_plan" | "founder_release" | "attention";
+    id: string;
+    command: string;
+    since: string;
+    title: string;
+    reason: string;
+    waited_ms: number;
+  }[];
   timeline: { seq: number; ts: string; label: string; event: EventName; task_id: string | null }[];
   stats: { shipped: number; median_build_ms: number | null; median_verify_ms: number | null; first_pass_rate: number | null };
+  health: "needs_you" | "running" | "idle";
+  counts: { planning: number; producing: number; verifying: number; releasing: number; released: number; blocked: number };
+  pipeline: {
+    planning: PipelineRow[];
+    producing: PipelineRow[];
+    verifying: PipelineRow[];
+    releasing: PipelineRow[];
+    released: PipelineRow[];
+  };
+  metrics: {
+    shipped_total: number;
+    shipped_7d: number;
+    shipped_per_day: number[];
+    first_pass_rate: number | null;
+    median_build_ms: number | null;
+    median_verify_ms: number | null;
+    top_failing_checks: { id: string; count: number }[];
+  };
+  models: {
+    role: string;
+    adapter: string | null;
+    model: string | null;
+    attempts: number;
+    pass: number;
+    fail: number;
+    first_pass_rate: number | null;
+    median_ms: number | null;
+  }[];
 };
 
 type TaskMeta = {
@@ -48,6 +108,12 @@ type TaskMeta = {
   harness: string | null;
   model: string | null;
 };
+
+type BuildViewOptions = { root?: string };
+
+const MAX_ATTEMPTS = 2;
+const QUIET_MS = 180_000;
+const TAIL_BYTES = 64 * 1024;
 
 const LABELS: Record<EventName, (e: Envelope) => string> = {
   plan_added: (e) => `Plan ${e.plan_id ?? "(unknown)"} added`,
@@ -101,10 +167,67 @@ const posFromStatus = (status: TaskStatus, role: string | null, verifyRole: stri
   }
 };
 
-export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: number, now = new Date()): View {
+function dayKeyLocal(ts: string): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function runPath(root: string | undefined, runId: string, file: string): string | null {
+  if (!root) return null;
+  return join(root, ".factory", "runs", runId, file);
+}
+
+function artifactsPath(root: string | undefined, runId: string, file: string): string | null {
+  if (!root) return null;
+  return join(root, ".factory", "artifacts", runId, file);
+}
+
+function readPrNumber(root: string | undefined, runId: string | null): number | null {
+  if (!runId) return null;
+  const p = artifactsPath(root, runId, "pr.json");
+  if (!p || !existsSync(p)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(p, "utf8")) as { number?: unknown };
+    return typeof parsed.number === "number" ? parsed.number : null;
+  } catch {
+    return null;
+  }
+}
+
+function lastWorkerLine(root: string | undefined, runId: string | null): string | null {
+  if (!runId) return null;
+  const p = runPath(root, runId, "worker.log");
+  if (!p || !existsSync(p)) return null;
+  const lines = tailLines(readLastBytes(p, TAIL_BYTES), 20);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    if (!line) continue;
+    const parsed = parseActivityLine(line);
+    if (parsed.line.trim() !== "") return parsed.line;
+  }
+  return null;
+}
+
+function heartbeatMs(root: string | undefined, runId: string | null, nowMs: number): number | null {
+  if (!runId) return null;
+  const p = runPath(root, runId, "worker.log");
+  if (!p || !existsSync(p)) return null;
+  try {
+    return Math.max(0, nowMs - statSync(p).mtimeMs);
+  } catch {
+    return null;
+  }
+}
+
+export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: number, now = new Date(), options: BuildViewOptions = {}): View {
   const upto = uptoSeq ?? Number.POSITIVE_INFINITY;
   const picked = events.filter((e) => e.seq <= upto);
   const board = replay(picked);
+
+  const roleToAdapter = new Map(cfg.roles.map((r) => [r.id, r.adapter ?? null]));
 
   const stages = STAGES.map((stage) => ({
     id: stage,
@@ -126,10 +249,25 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const verifiedSeen = new Set<string>();
   const firstPass = new Set<string>();
   const releasedTasks = new Set<string>();
+  const taskEvents = new Map<string, Envelope[]>();
+  const taskLastStage = new Map<string, Stage | null>();
+  const taskFailCount = new Map<string, number>();
+
+  type AttemptState = "pass" | "fail" | "running";
+  const attemptsByTask = new Map<string, Map<number, AttemptState>>();
+
+  const runVerdictCounts = new Map<string, { pass: boolean; l1: Array<{ id: string; code: number }>; l2: Array<{ id: string; score: number }> }>();
 
   for (const e of picked) {
     if (e.event === "plan_added" && e.plan_id) planAdded.set(e.plan_id, e);
     if (e.event === "plan_approved" && e.plan_id) planApproved.add(e.plan_id);
+
+    if (e.task_id) {
+      const list = taskEvents.get(e.task_id) ?? [];
+      list.push(e);
+      taskEvents.set(e.task_id, list);
+      taskLastStage.set(e.task_id, (e.stage as Stage | null) ?? taskLastStage.get(e.task_id) ?? null);
+    }
 
     if (!e.task_id) continue;
 
@@ -152,17 +290,27 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       const claimedTs = Date.parse(e.ts);
       if (e.run_id) claimedAt.set(e.run_id, claimedTs);
       claimedAtByTask.set(e.task_id, claimedTs);
+      const states = attemptsByTask.get(e.task_id) ?? new Map<number, AttemptState>();
+      states.set(attempt, "running");
+      attemptsByTask.set(e.task_id, states);
     }
     if (e.event === "submitted" && e.run_id) {
       submittedAt.set(e.run_id, Date.parse(e.ts));
       const c = claimedAt.get(e.run_id);
       if (c !== undefined) buildDurations.push(Date.parse(e.ts) - c);
+      const states = attemptsByTask.get(e.task_id) ?? new Map<number, AttemptState>();
+      states.set(attempt, "running");
+      attemptsByTask.set(e.task_id, states);
     }
     if ((e.event === "verified_pass" || e.event === "verified_fail") && e.run_id) {
       const s = submittedAt.get(e.run_id);
       if (s !== undefined) verifyDurations.push(Date.parse(e.ts) - s);
       verifiedSeen.add(e.task_id);
       if (e.event === "verified_pass" && (e.attempt ?? 0) === 1) firstPass.add(e.task_id);
+      if (e.event === "verified_fail") taskFailCount.set(e.task_id, (taskFailCount.get(e.task_id) ?? 0) + 1);
+      const states = attemptsByTask.get(e.task_id) ?? new Map<number, AttemptState>();
+      states.set(attempt, e.event === "verified_pass" ? "pass" : "fail");
+      attemptsByTask.set(e.task_id, states);
     }
     if (e.event === "released") releasedTasks.add(e.task_id);
   }
@@ -210,12 +358,48 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const approveWaiting = [...planAdded.keys()].filter((id) => !planApproved.has(id));
   const founderWaiting = tokens.filter((t) => t.status === "blocked_founder").map((t) => t.task_id);
 
+  const nowMs = now.getTime();
+
+  const readFailReason = (taskId: string, runId: string | null, fallback: string | null): string => {
+    if (!runId || !options.root) return fallback ?? "unknown";
+    if (!runVerdictCounts.has(runId)) {
+      const verdictFile = runPath(options.root, runId, "verdict.json");
+      if (!verdictFile || !existsSync(verdictFile)) {
+        runVerdictCounts.set(runId, { pass: false, l1: [], l2: [] });
+      } else {
+        try {
+          const v = JSON.parse(readFileSync(verdictFile, "utf8")) as {
+            pass?: boolean;
+            l1?: Array<{ id?: string; code?: number }>;
+            l2?: Array<{ id?: string; score?: number }>;
+          };
+          runVerdictCounts.set(runId, {
+            pass: Boolean(v.pass),
+            l1: (v.l1 ?? []).filter((x) => typeof x?.id === "string" && typeof x?.code === "number") as Array<{ id: string; code: number }>,
+            l2: (v.l2 ?? []).filter((x) => typeof x?.id === "string" && typeof x?.score === "number") as Array<{ id: string; score: number }>,
+          });
+        } catch {
+          runVerdictCounts.set(runId, { pass: false, l1: [], l2: [] });
+        }
+      }
+    }
+    const verdict = runVerdictCounts.get(runId);
+    const badL1 = verdict?.l1.find((x) => x.code !== 0);
+    if (badL1) return badL1.id;
+    const badL2 = verdict?.l2.find((x) => x.score !== 1);
+    if (badL2) return badL2.id;
+    return fallback ?? "unknown";
+  };
+
   const needsYou = [
     ...approveWaiting.map((plan_id) => ({
       kind: "approve_plan" as const,
       id: plan_id,
       command: `efk approve ${plan_id}`,
       since: planAdded.get(plan_id)?.ts ?? now.toISOString(),
+      title: "Plan approval needed",
+      reason: `Plan ${plan_id} is waiting for your approval`,
+      waited_ms: Math.max(0, nowMs - Date.parse(planAdded.get(plan_id)?.ts ?? now.toISOString())),
     })),
     ...tokens
       .filter((t) => t.status === "verified_pass" && releaseTier.has(t.tier))
@@ -224,22 +408,32 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
         id: t.task_id,
         command: `efk release ${(taskMeta.get(t.task_id)?.run_id ?? t.task_id)}`,
         since: t.since,
+        title: "Release needed",
+        reason: `${t.task_id} passed checks and needs your release`,
+        waited_ms: Math.max(0, nowMs - Date.parse(t.since)),
       })),
     ...tokens
       .filter((t) => t.status === "blocked_founder" || t.status === "blocked")
       .map((t) => {
         const runId = taskMeta.get(t.task_id)?.run_id ?? t.task_id;
+        const failCount = taskFailCount.get(t.task_id) ?? 0;
+        const reason =
+          failCount > 0
+            ? `${t.task_id} failed ${failCount} times — last failure: ${readFailReason(t.task_id, runId, t.error_code)}`
+            : `${t.task_id} stopped: ${t.error_code ?? "unknown"}`;
         return {
           kind: "attention" as const,
           id: t.task_id,
           command: runPathHelp(runId, t.error_code),
           since: t.since,
+          title: "Needs a look",
+          reason,
+          waited_ms: Math.max(0, nowMs - Date.parse(t.since)),
         };
       }),
   ];
 
   const activeStatuses = new Set<TaskStatus>(["claimed", "submitted"]);
-  const nowMs = now.getTime();
   const nowItems = tokens
     .filter((t): t is Token & { status: TaskStatus } => t.status !== "awaiting_approval" && activeStatuses.has(t.status))
     .map((t) => {
@@ -262,6 +456,264 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const shipped = releasedTasks.size;
   const verifiedCount = verifiedSeen.size;
 
+  const buildMedian = median(buildDurations);
+  const verifyMedian = median(verifyDurations);
+  const buildUsual = buildDurations.length >= 3 ? buildMedian : null;
+  const verifyUsual = verifyDurations.length >= 3 ? verifyMedian : null;
+
+  const pipeline: View["pipeline"] = { planning: [], producing: [], verifying: [], releasing: [], released: [] };
+
+  for (const [planId, e] of planAdded.entries()) {
+    if (planApproved.has(planId)) continue;
+    const elapsed = Math.max(0, nowMs - Date.parse(e.ts));
+    pipeline.planning.push({
+      task_id: `plan:${planId}`,
+      plan_id: planId,
+      tier: e.tier ?? "AUTO",
+      state_label: "Waiting for you",
+      role: "planner",
+      model: null,
+      attempt: 0,
+      max_attempts: MAX_ATTEMPTS,
+      since: e.ts,
+      elapsed_ms: elapsed,
+      usual_ms: null,
+      heartbeat_ms: null,
+      look: null,
+      latest: "Waiting for you",
+      pr: null,
+      attempts: [],
+    });
+  }
+
+  const lookPriority = (look: RowLook): number => {
+    if (look === "blocked") return 0;
+    if (look === "quiet") return 1;
+    if (look === "slow") return 2;
+    return 3;
+  };
+
+  for (const t of Object.values(board.tasks)) {
+    const meta = taskMeta.get(t.task_id);
+    const status = t.status;
+    const since = meta?.since ?? t.claimed_at ?? picked[picked.length - 1]?.ts ?? now.toISOString();
+    const elapsed = Math.max(0, nowMs - Date.parse(since));
+    const role = meta?.role ?? t.role ?? "unknown";
+    const model = meta?.model ?? null;
+    const runId = meta?.run_id ?? t.run_id;
+    const hbMs = heartbeatMs(options.root, runId, nowMs);
+    const stateAttempts = attemptsByTask.get(t.task_id);
+    const attempts = stateAttempts ? [...stateAttempts.entries()].sort((a, b) => a[0] - b[0]).map((x) => x[1]) : [];
+
+    let bucket: keyof View["pipeline"] = "planning";
+    let stateLabel = "";
+    let usualMs: number | null = null;
+
+    const claimedEver = (taskEvents.get(t.task_id) ?? []).some((e) => e.event === "claimed");
+
+    if (status === "queued" && !claimedEver) {
+      bucket = "planning";
+      stateLabel = "Approved, not started";
+    } else if (status === "claimed") {
+      bucket = "producing";
+      stateLabel = "Building";
+      usualMs = buildUsual;
+    } else if (status === "submitted") {
+      bucket = "verifying";
+      stateLabel = "Checking";
+      usualMs = verifyUsual;
+    } else if (status === "verified_pass") {
+      bucket = "releasing";
+      stateLabel = releaseTier.has(meta?.tier ?? t.tier) ? "Waiting for you" : "Releasing";
+    } else if (status === "released") {
+      bucket = "released";
+      stateLabel = "Released";
+    } else if (status === "verified_fail") {
+      bucket = "producing";
+      stateLabel = "Failed checks";
+    } else if (status === "blocked" || status === "blocked_founder") {
+      const stage = taskLastStage.get(t.task_id);
+      if (stage === "PLAN") bucket = "planning";
+      else if (stage === "PRODUCE") bucket = "producing";
+      else if (stage === "VERIFY") bucket = "verifying";
+      else if (stage === "RELEASE") bucket = "releasing";
+      else bucket = "producing";
+      stateLabel = "Blocked";
+    }
+
+    let look: RowLook = null;
+    if (status === "blocked" || status === "blocked_founder") look = "blocked";
+    else if (status === "claimed" && hbMs !== null && hbMs > QUIET_MS) look = "quiet";
+    else if (usualMs !== null && elapsed > usualMs * 2) look = "slow";
+
+    const latest = status === "claimed" || status === "submitted" ? (lastWorkerLine(options.root, runId) ?? stateLabel) : stateLabel;
+
+    pipeline[bucket].push({
+      task_id: t.task_id,
+      plan_id: t.plan_id,
+      tier: meta?.tier ?? t.tier,
+      state_label: stateLabel,
+      role,
+      model,
+      attempt: meta?.attempt ?? t.attempt,
+      max_attempts: MAX_ATTEMPTS,
+      since,
+      elapsed_ms: elapsed,
+      usual_ms: usualMs,
+      heartbeat_ms: hbMs,
+      look,
+      latest,
+      pr: readPrNumber(options.root, runId),
+      attempts,
+    });
+  }
+
+  for (const key of ["planning", "producing", "verifying", "releasing"] as const) {
+    pipeline[key].sort((a, b) => {
+      const lp = lookPriority(a.look) - lookPriority(b.look);
+      if (lp !== 0) return lp;
+      if (b.elapsed_ms !== a.elapsed_ms) return b.elapsed_ms - a.elapsed_ms;
+      return a.task_id.localeCompare(b.task_id);
+    });
+  }
+  pipeline.released.sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
+
+  const releaseEvents = picked.filter((e) => e.event === "released");
+  const today = new Date(now);
+  const days: string[] = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    days.push(dayKeyLocal(d.toISOString()));
+  }
+  const countsByDay = new Map(days.map((k) => [k, 0]));
+  for (const e of releaseEvents) {
+    const key = dayKeyLocal(e.ts);
+    if (countsByDay.has(key)) countsByDay.set(key, (countsByDay.get(key) ?? 0) + 1);
+  }
+  const shippedPerDay = days.map((k) => countsByDay.get(k) ?? 0);
+  const shipped7d = shippedPerDay.slice(-7).reduce((sum, n) => sum + n, 0);
+
+  const failingChecks = new Map<string, number>();
+  if (options.root) {
+    const runIds = new Set(
+      picked
+        .map((e) => e.run_id)
+        .filter((runId): runId is string => typeof runId === "string" && runId.trim() !== ""),
+    );
+    for (const runId of runIds) {
+      const verdictFile = runPath(options.root, runId, "verdict.json");
+      if (!verdictFile || !existsSync(verdictFile)) continue;
+      try {
+        const verdict = JSON.parse(readFileSync(verdictFile, "utf8")) as {
+          l1?: Array<{ id?: unknown; code?: unknown }>;
+          l2?: Array<{ id?: unknown; score?: unknown }>;
+        };
+        for (const row of verdict.l1 ?? []) {
+          if (typeof row.id === "string" && typeof row.code === "number" && row.code !== 0) {
+            failingChecks.set(row.id, (failingChecks.get(row.id) ?? 0) + 1);
+          }
+        }
+        for (const row of verdict.l2 ?? []) {
+          if (typeof row.id === "string" && typeof row.score === "number" && row.score !== 1) {
+            failingChecks.set(row.id, (failingChecks.get(row.id) ?? 0) + 1);
+          }
+        }
+      } catch {
+        // ignore unreadable verdict files in summary metrics
+      }
+    }
+  }
+
+  type ModelRollup = {
+    role: string;
+    adapter: string | null;
+    model: string | null;
+    attempts: Set<string>;
+    pass: number;
+    fail: number;
+    firstPassNum: number;
+    firstPassDen: number;
+    durations: number[];
+  };
+  const byModel = new Map<string, ModelRollup>();
+  const attemptToModel = new Map<string, string>();
+  const firstVerdictByTask = new Set<string>();
+
+  const modelKey = (role: string, adapter: string | null, modelName: string | null) => `${role}\u0000${adapter ?? ""}\u0000${modelName ?? ""}`;
+  const ensureModel = (role: string, modelName: string | null): ModelRollup => {
+    const adapter = roleToAdapter.get(role) ?? null;
+    const key = modelKey(role, adapter, modelName);
+    const existing = byModel.get(key);
+    if (existing) return existing;
+    const created: ModelRollup = {
+      role,
+      adapter,
+      model: modelName,
+      attempts: new Set(),
+      pass: 0,
+      fail: 0,
+      firstPassNum: 0,
+      firstPassDen: 0,
+      durations: [],
+    };
+    byModel.set(key, created);
+    return created;
+  };
+
+  const runClaimedAt = new Map<string, number>();
+  const runSubmittedAt = new Map<string, number>();
+
+  for (const e of picked) {
+    if (e.event === "claimed" && e.task_id && e.run_id) {
+      const role = e.role ?? "unknown";
+      const modelName = e.model ?? (roleToAdapter.get(role) ? cfg.adapters[roleToAdapter.get(role) ?? ""]?.model ?? null : null);
+      const bucket = ensureModel(role, modelName ?? null);
+      const attemptKey = `${e.task_id}\u0000${e.attempt ?? 0}`;
+      bucket.attempts.add(attemptKey);
+      attemptToModel.set(attemptKey, modelKey(role, bucket.adapter, bucket.model));
+      runClaimedAt.set(e.run_id, Date.parse(e.ts));
+    }
+    if (e.event === "submitted" && e.run_id) runSubmittedAt.set(e.run_id, Date.parse(e.ts));
+    if ((e.event === "verified_pass" || e.event === "verified_fail") && e.task_id) {
+      const attemptKey = `${e.task_id}\u0000${e.attempt ?? 0}`;
+      const key = attemptToModel.get(attemptKey);
+      if (!key) continue;
+      const bucket = byModel.get(key);
+      if (!bucket) continue;
+      if (e.event === "verified_pass") bucket.pass += 1;
+      else bucket.fail += 1;
+
+      const taskKey = e.task_id;
+      if (!firstVerdictByTask.has(taskKey) && (e.attempt ?? 0) === 1) {
+        firstVerdictByTask.add(taskKey);
+        bucket.firstPassDen += 1;
+        if (e.event === "verified_pass") bucket.firstPassNum += 1;
+      }
+
+      const runId = e.run_id;
+      if (runId) {
+        const started = runClaimedAt.get(runId);
+        const submitted = runSubmittedAt.get(runId);
+        if (started !== undefined && submitted !== undefined) {
+          bucket.durations.push(Date.parse(e.ts) - started);
+        }
+      }
+    }
+  }
+
+  const models = [...byModel.values()]
+    .map((m) => ({
+      role: m.role,
+      adapter: m.adapter,
+      model: m.model,
+      attempts: m.attempts.size,
+      pass: m.pass,
+      fail: m.fail,
+      first_pass_rate: m.firstPassDen === 0 ? null : m.firstPassNum / m.firstPassDen,
+      median_ms: median(m.durations),
+    }))
+    .sort((a, b) => a.role.localeCompare(b.role) || (a.adapter ?? "").localeCompare(b.adapter ?? "") || (a.model ?? "").localeCompare(b.model ?? ""));
+
   return {
     factory: cfg.name,
     seq: picked[picked.length - 1]?.seq ?? 0,
@@ -279,9 +731,32 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     timeline,
     stats: {
       shipped,
-      median_build_ms: median(buildDurations),
-      median_verify_ms: median(verifyDurations),
+      median_build_ms: buildMedian,
+      median_verify_ms: verifyMedian,
       first_pass_rate: verifiedCount === 0 ? null : firstPass.size / verifiedCount,
     },
+    health: needsYou.length > 0 ? "needs_you" : nowItems.length > 0 ? "running" : "idle",
+    counts: {
+      planning: pipeline.planning.length,
+      producing: pipeline.producing.length,
+      verifying: pipeline.verifying.length,
+      releasing: pipeline.releasing.length,
+      released: pipeline.released.length,
+      blocked: tokens.filter((t) => t.status === "blocked" || t.status === "blocked_founder").length,
+    },
+    pipeline,
+    metrics: {
+      shipped_total: shipped,
+      shipped_7d: shipped7d,
+      shipped_per_day: shippedPerDay,
+      first_pass_rate: verifiedCount === 0 ? null : firstPass.size / verifiedCount,
+      median_build_ms: buildMedian,
+      median_verify_ms: verifyMedian,
+      top_failing_checks: [...failingChecks.entries()]
+        .map(([id, count]) => ({ id, count }))
+        .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
+        .slice(0, 3),
+    },
+    models,
   };
 }

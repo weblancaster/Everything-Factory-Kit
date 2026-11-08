@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { buildView } from "../src/watch/model";
 import type { Envelope } from "../src/events";
 import { validateConfig } from "../src/config";
@@ -323,6 +324,280 @@ describe("buildView", () => {
       { ts: "2026-01-01T00:03:00.000Z", seq: 4, event: "requeued", task_id: "t1", run_id: "r1", status: "queued", ...base },
     ]);
     expect(v.stats.shipped).toBe(3);
+  });
+
+  test("pipeline stage mapping and labels", () => {
+    const base = {
+      state_version: 1,
+      attempt: 1,
+      duration_ms: null,
+      lineage_id: null,
+      contract_sha256: null,
+      harness: null,
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+    const events: Envelope[] = [
+      {
+        ts: "2026-01-01T00:00:00.000Z",
+        seq: 1,
+        event: "plan_added",
+        state_version: 1,
+        plan_id: "p-wait",
+        task_id: null,
+        run_id: null,
+        role: null,
+        stage: null,
+        status: null,
+        tier: "FOUNDER",
+        attempt: null,
+        duration_ms: null,
+        lineage_id: null,
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+        merged_externally: null,
+        head_matches: null,
+      },
+      {
+        ts: "2026-01-01T00:00:01.000Z",
+        seq: 2,
+        event: "plan_added",
+        state_version: 2,
+        plan_id: "p-approved",
+        task_id: null,
+        run_id: null,
+        role: null,
+        stage: null,
+        status: null,
+        tier: "FOUNDER",
+        attempt: null,
+        duration_ms: null,
+        lineage_id: null,
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+        merged_externally: null,
+        head_matches: null,
+      },
+      {
+        ts: "2026-01-01T00:00:02.000Z",
+        seq: 3,
+        event: "plan_approved",
+        state_version: 3,
+        plan_id: "p-approved",
+        task_id: null,
+        run_id: null,
+        role: null,
+        stage: null,
+        status: null,
+        tier: "FOUNDER",
+        attempt: null,
+        duration_ms: null,
+        lineage_id: null,
+        contract_sha256: null,
+        harness: null,
+        model: null,
+        gate_status: null,
+        error_code: null,
+        missing_capability: null,
+        artifacts_sha256: null,
+        merged_externally: null,
+        head_matches: null,
+      },
+      { ts: "2026-01-01T00:01:00.000Z", seq: 4, event: "task_queued", task_id: "t-queued", plan_id: "p-approved", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:01.000Z", seq: 5, event: "task_queued", task_id: "t-build", plan_id: "p-approved", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:02.000Z", seq: 6, event: "claimed", task_id: "t-build", plan_id: "p-approved", run_id: "run-build", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:03.000Z", seq: 7, event: "task_queued", task_id: "t-check", plan_id: "p-approved", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:04.000Z", seq: 8, event: "claimed", task_id: "t-check", plan_id: "p-approved", run_id: "run-check", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:05.000Z", seq: 9, event: "submitted", task_id: "t-check", plan_id: "p-approved", run_id: "run-check", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:06.000Z", seq: 10, event: "task_queued", task_id: "t-release", plan_id: "p-approved", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:07.000Z", seq: 11, event: "claimed", task_id: "t-release", plan_id: "p-approved", run_id: "run-release", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:08.000Z", seq: 12, event: "submitted", task_id: "t-release", plan_id: "p-approved", run_id: "run-release", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:09.000Z", seq: 13, event: "verified_pass", task_id: "t-release", plan_id: "p-approved", run_id: "run-release", role: "reviewer", stage: "RELEASE", status: "verified_pass", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:10.000Z", seq: 14, event: "task_queued", task_id: "t-auto", plan_id: "p-approved", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "AUTO", ...base },
+      { ts: "2026-01-01T00:01:11.000Z", seq: 15, event: "claimed", task_id: "t-auto", plan_id: "p-approved", run_id: "run-auto", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "AUTO", ...base },
+      { ts: "2026-01-01T00:01:12.000Z", seq: 16, event: "submitted", task_id: "t-auto", plan_id: "p-approved", run_id: "run-auto", role: "engineer", stage: "VERIFY", status: "submitted", tier: "AUTO", ...base },
+      { ts: "2026-01-01T00:01:13.000Z", seq: 17, event: "verified_pass", task_id: "t-auto", plan_id: "p-approved", run_id: "run-auto", role: "reviewer", stage: "RELEASE", status: "verified_pass", tier: "AUTO", ...base },
+      { ts: "2026-01-01T00:01:14.000Z", seq: 18, event: "task_queued", task_id: "t-done", plan_id: "p-approved", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:15.000Z", seq: 19, event: "claimed", task_id: "t-done", plan_id: "p-approved", run_id: "run-done", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:16.000Z", seq: 20, event: "submitted", task_id: "t-done", plan_id: "p-approved", run_id: "run-done", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:17.000Z", seq: 21, event: "verified_pass", task_id: "t-done", plan_id: "p-approved", run_id: "run-done", role: "reviewer", stage: "RELEASE", status: "verified_pass", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:18.000Z", seq: 22, event: "released", task_id: "t-done", plan_id: "p-approved", run_id: "run-done", role: "releaser", stage: "RELEASE", status: "released", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:19.000Z", seq: 23, event: "task_queued", task_id: "t-blocked", plan_id: "p-approved", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:20.000Z", seq: 24, event: "claimed", task_id: "t-blocked", plan_id: "p-approved", run_id: "run-blocked", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", ...base },
+      { ts: "2026-01-01T00:01:21.000Z", seq: 25, event: "blocked_founder", task_id: "t-blocked", plan_id: "p-approved", run_id: "run-blocked", role: "engineer", stage: "PRODUCE", status: "blocked_founder", tier: "FOUNDER", ...base },
+    ];
+
+    const v = buildView(cfg, events, undefined, new Date("2026-01-01T00:05:00.000Z"));
+    expect(v.pipeline.planning.find((r) => r.task_id === "plan:p-wait")?.state_label).toBe("Waiting for you");
+    expect(v.pipeline.planning.find((r) => r.task_id === "t-queued")?.state_label).toBe("Approved, not started");
+    expect(v.pipeline.producing.find((r) => r.task_id === "t-build")?.state_label).toBe("Building");
+    expect(v.pipeline.verifying.find((r) => r.task_id === "t-check")?.state_label).toBe("Checking");
+    expect(v.pipeline.releasing.find((r) => r.task_id === "t-release")?.state_label).toBe("Waiting for you");
+    expect(v.pipeline.releasing.find((r) => r.task_id === "t-auto")?.state_label).toBe("Releasing");
+    expect(v.pipeline.released.find((r) => r.task_id === "t-done")?.state_label).toBe("Released");
+    expect(v.pipeline.producing.find((r) => r.task_id === "t-blocked")?.look).toBe("blocked");
+  });
+
+  test("look flags and ordering", () => {
+    const ctx = mkCtx();
+    mkdirSync(join(ctx.root, ".factory", "runs", "run-quiet"), { recursive: true });
+    mkdirSync(join(ctx.root, ".factory", "runs", "run-slow"), { recursive: true });
+    writeFileSync(join(ctx.root, ".factory", "runs", "run-quiet", "worker.log"), "still running\n");
+    writeFileSync(join(ctx.root, ".factory", "runs", "run-slow", "worker.log"), "working\n");
+    const now = new Date("2026-01-01T00:10:00.000Z");
+    const quietMtime = new Date(now.getTime() - 200_000);
+    utimesSync(join(ctx.root, ".factory", "runs", "run-quiet", "worker.log"), quietMtime, quietMtime);
+
+    const base = {
+      state_version: 1,
+      duration_ms: null,
+      lineage_id: null,
+      role: "engineer",
+      stage: "PRODUCE",
+      tier: "FOUNDER",
+      contract_sha256: null,
+      harness: null,
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+
+    const events: Envelope[] = [
+      { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "task_queued", task_id: "hist1", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "claimed", task_id: "hist1", plan_id: "p1", run_id: "r1", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:02.000Z", seq: 3, event: "submitted", task_id: "hist1", plan_id: "p1", run_id: "r1", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:00.000Z", seq: 4, event: "task_queued", task_id: "hist2", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:01.000Z", seq: 5, event: "claimed", task_id: "hist2", plan_id: "p1", run_id: "r2", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:01:02.000Z", seq: 6, event: "submitted", task_id: "hist2", plan_id: "p1", run_id: "r2", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:02:00.000Z", seq: 7, event: "task_queued", task_id: "hist3", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:02:01.000Z", seq: 8, event: "claimed", task_id: "hist3", plan_id: "p1", run_id: "r3", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:02:02.000Z", seq: 9, event: "submitted", task_id: "hist3", plan_id: "p1", run_id: "r3", status: "submitted", attempt: 1, ...base },
+
+      { ts: "2026-01-01T00:06:00.000Z", seq: 10, event: "task_queued", task_id: "quiet", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:06:01.000Z", seq: 11, event: "claimed", task_id: "quiet", plan_id: "p1", run_id: "run-quiet", status: "claimed", attempt: 1, ...base },
+
+      { ts: "2026-01-01T00:06:20.000Z", seq: 12, event: "task_queued", task_id: "slow", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:09:56.000Z", seq: 13, event: "claimed", task_id: "slow", plan_id: "p1", run_id: "run-slow", status: "claimed", attempt: 1, ...base },
+
+      { ts: "2026-01-01T00:07:00.000Z", seq: 14, event: "task_queued", task_id: "blocked", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:07:01.000Z", seq: 15, event: "claimed", task_id: "blocked", plan_id: "p1", run_id: "run-blocked", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:07:02.000Z", seq: 16, event: "blocked_founder", task_id: "blocked", plan_id: "p1", run_id: "run-blocked", status: "blocked_founder", attempt: 1, ...base },
+    ];
+
+    const v = buildView(cfg, events, undefined, now, { root: ctx.root });
+    expect(v.pipeline.producing.find((r) => r.task_id === "quiet")?.look).toBe("quiet");
+    expect(v.pipeline.producing.find((r) => r.task_id === "slow")?.look).toBe("slow");
+    expect(v.pipeline.producing.find((r) => r.task_id === "blocked")?.look).toBe("blocked");
+    expect(v.pipeline.producing.slice(0, 3).map((r) => r.task_id)).toEqual(["blocked", "quiet", "slow"]);
+  });
+
+  test("needs_you blocked reason includes fail count and check id", () => {
+    const ctx = mkCtx();
+    const runDir = join(ctx.root, ".factory", "runs", "run2");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "verdict.json"), JSON.stringify({ pass: false, l1: [{ id: "pr-gates", code: 1 }], l2: [] }));
+
+    const base = {
+      state_version: 1,
+      duration_ms: null,
+      lineage_id: null,
+      role: "engineer",
+      stage: "PRODUCE",
+      tier: "FOUNDER",
+      contract_sha256: null,
+      harness: null,
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+    const events: Envelope[] = [
+      { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "task_queued", task_id: "s20", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "claimed", task_id: "s20", plan_id: "p1", run_id: "run1", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:02.000Z", seq: 3, event: "submitted", task_id: "s20", plan_id: "p1", run_id: "run1", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:03.000Z", seq: 4, event: "verified_fail", task_id: "s20", plan_id: "p1", run_id: "run1", status: "verified_fail", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:04.000Z", seq: 5, event: "requeued", task_id: "s20", plan_id: "p1", run_id: "run1", status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:05.000Z", seq: 6, event: "claimed", task_id: "s20", plan_id: "p1", run_id: "run2", status: "claimed", attempt: 2, ...base },
+      { ts: "2026-01-01T00:00:06.000Z", seq: 7, event: "submitted", task_id: "s20", plan_id: "p1", run_id: "run2", status: "submitted", attempt: 2, ...base },
+      { ts: "2026-01-01T00:00:07.000Z", seq: 8, event: "verified_fail", task_id: "s20", plan_id: "p1", run_id: "run2", status: "verified_fail", attempt: 2, ...base },
+      { ts: "2026-01-01T00:00:08.000Z", seq: 9, event: "blocked_founder", task_id: "s20", plan_id: "p1", run_id: "run2", status: "blocked_founder", attempt: 2, ...base },
+    ];
+
+    const v = buildView(cfg, events, undefined, new Date("2026-01-01T00:10:00.000Z"), { root: ctx.root });
+    const row = v.needs_you.find((n) => n.id === "s20");
+    expect(row?.reason).toContain("failed 2 times");
+    expect(row?.reason).toContain("pr-gates");
+    expect(row?.command).toContain("See .factory/runs/run2/");
+  });
+
+  test("metrics and models", () => {
+    const ctx = mkCtx();
+    const now = new Date("2026-01-15T12:00:00.000Z");
+
+    mkdirSync(join(ctx.root, ".factory", "runs", "m1"), { recursive: true });
+    mkdirSync(join(ctx.root, ".factory", "runs", "m2"), { recursive: true });
+    writeFileSync(join(ctx.root, ".factory", "runs", "m1", "verdict.json"), JSON.stringify({ pass: false, l1: [{ id: "pr-gates", code: 1 }], l2: [{ id: "rubric-a", score: 0 }] }));
+    writeFileSync(join(ctx.root, ".factory", "runs", "m2", "verdict.json"), JSON.stringify({ pass: false, l1: [{ id: "pr-gates", code: 1 }], l2: [] }));
+
+    const base = {
+      state_version: 1,
+      duration_ms: null,
+      lineage_id: null,
+      contract_sha256: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+
+    const events: Envelope[] = [
+      { ts: "2026-01-14T10:00:00.000Z", seq: 1, event: "task_queued", task_id: "eng-pass", plan_id: "p1", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng", ...base },
+      { ts: "2026-01-14T10:00:01.000Z", seq: 2, event: "claimed", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng", ...base },
+      { ts: "2026-01-14T10:00:02.000Z", seq: 3, event: "submitted", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng", ...base },
+      { ts: "2026-01-14T10:00:03.000Z", seq: 4, event: "verified_pass", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "reviewer", stage: "VERIFY", status: "verified_pass", tier: "FOUNDER", attempt: 1, harness: "pi-review", model: "m-rev", ...base },
+      { ts: "2026-01-14T10:00:04.000Z", seq: 5, event: "released", task_id: "eng-pass", plan_id: "p1", run_id: "m1", role: "releaser", stage: "RELEASE", status: "released", tier: "FOUNDER", attempt: 1, harness: "pi-release", model: "m-rel", ...base },
+
+      { ts: "2026-01-13T10:00:00.000Z", seq: 6, event: "task_queued", task_id: "eng-fail", plan_id: "p1", run_id: null, role: "engineer", stage: "PRODUCE", status: "queued", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng-2", ...base },
+      { ts: "2026-01-13T10:00:01.000Z", seq: 7, event: "claimed", task_id: "eng-fail", plan_id: "p1", run_id: "m2", role: "engineer", stage: "PRODUCE", status: "claimed", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng-2", ...base },
+      { ts: "2026-01-13T10:00:02.000Z", seq: 8, event: "submitted", task_id: "eng-fail", plan_id: "p1", run_id: "m2", role: "engineer", stage: "VERIFY", status: "submitted", tier: "FOUNDER", attempt: 1, harness: "pi-build", model: "m-eng-2", ...base },
+      { ts: "2026-01-13T10:00:03.000Z", seq: 9, event: "verified_fail", task_id: "eng-fail", plan_id: "p1", run_id: "m2", role: "reviewer", stage: "VERIFY", status: "verified_fail", tier: "FOUNDER", attempt: 1, harness: "pi-review", model: "m-rev", ...base },
+      { ts: "2026-01-13T10:00:04.000Z", seq: 10, event: "released", task_id: "other", plan_id: "p1", run_id: "m3", role: "releaser", stage: "RELEASE", status: "released", tier: "FOUNDER", attempt: 1, harness: "pi-release", model: "m-rel", ...base },
+    ];
+
+    const v = buildView(cfg, events, undefined, now, { root: ctx.root });
+    expect(v.metrics.shipped_per_day.length).toBe(14);
+    expect(v.metrics.shipped_per_day.reduce((a, b) => a + b, 0)).toBe(2);
+    expect(v.metrics.first_pass_rate).toBe(v.stats.first_pass_rate);
+    expect(v.metrics.top_failing_checks[0]).toEqual({ id: "pr-gates", count: 2 });
+
+    const engineerRows = v.models.filter((m) => m.role === "engineer");
+    expect(engineerRows.length).toBeGreaterThan(0);
+    const attempts = engineerRows.reduce((sum, r) => sum + r.attempts, 0);
+    expect(attempts).toBe(2);
   });
 
   test("watch once prints view json", async () => {

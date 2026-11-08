@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, statSync, watch as fsWatch } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, lstatSync, realpathSync, statSync, watch as fsWatch } from "node:fs";
+import { basename, join, sep } from "node:path";
 import type { Ctx } from "../ctx";
 import { factoryDir, fpath } from "../ctx";
 import { loadConfig } from "../config";
@@ -8,9 +8,19 @@ import { EfkError } from "../errors";
 import { replay } from "../replay";
 import { buildView, type View } from "./model";
 import { PAGE } from "./page";
-import { followFile, parseActivityLine } from "./tail";
+import { followFile, parseActivityLine, readLastBytes, tailLines } from "./tail";
 
 type Client = { closed: boolean; send: (event: string, data?: unknown) => void; close: () => void };
+
+type Verdict = {
+  pass: boolean | null;
+  l1: unknown[] | null;
+  l2: unknown[] | null;
+  unreadable: boolean;
+};
+
+const TASK_ID_RE = /^[A-Za-z0-9._-]{1,200}$/;
+const FILE_LIMIT = 64 * 1024;
 
 const sse = (event: string, data?: unknown) => {
   if (data === undefined) return `event: ${event}\n\n`;
@@ -26,14 +36,138 @@ function hostOk(hostHeader: string | null, port: number): boolean {
 function toView(ctx: Ctx, seq?: number): View {
   const cfg = loadConfig(ctx);
   const events = readEvents(ctx);
-  return buildView(cfg, events, seq);
+  return buildView(cfg, events, seq, undefined, { root: ctx.root });
+}
+
+function safeReadTail(baseDir: string, relDir: string, id: string, fileName: string): { text: string | null; unreadable: boolean } {
+  const root = join(baseDir, relDir);
+  if (!existsSync(root)) return { text: null, unreadable: false };
+  const resolvedRoot = realpathSync(root);
+  const filePath = join(root, id, fileName);
+  if (!existsSync(filePath)) return { text: null, unreadable: false };
+  try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink()) return { text: null, unreadable: true };
+    const real = realpathSync(filePath);
+    const prefix = `${resolvedRoot}${sep}`;
+    if (real !== resolvedRoot && !real.startsWith(prefix)) return { text: null, unreadable: true };
+    const body = readLastBytes(real, FILE_LIMIT);
+    return { text: body ?? "", unreadable: false };
+  } catch {
+    return { text: null, unreadable: true };
+  }
+}
+
+function parseVerdict(raw: string | null): Verdict {
+  if (raw === null) return { pass: null, l1: null, l2: null, unreadable: false };
+  try {
+    const v = JSON.parse(raw) as { pass?: unknown; l1?: unknown; l2?: unknown };
+    return {
+      pass: typeof v.pass === "boolean" ? v.pass : null,
+      l1: Array.isArray(v.l1) ? v.l1 : null,
+      l2: Array.isArray(v.l2) ? v.l2 : null,
+      unreadable: false,
+    };
+  } catch {
+    return { pass: null, l1: null, l2: null, unreadable: true };
+  }
+}
+
+function parsePrNumber(raw: string | null): number | null {
+  if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw) as { number?: unknown };
+    return typeof parsed.number === "number" ? parsed.number : null;
+  } catch {
+    return null;
+  }
+}
+
+function taskDetails(ctx: Ctx, taskId: string, seq?: number) {
+  const upto = seq ?? Number.POSITIVE_INFINITY;
+  const allEvents = readEvents(ctx);
+  const events = allEvents.filter((e) => e.seq <= upto);
+  const board = replay(events);
+  if (!board.tasks[taskId]) return null;
+
+  const taskEvents = events.filter((e) => e.task_id === taskId);
+  if (taskEvents.length === 0) return null;
+
+  const runIds = [...new Set(taskEvents.map((e) => e.run_id).filter((runId): runId is string => typeof runId === "string" && TASK_ID_RE.test(runId)))];
+
+  const attempts = runIds.map((runId) => {
+    const runEvents = taskEvents.filter((e) => e.run_id === runId);
+    const first = runEvents[0];
+    const plan_id = first?.plan_id ?? board.tasks[taskId]?.plan_id ?? "";
+    const tier = first?.tier ?? board.tasks[taskId]?.tier ?? "AUTO";
+
+    const claimed = runEvents.find((e) => e.event === "claimed");
+    const submitted = runEvents.find((e) => e.event === "submitted");
+    const verified = runEvents.find((e) => e.event === "verified_pass" || e.event === "verified_fail");
+
+    const build_ms = claimed && submitted ? Date.parse(submitted.ts) - Date.parse(claimed.ts) : null;
+    const verify_ms = submitted && verified ? Date.parse(verified.ts) - Date.parse(submitted.ts) : null;
+
+    const verdictRead = safeReadTail(factoryDir(ctx), "runs", runId, "verdict.json");
+    const reviewRead = safeReadTail(factoryDir(ctx), "runs", runId, "review.json");
+    const verdict = parseVerdict(verdictRead.text);
+
+    const unreadable = verdict.unreadable || verdictRead.unreadable || reviewRead.unreadable || (reviewRead.text !== null && (() => {
+      try {
+        JSON.parse(reviewRead.text);
+        return false;
+      } catch {
+        return true;
+      }
+    })());
+
+    const model = claimed?.model ?? submitted?.model ?? verified?.model ?? null;
+
+    return {
+      run_id: runId,
+      model,
+      build_ms,
+      verify_ms,
+      pass: verdict.pass,
+      l1: verdict.l1,
+      l2: verdict.l2,
+      unreadable,
+      _meta: { plan_id, tier },
+    };
+  });
+
+  const latestRunId = runIds[runIds.length - 1] ?? null;
+  const progressRead = latestRunId ? safeReadTail(factoryDir(ctx), "runs", latestRunId, "progress.md") : { text: null, unreadable: false };
+  const workerRead = latestRunId ? safeReadTail(factoryDir(ctx), "runs", latestRunId, "worker.log") : { text: null, unreadable: false };
+  void workerRead;
+  const prRead = latestRunId ? safeReadTail(factoryDir(ctx), "artifacts", latestRunId, "pr.json") : { text: null, unreadable: false };
+
+  const plan_id = board.tasks[taskId]?.plan_id ?? attempts.at(-1)?._meta.plan_id ?? "";
+  const tier = board.tasks[taskId]?.tier ?? attempts.at(-1)?._meta.tier ?? "AUTO";
+
+  return {
+    task_id: taskId,
+    plan_id,
+    tier,
+    attempts: attempts.map((a) => ({
+      run_id: a.run_id,
+      model: a.model,
+      build_ms: a.build_ms,
+      verify_ms: a.verify_ms,
+      pass: a.pass,
+      l1: a.l1,
+      l2: a.l2,
+      unreadable: a.unreadable,
+    })),
+    pr: parsePrNumber(prRead.text),
+    progress_tail: tailLines(progressRead.text, 20),
+    events: taskEvents,
+  };
 }
 
 export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } = {}): { port: number; hostname: string; stop: () => void } {
   const eventsPath = fpath(ctx, "events.jsonl");
-  const runsDir = fpath(ctx, "runs");
   const pingMs = options.pingMs ?? 15000;
-  mkdirSync(runsDir, { recursive: true });
 
   const clients = new Set<Client>();
   const followers = new Map<string, { stop: () => void; lines: string[] }>();
@@ -136,6 +270,15 @@ export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } 
             if (e instanceof EfkError) return Response.json({ error_code: e.code, message: e.message }, { status: 500 });
             return Response.json({ error_code: "WATCH_ERROR", message: (e as Error).message }, { status: 500 });
           }
+        }
+        if (url.pathname.startsWith("/api/task/")) {
+          const raw = url.pathname.slice("/api/task/".length);
+          if (raw.includes("/") || !TASK_ID_RE.test(raw)) return new Response("not found", { status: 404 });
+          const seqRaw = url.searchParams.get("seq");
+          const seq = seqRaw ? Number(seqRaw) : undefined;
+          const details = taskDetails(ctx, raw, Number.isFinite(seq) ? seq : undefined);
+          if (!details) return new Response("not found", { status: 404 });
+          return Response.json(details);
         }
         if (url.pathname === "/api/stream") {
           let cleanup: (() => void) | null = null;
