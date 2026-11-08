@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { cli, draft, errCode, fakePrompter, mkCtx, writePlan, echoPhrase } from "./helpers";
 import { scrubString } from "../src/scrub";
 import pkg from "../package.json";
-import { buildEvent, readEvents, validateEvent } from "../src/events";
+import { buildEvent, readEvents, readEventsAt, validateEvent } from "../src/events";
 import { replay } from "../src/replay";
 import { reviewFailed } from "../src/commands/work";
+import { sha256 } from "../src/hash";
 import { interpolate } from "../src/spawn";
 import type { Ctx } from "../src/ctx";
 
@@ -19,6 +20,21 @@ const fail = async (mod: (d: Record<string, unknown>) => void, code: string) => 
   expect(errCode(r)).toBe(code);
   expect(existsSync(join(ctx.root, ".factory"))).toBe(false); // AC-4: nothing written
 };
+
+async function withUnsetWorkerEnv<T>(fn: () => Promise<T>): Promise<T> {
+  const prevRun = process.env.EFK_RUN_ID;
+  const prevCapsule = process.env.EFK_CAPSULE_PATH;
+  delete process.env.EFK_RUN_ID;
+  delete process.env.EFK_CAPSULE_PATH;
+  try {
+    return await fn();
+  } finally {
+    if (prevRun === undefined) delete process.env.EFK_RUN_ID;
+    else process.env.EFK_RUN_ID = prevRun;
+    if (prevCapsule === undefined) delete process.env.EFK_CAPSULE_PATH;
+    else process.env.EFK_CAPSULE_PATH = prevCapsule;
+  }
+}
 
 describe("topology (AC-3, AC-4, AC-15)", () => {
   test("4 PRODUCE", () => fail((d) => ((d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE"), role("c", "PRODUCE")), undefined), "PRODUCERS_GT_3"));
@@ -34,10 +50,10 @@ describe("topology (AC-3, AC-4, AC-15)", () => {
   });
 });
 
-describe("approval (AC-5, AC-6)", () => {
-  const setup = async (prompter: Ctx["prompter"]) => {
+describe("approval (TTY + chat)", () => {
+  const setup = async (prompter: Ctx["prompter"], mod: (d: Record<string, unknown>) => void = () => {}) => {
     const ctx = mkCtx({ prompter });
-    await cli(ctx, "init", "--from", draft(ctx));
+    await cli(ctx, "init", "--from", draft(ctx, mod));
     await cli(ctx, "plan", "add", writePlan(ctx));
     return ctx;
   };
@@ -58,12 +74,52 @@ describe("approval (AC-5, AC-6)", () => {
     const a = (JSON.parse(readFileSync(join(ctx.root, ".factory/approvals.json"), "utf8")) as Record<string, string>[])[0]!;
     expect(a.plan_sha256).toHaveLength(64);
     expect(a.challenge_sha256).toHaveLength(64);
+    expect(a.approved_via).toBe("tty");
   });
   test("challenge is 6 words", async () => {
     let seen = "";
     const ctx = await setup(fakePrompter((p) => ((seen = echoPhrase(p)), seen)));
     await cli(ctx, "approve", "p1");
     expect(seen.split(" ")).toHaveLength(6);
+  });
+
+  test("chat approve records quote and event hashes", async () => {
+    await withUnsetWorkerEnv(async () => {
+      const ctx = await setup(fakePrompter(() => "", false), (d) => { d.approval = "chat"; });
+      expect((await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes go")).code).toBe(0);
+      const approvals = JSON.parse(readFileSync(join(ctx.root, ".factory/approvals.json"), "utf8")) as Array<Record<string, string | null>>;
+      expect(approvals[0]?.quote).toBe("yes go");
+      expect(approvals[0]?.approved_via).toBe("chat");
+      const approved = readEvents(ctx).find((e) => e.event === "plan_approved" && e.plan_id === "p1");
+      expect(approved?.approved_via).toBe("chat");
+      expect(approved?.quote_sha256).toBe(sha256("yes go"));
+    });
+  });
+
+  test("chat refusal codes write nothing", async () => {
+    await withUnsetWorkerEnv(async () => {
+      const ttyCtx = await setup(fakePrompter(echoPhrase));
+      const beforeDisabled = readFileSync(join(ttyCtx.root, ".factory/events.jsonl"), "utf8").length;
+      expect(errCode(await cli(ttyCtx, "approve", "p1", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_CHAT_DISABLED");
+      const afterDisabled = readFileSync(join(ttyCtx.root, ".factory/events.jsonl"), "utf8").length;
+      expect(afterDisabled).toBe(beforeDisabled);
+
+      const chatCtx = await setup(fakePrompter(() => "", false), (d) => { d.approval = "chat"; });
+      const beforeQuote = readFileSync(join(chatCtx.root, ".factory/events.jsonl"), "utf8").length;
+      expect(errCode(await cli(chatCtx, "approve", "p1", "--by-chat"))).toBe("APPROVAL_QUOTE_REQUIRED");
+      expect(errCode(await cli(chatCtx, "approve", "p1", "--by-chat", "--quote", "   "))).toBe("APPROVAL_QUOTE_REQUIRED");
+      const afterQuote = readFileSync(join(chatCtx.root, ".factory/events.jsonl"), "utf8").length;
+      expect(afterQuote).toBe(beforeQuote);
+
+      process.env.EFK_RUN_ID = "run-from-worker";
+      try {
+        expect(errCode(await cli(chatCtx, "approve", "p1", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_FROM_WORKER");
+      } finally {
+        delete process.env.EFK_RUN_ID;
+      }
+      const afterWorker = readFileSync(join(chatCtx.root, ".factory/events.jsonl"), "utf8").length;
+      expect(afterWorker).toBe(beforeQuote);
+    });
   });
 });
 
@@ -132,6 +188,16 @@ describe("interpolate", () => {
       model: "o'hai",
     })).toBe("x --model 'o'\\''hai'");
   });
+});
+
+test("old event logs without approval metadata still replay", async () => {
+  const ctx = mkCtx();
+  await cli(ctx, "init", "--from", draft(ctx));
+  writeFileSync(join(ctx.root, ".factory/events.jsonl"), readFileSync("test/fixtures/watch/s1s2.events.jsonl", "utf8"));
+  expect(() => readEventsAt(join(ctx.root, ".factory/events.jsonl"))).not.toThrow();
+  const boardJson = (await cli(ctx, "board")).out;
+  const resumed = (await cli(ctx, "resume")).out;
+  expect(resumed).toBe(boardJson);
 });
 
 describe("plan integrity (AC-7)", () => {
@@ -517,6 +583,28 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
     expect((await cli(ok, "release", run_id)).code).toBe(0);
     expect(task(ok).status).toBe("released");
   });
+
+  test("FOUNDER release can use chat approval on chat factories", async () => {
+    await withUnsetWorkerEnv(async () => {
+      const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+      await cli(ctx, "init", "--from", draft(ctx, (d) => {
+        d.approval = "chat";
+        d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "FOUNDER" }] };
+      }));
+      await cli(ctx, "plan", "add", writePlan(ctx));
+      await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes ship");
+      const { run_id } = await pull(ctx);
+      produce(ctx, run_id, PASS);
+      await cli(ctx, "submit", run_id);
+      await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"));
+
+      expect(errCode(await cli(ctx, "release", run_id))).toBe("APPROVAL_REQUIRES_TTY");
+      expect((await cli(ctx, "release", run_id, "--by-chat", "--quote", "founder says yes")).code).toBe(0);
+      const released = readEvents(ctx).filter((e) => e.event === "released").at(-1);
+      expect(released?.approved_via).toBe("chat");
+      expect(task(ctx).status).toBe("released");
+    });
+  });
 });
 
 describe("retry feedback", () => {
@@ -624,7 +712,7 @@ describe("scrub (AC-16) and envelope (AC-13)", () => {
   });
   test("irrelevant fields are null, never omitted", () => {
     const e = buildEvent(undefined, mkCtx(), { event: "plan_added" });
-    expect(Object.keys(e)).toHaveLength(23);
+    expect(Object.keys(e)).toHaveLength(25);
     expect(validateEvent(e)).toBeNull();
     expect(validateEvent({ ...e, seq: "1" })).toBe("seq");
   });

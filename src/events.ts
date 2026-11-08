@@ -24,6 +24,7 @@ export const STRING_FIELDS = [
   "plan_id", "task_id", "run_id", "lineage_id", "role", "stage", "tier", "status", "contract_sha256",
   "harness", "model", "gate_status", "error_code", "missing_capability", "artifacts_sha256",
 ] as const;
+export const OPTIONAL_STRING_FIELDS = ["approved_via", "quote_sha256"] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
 export const BOOLEAN_FIELDS = ["merged_externally", "head_matches"] as const;
 
@@ -34,6 +35,7 @@ export type Envelope = {
   state_version: number;
 } &
   Record<(typeof STRING_FIELDS)[number], string | null> &
+  Partial<Record<(typeof OPTIONAL_STRING_FIELDS)[number], string | null>> &
   Record<(typeof NUMBER_FIELDS)[number], number | null> &
   Partial<Record<(typeof BOOLEAN_FIELDS)[number], boolean | null>>;
 
@@ -49,6 +51,7 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     plan_id: null, task_id: null, run_id: null, lineage_id: null, role: null, stage: null, tier: null,
     status: null, contract_sha256: null, harness: null, model: null, gate_status: null,
     error_code: null, missing_capability: null, artifacts_sha256: null,
+    approved_via: null, quote_sha256: null,
     merged_externally: null, head_matches: null,
   };
   return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version });
@@ -63,6 +66,7 @@ export function validateEvent(e: unknown): string | null {
   if (!Number.isInteger(r.state_version)) return "state_version";
   if (typeof r.event !== "string" || !(EVENT_NAMES as readonly string[]).includes(r.event)) return "event";
   for (const f of STRING_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "string")) return f;
+  for (const f of OPTIONAL_STRING_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "string") return f;
   for (const f of NUMBER_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "number")) return f;
   for (const f of BOOLEAN_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "boolean") return f;
   return null;

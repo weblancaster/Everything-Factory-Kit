@@ -62,6 +62,39 @@ describe("buildView", () => {
     expect(v.timeline.length).toBeLessThanOrEqual(50);
   });
 
+  test("approval labels show chat vs terminal", () => {
+    const base = {
+      state_version: 1,
+      attempt: null,
+      duration_ms: null,
+      plan_id: "p1",
+      task_id: null,
+      run_id: null,
+      lineage_id: null,
+      role: null,
+      stage: null,
+      tier: "FOUNDER",
+      status: null,
+      contract_sha256: null,
+      harness: null,
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+    const v = buildView(cfg, [
+      { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "plan_added", ...base },
+      { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "plan_approved", approved_via: "chat", ...base },
+      { ts: "2026-01-01T00:00:02.000Z", seq: 3, event: "plan_approved", approved_via: "tty", ...base },
+    ]);
+    expect(v.timeline.find((x) => x.seq === 3)?.label).toContain("approved at terminal");
+    expect(v.timeline.find((x) => x.seq === 2)?.label).toContain("approved in chat");
+    expect(v.timeline.find((x) => x.seq === 2)?.approved_via).toBe("chat");
+  });
+
   test("stuck is true after 31m claimed, false at 29m, submitted not stuck", () => {
     const claimedBase = {
       state_version: 1,

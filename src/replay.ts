@@ -10,7 +10,7 @@ export type TaskState = {
 };
 export type Board = {
   state_version: number;
-  plans: Record<string, { approved_at: string | null }>;
+  plans: Record<string, { approved_at: string | null; approved_via: "chat" | "tty" | null }>;
   tasks: Record<string, TaskState>;
 };
 
@@ -23,8 +23,11 @@ export function replay(events: readonly Envelope[]): Board {
   const board: Board = { state_version: 0, plans: {}, tasks: {} };
   for (const e of events) {
     board.state_version = e.state_version;
-    if (e.event === "plan_added" && e.plan_id) board.plans[e.plan_id] = { approved_at: null };
-    if (e.event === "plan_approved" && e.plan_id) board.plans[e.plan_id] = { approved_at: e.ts };
+    if (e.event === "plan_added" && e.plan_id) board.plans[e.plan_id] = { approved_at: null, approved_via: null };
+    if (e.event === "plan_approved" && e.plan_id) {
+      const via = e.approved_via === "chat" || e.approved_via === "tty" ? e.approved_via : null;
+      board.plans[e.plan_id] = { approved_at: e.ts, approved_via: via };
+    }
     if (!e.task_id) continue;
     if (e.event === "task_queued") {
       board.tasks[e.task_id] = {

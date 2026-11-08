@@ -22,7 +22,7 @@ Runtime state lives only in the main checkout, `/Users/michaellancaster/Code/Eve
 
 ## Where the founder's yes is recorded
 
-The founder answers yes/no ("start this?", "ship this?"). Each yes is a typed challenge, so it lands in `.factory/events.jsonl` as `plan_approved` and `released`, and `approvals.json` keeps the challenge hash. The PM quotes the founder's message in the plan file's `APPROVAL:` line.
+The founder answers yes/no ("start this?", "ship this?"). Approval is TTY by default; chat approval is only where a factory opts in (`approval: chat`, founder 2026-11-07). In TTY mode, each yes is a typed challenge, so it lands in `.factory/events.jsonl` as `plan_approved` and `released`, and `approvals.json` keeps the challenge hash. In chat mode, events record `approved_via: "chat"` and the quote hash, and `approvals.json` stores the quote text. The PM quotes the founder's message in the plan file's `APPROVAL:` line.
 
 ## Known limit
 

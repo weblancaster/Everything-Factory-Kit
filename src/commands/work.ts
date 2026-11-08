@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
-import { founderChallenge } from "../challenge";
+import { founderApprovalProof, type ApprovalProof } from "../challenge";
 import { runCheck } from "../checks";
 import { sha256Files } from "../hash";
 import { loadPlan } from "../plan";
@@ -307,14 +307,17 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
   });
 }
 
-export async function release(ctx: Ctx, run: string): Promise<void> {
+export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; quote?: string } = { byChat: false }): Promise<void> {
   const pre = mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "verified_pass");
     assertPlanIntact(ctx, t.plan_id);
-    return { tier: t.tier };
+    return { tier: t.tier, cfg: tx.cfg };
   });
-  if (pre.tier === "FOUNDER") await founderChallenge(ctx, `Release ${run} (tier FOUNDER)?`);
+
+  let proof: ApprovalProof | null = null;
+  if (pre.tier === "FOUNDER") proof = await founderApprovalProof(ctx, pre.cfg, `Release ${run} (tier FOUNDER)?`, opts);
+
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "verified_pass");
@@ -337,6 +340,8 @@ export async function release(ctx: Ctx, run: string): Promise<void> {
         merged_externally: true,
         head_matches: headMatches,
         error_code: headMatches ? null : "MERGED_UNVERIFIED_HEAD",
+        approved_via: proof?.approved_via,
+        quote_sha256: proof?.quote_sha256,
       });
       return;
     }
@@ -348,7 +353,7 @@ export async function release(ctx: Ctx, run: string): Promise<void> {
       tx.emit({ event: "blocked", ...base(t), status: "blocked", error_code: "RELEASE_HOOK_FAILED" });
       throw new EfkError("RELEASE_HOOK_FAILED", `Release hook exited ${code}.`, "Fix the hook, then unblock the task by hand.");
     }
-    tx.emit({ event: "released", ...base(t), status: "released" });
+    tx.emit({ event: "released", ...base(t), status: "released", approved_via: proof?.approved_via, quote_sha256: proof?.quote_sha256 });
   });
 }
 

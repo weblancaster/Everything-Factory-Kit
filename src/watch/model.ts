@@ -66,7 +66,7 @@ export type View = {
     reason: string;
     waited_ms: number;
   }[];
-  timeline: { seq: number; ts: string; label: string; event: EventName; task_id: string | null }[];
+  timeline: { seq: number; ts: string; label: string; event: EventName; task_id: string | null; approved_via: "chat" | "tty" | null }[];
   stats: { shipped: number; median_build_ms: number | null; median_verify_ms: number | null; first_pass_rate: number | null };
   health: "needs_you" | "running" | "idle";
   counts: { planning: number; producing: number; verifying: number; releasing: number; released: number; blocked: number };
@@ -115,9 +115,14 @@ const MAX_ATTEMPTS = 2;
 const QUIET_MS = 180_000;
 const TAIL_BYTES = 64 * 1024;
 
+const approvalLabel = (e: Envelope): string => {
+  if (e.approved_via === "chat") return "in chat";
+  return "at terminal";
+};
+
 const LABELS: Record<EventName, (e: Envelope) => string> = {
   plan_added: (e) => `Plan ${e.plan_id ?? "(unknown)"} added`,
-  plan_approved: (e) => `Plan ${e.plan_id ?? "(unknown)"} approved`,
+  plan_approved: (e) => `Plan ${e.plan_id ?? "(unknown)"} approved ${approvalLabel(e)}`,
   task_queued: (e) => `${e.task_id ?? "(task)"} queued for ${e.role ?? "worker"}`,
   claimed: (e) => `${e.role ?? "worker"} picked up ${e.task_id ?? "(task)"} (attempt ${e.attempt ?? 0})`,
   submitted: (e) => `${e.task_id ?? "(task)"} submitted`,
@@ -127,7 +132,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   reverify: (e) => `${e.task_id ?? "(task)"} queued for reverify`,
   blocked_founder: (e) => `${e.task_id ?? "(task)"} waiting on founder`,
   blocked: (e) => `${e.task_id ?? "(task)"} blocked${e.error_code ? ` (${e.error_code})` : ""}`,
-  released: (e) => `${e.task_id ?? "(task)"} released`,
+  released: (e) => `${e.task_id ?? "(task)"} released${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
   review_failed: (e) => `Review failed for ${e.task_id ?? "(task)"}${e.error_code ? ` (${e.error_code})` : ""}`,
   TAMPER_DETECTED: (e) => `${e.task_id ?? "(task)"} tamper detected`,
   RESULT_INVALID: (e) => `${e.task_id ?? "(task)"} invalid result`,
@@ -451,7 +456,17 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const timeline = [...picked]
     .sort((a, b) => b.seq - a.seq)
     .slice(0, 50)
-    .map((e) => ({ seq: e.seq, ts: e.ts, label: LABELS[e.event](e), event: e.event, task_id: e.task_id }));
+    .map((e) => {
+      const approvedVia: "chat" | "tty" | null = e.approved_via === "chat" || e.approved_via === "tty" ? e.approved_via : null;
+      return {
+        seq: e.seq,
+        ts: e.ts,
+        label: LABELS[e.event](e),
+        event: e.event,
+        task_id: e.task_id,
+        approved_via: approvedVia,
+      };
+    });
 
   const shipped = releasedTasks.size;
   const verifiedCount = verifiedSeen.size;

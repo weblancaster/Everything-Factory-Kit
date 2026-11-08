@@ -14,6 +14,15 @@
       "type": "string",
       "description": "FACTORY.md body, max 100 lines"
     },
+    "approval": {
+      "type": "string",
+      "enum": [
+        "tty",
+        "chat"
+      ],
+      "default": "tty",
+      "description": "Founder approval mode: terminal challenge by default, or chat quote when explicitly opted in."
+    },
     "roles": {
       "type": "array",
       "description": "1 PLAN, 1-3 PRODUCE, >=1 VERIFY, >=1 RELEASE",
