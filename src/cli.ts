@@ -6,7 +6,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { EfkError } from "./errors";
 import { ttyPrompter } from "./prompter";
-import type { Ctx } from "./ctx";
+import { fpath, type Ctx } from "./ctx";
 import { validateDraft } from "./commands/validate";
 import { init, initExample } from "./commands/init";
 import { planAdd } from "./commands/plan";
@@ -28,6 +28,7 @@ import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
 import { auditFactory } from "./audit";
+import { clusters, readRunFiles, runRows } from "./introspect";
 import type { Actor } from "./events";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
@@ -47,6 +48,7 @@ const HELP = `efk <verb> [args] [flags]
   stats  [--history]
   history  [--task id|--plan id] [--json]
   audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt
+  introspect [--since ISO] per-run metrics and failure clusters (read-only)
   migrate
   unlock --force
   watch  [--port 4747] [--once]
@@ -125,7 +127,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         options: {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
-          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" },
+          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -207,6 +209,22 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       case "audit": {
         const findings = auditFactory(c);
         out({ ok: findings.length === 0, findings });
+        break;
+      }
+      case "introspect": {
+        const parseIsoMs = (value: string): number => {
+          const raw = value.trim();
+          const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw) ? `${raw}Z` : raw;
+          return Date.parse(normalized);
+        };
+        const sinceMs = values.since === undefined ? null : parseIsoMs(values.since);
+        if (sinceMs !== null && Number.isNaN(sinceMs)) {
+          throw new EfkError("USAGE", "invalid --since timestamp", "Pass an ISO-8601 timestamp.");
+        }
+        const { sources } = loadStatsSources(c, values.history ?? false);
+        const allRows = runRows(sources.flatMap((s) => s.events), readRunFiles(fpath(c, "runs")));
+        const rows = allRows.filter((r) => sinceMs === null || parseIsoMs(r.claimed_ts) >= sinceMs);
+        out(canonicalJson({ runs: rows.length, clusters: clusters(rows), rows }));
         break;
       }
       case "migrate": out(migrate(c)); break;
