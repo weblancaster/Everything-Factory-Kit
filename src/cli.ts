@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -29,6 +29,7 @@ import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
 import { auditFactory } from "./audit";
 import { clusters, readRunFiles, runRows } from "./introspect";
+import { proposal } from "./improve";
 import type { Actor } from "./events";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
@@ -49,6 +50,7 @@ const HELP = `efk <verb> [args] [flags]
   history  [--task id|--plan id] [--json]
   audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt
   introspect [--since ISO] per-run metrics and failure clusters (read-only)
+  improve [--since ISO]    write a draft improvement plan to .factory/proposals/ (never approves)
   migrate
   unlock --force
   watch  [--port 4747] [--once]
@@ -99,6 +101,20 @@ function loadStatsSources(ctx: Ctx, history: boolean): { sources: StatsSource[];
 
   sourceEvents(currentPath, join(ctx.root, currentPath), sources, missing);
   return { sources, missing };
+}
+
+const parseIsoMs = (value: string): number => {
+  const raw = value.trim();
+  const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw) ? `${raw}Z` : raw;
+  return Date.parse(normalized);
+};
+
+function loadIntrospectRows(ctx: Ctx, opts: { since?: string; history?: boolean }) {
+  const sinceMs = opts.since === undefined ? null : parseIsoMs(opts.since);
+  if (sinceMs !== null && Number.isNaN(sinceMs)) throw new EfkError("USAGE", "invalid --since timestamp", "Pass an ISO-8601 timestamp.");
+  const { sources } = loadStatsSources(ctx, opts.history ?? false);
+  const allRows = runRows(sources.flatMap((s) => s.events), readRunFiles(fpath(ctx, "runs")));
+  return allRows.filter((r) => sinceMs === null || parseIsoMs(r.claimed_ts) >= sinceMs);
 }
 
 const PROCESS_SESSION = process.env.EFK_SESSION ?? randomUUID();
@@ -212,19 +228,25 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "introspect": {
-        const parseIsoMs = (value: string): number => {
-          const raw = value.trim();
-          const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw) ? `${raw}Z` : raw;
-          return Date.parse(normalized);
-        };
-        const sinceMs = values.since === undefined ? null : parseIsoMs(values.since);
-        if (sinceMs !== null && Number.isNaN(sinceMs)) {
-          throw new EfkError("USAGE", "invalid --since timestamp", "Pass an ISO-8601 timestamp.");
-        }
-        const { sources } = loadStatsSources(c, values.history ?? false);
-        const allRows = runRows(sources.flatMap((s) => s.events), readRunFiles(fpath(c, "runs")));
-        const rows = allRows.filter((r) => sinceMs === null || parseIsoMs(r.claimed_ts) >= sinceMs);
+        const rows = loadIntrospectRows(c, { since: values.since, history: values.history });
         out(canonicalJson({ runs: rows.length, clusters: clusters(rows), rows }));
+        break;
+      }
+      case "improve": {
+        const cfg = loadConfig(c);
+        const role = cfg.roles.find((r) => r.stage === "PRODUCE");
+        if (!role) throw new EfkError("USAGE", "no PRODUCE role in this factory", "Add one to efk.yaml.");
+        const p = proposal(c.now().toISOString(), role.id, clusters(loadIntrospectRows(c, { since: values.since, history: values.history })), auditFactory(c));
+        if (!p) {
+          out({ ok: true, proposal: null });
+          break;
+        }
+        const path = fpath(c, "proposals", `${p.id}.plan.yaml`);
+        if (existsSync(path)) throw new EfkError("PROPOSAL_EXISTS", `${relative(c.root, path)} already exists`, "Wait a minute or delete the old proposal.");
+        mkdirSync(fpath(c, "proposals"), { recursive: true });
+        writeFileSync(path, p.yaml);
+        const rel = relative(c.root, path);
+        out({ ok: true, proposal: rel, next: `review and edit it, then: efk plan add ${rel} && efk approve ${p.id}` });
         break;
       }
       case "migrate": out(migrate(c)); break;
