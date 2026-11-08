@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { EfkError } from "./errors";
+import { EfkError, type ErrorCode } from "./errors";
 import { fpath, type Ctx } from "./ctx";
 import { STAGES, TIERS, type Stage, type Tier } from "./events";
 
@@ -26,7 +26,7 @@ export const MAX_ROLE_LINES = 120;
 const lines = (s: string) => s.replace(/\n$/, "").split("\n").length;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-export type Problem = { code: string; message: string };
+export type Problem = { code: ErrorCode; message: string };
 
 export function parseYaml(text: string, what: string): unknown {
   try {
@@ -39,7 +39,7 @@ export function parseYaml(text: string, what: string): unknown {
 /** All topology problems in a draft/config. Empty array = valid. Pure; writes nothing. */
 export function validateConfig(raw: unknown): { problems: Problem[]; config: Config | null } {
   const problems: Problem[] = [];
-  const bad = (code: string, message: string) => problems.push({ code, message });
+  const bad = (code: ErrorCode, message: string) => problems.push({ code, message });
   if (!isObj(raw)) return { problems: [{ code: "DRAFT_INVALID", message: "draft must be a YAML mapping" }], config: null };
 
   const rolesRaw = Array.isArray(raw.roles) ? raw.roles : [];

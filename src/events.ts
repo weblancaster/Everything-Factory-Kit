@@ -12,12 +12,12 @@ export type Stage = (typeof STAGES)[number];
 export const EVENT_NAMES = [
   "plan_added", "plan_revised", "plan_approved", "task_queued", "task_cancelled", "claimed", "submitted", "verified_pass",
   "verified_fail", "requeued", "reverify", "blocked_founder", "blocked", "released",
-  "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected",
+  "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
 /** Events that do not move the board's state_version. */
-const NON_MUTATING: readonly EventName[] = ["LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected"];
+const NON_MUTATING: readonly EventName[] = ["LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported"];
 
 export type Actor = { kind: "human" | "agent"; id: string; session: string };
 
@@ -26,7 +26,10 @@ export const STRING_FIELDS = [
   "plan_id", "task_id", "run_id", "lineage_id", "role", "stage", "tier", "status", "contract_sha256",
   "harness", "model", "gate_status", "error_code", "missing_capability", "artifacts_sha256",
 ] as const;
-export const OPTIONAL_STRING_FIELDS = ["approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id"] as const;
+export const OPTIONAL_STRING_FIELDS = [
+  "approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id",
+  "workflow_title", "workflow_source", "workflow_sha256",
+] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
 export const BOOLEAN_FIELDS = ["merged_externally", "head_matches"] as const;
 
@@ -62,6 +65,7 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     status: null, contract_sha256: null, harness: null, model: null, gate_status: null,
     error_code: null, missing_capability: null, artifacts_sha256: null,
     approved_via: null, quote_sha256: null, plan_body: null, plan_sha256: null, challenge_sha256: null, quote: null,
+    workflow_title: null, workflow_source: null, workflow_sha256: null,
     merged_externally: null, head_matches: null,
   };
   return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version, v: 2, actor: ctx.actor, op_id: ctx.opId, parent_version: parentVersion });
@@ -116,6 +120,9 @@ export function upcastV1Event(e: Record<string, unknown>, opId: string): Envelop
     plan_sha256: null,
     challenge_sha256: null,
     quote: null,
+    workflow_title: null,
+    workflow_source: null,
+    workflow_sha256: null,
   } as Envelope;
   return out;
 }

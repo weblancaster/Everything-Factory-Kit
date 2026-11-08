@@ -7,8 +7,8 @@ const ROOT = join(import.meta.dir, "..");
 const SITE = join(ROOT, "site");
 const INDEX = join(SITE, "index.html");
 const MAIN = join(SITE, "main.js");
-const INSTALL = join(ROOT, "INSTALL-FOR-AI.md");
-const SITE_INSTALL = join(SITE, "install.md");
+const START = join(ROOT, "START-HERE.md");
+const SITE_START = join(SITE, "start.md");
 
 const read = (p: string) => readFileSync(p, "utf8");
 
@@ -116,8 +116,13 @@ describe("site quick start", () => {
     expect(panelB2.hidden).toBe(false);
   });
 
-  test("AC-4 site/install.md byte-equals INSTALL-FOR-AI.md", () => {
-    expect(readFileSync(SITE_INSTALL)).toEqual(readFileSync(INSTALL));
+  test("AC-4 site/start.md byte-equals START-HERE.md", () => {
+    expect(readFileSync(SITE_START)).toEqual(readFileSync(START));
+  });
+
+  test("AC-5 /start rewrite exists", () => {
+    const vercel = JSON.parse(readFileSync(join(SITE, "vercel.json"), "utf8")) as { rewrites?: Array<{ source: string; destination: string }> };
+    expect(vercel.rewrites?.some((r) => r.source === "/start" && r.destination === "/start.md")).toBe(true);
   });
 
   test("AC-6 og metadata + PNG shape/size; og.svg removed", () => {

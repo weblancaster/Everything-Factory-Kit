@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
-const SKILL = join(ROOT, "SKILL.md");
+const START = join(ROOT, "START-HERE.md");
 
 const target = (): string | null => {
   const p = process.platform;
@@ -32,7 +32,7 @@ describe("embedded binary assets", () => {
 
       const guide = spawnSync(bin, ["guide"], { cwd: dir, encoding: "utf8" });
       expect(guide.status).toBe(0);
-      expect(guide.stdout).toBe(readFileSync(SKILL, "utf8"));
+      expect(guide.stdout).toBe(readFileSync(START, "utf8"));
 
       const initDir = join(dir, "outside-repo");
       mkdirSync(initDir, { recursive: true });

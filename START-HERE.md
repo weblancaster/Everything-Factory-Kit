@@ -1,0 +1,309 @@
+# START HERE — set up Everything Factory Kit with one prompt
+
+Use this single guide in any AI app.
+
+## 1) Detect your environment
+
+- **If you can run terminal commands in this chat**: follow the **Desktop path**.
+- **If you cannot run terminal commands (ChatGPT app / Claude app)**: follow the **Files path**.
+
+## 2) Desktop path
+
+### Install order (must use this order)
+
+1. Try existing local binary:
+   - macOS/Linux: `~/.efk/bin/efk --version`
+   - Windows: `%LOCALAPPDATA%\efk\bin\efk.exe --version`
+2. Try `efk --version` on PATH.
+3. Try local source: `bun <checkout>/src/cli.ts --version`
+4. Only then try download URL: `https://everythingfactory.io/download/<platform-file>`
+
+Platform files:
+- `efk-darwin-arm64`
+- `efk-darwin-x64`
+- `efk-linux-x64`
+- `efk-linux-arm64`
+- `efk-windows-x64.exe`
+
+If download returns 404, stop and say exactly:
+
+`EFK downloads are coming soon. I'll let you know when it's ready.`
+
+Workspace folder:
+- macOS/Linux: `~/EFK/<name>`
+- Windows: `%USERPROFILE%\EFK\<name>`
+
+Set actor for this session:
+- `export EFK_ACTOR=agent:<app name>`
+
+### CLI reference (generated)
+
+<!-- BEGIN GENERATED REFERENCE -->
+## CLI reference
+
+All mutation retries should reuse the same `--op-id`; duplicate operations are treated as success.
+
+### Commands
+### guide
+- Usage: `efk guide`
+- Flags: --reference
+- JSON output: Markdown text
+- Supports --op-id: no
+
+### validate
+- Usage: `efk validate <draft>`
+- Flags: (none)
+- JSON output: {"ok":true}
+- Supports --op-id: no
+
+### init
+- Usage: `efk init (--from <draft> | --example <name>)`
+- Flags: (none)
+- JSON output: {"ok":true}
+- Supports --op-id: yes
+
+### import-workflows
+- Usage: `efk import-workflows <workflows.md>`
+- Flags: (none)
+- JSON output: {"ok":true,"imported":N,"duplicate":N}
+- Supports --op-id: yes
+
+### plan
+- Usage: `efk plan add <file>`
+- Flags: (none)
+- JSON output: {"plan_id":"p1"}
+- Supports --op-id: yes
+
+### approve
+- Usage: `efk approve <plan>`
+- Flags: --by-chat, --quote <text>
+- JSON output: {"ok":true}
+- Supports --op-id: yes
+
+### next
+- Usage: `efk next --role <role>`
+- Flags: --json
+- JSON output: {task,run_id,...}
+- Supports --op-id: yes
+
+### submit
+- Usage: `efk submit <run>`
+- Flags: (none)
+- JSON output: {"ok":true}
+- Supports --op-id: yes
+
+### verify
+- Usage: `efk verify <run> --verdict <file>`
+- Flags: (none)
+- JSON output: {"pass":true|false}
+- Supports --op-id: yes
+
+### release
+- Usage: `efk release <run>`
+- Flags: --by-chat, --quote <text>
+- JSON output: {"ok":true}
+- Supports --op-id: yes
+
+### board
+- Usage: `efk board`
+- Flags: (none)
+- JSON output: {state_version,plans,tasks}
+- Supports --op-id: yes
+
+### resume
+- Usage: `efk resume`
+- Flags: (none)
+- JSON output: {state_version,plans,tasks}
+- Supports --op-id: no
+
+### stats
+- Usage: `efk stats`
+- Flags: --history
+- JSON output: stats JSON
+- Supports --op-id: no
+
+### history
+- Usage: `efk history`
+- Flags: --task <id>, --plan <id>, --json
+- JSON output: rows JSON or text
+- Supports --op-id: no
+
+### migrate
+- Usage: `efk migrate`
+- Flags: (none)
+- JSON output: {ok:true,...}
+- Supports --op-id: yes
+
+### unlock
+- Usage: `efk unlock --force`
+- Flags: (none)
+- JSON output: {"ok":true,...}
+- Supports --op-id: yes
+
+### watch
+- Usage: `efk watch`
+- Flags: --port <n>, --once
+- JSON output: view text with --once
+- Supports --op-id: no
+
+### run-loop
+- Usage: `efk run-loop --role <role>`
+- Flags: --once
+- JSON output: {"runs":[...]}
+- Supports --op-id: no
+
+### doctor
+- Usage: `efk doctor`
+- Flags: --canary, --adapter <name>
+- JSON output: text or canary JSON
+- Supports --op-id: no
+
+### exec
+- Usage: `efk exec <file> [args...]`
+- Flags: (none)
+- JSON output: script stdout
+- Supports --op-id: no
+
+### render
+- Usage: `efk render`
+- Flags: (none)
+- JSON output: {"ok":true}
+- Supports --op-id: yes
+
+### Error codes and remediation
+- `ACTOR_INVALID`: Set EFK_ACTOR to `agent:<id>` or `human:<id>` and retry.
+- `ADAPTER_INVALID`: Fix the adapter entry and run `efk validate` again.
+- `ADAPTER_UNKNOWN`: Use an adapter name that exists under `adapters:`.
+- `AGENTS_MD_NOT_GENERATED`: Run `efk render` to regenerate AGENTS.md.
+- `ALREADY_INITIALIZED`: Delete `.factory/` deliberately if you want to start over.
+- `APPROVAL_CHALLENGE_FAILED`: Ask for approval again and type the exact challenge phrase.
+- `APPROVAL_CHAT_DISABLED`: This factory uses terminal approval. Remove `--by-chat`.
+- `APPROVAL_FROM_WORKER`: Run approval from a user terminal/chat, not from a worker run.
+- `APPROVAL_INVALID`: Set `approval` to `tty` or `chat`.
+- `APPROVAL_QUOTE_REQUIRED`: Pass `--quote "<user words>"` when using `--by-chat`.
+- `APPROVAL_REQUIRES_TTY`: Run the command in a real terminal session.
+- `BASE_NOT_MAIN`: Retarget the PR to main and retry release.
+- `BOARD_LOCKED`: Wait and retry, or run `efk unlock --force` if you are sure no worker is active.
+- `CANARY_FAILED`: Fix adapter credentials/config and rerun `efk doctor --canary`.
+- `CANARY_NO_ADAPTER`: Provide `--adapter <name>` for canary checks.
+- `CAP_MISSING`: Re-claim the task to regenerate the capsule.
+- `CHECK_TIMEOUT`: Increase check timeout_sec or speed up check commands.
+- `CLAIM_EXPIRED`: Retry the run; the previous claim timed out.
+- `CONFIG_INVALID`: Fix `.factory/efk.yaml` and retry.
+- `DRAFT_INVALID`: Fix the draft file and rerun `efk validate`.
+- `ENV_ALLOW_INVALID`: List environment variable names only, never values.
+- `EVENT_LOG_CORRUPT`: Restore `.factory/events.jsonl` from history.
+- `EXAMPLE_DEST_EXISTS`: Run in an empty directory or remove conflicting files.
+- `EXAMPLE_NOT_FOUND`: Use `efk init --example` with one of the listed names.
+- `EXEC_FAILED`: Fix the script or command and retry.
+- `FOUNDER_REQUIRED`: Founder approval is required before this run can continue.
+- `HISTORY_INDEX_INVALID`: Fix `factory/history/index.txt` format and paths.
+- `INDEX_TOO_LONG`: Shorten FACTORY.md in the draft.
+- `INVALID_STATE`: Run `efk board`/`efk resume` and continue from current state.
+- `LOCK_FORCED`: Lock was force-unlocked by user action.
+- `LOCK_HELD_LOCALLY`: Wait for the active process to finish, then retry.
+- `LOCK_RECOVERED`: A stale lock was recovered automatically.
+- `LOG_NEEDS_MIGRATE`: Run `efk migrate` once, then retry.
+- `MAX_ACTIVE_RUNS`: Wait for active runs to finish or raise max_active_runs.
+- `MERGED_UNVERIFIED_HEAD`: Re-run verify against the merged head commit.
+- `NO_DETERMINISTIC_CHECK`: Add at least one script check.
+- `NO_PRODUCER`: Define at least one PRODUCE role.
+- `NO_RELEASER`: Define at least one RELEASE role.
+- `NO_VERIFIER`: Define at least one VERIFY role.
+- `NOT_INITIALIZED`: Run `efk init --from <draft>` first.
+- `PLAN_CHANGED_SINCE_APPROVAL`: Re-approve the plan and retry.
+- `PLAN_HAS_SECRET`: Remove secret values from the plan.
+- `PLAN_INVALID`: Fix plan YAML and rerun the command.
+- `PLAN_NOT_APPROVED`: Run `efk approve <plan_id>` first.
+- `PLAN_NOT_FOUND`: Use an existing plan id.
+- `PLAN_ROLE_COUNT`: Define exactly one PLAN role.
+- `PORT_IN_USE`: Pick another port with `--port`.
+- `PRODUCERS_GT_3`: Use at most three PRODUCE roles.
+- `RELEASE_HOOK_FAILED`: Check release hook logs and fix the hook command.
+- `RESULT_INVALID`: Write `.factory/runs/<run>/result.json` with valid shape and paths.
+- `REVIEW_FAILED_TWICE`: A founder must intervene before retrying this workflow.
+- `REVIEW_INVALID`: Fix verifier output format and resubmit verification.
+- `REVIEW_TIMEOUT`: Increase timeout or speed up verifier checks.
+- `ROLE_DUPLICATE`: Use unique role ids.
+- `ROLE_INVALID`: Fix role fields and retry.
+- `ROLE_NOT_PULLABLE`: Use a pull-mode role for this command.
+- `ROLE_NOT_RUNNABLE`: Use a run-mode role for this command.
+- `ROLE_STAGE_INVALID`: Use PLAN, PRODUCE, VERIFY, or RELEASE.
+- `ROLE_TOO_LONG`: Shorten the role instructions.
+- `ROLE_UNKNOWN`: Use `--role` with a configured role id.
+- `RUN_NOT_FOUND`: Use an existing run id.
+- `STATE_VERSION_CONFLICT`: Read latest board state and retry with a new `--op-id`.
+- `TAMPER_DETECTED`: Do not edit contract files after claim; re-claim and resubmit.
+- `TIER_RULE_INVALID`: Fix each tier rule to include match and min_tier.
+- `USAGE`: Run `efk --help` for command usage.
+- `WATCH_ERROR`: Check watch server logs and retry.
+- `WORKFLOW_INVALID`: Fix `workflows.md` format and retry.
+- `WORKFLOW_PII`: Remove private details (email, phone, tokens, street addresses) and retry.
+- `YAML_INVALID`: Fix YAML syntax and retry.
+
+### Approval rules
+- Approval words must come from the user.
+- `--by-chat` is only for factories set to chat approval.
+- Workers never approve plans or releases.
+<!-- END GENERATED REFERENCE -->
+
+## 3) Interview (plain words only)
+
+Resume rule: if `workflows.md` already exists in this folder, or the user gives you one, skip interview/import and go to Build.
+
+Ask one question at a time:
+1. What do you do?
+2. What recurring work do you do?
+3. For each workflow: trigger, steps, who/what checks it, what done means, where it ships.
+4. What must never happen without you?
+
+Then reflect back a numbered workflow list and ask for confirmation.
+
+## 4) Import workflows (with permission)
+
+Ask permission before every source. Read only what the AI can access: pasted text, user-selected files, and connected tools.
+
+Privacy rules:
+- Read only after a yes per source.
+- Store only workflow step descriptions, never message bodies, contacts, addresses, amounts or credentials.
+- Show the user every extracted workflow before saving.
+- Keep source labels in this format: `email:"subject pattern"` or `doc:<title>`.
+
+`workflows.md` format (literal):
+
+```text
+## <title>
+Trigger: <text>
+Steps:
+1. <step>
+2. <step>
+Checked by: <text>
+Done when: <text>
+Ships to: <text>
+Never without me: <text>   # optional
+Source: <text>
+```
+
+## 5) Build
+
+Run this order:
+1. `efk validate draft.yaml` until it returns `{\"ok\":true}`.
+2. `efk init --from draft.yaml`
+3. `efk import-workflows workflows.md`
+4. Add smoke task, run it through to `released`, then `efk watch`.
+
+Mapping rules:
+
+| Input | Rule |
+| :-- | :-- |
+| Approval | chat approval |
+| Pull mode | use pull mode workers |
+| Budgets | `wall_sec: 1800`, `claim_ttl_sec: 3600`, `max_active_runs: 2` |
+| Check | add at least one deterministic script that verifies artifact exists and is non-empty |
+| More than 3 workflows | group similar workflows into at most 3 producer roles; ask only if grouping is unclear |
+
+## 6) Files path (no terminal)
+
+Create only `workflows.md` for download. Do not create other files.
+
+Then say: “Open a desktop coding agent (Codex or Claude Code), share START-HERE.md, and continue from the Build section.”

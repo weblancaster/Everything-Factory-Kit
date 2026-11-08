@@ -1,0 +1,31 @@
+export type CommandSpec = {
+  verb: string;
+  args: string;
+  flags: string[];
+  json: string;
+  supportsOpId: boolean;
+};
+
+export const COMMANDS: readonly CommandSpec[] = [
+  { verb: "guide", args: "", flags: ["--reference"], json: "Markdown text", supportsOpId: false },
+  { verb: "validate", args: "<draft>", flags: [], json: "{\"ok\":true}", supportsOpId: false },
+  { verb: "init", args: "(--from <draft> | --example <name>)", flags: [], json: "{\"ok\":true}", supportsOpId: true },
+  { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N}", supportsOpId: true },
+  { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
+  { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>"], json: "{\"ok\":true}", supportsOpId: true },
+  { verb: "next", args: "--role <role>", flags: ["--json"], json: "{task,run_id,...}", supportsOpId: true },
+  { verb: "submit", args: "<run>", flags: [], json: "{\"ok\":true}", supportsOpId: true },
+  { verb: "verify", args: "<run> --verdict <file>", flags: [], json: "{\"pass\":true|false}", supportsOpId: true },
+  { verb: "release", args: "<run>", flags: ["--by-chat", "--quote <text>"], json: "{\"ok\":true}", supportsOpId: true },
+  { verb: "board", args: "", flags: [], json: "{state_version,plans,tasks}", supportsOpId: true },
+  { verb: "resume", args: "", flags: [], json: "{state_version,plans,tasks}", supportsOpId: false },
+  { verb: "stats", args: "", flags: ["--history"], json: "stats JSON", supportsOpId: false },
+  { verb: "history", args: "", flags: ["--task <id>", "--plan <id>", "--json"], json: "rows JSON or text", supportsOpId: false },
+  { verb: "migrate", args: "", flags: [], json: "{ok:true,...}", supportsOpId: true },
+  { verb: "unlock", args: "--force", flags: [], json: "{\"ok\":true,...}", supportsOpId: true },
+  { verb: "watch", args: "", flags: ["--port <n>", "--once"], json: "view text with --once", supportsOpId: false },
+  { verb: "run-loop", args: "--role <role>", flags: ["--once"], json: "{\"runs\":[...]}", supportsOpId: false },
+  { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>"], json: "text or canary JSON", supportsOpId: false },
+  { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
+  { verb: "render", args: "", flags: [], json: "{\"ok\":true}", supportsOpId: true },
+] as const;
