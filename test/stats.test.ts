@@ -201,6 +201,97 @@ describe("stats by_builder + first_pass_yield (s12)", () => {
   });
 });
 
+describe("stats flow (self-34)", () => {
+  const human = { kind: "human" as const, id: "founder", session: "tty" };
+
+  test("AC-1 human touches + cycle time per released plan", () => {
+    const s = stats([{ path: ".factory/events.jsonl", events: [
+      env(1, "plan_added", { plan_id: "p1", actor: human }),
+      env(2, "plan_approved", { plan_id: "p1", actor: human }),
+      env(3, "claimed", { plan_id: "p1", task_id: "p1.build", status: "claimed" }),
+      env(4, "verified_pass", { plan_id: "p1", task_id: "p1.build", status: "verified_pass" }),
+      env(10, "released", { plan_id: "p1", task_id: "p1.build", status: "released", actor: human }),
+      env(11, "plan_approved", { plan_id: "p2", actor: human }),
+      env(12, "claimed", { plan_id: "p2", task_id: "p2.build", status: "claimed" }),
+    ] }], []);
+    expect(s.flow).toEqual({
+      plans_released: 1,
+      touches: { gates: 3, interventions: 0, gates_per_plan: 3, interventions_per_plan: 0 },
+      cycle_ms: { n: 1, median: 8000, max: 8000 },
+    });
+  });
+
+  test("AC-2 empty log, missing actor, released without approval", () => {
+    expect(stats([], []).flow).toEqual({
+      plans_released: 0,
+      touches: { gates: 0, interventions: 0, gates_per_plan: null, interventions_per_plan: null },
+      cycle_ms: { n: 0, median: null, max: null },
+    });
+
+    const noActor = env(1, "released", { plan_id: "p9", task_id: "p9.build", status: "released" });
+    delete (noActor as { actor?: unknown }).actor;
+    const s = stats([{ path: "x/events.jsonl", events: [noActor] }], []);
+    expect(s.flow).toEqual({
+      plans_released: 1,
+      touches: { gates: 0, interventions: 0, gates_per_plan: 0, interventions_per_plan: 0 },
+      cycle_ms: { n: 0, median: null, max: null },
+    });
+  });
+
+  test("AC-3 two sources with the same plan_id are not merged", () => {
+    const h = { kind: "human" as const, id: "f", session: "s" };
+    const src = (p: string) => ({ path: p, events: [
+      env(1, "plan_approved", { plan_id: "p1", actor: h }),
+      env(3, "released", { plan_id: "p1", task_id: "p1.build", status: "released" }),
+    ] });
+    const s = stats([src("a/events.jsonl"), src("b/events.jsonl")], []);
+    expect(s.flow.plans_released).toBe(2);
+    expect(s.flow.touches).toEqual({ gates: 2, interventions: 0, gates_per_plan: 1, interventions_per_plan: 0 });
+    expect(s.flow.cycle_ms).toEqual({ n: 2, median: 2000, max: 2000 });
+  });
+
+  test("AC-7 released with actor agent + approved_via tty counts as a gate", () => {
+    const s = stats([{ path: "x/events.jsonl", events: [
+      env(1, "plan_approved", { plan_id: "p7", actor: { kind: "agent", id: "a", session: "s" }, approved_via: "tty" }),
+      env(2, "released", { plan_id: "p7", task_id: "p7.build", status: "released", actor: { kind: "agent", id: "a", session: "s" }, approved_via: "tty" }),
+    ] }], []);
+    expect(s.flow.touches.gates).toBe(2);
+    expect(s.flow.touches.gates_per_plan).toBe(2);
+  });
+
+  test("AC-8 partially released plan is excluded", () => {
+    const s = stats([{ path: "x/events.jsonl", events: [
+      env(1, "plan_approved", { plan_id: "p3", actor: human }),
+      env(2, "released", { plan_id: "p3", task_id: "p3.a", status: "released", approved_via: "tty" }),
+      env(3, "claimed", { plan_id: "p3", task_id: "p3.b", status: "claimed" }),
+    ] }], []);
+    expect(s.flow).toEqual({
+      plans_released: 0,
+      touches: { gates: 0, interventions: 0, gates_per_plan: null, interventions_per_plan: null },
+      cycle_ms: { n: 0, median: null, max: null },
+    });
+  });
+
+  test("AC-9 interventions count on released plans", () => {
+    const s = stats([{ path: "x/events.jsonl", events: [
+      env(1, "plan_approved", { plan_id: "p9", actor: human }),
+      env(2, "requeued", { plan_id: "p9", task_id: "p9.build", status: "queued" }),
+      env(3, "reverify", { plan_id: "p9", task_id: "p9.build", status: "submitted" }),
+      env(4, "released", { plan_id: "p9", task_id: "p9.build", status: "released" }),
+    ] }], []);
+    expect(s.flow.touches.interventions).toBe(2);
+    expect(s.flow.touches.interventions_per_plan).toBe(2);
+  });
+
+  test("AC-10 approved_via chat counts as a gate", () => {
+    const s = stats([{ path: "x/events.jsonl", events: [
+      env(1, "plan_approved", { plan_id: "pc", approved_via: "chat" }),
+      env(2, "released", { plan_id: "pc", task_id: "pc.build", status: "released", approved_via: "chat" }),
+    ] }], []);
+    expect(s.flow.touches).toEqual({ gates: 2, interventions: 0, gates_per_plan: 2, interventions_per_plan: 0 });
+  });
+});
+
 describe("stats CLI (AC-3..AC-6)", () => {
   test("AC-3 efk stats is read-only even with an expired claim", async () => {
     const ctx = mkCtx();
