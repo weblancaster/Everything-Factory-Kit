@@ -4,7 +4,7 @@ import { fpath, type Ctx } from "./ctx";
 import { STAGES, TIERS, type Stage, type Tier } from "./events";
 
 export type Role = { id: string; stage: Stage; body?: string; adapter?: string; env_allow: string[]; requires_pr: boolean };
-export type Adapter = { mode: "run" | "pull"; worker_cmd?: string; model?: string };
+export type Adapter = { mode: "run" | "pull"; worker_cmd?: string; model?: string; usage_log?: "pi-json" };
 export type Check = { id: string; kind: "script"; command: string; timeout_sec: number; file?: string };
 export type TierRule = { match: { role?: string; artifact?: string; check?: string }; min_tier: Tier };
 export type ApprovalMode = "tty" | "chat";
@@ -95,14 +95,28 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
     }
     const worker_cmd = typeof a.worker_cmd === "string" ? a.worker_cmd : undefined;
     const model = typeof a.model === "string" ? a.model : undefined;
+    const usage_log = "usage_log" in a ? a.usage_log : undefined;
+    if (usage_log !== undefined && usage_log !== "pi-json") {
+      bad("CONFIG_INVALID", `adapters.${name}: usage_log must be exactly "pi-json" when set`);
+      continue;
+    }
+    if (usage_log !== undefined && a.mode !== "run") {
+      bad("CONFIG_INVALID", `adapters.${name}: usage_log is only valid for mode: run adapters`);
+      continue;
+    }
     if (a.mode === "run" && worker_cmd?.includes("{model}") && !model) {
       bad("ADAPTER_INVALID", `adapters.${name}: worker_cmd uses {model} but adapters.${name}.model is not set`);
+      continue;
+    }
+    if (usage_log === "pi-json" && (!worker_cmd || !worker_cmd.includes("--mode json"))) {
+      bad("CONFIG_INVALID", `adapters.${name}: usage_log pi-json requires worker_cmd to include --mode json`);
       continue;
     }
     adapters[name] = {
       mode: a.mode,
       worker_cmd,
       model,
+      ...(usage_log === "pi-json" ? { usage_log } : {}),
     };
   }
   for (const r of roles) if (r.adapter && !adapters[r.adapter]) bad("ADAPTER_UNKNOWN", `role ${r.id}: adapter ${r.adapter} is not defined under adapters`);

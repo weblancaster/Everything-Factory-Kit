@@ -3,4 +3,5 @@
 adapters:
   pi:
     mode: run
-    worker_cmd: 'pi -p --no-session @{capsule_path} "Follow the attached capsule exactly. Write result.json where it says, then stop."'
+    usage_log: pi-json
+    worker_cmd: 'pi -p --mode json --no-session @{capsule_path} "Follow the attached capsule exactly. Write result.json where it says, then stop."'

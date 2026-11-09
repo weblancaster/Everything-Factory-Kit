@@ -32,9 +32,10 @@ export const OPTIONAL_STRING_FIELDS = [
   "approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id",
   "workflow_title", "workflow_source", "workflow_sha256",
   "skill_name", "skill_source", "skill_sha", "skill_dir_sha256", "skill_url", "skill_note", "skill_tier", "skill_audit_verdict",
-  "prompt_sha256", "prompt_body",
+  "prompt_sha256", "prompt_body", "usage_source",
 ] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
+export const OPTIONAL_NUMBER_FIELDS = ["input_tokens", "output_tokens", "cost_usd"] as const;
 export const BOOLEAN_FIELDS = ["merged_externally", "head_matches"] as const;
 export const OBJECT_FIELDS = ["skill_files"] as const;
 export const STRING_ARRAY_FIELDS = ["references", "skill_audit_reasons"] as const;
@@ -51,6 +52,7 @@ export type Envelope = {
   Record<(typeof STRING_FIELDS)[number], string | null> &
   Partial<Record<(typeof OPTIONAL_STRING_FIELDS)[number], string | null>> &
   Record<(typeof NUMBER_FIELDS)[number], number | null> &
+  Partial<Record<(typeof OPTIONAL_NUMBER_FIELDS)[number], number | null>> &
   Partial<Record<(typeof BOOLEAN_FIELDS)[number], boolean | null>> &
   Partial<Record<(typeof OBJECT_FIELDS)[number], Record<string, string> | null>> &
   Partial<Record<(typeof STRING_ARRAY_FIELDS)[number], string[] | null>>;
@@ -97,6 +99,7 @@ export function validateEvent(e: unknown): string | null {
   for (const f of STRING_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "string")) return f;
   for (const f of OPTIONAL_STRING_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "string") return f;
   for (const f of NUMBER_FIELDS) if (!(f in r) || (r[f] !== null && typeof r[f] !== "number")) return f;
+  for (const f of OPTIONAL_NUMBER_FIELDS) if (f in r && r[f] !== null && (!Number.isFinite(r[f]) || Number(r[f]) < 0)) return f;
   if (!("op_id" in r) || (r.op_id !== null && typeof r.op_id !== "string")) return "op_id";
   if (!("parent_version" in r) || (r.parent_version !== null && typeof r.parent_version !== "number")) return "parent_version";
   for (const f of BOOLEAN_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "boolean") return f;
