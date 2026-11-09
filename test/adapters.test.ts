@@ -925,6 +925,39 @@ describe("telemetry", () => {
     expect(submitted?.usage_source).toBe("estimate");
   });
 
+  test("AC-8 usage adds exactly four event keys", async () => {
+    const withoutUsageCtx = mkCtx();
+    await socialFactory(postWorker(240), (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: postWorker(240) } };
+      writer(d).adapter = "w";
+    }, withoutUsageCtx);
+    const withoutUsageRun = JSON.parse((await cli(withoutUsageCtx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const submittedWithoutUsage = readEvents(withoutUsageCtx).find((e) => e.event === "submitted" && e.run_id === withoutUsageRun.runs[0]!.run_id);
+
+    const withUsageCtx = mkCtx();
+    const fixtureLines = readFileSync(join(import.meta.dir, "fixtures", "pi-worker.log"), "utf8").trim().split("\n");
+    const usagePreamble = fixtureLines.map((line) => `printf '%s\\n' '${line.replaceAll("'", "'\\\"'\\\"'")}'`).join("; ");
+    const worker = [
+      "echo --mode json >/dev/null",
+      usagePreamble,
+      "d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; printf ok > $d/x.txt",
+      `printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/x.txt"]}' "$EFK_RUN_ID" > "$EFK_RUN_DIR/result.json"`,
+    ].join("; ");
+
+    await socialFactory(worker, (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: worker, usage_log: "pi-json" } };
+      writer(d).adapter = "w";
+    }, withUsageCtx);
+    const withUsageRun = JSON.parse((await cli(withUsageCtx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const submittedWithUsage = readEvents(withUsageCtx).find((e) => e.event === "submitted" && e.run_id === withUsageRun.runs[0]!.run_id);
+
+    expect(submittedWithoutUsage).toBeTruthy();
+    expect(submittedWithUsage).toBeTruthy();
+
+    const extraKeys = Object.keys(submittedWithUsage!).filter((k) => !Object.keys(submittedWithoutUsage!).includes(k)).sort();
+    expect(extraKeys).toEqual(["cost_usd", "input_tokens", "output_tokens", "usage_source"]);
+  });
+
   test("failed attempts from run-loop carry usage (RESULT_INVALID, CLAIM_EXPIRED, review_failed)", async () => {
     const line = JSON.stringify({
       type: "message_end",
