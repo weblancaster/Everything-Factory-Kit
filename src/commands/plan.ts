@@ -35,6 +35,7 @@ export function planAdd(ctx: Ctx, file: string): string {
             role: task.role,
             status: "queued",
             tier: effectiveTier(tx.cfg, plan.tier, task.role, task.checks, []),
+            plan_sha256: planSha,
           });
         }
       }

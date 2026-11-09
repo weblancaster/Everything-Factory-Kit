@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { mkCtx, cli } from "./helpers";
+import { mkCtx, cli, draft } from "./helpers";
 import { COMMANDS } from "../src/commands/registry";
 
 const ROOT = join(import.meta.dir, "..");
@@ -9,6 +9,7 @@ const START = join(ROOT, "START-HERE.md");
 const SITE_START = join(ROOT, "site", "start.md");
 const DRAFT_TEMPLATE = join(ROOT, "templates", "draft.example.yaml");
 const CHECK_TEMPLATE = join(ROOT, "templates", "check-nonempty.ts");
+const PLAN_TEMPLATE = join(ROOT, "templates", "plan.example.yaml");
 
 const read = (p: string) => readFileSync(p, "utf8");
 const refBlock = (md: string) => {
@@ -62,17 +63,44 @@ describe("START-HERE", () => {
     expect(md).toContain("{ id: artifact-nonempty, kind: script, command: \"bun .factory/checks/check-nonempty.ts\", timeout_sec: 20, file: checks/check-nonempty.ts }");
   });
 
-  test("AC-4: START-HERE has no repo paths outside install step 3", () => {
+  test("AC-4: `efk guide --plan-template` equals plan template", async () => {
+    const r = await cli(mkCtx(), "guide", "--plan-template");
+    expect(r.code).toBe(0);
+    expect(r.out).toBe(read(PLAN_TEMPLATE));
+  });
+
+  test("AC-4b: filled plan template is valid for `efk plan add` + `efk approve`", async () => {
+    const ctx = mkCtx();
+    const template = (await cli(ctx, "guide", "--plan-template")).out
+      .replace("<plan-id>", "p1")
+      .replace("<role>", "engineer")
+      .replace("<what to do>", "ship one artifact")
+      .replace("<check-id>", "tests-pass")
+      .replace("<what good looks like>", "artifact is present");
+    const path = join(ctx.root, "plan.yaml");
+    writeFileSync(path, template);
+
+    await cli(ctx, "init", "--from", draft(ctx));
+    const add = await cli(ctx, "plan", "add", path);
+    expect(add.code).toBe(0);
+    const approve = await cli(ctx, "approve", "p1");
+    expect(approve.code).toBe(0);
+  });
+
+  test("AC-5: START-HERE build step names plan-template and has no repo paths", () => {
     const md = read(START);
+    expect(md).toContain("Run `efk guide --plan-template`");
     expect(md).not.toContain("templates/");
     expect(md).not.toContain("examples/");
+    expect(md).not.toContain("test/");
     expect(md.split("<checkout>").length - 1).toBe(1);
   });
 
-  test("AC-5: COMMANDS registry and generated reference include guide template flags", async () => {
+  test("AC-6: COMMANDS registry and generated reference include guide template flags", async () => {
     const guideSpec = COMMANDS.find((c) => c.verb === "guide");
     expect(guideSpec?.flags).toContain("--draft-template");
     expect(guideSpec?.flags).toContain("--check-template");
+    expect(guideSpec?.flags).toContain("--plan-template");
 
     const r = await cli(mkCtx(), "guide", "--reference");
     expect(r.code).toBe(0);
