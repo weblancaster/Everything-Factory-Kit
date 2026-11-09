@@ -1,6 +1,0 @@
-- Implemented failure signatures in `readRunFiles` with normalization and priority rules (including global unhandled-error precedence).
-- Added check-signature-aware clustering keys (`check:<id>: <signature>`) and default unknown fallback.
-- Added stale cluster detection (`STALE_AFTER = 3`) with strict `claimed_ts > last_ts`, optional inclusion via `includeStale`, and `last_ts`/`stale` on clusters.
-- Wired CLI `--all` for `introspect` and `improve`; staleness uses unfiltered rows while `--since` continues to filter cluster membership.
-- Updated docs and tests for new keys, stale behavior, and `--all` behavior.
-- Verified gates locally: `bun run lint && bun run typecheck && bun test && bun run build`.
