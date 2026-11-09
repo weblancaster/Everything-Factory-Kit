@@ -198,13 +198,13 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### introspect
 - Usage: `efk introspect`
-- Flags: --since <ISO>
+- Flags: --since <ISO>, --all
 - JSON output: metrics JSON (read-only)
 - Supports --op-id: no
 
 ### improve
 - Usage: `efk improve`
-- Flags: --since <ISO>
+- Flags: --since <ISO>, --all
 - JSON output: draft plan path in .factory/proposals/ (never approves)
 - Supports --op-id: no
 

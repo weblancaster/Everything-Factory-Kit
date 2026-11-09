@@ -126,7 +126,7 @@ test("AC-7: docs and help list audit, introspect, improve", async () => {
 
   const help = await cli(mkCtx(), "--help");
   expect(help.code).toBe(0);
-  expect(help.out).toContain("improve [--since ISO]    write a draft improvement plan to .factory/proposals/ (never approves)");
+  expect(help.out).toContain("improve [--since ISO] [--all]     write a draft improvement plan to .factory/proposals/ (never approves)");
 });
 
 test("AC-8: improve module exports are available", () => {

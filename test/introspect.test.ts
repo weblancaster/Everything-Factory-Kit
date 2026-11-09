@@ -191,7 +191,7 @@ describe("introspect", () => {
 
     const help = await cli(ctx, "--help");
     expect(help.code).toBe(0);
-    expect(help.out).toContain("introspect [--since ISO] per-run metrics and failure clusters (read-only)");
+    expect(help.out).toContain("introspect [--since ISO] [--all]  per-run metrics and failure clusters (read-only; --all keeps stale clusters)");
   });
 
   test("AC-6: introspect module exports are available", () => {
@@ -430,6 +430,6 @@ describe("introspect", () => {
     expect(c[0]?.stale).toBe(false);
 
     const help = await cli(mkCtx(), "--help");
-    expect(help.out).toContain("introspect [--since ISO] per-run metrics and failure clusters (read-only)");
+    expect(help.out).toContain("introspect [--since ISO] [--all]  per-run metrics and failure clusters (read-only; --all keeps stale clusters)");
   });
 });
