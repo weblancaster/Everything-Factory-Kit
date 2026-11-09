@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cli, mkCtx } from "./helpers";
+import { cli, env, mkCtx } from "./helpers";
 import { readEvents } from "../src/events";
 import { replay } from "../src/replay";
 import type { Ctx } from "../src/ctx";
@@ -22,6 +22,11 @@ async function start(dir: string) {
   const f = join(EX, dir, "factory.yaml");
   expect((await cli(ctx, "validate", f)).code).toBe(0);
   expect((await cli(ctx, "init", "--from", f)).code).toBe(0);
+  const scorerDir = join(EX, dir, "scorers");
+  if (existsSync(scorerDir)) {
+    mkdirSync(join(ctx.root, "factory"), { recursive: true });
+    cpSync(scorerDir, join(ctx.root, "factory", "scorers"), { recursive: true });
+  }
   const plan = join(EX, dir, "plan.yaml");
   expect((await cli(ctx, "plan", "add", plan)).code).toBe(0);
   expect((await cli(ctx, "approve", "p1")).code).toBe(0);
@@ -106,6 +111,30 @@ describe("examples", () => {
       expect(cmd.startsWith("efk exec ")).toBe(true);
       expect(y.release?.command).toBeUndefined();
     }
+  });
+
+  test("AC-11 content-marketing scorer example flags 1/2 runs", async () => {
+    const { ctx } = await start("content-marketing");
+
+    mkdirSync(join(ctx.root, ".factory/runs/p1.build-a1"), { recursive: true });
+    mkdirSync(join(ctx.root, ".factory/runs/p1.build-a2"), { recursive: true });
+    writeFileSync(join(ctx.root, ".factory/runs/p1.build-a1/result.json"), JSON.stringify({ summary: "a", artifacts: ["x.md"] }));
+    writeFileSync(join(ctx.root, ".factory/runs/p1.build-a2/result.json"), JSON.stringify({ summary: "b", artifacts: ["y.md"] }));
+
+    writeFileSync(join(ctx.root, ".factory/events.jsonl"), [
+      env(1, "released", { plan_id: "p1", task_id: "p1.build", run_id: "p1.build-a1", role: "writer", status: "released", attempt: 1 }),
+      env(2, "released", { plan_id: "p1", task_id: "p1.build", run_id: "p1.build-a2", role: "writer", status: "released", attempt: 2 }),
+    ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+    const f1 = join(ctx.root, "score1.json");
+    const f2 = join(ctx.root, "score2.json");
+    writeFileSync(f1, JSON.stringify({ flagged: true, citation: "artifacts/post.md:1" }));
+    writeFileSync(f2, JSON.stringify({ flagged: false, citation: "artifacts/post.md:2" }));
+    expect((await cli(ctx, "score", "record", "generic-padding", "p1.build-a1", f1)).code).toBe(0);
+    expect((await cli(ctx, "score", "record", "generic-padding", "p1.build-a2", f2)).code).toBe(0);
+
+    const out = JSON.parse((await cli(ctx, "stats")).out) as { scorers: Record<string, { sampled: number; flagged: number; rate: number | null }> };
+    expect(out.scorers["generic-padding"]).toEqual({ sampled: 2, flagged: 1, rate: 0.5 });
   });
 
   test("AC-7 SKILL.md points at START-HERE.md", () => {

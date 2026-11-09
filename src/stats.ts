@@ -42,6 +42,8 @@ export type CostStats = {
   by_model: Record<string, ModelCostStats>;
 };
 
+export type ScorerStats = { sampled: number; flagged: number; rate: number | null };
+
 export type StatsOut = {
   sources: number;
   sources_missing: string[];
@@ -54,6 +56,7 @@ export type StatsOut = {
   first_pass_yield: number | null;
   flow: FlowStats;
   cost: CostStats;
+  scorers: Record<string, ScorerStats>;
 };
 
 const OUTCOME_EVENTS = new Set(["submitted", "RESULT_INVALID", "CLAIM_EXPIRED", "verified_pass", "verified_fail", "review_failed"]);
@@ -91,6 +94,7 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
   const costByRole = new Map<string, CostRoleRollup>();
   const costByModel = new Map<string, CostModelRollup>();
   const taskCostUsd = new Map<string, number>();
+  const scorerRollup = new Map<string, { sampled: number; flagged: number }>();
   let totalEvents = 0;
 
   const getBuilder = (name: string): BuilderRollup => {
@@ -166,10 +170,17 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
       if (e.duration_ms !== null) h.durations.push(e.duration_ms);
       byHarness.set(harness, h);
 
+      if (e.event === "scored" && e.scorer_id !== null && e.scorer_id !== undefined) {
+        const row = scorerRollup.get(e.scorer_id) ?? { sampled: 0, flagged: 0 };
+        row.sampled += 1;
+        if (e.flagged === true) row.flagged += 1;
+        scorerRollup.set(e.scorer_id, row);
+      }
+
       const isOutcome = OUTCOME_EVENTS.has(e.event);
       if (isOutcome) {
         costRollup.runs_total += 1;
-        const roleName = e.role ?? "unknown";
+        const roleName = (e.event === "verified_pass" || e.event === "verified_fail" || e.event === "review_failed") ? "checker" : (e.role ?? "unknown");
         const modelName = e.model ?? "unknown";
         const roleCost = getRoleCost(roleName);
         const modelCost = getModelCost(modelName);
@@ -346,6 +357,15 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
     by_model: byModelOut,
   };
 
+  const scorers: Record<string, ScorerStats> = {};
+  for (const [id, row] of scorerRollup.entries()) {
+    scorers[id] = {
+      sampled: row.sampled,
+      flagged: row.flagged,
+      rate: row.sampled === 0 ? null : round2(row.flagged / row.sampled),
+    };
+  }
+
   return {
     sources: sources.length,
     sources_missing: [...missing],
@@ -358,5 +378,6 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
     first_pass_yield: firstPassDenominator === 0 ? null : round2(firstPassNumerator / firstPassDenominator),
     flow,
     cost,
+    scorers,
   };
 }

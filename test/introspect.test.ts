@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clusters, readRunFiles, runRows, type RunRow } from "../src/introspect";
+import { clusters, readRunFiles, runRows, scorerClusters, type RunRow } from "../src/introspect";
 import type { Envelope } from "../src/events";
 import { cli, draft, env, errCode, mkCtx } from "./helpers";
 
@@ -197,7 +197,25 @@ describe("introspect", () => {
   test("AC-6: introspect module exports are available", () => {
     expect(typeof runRows).toBe("function");
     expect(typeof clusters).toBe("function");
+    expect(typeof scorerClusters).toBe("function");
     expect(typeof readRunFiles).toBe("function");
+  });
+
+  test("AC-8: scorer clusters require 2+ flagged runs", () => {
+    const one = scorerClusters([
+      env(1, "scored", { scorer_id: "generic-padding", run_id: "p.build-a1", flagged: true }),
+    ]);
+    expect(one).toEqual([]);
+
+    const two = scorerClusters([
+      env(1, "scored", { scorer_id: "generic-padding", run_id: "p.build-a1", flagged: true }),
+      env(2, "scored", { scorer_id: "generic-padding", run_id: "p.build-a2", flagged: true }),
+      env(3, "scored", { scorer_id: "generic-padding", run_id: "p.build-a2", flagged: true }),
+      env(4, "scored", { scorer_id: "generic-padding", run_id: "p.build-a3", flagged: false }),
+    ]);
+    expect(two).toEqual([
+      { key: "scorer:generic-padding", count: 2, runs: ["p.build-a1", "p.build-a2"], last_ts: "2024-01-01T00:00:03.000Z", stale: false },
+    ]);
   });
 
   test("AC-d1: Unhandled-error line beats (fail)", () => {

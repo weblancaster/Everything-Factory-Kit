@@ -135,6 +135,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   blocked_founder: (e) => `${e.task_id ?? "(task)"} waiting on founder`,
   blocked: (e) => `${e.task_id ?? "(task)"} blocked${e.error_code ? ` (${e.error_code})` : ""}`,
   released: (e) => `${e.task_id ?? "(task)"} released${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
+  scored: (e) => `Scored ${e.run_id ?? "(run)"} with ${e.scorer_id ?? "(scorer)"}${e.flagged === true ? " (flagged)" : ""}`,
   review_failed: (e) => `Review failed for ${e.task_id ?? "(task)"}${e.error_code ? ` (${e.error_code})` : ""}`,
   TAMPER_DETECTED: (e) => `${e.task_id ?? "(task)"} tamper detected`,
   RESULT_INVALID: (e) => `${e.task_id ?? "(task)"} invalid result`,

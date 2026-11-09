@@ -32,7 +32,8 @@ import { unlockForce } from "./commands/unlock";
 import { auditFactory } from "./audit";
 import { skills } from "./commands/skills";
 import { roles } from "./commands/roles";
-import { clusters, readRunFiles, runRows } from "./introspect";
+import { scorePlan, scoreRecord } from "./commands/score";
+import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
 import { proposal } from "./improve";
 import type { Actor } from "./events";
 
@@ -41,6 +42,8 @@ if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
 const HELP = [
   "efk <verb> [args] [flags]",
   ...COMMANDS.map((c) => `  ${c.help ?? [c.verb, c.args].filter(Boolean).join("  ")}`),
+  "  score  plan  [--since <ISO>]",
+  "  score  record  <scorer_id> <run_id> <score.json>",
   "  -v/--version, -h/--help, --expect-version N, --op-id <id>",
   "Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: START-HERE.md",
   "",
@@ -93,13 +96,14 @@ const parseIsoMs = (value: string): number => {
   return Date.parse(normalized);
 };
 
-function loadIntrospectRows(ctx: Ctx, opts: { since?: string; history?: boolean }): { rows: ReturnType<typeof runRows>; allRows: ReturnType<typeof runRows> } {
+function loadIntrospectRows(ctx: Ctx, opts: { since?: string; history?: boolean }): { rows: ReturnType<typeof runRows>; allRows: ReturnType<typeof runRows>; events: ReturnType<typeof readEventsAt> } {
   const sinceMs = opts.since === undefined ? null : parseIsoMs(opts.since);
   if (sinceMs !== null && Number.isNaN(sinceMs)) throw new EfkError("USAGE", "invalid --since timestamp", "Pass an ISO-8601 timestamp.");
   const { sources } = loadStatsSources(ctx, opts.history ?? false);
-  const allRows = runRows(sources.flatMap((s) => s.events), readRunFiles(fpath(ctx, "runs")));
+  const events = sources.flatMap((s) => s.events);
+  const allRows = runRows(events, readRunFiles(fpath(ctx, "runs")));
   const rows = allRows.filter((r) => sinceMs === null || parseIsoMs(r.claimed_ts) >= sinceMs);
-  return { rows, allRows };
+  return { rows, allRows, events };
 }
 
 const PROCESS_SESSION = process.env.EFK_SESSION ?? randomUUID();
@@ -227,6 +231,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(canonicalJson(stats(sources, missing)));
         break;
       }
+      case "score": {
+        if (a === "plan") {
+          out(canonicalJson(scorePlan(c, { since: values.since })));
+          break;
+        }
+        if (a === "record") {
+          out(scoreRecord(c, need(b, "scorer id"), need(positionals[3], "run id"), resolve(need(positionals[4], "score.json path"))));
+          break;
+        }
+        throw new EfkError("USAGE", "usage: efk score plan [--since ISO] | efk score record <scorer_id> <run_id> <score.json>", "Run `efk --help`.");
+      }
       case "history": {
         const rows = history(c, { taskId: values.task, planId: values.plan });
         if (values.json) out(rows);
@@ -239,16 +254,20 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "introspect": {
-        const { rows, allRows } = loadIntrospectRows(c, { since: values.since, history: values.history });
-        out(canonicalJson({ runs: rows.length, clusters: clusters(rows, { includeStale: values.all, allRows }), rows }));
+        const { rows, allRows, events } = loadIntrospectRows(c, { since: values.since, history: values.history });
+        const combined = [...clusters(rows, { includeStale: values.all, allRows }), ...scorerClusters(events)]
+          .sort((x, y) => y.count - x.count || x.key.localeCompare(y.key));
+        out(canonicalJson({ runs: rows.length, clusters: combined, rows }));
         break;
       }
       case "improve": {
         const cfg = loadConfig(c);
         const role = cfg.roles.find((r) => r.stage === "PRODUCE");
         if (!role) throw new EfkError("USAGE", "no PRODUCE role in this factory", "Add one to efk.yaml.");
-        const { rows, allRows } = loadIntrospectRows(c, { since: values.since, history: values.history });
-        const p = proposal(c.now().toISOString(), role.id, clusters(rows, { includeStale: values.all, allRows }), auditFactory(c));
+        const { rows, allRows, events } = loadIntrospectRows(c, { since: values.since, history: values.history });
+        const combined = [...clusters(rows, { includeStale: values.all, allRows }), ...scorerClusters(events)]
+          .sort((x, y) => y.count - x.count || x.key.localeCompare(y.key));
+        const p = proposal(c.now().toISOString(), role.id, combined, auditFactory(c));
         if (!p) {
           out({ ok: true, proposal: null });
           break;

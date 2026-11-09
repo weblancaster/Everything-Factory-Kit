@@ -86,6 +86,23 @@ describe("improve CLI", () => {
     expect(Object.values(board.tasks).some((t) => t.plan_id === planId && t.status === "queued")).toBe(false);
   });
 
+  test("AC-4b: scorer clusters are fed into improve", async () => {
+    const ctx = mkCtx({ now: () => new Date(at) });
+    expect((await cli(ctx, "init", "--from", draft(ctx))).code).toBe(0);
+
+    writeEvents(join(ctx.root, ".factory/events.jsonl"), [
+      env(1, "scored", { scorer_id: "generic-padding", run_id: "p.build-a1", flagged: true }),
+      env(2, "scored", { scorer_id: "generic-padding", run_id: "p.build-a2", flagged: true }),
+    ]);
+
+    const improved = await cli(ctx, "improve");
+    expect(improved.code).toBe(0);
+    const out = JSON.parse(improved.out) as { proposal: string | null };
+    expect(typeof out.proposal).toBe("string");
+    const yaml = readFileSync(join(ctx.root, out.proposal as string), "utf8");
+    expect(yaml).toContain("scorer:generic-padding");
+  });
+
   test("AC-5: clean fixture returns proposal null and does not create .factory/proposals", async () => {
     const ctx = mkCtx({ now: () => new Date(at) });
     expect((await cli(ctx, "init", "--from", draft(ctx))).code).toBe(0);
