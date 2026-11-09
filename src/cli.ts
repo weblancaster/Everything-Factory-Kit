@@ -30,6 +30,7 @@ import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
 import { auditFactory } from "./audit";
+import { skillsAdd, skillsApprove, skillsList, skillsRemove, skillsSuggest } from "./commands/skills";
 import { clusters, readRunFiles, runRows } from "./introspect";
 import { proposal } from "./improve";
 import type { Actor } from "./events";
@@ -126,7 +127,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         options: {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" }, "plan-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
-          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
+          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" }, query: { type: "string" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -145,7 +146,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       return 0;
     }
 
-    const interactive = (positionals[0] === "approve" && !(values["by-chat"] ?? false)) || (positionals[0] === "unlock");
+    const interactive = (positionals[0] === "approve" && !(values["by-chat"] ?? false)) || (positionals[0] === "unlock") || (positionals[0] === "skills" && positionals[1] === "approve");
     const c: Ctx = {
       ...ctx,
       expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion,
@@ -252,6 +253,29 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         }
         await watch(c, Number(values.port ?? 4747));
         break;
+      }
+      case "skills": {
+        if (a === "suggest") {
+          out(skillsSuggest(c, { role: values.role, query: values.query, json: values.json }));
+          break;
+        }
+        if (a === "list") {
+          out(skillsList(c));
+          break;
+        }
+        if (a === "add") {
+          out(skillsAdd(c, need(b, "skill source"), need(values.role, "--role <role>")));
+          break;
+        }
+        if (a === "approve") {
+          out(await skillsApprove(c, need(b, "skill name"), need(values.role, "--role <role>"), { byChat: values["by-chat"] ?? false }));
+          break;
+        }
+        if (a === "remove") {
+          out(skillsRemove(c, need(b, "skill name"), values.role));
+          break;
+        }
+        throw new EfkError("USAGE", "usage: efk skills <suggest|add|approve|remove|list>", "Run `efk --help`.");
       }
       default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Run `efk --help`.");
     }

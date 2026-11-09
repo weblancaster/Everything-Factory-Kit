@@ -7,6 +7,7 @@ const PLAIN: RegExp[] = [
   /\bxox[bp]-[A-Za-z0-9-]{10,}/g,
 ];
 const KV = /\b(key|token|secret|password)(\s*[=:]\s*)["']?[A-Za-z0-9+/=_-]{32,}["']?/gi;
+export const SECRET_NAME_PATTERN = /\b(?:[A-Z_]*(?:TOKEN|SECRET|API_KEY)|password)\b/i;
 
 export function scrubString(s: string): string {
   let out = s.replace(KV, (_m, k: string, sep: string) => `${k}${sep}${R}`);

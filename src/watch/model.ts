@@ -145,6 +145,9 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   plan_revised: (e) => `Plan ${e.plan_id ?? "(unknown)"} revised`,
   task_cancelled: (e) => `${e.task_id ?? "(task)"} cancelled`,
   workflow_imported: (e) => `Workflow imported: ${e.workflow_title ?? "(workflow)"}`,
+  skill_proposed: (e) => `Skill proposed: ${e.skill_name ?? "(skill)"} for ${e.role ?? "(role)"}`,
+  skill_approved: (e) => `Skill approved: ${e.skill_name ?? "(skill)"} for ${e.role ?? "(role)"}`,
+  skill_removed: (e) => `Skill removed: ${e.skill_name ?? "(skill)"}${e.role ? ` from ${e.role}` : ""}`,
 };
 
 const median = (vals: number[]): number | null => {

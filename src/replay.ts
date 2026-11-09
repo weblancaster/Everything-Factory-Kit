@@ -19,10 +19,20 @@ export type PlanState = {
   quote: string | null;
 };
 
+export type SkillRoleStatus = "pending" | "approved";
+export type SkillState = {
+  source: string;
+  sha: string;
+  dir_sha256: string;
+  files: Record<string, string>;
+  roles: Record<string, SkillRoleStatus>;
+};
+
 export type Board = {
   state_version: number;
   plans: Record<string, PlanState>;
   tasks: Record<string, TaskState>;
+  skills: Record<string, SkillState>;
 };
 
 const STATUSES: readonly string[] = [
@@ -31,7 +41,7 @@ const STATUSES: readonly string[] = [
 
 /** Pure fold: the board is nothing but a function of the event log. */
 export function replay(events: readonly Envelope[]): Board {
-  const board: Board = { state_version: 0, plans: {}, tasks: {} };
+  const board: Board = { state_version: 0, plans: {}, tasks: {}, skills: {} };
   for (const e of events) {
     board.state_version = e.state_version;
     if ((e.event === "plan_added" || e.event === "plan_revised") && e.plan_id) {
@@ -70,6 +80,48 @@ export function replay(events: readonly Envelope[]): Board {
         quote: e.quote ?? null,
       };
     }
+    if (e.event === "skill_proposed") {
+      const name = e.skill_name;
+      if (!name || !e.role || !e.skill_source || !e.skill_sha || !e.skill_dir_sha256 || !e.skill_files) continue;
+      const prev = board.skills[name] ?? {
+        source: e.skill_source,
+        sha: e.skill_sha,
+        dir_sha256: e.skill_dir_sha256,
+        files: e.skill_files,
+        roles: {},
+      };
+      board.skills[name] = {
+        source: e.skill_source,
+        sha: e.skill_sha,
+        dir_sha256: e.skill_dir_sha256,
+        files: e.skill_files,
+        roles: { ...prev.roles, [e.role]: "pending" },
+      };
+      continue;
+    }
+    if (e.event === "skill_approved") {
+      const name = e.skill_name;
+      if (!name || !e.role || !board.skills[name]) continue;
+      board.skills[name] = {
+        ...board.skills[name],
+        roles: { ...board.skills[name]!.roles, [e.role]: "approved" },
+      };
+      continue;
+    }
+    if (e.event === "skill_removed") {
+      const name = e.skill_name;
+      if (!name || !board.skills[name]) continue;
+      if (!e.role) {
+        delete board.skills[name];
+        continue;
+      }
+      const roles = { ...board.skills[name]!.roles };
+      delete roles[e.role];
+      if (Object.keys(roles).length === 0) delete board.skills[name];
+      else board.skills[name] = { ...board.skills[name]!, roles };
+      continue;
+    }
+
     if (!e.task_id) continue;
     if (e.event === "task_queued") {
       const prev = board.tasks[e.task_id];

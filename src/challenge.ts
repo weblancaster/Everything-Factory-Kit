@@ -28,6 +28,13 @@ export async function founderChallenge(ctx: Ctx, what: string): Promise<string> 
   return sha256(phrase);
 }
 
+export async function skillApprovalChallenge(ctx: Ctx, what: string): Promise<string> {
+  if (ctx.actor.kind === "agent") throw new EfkError("APPROVAL_REFUSED", "Skill approval is refused for agent actors.");
+  if (process.env.EFK_RUN_ID || process.env.EFK_CAPSULE_PATH)
+    throw new EfkError("APPROVAL_REFUSED", "Skill approval is refused from worker/check environments.");
+  return founderChallenge(ctx, what);
+}
+
 export async function founderApprovalProof(
   ctx: Ctx,
   cfg: Config,

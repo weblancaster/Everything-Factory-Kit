@@ -4,6 +4,9 @@ import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
 import { loadConfig } from "../config";
+import { readEvents } from "../events";
+import { replay } from "../replay";
+import { sha256 } from "../hash";
 import { filterEnv, interpolate, runWorker } from "../spawn";
 import { commandLookupCmd, runShell } from "../shell";
 
@@ -29,6 +32,7 @@ export function modelFamily(model: string): string {
 /** Static checks: config loads, adapters resolve, worker binaries exist, pull-mode env exposure is flagged. */
 export function doctor(ctx: Ctx): Finding[] {
   const cfg = loadConfig(ctx);
+  const b = replay(readEvents(ctx));
   const out: Finding[] = [{ level: "OK", code: "CONFIG_VALID", message: `${cfg.name}: ${cfg.roles.length} roles, ${cfg.checks.length} checks` }];
   for (const [name, a] of Object.entries(cfg.adapters)) {
     if (a.mode !== "run" || !a.worker_cmd) continue;
@@ -68,6 +72,24 @@ export function doctor(ctx: Ctx): Finding[] {
     if (a?.mode === "run") continue;
     out.push({ level: "WARN", code: "PULL_MODE_ENV_UNFILTERED", message: `role ${r.id} runs in pull mode: the host harness's full environment (including secrets) is visible to it; env_allow applies to run-loop only` });
   }
+
+  for (const [name, skill] of Object.entries(b.skills)) {
+    for (const [rel, recorded] of Object.entries(skill.files)) {
+      const p = fpath(ctx, "skills", "store", skill.dir_sha256, rel);
+      if (!existsSync(p) || sha256(readFileSync(p, "utf8")) !== recorded) {
+        out.push({ level: "WARN", code: "SKILL_HASH_MISMATCH", message: `skill ${name}: ${rel} hash mismatch` });
+      }
+    }
+  }
+
+  for (const role of cfg.roles.filter((r) => r.stage === "PRODUCE")) {
+    const hasApproved = Object.values(b.skills).some((s) => s.roles[role.id] === "approved");
+    if (!hasApproved) continue;
+    const adapter = role.adapter ? cfg.adapters[role.adapter] : undefined;
+    if (adapter?.mode === "run") continue;
+    out.push({ level: "WARN", code: "SKILLS_IN_PULL_MODE", message: `role ${role.id} has approved skills and runs in pull mode.` });
+  }
+
   return out;
 }
 

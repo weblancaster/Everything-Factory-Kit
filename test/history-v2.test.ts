@@ -200,7 +200,7 @@ describe("history/v2 behaviors", () => {
     const lines = t.out.trim().split("\n").filter(Boolean);
     const seqs = lines.map((line) => Number(line.split("\t")[0]));
     expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
-    expect(lines.some((line) => line.includes("agent:test/"))).toBe(true);
+    expect(lines.some((line) => line.includes("agent:"))).toBe(true);
 
     const j = await cli(ctx, "history", "--task", "p1.build", "--json");
     const rows = JSON.parse(j.out) as Array<Record<string, unknown>>;

@@ -32,4 +32,9 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>"], json: "text or canary JSON", supportsOpId: false },
   { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
   { verb: "render", args: "", flags: [], json: "{\"ok\":true}", supportsOpId: true },
+  { verb: "skills", args: "suggest", flags: ["--role <id>", "--query <text>", "--json"], json: "text or JSON suggestions", supportsOpId: false, help: "skills suggest [--role <id>] [--query <text>] [--json]" },
+  { verb: "skills", args: "add <source>", flags: ["--role <id>"], json: "{ok:true,name,...}", supportsOpId: true, help: "skills add <source> --role <id>" },
+  { verb: "skills", args: "approve <name>", flags: ["--role <id>"], json: "{ok:true}", supportsOpId: true, help: "skills approve <name> --role <id>" },
+  { verb: "skills", args: "remove <name>", flags: ["--role <id>"], json: "{ok:true}", supportsOpId: true, help: "skills remove <name> [--role <id>]" },
+  { verb: "skills", args: "list", flags: ["--json"], json: "board.skills JSON", supportsOpId: false, help: "skills list" },
 ] as const;
