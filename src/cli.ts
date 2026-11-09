@@ -129,7 +129,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" }, "plan-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
-          query: { type: "string" }, note: { type: "string" },
+          query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -195,7 +195,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out({ runs });
         break;
       }
-      case "skills": out(await skills(c, positionals.slice(1), { role: values.role, query: values.query, note: values.note, json: values.json, byChat: values["by-chat"] })); break;
+      case "skills": out(await skills(c, positionals.slice(1), {
+        role: values.role,
+        query: values.query,
+        note: values.note,
+        json: values.json,
+        byChat: values["by-chat"],
+        wide: values.wide,
+        candidate: values.candidate,
+      })); break;
       case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"] })); break;
       case "doctor": {
         const findings = doctor(c);

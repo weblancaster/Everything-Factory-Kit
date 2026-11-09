@@ -9,6 +9,12 @@ export type Check = { id: string; kind: "script"; command: string; timeout_sec: 
 export type TierRule = { match: { role?: string; artifact?: string; check?: string }; min_tier: Tier };
 export type ApprovalMode = "tty" | "chat";
 
+export type SkillsConfig = {
+  official_orgs: string[];
+  audit_cmd?: string;
+  audit_model?: string;
+};
+
 export type Config = {
   name: string;
   index?: string;
@@ -19,6 +25,7 @@ export type Config = {
   adapters: Record<string, Adapter>;
   tiers: { rules: TierRule[] };
   release: { command: string };
+  skills: SkillsConfig;
 };
 
 export const MAX_INDEX_LINES = 100;
@@ -123,6 +130,25 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
     if (r.body && lines(r.body) > MAX_ROLE_LINES) bad("ROLE_TOO_LONG", `roles/${r.id}.md is ${lines(r.body)} lines; max ${MAX_ROLE_LINES}`);
 
   const budgets = isObj(raw.budgets) ? raw.budgets : {};
+
+  const skillsRaw = isObj(raw.skills) ? raw.skills : {};
+  const officialRaw = Array.isArray(skillsRaw.official_orgs) ? skillsRaw.official_orgs : [];
+  const official_orgs: string[] = [];
+  for (const entry of officialRaw) {
+    if (typeof entry !== "string" || !/^[A-Za-z0-9-]+$/.test(entry)) {
+      bad("SKILLS_CONFIG_INVALID", "skills.official_orgs entries must match ^[A-Za-z0-9-]+$");
+      continue;
+    }
+    if (!official_orgs.includes(entry)) official_orgs.push(entry);
+  }
+  const audit_cmd = typeof skillsRaw.audit_cmd === "string" ? skillsRaw.audit_cmd.trim() : undefined;
+  if (skillsRaw.audit_cmd !== undefined && (!audit_cmd || audit_cmd.length === 0))
+    bad("SKILLS_CONFIG_INVALID", "skills.audit_cmd must be a non-empty string");
+  const audit_model = typeof skillsRaw.audit_model === "string" ? skillsRaw.audit_model.trim() : undefined;
+  if (skillsRaw.audit_model !== undefined && (!audit_model || audit_model.length === 0))
+    bad("SKILLS_CONFIG_INVALID", "skills.audit_model must be a non-empty string when set");
+  if (audit_cmd?.includes("{model}") && !audit_model)
+    bad("SKILLS_CONFIG_INVALID", "skills.audit_cmd uses {model} but skills.audit_model is not set");
   const rules: TierRule[] = [];
   for (const r of isObj(raw.tiers) && Array.isArray(raw.tiers.rules) ? raw.tiers.rules : []) {
     if (!isObj(r) || !isObj(r.match) || !(TIERS as readonly string[]).includes(String(r.min_tier))) {
@@ -159,6 +185,11 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       adapters,
       tiers: { rules },
       release: { command: release },
+      skills: {
+        official_orgs,
+        audit_cmd,
+        audit_model,
+      },
     },
   };
 }

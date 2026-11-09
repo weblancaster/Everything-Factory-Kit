@@ -14,7 +14,7 @@ export const EVENT_NAMES = [
   "verified_fail", "requeued", "reverify", "blocked_founder", "blocked", "released",
   "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
   "skill_proposed", "skill_approved", "skill_removed",
-  "skill_referenced", "skill_unreferenced", "role_prompt_approved",
+  "skill_referenced", "skill_unreferenced", "skill_audited", "role_prompt_approved",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
@@ -31,13 +31,13 @@ export const STRING_FIELDS = [
 export const OPTIONAL_STRING_FIELDS = [
   "approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id",
   "workflow_title", "workflow_source", "workflow_sha256",
-  "skill_name", "skill_source", "skill_sha", "skill_dir_sha256", "skill_url", "skill_note",
+  "skill_name", "skill_source", "skill_sha", "skill_dir_sha256", "skill_url", "skill_note", "skill_tier", "skill_audit_verdict",
   "prompt_sha256", "prompt_body",
 ] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
 export const BOOLEAN_FIELDS = ["merged_externally", "head_matches"] as const;
 export const OBJECT_FIELDS = ["skill_files"] as const;
-export const STRING_ARRAY_FIELDS = ["references"] as const;
+export const STRING_ARRAY_FIELDS = ["references", "skill_audit_reasons"] as const;
 
 export type Envelope = {
   ts: string;
@@ -75,7 +75,7 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     approved_via: null, quote_sha256: null, plan_body: null, plan_sha256: null, challenge_sha256: null, quote: null,
     workflow_title: null, workflow_source: null, workflow_sha256: null,
     skill_name: null, skill_source: null, skill_sha: null, skill_dir_sha256: null, skill_files: null,
-    skill_url: null, skill_note: null,
+    skill_url: null, skill_note: null, skill_tier: null, skill_audit_verdict: null,
     prompt_sha256: null, prompt_body: null, references: null,
     merged_externally: null, head_matches: null,
   };
@@ -150,6 +150,9 @@ export function upcastV1Event(e: Record<string, unknown>, opId: string): Envelop
     skill_files: null,
     skill_url: null,
     skill_note: null,
+    skill_tier: null,
+    skill_audit_verdict: null,
+    skill_audit_reasons: null,
     prompt_sha256: null,
     prompt_body: null,
     references: null,

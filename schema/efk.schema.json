@@ -162,6 +162,27 @@
         }
       }
     },
+    "skills": {
+      "type": "object",
+      "properties": {
+        "official_orgs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]+$"
+          },
+          "description": "Optional allowlist for official skill source orgs. Defaults are built in when empty."
+        },
+        "audit_cmd": {
+          "type": "string",
+          "description": "Command to run skill AI audit. Reads prompt on stdin and prints verdict on stdout."
+        },
+        "audit_model": {
+          "type": "string",
+          "description": "Model name substituted into skills.audit_cmd {model} placeholder."
+        }
+      }
+    },
     "adapters": {
       "type": "object",
       "additionalProperties": {
