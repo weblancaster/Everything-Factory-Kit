@@ -8,7 +8,7 @@ import { upcastV1Event, validateEvent, validateEventV1, type Envelope } from "..
 import { sha256 } from "../hash";
 
 export function migrate(ctx: Ctx): { ok: true; noop?: boolean; backup?: string } {
-  if (readFormatVersion(ctx) === 2) return { ok: true, noop: true };
+  if (readFormatVersion(ctx) === 3) return { ok: true, noop: true };
 
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   const backup = `.factory.bak-migrate-${ts}`;
@@ -100,11 +100,16 @@ export function migrate(ctx: Ctx): { ok: true; noop?: boolean; backup?: string }
       duration_ms: null,
       merged_externally: null,
       head_matches: null,
+      skill_url: null,
+      skill_note: null,
+      prompt_sha256: null,
+      prompt_body: null,
+      references: null,
     });
   }
 
   writeFileSync(fpath(ctx, "events.jsonl"), `${out.map((e) => JSON.stringify(e)).join("\n")}\n`);
-  writeFileSync(fpath(ctx, "format"), "2\n");
+  writeFileSync(fpath(ctx, "format"), "3\n");
   const b = replay(out);
   writeFileSync(fpath(ctx, "board.json"), canonicalJson(b));
   mkdirSync(fpath(ctx, "plans"), { recursive: true });
@@ -126,7 +131,7 @@ export function migrate(ctx: Ctx): { ok: true; noop?: boolean; backup?: string }
 
 export function migrateNeededFor(path: string): boolean {
   const formatPath = join(path, ".factory", "format");
-  if (existsSync(formatPath)) return readFileSync(formatPath, "utf8").trim() !== "2";
+  if (existsSync(formatPath)) return readFileSync(formatPath, "utf8").trim() !== "3";
   const log = join(path, ".factory", "events.jsonl");
   if (!existsSync(log)) return false;
   return readFileSync(log, "utf8").trim() !== "";

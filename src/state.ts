@@ -32,16 +32,20 @@ export function writeApprovals(ctx: Ctx, list: Approval[]): void {
 
 export const planSha = (ctx: Ctx, id: string): string => sha256(readFileSync(planPath(ctx, id)));
 
-export function readFormatVersion(ctx: Ctx): 1 | 2 {
+export function readFormatVersion(ctx: Ctx): 1 | 2 | 3 {
   const p = fpath(ctx, "format");
-  if (existsSync(p)) return readFileSync(p, "utf8").trim() === "2" ? 2 : 1;
+  if (existsSync(p)) {
+    const v = readFileSync(p, "utf8").trim();
+    if (v === "3") return 3;
+    return v === "2" ? 2 : 1;
+  }
   const log = fpath(ctx, "events.jsonl");
-  if (!existsSync(log)) return 2;
-  return readFileSync(log, "utf8").trim() === "" ? 2 : 1;
+  if (!existsSync(log)) return 3;
+  return readFileSync(log, "utf8").trim() === "" ? 3 : 1;
 }
 
 export function needsMigrate(ctx: Ctx): boolean {
-  return readFormatVersion(ctx) === 1;
+  return readFormatVersion(ctx) !== 3;
 }
 
 /** Throws if the plan is unapproved or edited since approval. */
@@ -152,7 +156,7 @@ export function mutate<T>(ctx: Ctx, fn: (tx: Tx) => T, opts: MutateOptions<T> = 
       const b = replay(events);
       writeFileSync(fpath(ctx, "board.json"), canonicalJson(b));
       syncDerivedViews(ctx, b);
-      writeFileSync(fpath(ctx, "format"), "2\n");
+      writeFileSync(fpath(ctx, "format"), "3\n");
     }
     lock.release();
   }
