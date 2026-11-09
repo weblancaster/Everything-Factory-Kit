@@ -19,19 +19,18 @@ export type PlanState = {
   quote: string | null;
 };
 
-export type SkillBoardEntry = {
-  source: string;
-  sha: string;
-  dir_sha256: string;
-  files: Record<string, string>;
-  roles: Record<string, "pending" | "approved">;
+export type RoleReference = { sha: string; url: string; note: string | null };
+export type RoleBoardEntry = {
+  approved_sha256: string | null;
+  approved_body: string | null;
+  references: Record<string, RoleReference>;
 };
 
 export type Board = {
   state_version: number;
   plans: Record<string, PlanState>;
   tasks: Record<string, TaskState>;
-  skills: Record<string, SkillBoardEntry>;
+  roles: Record<string, RoleBoardEntry>;
 };
 
 const STATUSES: readonly string[] = [
@@ -40,7 +39,14 @@ const STATUSES: readonly string[] = [
 
 /** Pure fold: the board is nothing but a function of the event log. */
 export function replay(events: readonly Envelope[]): Board {
-  const board: Board = { state_version: 0, plans: {}, tasks: {}, skills: {} };
+  const board: Board = { state_version: 0, plans: {}, tasks: {}, roles: {} };
+  const roleEntry = (roleId: string): RoleBoardEntry => {
+    const existing = board.roles[roleId];
+    if (existing) return existing;
+    const created: RoleBoardEntry = { approved_sha256: null, approved_body: null, references: {} };
+    board.roles[roleId] = created;
+    return created;
+  };
   for (const e of events) {
     board.state_version = e.state_version;
     if ((e.event === "plan_added" || e.event === "plan_revised") && e.plan_id) {
@@ -79,25 +85,35 @@ export function replay(events: readonly Envelope[]): Board {
         quote: e.quote ?? null,
       };
     }
-    if (e.event === "skill_proposed" && e.skill_name && e.skill_source && e.skill_sha && e.skill_dir_sha256 && e.skill_files && e.role) {
-      const prev = board.skills[e.skill_name];
-      board.skills[e.skill_name] = {
-        source: e.skill_source,
-        sha: e.skill_sha,
-        dir_sha256: e.skill_dir_sha256,
-        files: e.skill_files,
-        roles: { ...(prev?.roles ?? {}), [e.role]: "pending" },
-      };
+    if (e.event === "skill_referenced" && e.role && e.skill_source && e.skill_sha && e.skill_url) {
+      const entry = roleEntry(e.role);
+      entry.references[e.skill_source] = { sha: e.skill_sha, url: e.skill_url, note: e.skill_note ?? null };
     }
-    if (e.event === "skill_approved" && e.skill_name && e.role) {
-      const sk = board.skills[e.skill_name];
-      if (sk) sk.roles[e.role] = "approved";
+    if (e.event === "skill_unreferenced" && e.role && e.skill_source) {
+      const entry = roleEntry(e.role);
+      delete entry.references[e.skill_source];
+      if (!entry.approved_sha256 && Object.keys(entry.references).length === 0) delete board.roles[e.role];
     }
-    if (e.event === "skill_removed" && e.skill_name && e.role) {
-      const sk = board.skills[e.skill_name];
-      if (sk) {
-        delete sk.roles[e.role];
-        if (Object.keys(sk.roles).length === 0) delete board.skills[e.skill_name];
+    if (e.event === "role_prompt_approved" && e.role) {
+      const entry = roleEntry(e.role);
+      const prevRefs = entry.references;
+      entry.approved_sha256 = e.prompt_sha256 ?? null;
+      entry.approved_body = e.prompt_body ?? null;
+      entry.references = {};
+      for (const ref of e.references ?? []) {
+        const idx = ref.lastIndexOf("@");
+        if (idx <= 0) continue;
+        const source = ref.slice(0, idx);
+        const sha = ref.slice(idx + 1);
+        if (!source || !sha) continue;
+        const prev = prevRefs[source];
+        entry.references[source] = { sha, url: prev?.url ?? "", note: prev?.note ?? null };
+      }
+      for (const [source, ref] of Object.entries(entry.references)) {
+        if (ref.url) continue;
+        const slash = source.split("/").slice(0, 2).join("/");
+        const dir = source.split("/").slice(2).join("/");
+        ref.url = `https://github.com/${slash}/tree/${ref.sha}${dir ? `/${dir}` : ""}`;
       }
     }
 
@@ -130,6 +146,10 @@ export function replay(events: readonly Envelope[]): Board {
     if (e.status === "queued") t.queued_seq = e.seq;
     if (e.plan_sha256) t.queued_plan_sha256 = e.plan_sha256;
     if (e.event === "task_cancelled") t.status = "cancelled";
+  }
+  for (const [roleId, entry] of Object.entries(board.roles)) {
+    if (entry.approved_sha256 || Object.keys(entry.references).length > 0) continue;
+    delete board.roles[roleId];
   }
   return board;
 }

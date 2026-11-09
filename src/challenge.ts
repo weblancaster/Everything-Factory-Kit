@@ -28,11 +28,11 @@ export async function founderChallenge(ctx: Ctx, what: string): Promise<string> 
   return sha256(phrase);
 }
 
-export function assertSkillApprovalAllowed(): void {
+export function assertRolePromptApprovalAllowed(): void {
   if ((process.env.EFK_ACTOR ?? "").startsWith("agent:"))
-    throw new EfkError("APPROVAL_REFUSED", "Skill approval is refused for agent actors.", "Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.");
+    throw new EfkError("APPROVAL_REFUSED", "Role prompt approval is refused for agent actors.", "Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.");
   if (process.env.EFK_RUN_ID || process.env.EFK_CAPSULE_PATH)
-    throw new EfkError("APPROVAL_REFUSED", "Skill approval is refused from worker/check environments.", "Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.");
+    throw new EfkError("APPROVAL_REFUSED", "Role prompt approval is refused from worker/check environments.", "Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.");
 }
 
 export async function founderApprovalProof(

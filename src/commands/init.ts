@@ -30,9 +30,9 @@ export function init(ctx: Ctx, draftPath: string): void {
   writeFileSync(join(ctx.root, "FACTORY.md"), factoryMd);
   if (!existsSync(join(ctx.root, "AGENTS.md"))) writeFileSync(join(ctx.root, "AGENTS.md"), renderAgentsMd(factoryMd)); // never clobbers a hand-written AGENTS.md
   writeFileSync(fpath(ctx, "events.jsonl"), "");
-  writeFileSync(fpath(ctx, "format"), "2\n");
+  writeFileSync(fpath(ctx, "format"), "3\n");
   writeFileSync(fpath(ctx, "lessons.jsonl"), "");
-  writeFileSync(fpath(ctx, "board.json"), canonicalJson({ state_version: 0, plans: {}, tasks: {}, skills: {} }));
+  writeFileSync(fpath(ctx, "board.json"), canonicalJson({ state_version: 0, plans: {}, tasks: {}, roles: {} }));
   const gi = join(ctx.root, ".gitignore");
   const cur = existsSync(gi) ? readFileSync(gi, "utf8") : "";
   if (!cur.includes(".factory/artifacts")) writeFileSync(gi, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}.factory/artifacts/\n.factory/lock\n.factory/runs/*/worker.log\n.worktrees/\n`);

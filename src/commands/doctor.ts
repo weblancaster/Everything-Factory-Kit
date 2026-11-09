@@ -13,7 +13,7 @@ import { commandLookupCmd, runShell } from "../shell";
 export type Finding = { level: "OK" | "WARN" | "ERROR"; code: string; message: string };
 
 const firstWord = (cmd: string) => cmd.trim().split(/\s+/)[0] ?? "";
-const relativeSkillPath = (root: string, p: string) => relative(root, p) || p;
+const relativePath = (root: string, p: string) => relative(root, p) || p;
 const onPath = (bin: string, platform: NodeJS.Platform = process.platform) => runShell(commandLookupCmd(bin, platform), { stdio: "ignore", platform }).status === 0;
 const isExecutableFile = (p: string, platform: NodeJS.Platform = process.platform) => {
   try {
@@ -68,25 +68,25 @@ export function doctor(ctx: Ctx): Finding[] {
     }
   }
   const board = replay(readEvents(ctx));
-  for (const [name, sk] of Object.entries(board.skills ?? {})) {
-    for (const [file, expected] of Object.entries(sk.files)) {
-      const p = fpath(ctx, "skills", "store", sk.dir_sha256, file);
-      if (!existsSync(p)) {
-        out.push({ level: "WARN", code: "SKILL_HASH_MISMATCH", message: `skill ${name}: missing ${relativeSkillPath(ctx.root, p)}` });
-        continue;
-      }
-      const got = sha256(readFileSync(p));
-      if (got !== expected) out.push({ level: "WARN", code: "SKILL_HASH_MISMATCH", message: `skill ${name}: ${relativeSkillPath(ctx.root, p)} hash mismatch` });
-    }
-  }
 
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE" || x.stage === "VERIFY")) {
     const a = r.adapter ? cfg.adapters[r.adapter] : undefined;
     if (a?.mode === "run") continue;
     out.push({ level: "WARN", code: "PULL_MODE_ENV_UNFILTERED", message: `role ${r.id} runs in pull mode: the host harness's full environment (including secrets) is visible to it; env_allow applies to run-loop only` });
 
-    const hasApprovedSkill = Object.values(board.skills ?? {}).some((s) => s.roles[r.id] === "approved");
-    if (hasApprovedSkill) out.push({ level: "WARN", code: "SKILLS_IN_PULL_MODE", message: `role ${r.id} has approved skills in pull mode; environment is unfiltered.` });
+  }
+
+  for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE")) {
+    const entry = board.roles[r.id];
+    const hasGate = Boolean(entry?.approved_sha256) || Object.keys(entry?.references ?? {}).length > 0;
+    if (!hasGate || !entry?.approved_sha256) continue;
+    const p = fpath(ctx, "roles", `${r.id}.md`);
+    if (!existsSync(p)) {
+      out.push({ level: "WARN", code: "ROLE_PROMPT_UNAPPROVED_EDIT", message: `role ${r.id}: missing ${relativePath(ctx.root, p)}` });
+      continue;
+    }
+    if (sha256(readFileSync(p, "utf8")) !== entry.approved_sha256)
+      out.push({ level: "WARN", code: "ROLE_PROMPT_UNAPPROVED_EDIT", message: `role ${r.id}: ${relativePath(ctx.root, p)} differs from approved prompt` });
   }
   return out;
 }

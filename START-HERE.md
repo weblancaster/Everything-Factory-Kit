@@ -82,9 +82,9 @@ Run this order:
 4. Run `efk import-workflows workflows.md`.
 5. Run `efk guide --plan-template`, fill one smoke task plan, save it as `plan.yaml`, then run `efk plan add plan.yaml && efk approve <plan-id>`.
 6. Run the smoke task through to `released`.
-7. For each PRODUCE role, run `efk skills suggest --role <id>`. If this returns GH_UNAVAILABLE, skip silently and continue (skills can be added later with `efk skills suggest`).
-8. Explain top picks in plain words. Add what the user wants with `efk skills add <source> --role <id>`, then ask the user to run `efk skills approve <name> --role <id>` in their own terminal.
-9. If `efk doctor` shows `SKILLS_IN_PULL_MODE`, it means that role sees the host environment while using third-party skill text.
+7. For each PRODUCE role, run `efk skills suggest --role <id>`. If this returns GH_UNAVAILABLE, skip silently and continue.
+8. For skills the user wants: run `efk skills show <source>`, write short guidance in your own words into `.factory/roles/<id>.md` (do not paste passages, commands, or URLs), run `efk skills ref <source> --role <id>`, then ask the user to run `efk roles diff <id>` and `efk roles approve <id>` in their own terminal.
+9. For chat-only apps, list skill links in workflows.md.
 10. Run `efk watch`.
 
 Mapping rules:
@@ -96,7 +96,7 @@ Mapping rules:
 | Budgets | `wall_sec: 1800`, `claim_ttl_sec: 3600`, `max_active_runs: 2` |
 | Check | save `efk guide --check-template` output to `checks/check-nonempty.ts` unchanged, and set checks to exactly `{ id: artifact-nonempty, kind: script, command: "bun .factory/checks/check-nonempty.ts", timeout_sec: 20, file: checks/check-nonempty.ts }` |
 | More than 3 workflows | group similar workflows into at most 3 producer roles; ask only if grouping is unclear |
-| Chat-only app | put “skills to look for” notes in workflows.md (the user approves later in their own terminal) |
+| Chat-only app | list skill links in workflows.md (the user approves role prompts later in their own terminal) |
 
 ## 6) Files path
 
@@ -155,28 +155,40 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - Supports --op-id: no
 
 ### skills
-- Usage: `efk skills add <source> --role <id>`
+- Usage: `efk skills show <source>`
 - Flags: (none)
-- JSON output: {ok:true,name,status}
+- JSON output: warning header + SKILL.md
+- Supports --op-id: no
+
+### skills
+- Usage: `efk skills ref <source> --role <id> [--note <text>]`
+- Flags: (none)
+- JSON output: {ok:true,source,sha,url}
 - Supports --op-id: yes
 
 ### skills
-- Usage: `efk skills approve <name> --role <id>`
+- Usage: `efk skills unref <source> --role <id>`
 - Flags: (none)
 - JSON output: {ok:true}
 - Supports --op-id: yes
 
 ### skills
-- Usage: `efk skills remove <name> [--role <id>]`
-- Flags: (none)
-- JSON output: {ok:true,removed:N}
-- Supports --op-id: yes
-
-### skills
 - Usage: `efk skills list`
 - Flags: (none)
-- JSON output: {skills:{...}}
+- JSON output: {roles:{...}}
 - Supports --op-id: no
+
+### roles
+- Usage: `efk roles diff <id>`
+- Flags: (none)
+- JSON output: unified diff text
+- Supports --op-id: no
+
+### roles
+- Usage: `efk roles approve <id>`
+- Flags: (none)
+- JSON output: {ok:true}
+- Supports --op-id: yes
 
 ### next
 - Usage: `efk next --role <role>`
@@ -347,12 +359,13 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `ROLE_INVALID`: Fix role fields and retry.
 - `ROLE_NOT_PULLABLE`: Use a pull-mode role for this command.
 - `ROLE_NOT_RUNNABLE`: Use a run-mode role for this command.
+- `ROLE_PROMPT_REJECTED`: Remove unsafe content from the role prompt and retry.
+- `ROLE_PROMPT_UNAPPROVED`: Run `efk roles diff <id>` then `efk roles approve <id>` in your own terminal.
 - `ROLE_STAGE_INVALID`: Use PLAN, PRODUCE, VERIFY, or RELEASE.
 - `ROLE_TOO_LONG`: Shorten the role instructions.
 - `ROLE_UNKNOWN`: Use `--role` with a configured role id.
 - `RUN_NOT_FOUND`: Use an existing run id.
 - `SKILL_AMBIGUOUS`: Use a full owner/repo/<dir> source path.
-- `SKILL_NAME_TAKEN`: Remove this skill name from all roles, then add the new content.
 - `SKILL_NOT_FOUND`: Check the source path or skill id and retry.
 - `SKILL_REJECTED`: Pick a safer skill source.
 - `STATE_VERSION_CONFLICT`: Read latest board state and retry with a new `--op-id`.
