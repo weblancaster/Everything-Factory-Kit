@@ -106,6 +106,10 @@ describe("history/v2 behaviors", () => {
     expect(missing("actor")).toBe("actor");
     expect(missing("op_id")).toBe("op_id");
     expect(missing("parent_version")).toBe("parent_version");
+
+    const withUsage = { ...e, input_tokens: 1, output_tokens: 2, cost_usd: 0.5, usage_source: "estimate" };
+    expect(validateEvent(withUsage)).toBeNull();
+    expect(validateEvent({ ...e, input_tokens: -1 })).toBe("input_tokens");
   });
 
   test("AC-2: idempotent retry for next and approve by op-id", async () => {

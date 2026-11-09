@@ -878,6 +878,133 @@ describe("telemetry", () => {
     expect((bad?.duration_ms ?? -1)).toBeGreaterThanOrEqual(0);
   });
 
+  test("usage_log validation: invalid value or missing --mode json is CONFIG_INVALID", async () => {
+    const ctxBadValue = mkCtx();
+    const badValue = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+    badValue.adapters = { w: { mode: "run", worker_cmd: postWorker(240), usage_log: "other" } };
+    writer(badValue).adapter = "w";
+    const badValueDir = join(ctxBadValue.root, "draft");
+    mkdirSync(badValueDir, { recursive: true });
+    cpSync(join(FIXTURES, "checks"), join(badValueDir, "checks"), { recursive: true });
+    const badValuePath = join(badValueDir, "draft.json");
+    writeFileSync(badValuePath, JSON.stringify(badValue));
+    expect(errCode(await cli(ctxBadValue, "validate", badValuePath))).toBe("CONFIG_INVALID");
+
+    const ctxBadCmd = mkCtx();
+    const badCmd = Bun.YAML.parse(readFileSync(join(FIXTURES, "social.yaml"), "utf8")) as Obj;
+    badCmd.adapters = { w: { mode: "run", worker_cmd: postWorker(240), usage_log: "pi-json" } };
+    writer(badCmd).adapter = "w";
+    const badCmdDir = join(ctxBadCmd.root, "draft");
+    mkdirSync(badCmdDir, { recursive: true });
+    cpSync(join(FIXTURES, "checks"), join(badCmdDir, "checks"), { recursive: true });
+    const badCmdPath = join(badCmdDir, "draft.json");
+    writeFileSync(badCmdPath, JSON.stringify(badCmd));
+    expect(errCode(await cli(ctxBadCmd, "validate", badCmdPath))).toBe("CONFIG_INVALID");
+  });
+
+  test("usage precedence: adapter usage_log overrides self-reported usage", async () => {
+    const ctx = mkCtx();
+    const worker = [
+      "echo --mode json >/dev/null",
+      `printf '%s\\n' '${JSON.stringify({ type: "message_end", message: { role: "assistant", usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: { total: 0.6, totalFromProvider: false } } } })}'`,
+      "d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; printf ok > $d/x.txt",
+      `printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/x.txt"],"usage":{"input_tokens":111,"output_tokens":222,"cost_usd":9.99,"source":"self"}}' "$EFK_RUN_ID" > "$EFK_RUN_DIR/result.json"`,
+    ].join("; ");
+
+    await socialFactory(worker, (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: worker, usage_log: "pi-json" } };
+      writer(d).adapter = "w";
+    }, ctx);
+
+    const out = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const run = out.runs[0]!.run_id;
+    const submitted = readEvents(ctx).find((e) => e.event === "submitted" && e.run_id === run);
+    expect(submitted?.input_tokens).toBe(8);
+    expect(submitted?.output_tokens).toBe(2);
+    expect(submitted?.cost_usd).toBe(0.6);
+    expect(submitted?.usage_source).toBe("estimate");
+  });
+
+  test("AC-8 usage adds exactly four event keys", async () => {
+    const withoutUsageCtx = mkCtx();
+    await socialFactory(postWorker(240), (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: postWorker(240) } };
+      writer(d).adapter = "w";
+    }, withoutUsageCtx);
+    const withoutUsageRun = JSON.parse((await cli(withoutUsageCtx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const submittedWithoutUsage = readEvents(withoutUsageCtx).find((e) => e.event === "submitted" && e.run_id === withoutUsageRun.runs[0]!.run_id);
+
+    const withUsageCtx = mkCtx();
+    const fixtureLines = readFileSync(join(import.meta.dir, "fixtures", "pi-worker.log"), "utf8").trim().split("\n");
+    const usagePreamble = fixtureLines.map((line) => `printf '%s\\n' '${line.replaceAll("'", "'\\\"'\\\"'")}'`).join("; ");
+    const worker = [
+      "echo --mode json >/dev/null",
+      usagePreamble,
+      "d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; printf ok > $d/x.txt",
+      `printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/x.txt"]}' "$EFK_RUN_ID" > "$EFK_RUN_DIR/result.json"`,
+    ].join("; ");
+
+    await socialFactory(worker, (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: worker, usage_log: "pi-json" } };
+      writer(d).adapter = "w";
+    }, withUsageCtx);
+    const withUsageRun = JSON.parse((await cli(withUsageCtx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const submittedWithUsage = readEvents(withUsageCtx).find((e) => e.event === "submitted" && e.run_id === withUsageRun.runs[0]!.run_id);
+
+    expect(submittedWithoutUsage).toBeTruthy();
+    expect(submittedWithUsage).toBeTruthy();
+
+    const extraKeys = Object.keys(submittedWithUsage!).filter((k) => !Object.keys(submittedWithoutUsage!).includes(k)).sort();
+    expect(extraKeys).toEqual(["cost_usd", "input_tokens", "output_tokens", "usage_source"]);
+  });
+
+  test("failed attempts from run-loop carry usage (RESULT_INVALID, CLAIM_EXPIRED, review_failed)", async () => {
+    const line = JSON.stringify({
+      type: "message_end",
+      message: { role: "assistant", usage: { input: 2, output: 3, cacheRead: 4, cacheWrite: 1, cost: { total: 0.5, totalFromProvider: false } } },
+    });
+
+    const invalidCtx = mkCtx();
+    const invalidWorker = `echo --mode json >/dev/null; printf '%s\\n' '${line}'`;
+    await socialFactory(invalidWorker, (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: invalidWorker, usage_log: "pi-json" } };
+      writer(d).adapter = "w";
+    }, invalidCtx);
+    const invalidRun = JSON.parse((await cli(invalidCtx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const invalidEv = readEvents(invalidCtx).find((e) => e.event === "RESULT_INVALID" && e.run_id === invalidRun.runs[0]!.run_id);
+    expect(invalidEv?.input_tokens).toBe(7);
+    expect(invalidEv?.usage_source).toBe("estimate");
+
+    const timeoutCtx = mkCtx({ graceMs: 200 });
+    const timeoutWorker = `echo --mode json >/dev/null; printf '%s\\n' '${line}'; sleep 999`;
+    await socialFactory(timeoutWorker, (d) => {
+      d.adapters = { w: { mode: "run", worker_cmd: timeoutWorker, usage_log: "pi-json" } };
+      writer(d).adapter = "w";
+      (d.budgets as Obj).wall_sec = 2;
+    }, timeoutCtx);
+    const timeoutRun = JSON.parse((await cli(timeoutCtx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const timeoutEv = readEvents(timeoutCtx).find((e) => e.event === "CLAIM_EXPIRED" && e.run_id === timeoutRun.runs[0]!.run_id);
+    expect(timeoutEv?.input_tokens).toBe(7);
+    expect(timeoutEv?.usage_source).toBe("estimate");
+
+    const reviewCtx = mkCtx();
+    await socialFactory(postWorker(240), (d) => {
+      d.adapters = {
+        w: { mode: "run", worker_cmd: postWorker(240) },
+        r: { mode: "run", worker_cmd: `echo --mode json >/dev/null; printf '%s\\n' '${line}'; exit 1`, usage_log: "pi-json" },
+      };
+      writer(d).adapter = "w";
+      const reviewer = (d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj;
+      reviewer.adapter = "r";
+      reviewer.env_allow = ["PATH"];
+    }, reviewCtx);
+    await cli(reviewCtx, "run-loop", "--role", "writer", "--once");
+    const reviewRun = JSON.parse((await cli(reviewCtx, "run-loop", "--role", "brand-checker", "--once")).out) as { runs: { run_id: string }[] };
+    const reviewEv = readEvents(reviewCtx).find((e) => e.event === "review_failed" && e.run_id === reviewRun.runs[0]!.run_id);
+    expect(reviewEv?.input_tokens).toBe(7);
+    expect(reviewEv?.usage_source).toBe("estimate");
+  });
+
   test("telemetry AC-6: pull mode submit keeps ctx harness/model and null duration", async () => {
     const ctx = mkCtx({ harness: "h", model: "m" });
     await socialFactory("true", (d) => delete writer(d).adapter, ctx);

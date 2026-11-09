@@ -277,6 +277,18 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
     writeFileSync(join(ctx.root, ".factory/runs", run_id, "result.json"), '{"nope":1}');
     expect(errCode(await cli(ctx, "submit", run_id))).toBe("RESULT_INVALID");
   });
+
+  test("RESULT_INVALID: malformed usage in result.json ends attempt", async () => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    writeFileSync(
+      join(ctx.root, ".factory/runs", run_id, "result.json"),
+      JSON.stringify({ summary: "ok", artifacts: [], usage: { input_tokens: -1, output_tokens: 1, cost_usd: 0, source: "self" } }),
+    );
+    expect(errCode(await cli(ctx, "submit", run_id))).toBe("RESULT_INVALID");
+    expect(task(ctx).status).toBe("queued");
+    expect(task(ctx).last_error).toBe("RESULT_INVALID");
+  });
   test("CLAIM_EXPIRED at any CLI call -> queued", async () => {
     let now = Date.now();
     const ctx = await started({ now: () => new Date(now) });
@@ -299,6 +311,23 @@ describe("tamper (AC-8) and failure table (AC-17)", () => {
     await cli(ctx, "submit", run_id);
     await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "cited"));
     expect(events(ctx).find((e) => e.event === "verified_fail")?.error_code).toBe("CHECK_TIMEOUT");
+  });
+
+  test("verify ignores malformed usage in review.json", async () => {
+    const ctx = await started();
+    const { run_id } = await pull(ctx);
+    produce(ctx, run_id, PASS);
+    await cli(ctx, "submit", run_id);
+
+    const reviewPath = join(ctx.root, ".factory/runs", run_id, "review.json");
+    writeFileSync(reviewPath, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "ok" }], usage: { input_tokens: -2 } }));
+    const out = await cli(ctx, "verify", run_id, "--verdict", reviewPath);
+    expect(out.code).toBe(0);
+
+    const ev = events(ctx).find((e) => e.event === "verified_pass" && e.run_id === run_id);
+    expect(ev).toBeDefined();
+    expect(ev?.input_tokens).toBeUndefined();
+    expect(ev?.usage_source).toBeUndefined();
   });
   const readyForRelease = async (releaseCommand: string) => {
     const ctx = mkCtx();

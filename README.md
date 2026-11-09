@@ -73,6 +73,12 @@ Runnable references in `examples/<dir>/` (factory.yaml, plan.yaml, checks, pass/
 
 Run `efk watch` to open a read-only local view of the PLAN -> PRODUCE -> VERIFY -> RELEASE pipeline.
 
+Cost telemetry is available in `efk stats` as `.cost` (tokens and USD by role/model, plus cost per released task). Example:
+
+```sh
+efk stats | jq .cost
+```
+
 The watch UI is localhost-only (`127.0.0.1` bind).
 
 ## Built by itself

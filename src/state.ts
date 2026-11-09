@@ -6,6 +6,7 @@ import { appendLine, buildEvent, readEvents, type EmitInput, type Envelope, type
 import { acquireLock } from "./lock";
 import { canonicalJson, replay, type Board, type TaskState } from "./replay";
 import { sha256 } from "./hash";
+import type { Usage } from "./usage";
 
 export type Approval = {
   plan_id: string;
@@ -64,7 +65,7 @@ export type Tx = {
   emit: (p: EmitInput) => Envelope;
   board: () => Board;
   /** Ends the current attempt: back to queued, or blocked_founder once the lineage has used 2 attempts. */
-  endAttempt: (t: TaskState, code: "TAMPER_DETECTED" | "RESULT_INVALID" | "CLAIM_EXPIRED", durationMs?: number) => void;
+  endAttempt: (t: TaskState, code: "TAMPER_DETECTED" | "RESULT_INVALID" | "CLAIM_EXPIRED", durationMs?: number, usage?: Usage | null) => void;
 };
 
 const MAX_ATTEMPTS = 2;
@@ -132,12 +133,18 @@ export function mutate<T>(ctx: Ctx, fn: (tx: Tx) => T, opts: MutateOptions<T> = 
     const board = () => replay(events);
     const tx: Tx = {
       ctx, cfg, emit, board,
-      endAttempt: (t, code, durationMs) => {
+      endAttempt: (t, code, durationMs, usage) => {
         emit({
           event: code, task_id: t.task_id, plan_id: t.plan_id, run_id: t.run_id, lineage_id: t.lineage_id, role: t.role,
           tier: t.tier, attempt: t.attempt, error_code: code,
           status: t.attempt - t.attempt_base >= MAX_ATTEMPTS ? "blocked_founder" : "queued",
           duration_ms: durationMs ?? null,
+          ...(usage ? {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cost_usd: usage.cost_usd,
+            usage_source: usage.source,
+          } : {}),
         });
       },
     };

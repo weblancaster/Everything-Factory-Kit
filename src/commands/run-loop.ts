@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
@@ -9,6 +9,7 @@ import { artifactsDir, runDir } from "../state";
 import { replay } from "../replay";
 import { readEvents } from "../events";
 import { scrubValue } from "../scrub";
+import { usageFromPiLog } from "../usage";
 
 export type ReviewFailureReason = "timeout" | "exit_nonzero" | "review_missing" | "review_not_json" | "criteria_not_array";
 export type LoopRun = {
@@ -70,8 +71,10 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
     });
     const started = Date.now();
     const workerLogPath = resolve(fpath(ctx, "runs", n.run_id, "worker.log"));
+    const workerLogOffset = existsSync(workerLogPath) ? statSync(workerLogPath).size : 0;
     const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: workerLogPath });
     const durationMs = Math.max(0, Math.round(Date.now() - started));
+    const usage = adapter.usage_log === "pi-json" ? usageFromPiLog(workerLogPath, workerLogOffset) : undefined;
 
     if (role.stage === "VERIFY") {
       const review = join(dir, "review.json");
@@ -84,18 +87,18 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
           error_code: bad,
           worker_log: workerLogPath,
         });
-        const { blocked } = reviewFailed(runCtx, n.run_id, bad, durationMs);
+        const { blocked } = reviewFailed(runCtx, n.run_id, bad, durationMs, usage);
         results.push({ run_id: n.run_id, outcome: blocked ? "blocked" : "review_failed", exit_code: w.code, error_code: blocked ? "REVIEW_FAILED_TWICE" : bad, reason });
       } else {
-        verify(runCtx, n.run_id, review, durationMs);
+        verify(runCtx, n.run_id, review, durationMs, usage);
         results.push({ run_id: n.run_id, outcome: "verified", exit_code: w.code });
       }
     } else if (w.timedOut) {
-      expireAttempt(runCtx, n.run_id, durationMs);
+      expireAttempt(runCtx, n.run_id, durationMs, usage);
       results.push({ run_id: n.run_id, outcome: "timeout", exit_code: w.code, error_code: "CLAIM_EXPIRED" });
     } else {
       try {
-        submit(runCtx, n.run_id, durationMs);
+        submit(runCtx, n.run_id, durationMs, usage);
         results.push({ run_id: n.run_id, outcome: "submitted", exit_code: w.code });
       } catch (e) {
         if (!(e instanceof EfkError)) throw e;
