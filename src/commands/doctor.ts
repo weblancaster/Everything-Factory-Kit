@@ -11,6 +11,7 @@ import { sha256 } from "../hash";
 import { commandLookupCmd, runShell } from "../shell";
 
 export type Finding = { level: "OK" | "WARN" | "ERROR"; code: string; message: string };
+export type SkillsAuditStatus = "configured" | "not configured";
 
 const firstWord = (cmd: string) => cmd.trim().split(/\s+/)[0] ?? "";
 const relativePath = (root: string, p: string) => relative(root, p) || p;
@@ -28,6 +29,10 @@ const isExecutableFile = (p: string, platform: NodeJS.Platform = process.platfor
 export function modelFamily(model: string): string {
   const tail = (model.split("/").pop() ?? model).toLowerCase();
   return /^[^-.]+/.exec(tail)?.[0] ?? tail;
+}
+
+export function skillsAuditStatus(ctx: Ctx): SkillsAuditStatus {
+  return loadConfig(ctx).skills.audit_cmd ? "configured" : "not configured";
 }
 
 /** Static checks: config loads, adapters resolve, worker binaries exist, pull-mode env exposure is flagged. */

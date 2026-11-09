@@ -37,7 +37,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "unlock", args: "--force", flags: [], json: "{\"ok\":true,...}", supportsOpId: true },
   { verb: "watch", args: "", flags: ["--port <n>", "--once"], json: "view text with --once", supportsOpId: false },
   { verb: "run-loop", args: "--role <role>", flags: ["--once"], json: "{\"runs\":[...]}", supportsOpId: false },
-  { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>"], json: "text or canary JSON", supportsOpId: false },
+  { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>", "--json"], json: "text or {skills_audit,findings[,canary,adapter,nonce]}", supportsOpId: false },
   { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
   { verb: "render", args: "", flags: [], json: "{\"ok\":true}", supportsOpId: true },
 ] as const;

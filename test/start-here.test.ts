@@ -96,6 +96,25 @@ describe("START-HERE", () => {
     expect(md.split("<checkout>").length - 1).toBe(1);
   });
 
+  test("AC-1: START-HERE includes harness-safe audit_cmd setup before skills suggest", () => {
+    const md = read(START);
+    const iAudit = md.indexOf("Before any skills command, set `skills.audit_cmd`");
+    const iSuggest = md.indexOf("For each PRODUCE role, run `efk skills suggest --role <id>`");
+    expect(iAudit).toBeGreaterThan(-1);
+    expect(iSuggest).toBeGreaterThan(iAudit);
+    expect(md).toContain("pi -p --no-tools --no-session --model {model}");
+    expect(md).toContain("claude -p --tools \"\" --model {model}");
+  });
+
+  test("AC-2: skills step stops on SKILL_AUDIT_UNAVAILABLE and forbids non-efk skill routes", () => {
+    const md = read(START);
+    expect(md).toContain("SKILL_AUDIT_UNAVAILABLE");
+    expect(md).toContain("stop the skills step immediately (do not retry per skill)");
+    expect(md).toContain("Never read a skill by any other route");
+    expect(md).toContain("no curl, browser, gh api, or raw.githubusercontent");
+    expect(md).toContain("only `efk skills show` after a pass");
+  });
+
   test("AC-6: COMMANDS registry and generated reference include guide template flags", async () => {
     const guideSpec = COMMANDS.find((c) => c.verb === "guide");
     expect(guideSpec?.flags).toContain("--draft-template");
