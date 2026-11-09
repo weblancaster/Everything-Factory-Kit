@@ -148,3 +148,29 @@ describe("site quick start", () => {
     expect(bytes).toBeLessThan(150000);
   });
 });
+
+describe("site analytics + CSP", () => {
+  const tag = /<script defer src="\/[^"]+\/script\.js"><\/script>/g;
+  for (const file of ["index.html", "404.html"]) {
+    test(`${file} has exactly one analytics script tag`, () => {
+      expect(read(join(SITE, file)).match(tag)?.length).toBe(1);
+    });
+  }
+
+  const csp = (JSON.parse(read(join(SITE, "vercel.json"))) as {
+    headers: { headers: { key: string; value: string }[] }[];
+  }).headers.flatMap((h) => h.headers).find((h) => h.key === "Content-Security-Policy")?.value ?? "";
+  const directive = (name: string) =>
+    csp.split(";").map((d) => d.trim()).find((d) => d.startsWith(`${name} `));
+
+  test("script-src allows self and not unsafe-inline", () => {
+    expect(directive("script-src")).toContain("'self'");
+    expect(directive("script-src")).not.toContain("'unsafe-inline'");
+  });
+
+  test("connect-src is absent (falls back to default-src 'self') or allows self", () => {
+    const d = directive("connect-src");
+    if (d) expect(d).toContain("'self'");
+    else expect(directive("default-src")).toContain("'self'");
+  });
+});
