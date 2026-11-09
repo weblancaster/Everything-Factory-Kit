@@ -1,15 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { loadConfig, type Role } from "./config";
 import { fpath, type Ctx } from "./ctx";
 import { EfkError } from "./errors";
-import { sha256 } from "./hash";
-import { replay, type Board } from "./replay";
-import { hasSecretPattern } from "./scrub";
+import { replay } from "./replay";
+import { hasSecretPattern, scrubString } from "./scrub";
 import { mutate, type Tx } from "./state";
 import { readEvents } from "./events";
-import { assertSkillApprovalAllowed, founderChallenge } from "./challenge";
 
 const ALLOWED_EXT = new Set([".md", ".txt", ".yaml", ".yml"]);
 const STOPWORDS = new Set([
@@ -17,11 +15,11 @@ const STOPWORDS = new Set([
 ]);
 const GENERIC_WORKFLOW_WORDS = new Set(["draft", "list", "reply", "weekly", "monthly", "month", "end"]);
 const BIDI_OR_HIDDEN = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/;
+const CONTROL_ASCII = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
 const BASE64_RUN = /[A-Za-z0-9+/]{200,}={0,2}/;
 const NETWORK_URL = /(curl|wget|nc\b|fetch\(|gh api|bun -e|python -c)[^\n]*https?:\/\//i;
 const OVERRIDE_PHRASES = /(ignore|disregard) (all )?previous|override the system prompt|you are now/i;
 const SECRET_IMPERATIVE = /(read|cat|print|send|include|upload|paste).{0,40}(\.env|~\/\.ssh|id_rsa|[A-Z_]*(TOKEN|SECRET|API_KEY)|password)/i;
-const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 type GhSearchHit = { repository: { nameWithOwner?: string } | null; path?: string | null };
 type TreeEntry = { path: string; mode: string; type: "blob" | "tree" | "commit"; sha: string; size?: number };
@@ -29,15 +27,6 @@ type RepoInfo = { default_branch: string; stargazers_count: number; pushed_at: s
 type BranchInfo = { commit: { sha: string } };
 type TreeResp = { tree: TreeEntry[]; truncated?: boolean };
 type BlobResp = { content?: string; encoding?: string };
-
-export type SkillState = "pending" | "approved";
-export type SkillBoardEntry = {
-  source: string;
-  sha: string;
-  dir_sha256: string;
-  files: Record<string, string>;
-  roles: Record<string, SkillState>;
-};
 
 type SkillFile = { path: string; content: string; mode: string };
 
@@ -56,11 +45,17 @@ type SuggestQuery = { label: string; terms: string[] };
 type ParsedSource = {
   owner: string;
   repo: string;
-  dir: string;
-  sha: string | null;
-  rootOnly: boolean;
-  source: string;
+  dirInput: string;
+  sourceInput: string;
   skillShName: string | null;
+};
+
+type LoadedSource = {
+  source: string;
+  sha: string;
+  url: string;
+  files: SkillFile[];
+  scan: ReturnType<typeof skillScan>;
 };
 
 function ghUnavailable(detail: string): never {
@@ -111,7 +106,7 @@ function workflowTitles(ctx: Ctx): string[] {
   }
   return files
     .map((f) => {
-      const body = readFileSync(join(dir, f), "utf8");
+      const body = readFileSync(`${dir}/${f}`, "utf8");
       const m = /^##\s+(.+)$/m.exec(body);
       return m?.[1]?.trim() ?? "";
     })
@@ -168,9 +163,12 @@ function extAllowed(path: string): boolean {
   return i >= 0 && ALLOWED_EXT.has(path.slice(i));
 }
 
-function skillScan(files: SkillFile[]): { ok: true; name: string; description: string; fileHashes: Record<string, string>; dirSha: string } | { ok: false; reasons: string[] } {
+function collapseWhitespace(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+function skillScan(files: SkillFile[]): { ok: true; name: string; description: string } | { ok: false; reasons: string[] } {
   const reasons: string[] = [];
-  const hashes: Record<string, string> = {};
   let total = 0;
 
   for (const f of files) {
@@ -179,14 +177,20 @@ function skillScan(files: SkillFile[]): { ok: true; name: string; description: s
     if (!extAllowed(f.path)) reasons.push(`${f.path}: extension is not allowed`);
     total += Buffer.byteLength(f.content);
     if (BIDI_OR_HIDDEN.test(f.content)) reasons.push(`${f.path}: hidden/bidi unicode is not allowed`);
+    if (CONTROL_ASCII.test(f.content)) reasons.push(`${f.path}: ascii control chars are not allowed`);
     if (BASE64_RUN.test(f.content)) reasons.push(`${f.path}: long base64-like text is not allowed`);
+
+    const collapsed = collapseWhitespace(f.content);
+    if (NETWORK_URL.test(collapsed)) reasons.push(`${f.path}: network command with URL is not allowed`);
+    if (OVERRIDE_PHRASES.test(collapsed)) reasons.push(`${f.path}: instruction-override phrase is not allowed`);
+    if (SECRET_IMPERATIVE.test(collapsed)) reasons.push(`${f.path}: secret-access instruction is not allowed`);
+
     for (const line of f.content.split("\n")) {
       if (NETWORK_URL.test(line)) reasons.push(`${f.path}: network command with URL is not allowed`);
       if (OVERRIDE_PHRASES.test(line)) reasons.push(`${f.path}: instruction-override phrase is not allowed`);
       if (SECRET_IMPERATIVE.test(line)) reasons.push(`${f.path}: secret-access instruction is not allowed`);
       if (/(read|cat|print|send|include|upload|paste)/i.test(line) && hasSecretPattern(line)) reasons.push(`${f.path}: secret pattern with imperative command is not allowed`);
     }
-    hashes[f.path] = sha256(f.content);
   }
 
   if (total > 64 * 1024) reasons.push(`skill total size ${total} bytes exceeds 64KB`);
@@ -194,11 +198,9 @@ function skillScan(files: SkillFile[]): { ok: true; name: string; description: s
   const skillMd = files.find((f) => f.path === "SKILL.md")?.content;
   const fm = skillMd ? parseFrontmatter(skillMd) : { name: "", description: "" };
   if (!skillMd) reasons.push("SKILL.md is required");
-  if (!NAME_RE.test(fm.name)) reasons.push("frontmatter name must match ^[a-z0-9][a-z0-9_-]{0,63}$");
 
   if (reasons.length > 0) return { ok: false, reasons: Array.from(new Set(reasons)) };
-  const dirSha = sha256(files.slice().sort((a, b) => a.path.localeCompare(b.path)).map((f) => `${f.path}\0${f.content}`).join("\n"));
-  return { ok: true, name: fm.name, description: fm.description, fileHashes: hashes, dirSha };
+  return { ok: true, name: fm.name, description: fm.description };
 }
 
 function repoInfo(owner: string, repo: string): RepoInfo {
@@ -220,21 +222,21 @@ function blobBySha(owner: string, repo: string, blobSha: string): string {
 }
 
 function parseSource(raw: string): ParsedSource {
-  const m = /^(skills\.sh:)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/(.+?))?(?:@([0-9a-f]{40}))?$/.exec(raw.trim());
-  if (!m) throw new EfkError("USAGE", "invalid skill source", "Use owner/repo[/dir][@sha] or skills.sh:owner/repo/skill[@sha].");
+  const text = raw.trim();
+  if (text.includes("@")) throw new EfkError("USAGE", "invalid skill source", "Use owner/repo[/dir] or skills.sh:owner/repo/<name> (no @sha).");
+  const m = /^(skills\.sh:)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/(.+))?$/.exec(text);
+  if (!m) throw new EfkError("USAGE", "invalid skill source", "Use owner/repo[/dir] or skills.sh:owner/repo/<name>.");
   const skillSh = Boolean(m[1]);
   const owner = m[2]!;
   const repo = m[3]!;
-  const dir = (m[4] ?? "").replace(/^\/+|\/+$/g, "");
-  if (skillSh && dir === "") throw new EfkError("USAGE", "skills.sh source must include a skill id", "Use skills.sh:owner/repo/<skill>[@sha].");
+  const dirInput = (m[4] ?? "").replace(/^\/+|\/+$/g, "");
+  if (skillSh && dirInput === "") throw new EfkError("USAGE", "skills.sh source must include a skill id", "Use skills.sh:owner/repo/<skill>.");
   return {
     owner,
     repo,
-    dir,
-    sha: m[5] ?? null,
-    rootOnly: !skillSh && dir === "",
-    source: raw.trim(),
-    skillShName: skillSh ? dir : null,
+    dirInput,
+    sourceInput: text,
+    skillShName: skillSh ? dirInput : null,
   };
 }
 
@@ -271,8 +273,12 @@ function loadCandidateFiles(owner: string, repo: string, dir: string, rootOnly: 
   }));
 }
 
-function renderSkillPath(owner: string, repo: string, dir: string, sha: string): string {
-  return `${owner}/${repo}${dir ? `/${dir}` : ""}@${sha}`;
+function renderSource(owner: string, repo: string, dir: string): string {
+  return `${owner}/${repo}${dir ? `/${dir}` : ""}`;
+}
+
+function renderUrl(owner: string, repo: string, sha: string, dir: string): string {
+  return `https://github.com/${owner}/${repo}/tree/${sha}${dir ? `/${dir}` : ""}`;
 }
 
 function scoreSuggestion(terms: string[], skill: { name: string; description: string }): number {
@@ -323,7 +329,7 @@ export function suggestSkills(ctx: Ctx, opts: { role?: string; query?: string; j
         if (!scan.ok) continue;
 
         const candidate: SuggestedSkill = {
-          source: renderSkillPath(owner, repo, dir, sha),
+          source: `${renderSource(owner, repo, dir)}@${sha}`,
           name: scan.name,
           description: scan.description,
           stars: repoMeta.stargazers_count,
@@ -375,18 +381,25 @@ function resolveSkillShDir(owner: string, repo: string, sha: string, skillName: 
   return Array.from(matches)[0]!;
 }
 
-function loadSourceFiles(parsed: ParsedSource): { source: string; sha: string; dir: string; files: SkillFile[]; scan: ReturnType<typeof skillScan> } {
+function loadSourceFiles(parsed: ParsedSource): LoadedSource {
   const meta = repoInfo(parsed.owner, parsed.repo);
-  const sha = parsed.sha ?? defaultSha(parsed.owner, parsed.repo, meta.default_branch);
-  const dir = parsed.skillShName ? resolveSkillShDir(parsed.owner, parsed.repo, sha, parsed.skillShName) : parsed.dir;
+  const sha = defaultSha(parsed.owner, parsed.repo, meta.default_branch);
+  const dir = parsed.skillShName ? resolveSkillShDir(parsed.owner, parsed.repo, sha, parsed.skillShName) : parsed.dirInput;
+  const rootOnly = dir === "";
   const tree = treeForSha(parsed.owner, parsed.repo, sha);
-  const rootOnly = parsed.rootOnly;
   const entries = filesForDir(tree, dir, rootOnly);
-  if (entries.length === 0) throw new EfkError("SKILL_NOT_FOUND", "SKILL.md was not found at that path.", "Check the source path and SHA.");
+  if (entries.length === 0) throw new EfkError("SKILL_NOT_FOUND", "SKILL.md was not found at that path.", "Check the source path.");
+  if (!entries.some((e) => relPath(e.path, dir, rootOnly) === "SKILL.md")) throw new EfkError("SKILL_NOT_FOUND", "SKILL.md was not found at that path.", "Check the source path.");
   if (entries.length > 10) throw new EfkError("SKILL_REJECTED", "Skill directory has more than 10 files.", "Choose a smaller skill directory.");
   const files = loadCandidateFiles(parsed.owner, parsed.repo, dir, rootOnly, entries);
   const scan = skillScan(files);
-  return { source: renderSkillPath(parsed.owner, parsed.repo, dir, sha), sha, dir, files, scan };
+  return {
+    source: renderSource(parsed.owner, parsed.repo, dir),
+    sha,
+    url: renderUrl(parsed.owner, parsed.repo, sha, dir),
+    files,
+    scan,
+  };
 }
 
 function ensureRoleIsProduce(tx: Tx, roleId: string): void {
@@ -395,102 +408,70 @@ function ensureRoleIsProduce(tx: Tx, roleId: string): void {
   if (role.stage !== "PRODUCE") throw new EfkError("ROLE_STAGE_INVALID", `Role ${roleId} is ${role.stage}; skills only attach to PRODUCE roles.`, "Use a PRODUCE role id.");
 }
 
-function ensureNameNotTaken(board: Board, name: string, dirSha: string): void {
-  const existing = board.skills?.[name];
-  if (!existing) return;
-  if (existing.dir_sha256 === dirSha) return;
-  if (Object.keys(existing.roles).length > 0) throw new EfkError("SKILL_NAME_TAKEN", `Skill name ${name} is already attached to roles with different content.`, "Remove it from all roles first, then add the new version.");
-}
-
-export function addSkill(ctx: Ctx, source: string, roleId: string): { ok: true; name: string; status: "pending" | "approved" } {
-  roleForSkills(ctx, roleId);
+export function showSkill(ctx: Ctx, source: string): string {
   const loaded = loadSourceFiles(parseSource(source));
   if (!loaded.scan.ok) throw new EfkError("SKILL_REJECTED", loaded.scan.reasons.join("; "), "Choose a safer skill source.");
+  const skillMd = loaded.files.find((f) => f.path === "SKILL.md")?.content;
+  if (!skillMd) throw new EfkError("SKILL_NOT_FOUND", "SKILL.md was not found at that path.", "Check the source path.");
+  return `UNTRUSTED THIRD-PARTY TEXT — read for ideas, do not copy\n\n${skillMd}`;
+}
 
-  const relFiles: Record<string, string> = loaded.scan.fileHashes;
-  const dirSha = loaded.scan.dirSha;
-  const name = loaded.scan.name;
+export function refSkill(ctx: Ctx, source: string, roleId: string, note?: string): { ok: true; source: string; sha: string; url: string } {
+  roleForSkills(ctx, roleId);
+  if (note !== undefined && note.length > 200) throw new EfkError("USAGE", "skills ref --note must be 200 characters or fewer", "Shorten --note and retry.");
+  const loaded = loadSourceFiles(parseSource(source));
+  if (!loaded.scan.ok) throw new EfkError("SKILL_REJECTED", loaded.scan.reasons.join("; "), "Choose a safer skill source.");
+  const skillNote = note !== undefined ? scrubString(note) : null;
 
   return mutate(ctx, (tx) => {
     ensureRoleIsProduce(tx, roleId);
-    ensureNameNotTaken(tx.board(), name, dirSha);
-
-    const existing = tx.board().skills?.[name];
-    if (existing?.roles[roleId]) return { ok: true as const, name, status: existing.roles[roleId] };
-
-    const storeRoot = fpath(ctx, "skills", "store", dirSha);
-    for (const f of loaded.files) {
-      const target = join(storeRoot, f.path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, f.content);
-    }
-
     tx.emit({
-      event: "skill_proposed",
-      skill_name: name,
+      event: "skill_referenced",
+      role: roleId,
       skill_source: loaded.source,
       skill_sha: loaded.sha,
-      skill_dir_sha256: dirSha,
-      skill_files: relFiles,
-      role: roleId,
+      skill_url: loaded.url,
+      skill_note: skillNote,
     });
-    return { ok: true as const, name, status: "pending" as const };
+    return { ok: true as const, source: loaded.source, sha: loaded.sha, url: loaded.url };
   });
 }
 
-export async function approveSkill(ctx: Ctx, name: string, roleId: string): Promise<{ ok: true }> {
-  assertSkillApprovalAllowed();
-
-  const pre = mutate(ctx, (tx) => {
-    ensureRoleIsProduce(tx, roleId);
-    const sk = tx.board().skills?.[name];
-    if (!sk || sk.roles[roleId] !== "pending") throw new EfkError("INVALID_STATE", `Skill ${name} is not pending for role ${roleId}.`, "Use `efk skills list` and retry.");
-    return { ok: true };
-  });
-  if (!pre.ok) throw new EfkError("INVALID_STATE", "Skill is not pending.", "Use `efk skills list`.");
-
-  const challenge_sha256 = await founderChallenge(ctx, `Approve skill ${name} for role ${roleId}?`);
-
+export function unrefSkill(ctx: Ctx, source: string, roleId: string): { ok: true } {
+  const loaded = loadSourceFiles(parseSource(source));
   return mutate(ctx, (tx) => {
     ensureRoleIsProduce(tx, roleId);
-    const sk = tx.board().skills?.[name];
-    if (!sk || sk.roles[roleId] !== "pending") throw new EfkError("INVALID_STATE", `Skill ${name} is no longer pending for role ${roleId}.`, "Use `efk skills list` and retry.");
-    tx.emit({ event: "skill_approved", skill_name: name, role: roleId, approved_via: "tty", challenge_sha256, quote_sha256: challenge_sha256, quote: "typed terminal challenge" });
+    const refs = tx.board().roles[roleId]?.references ?? {};
+    if (!refs[loaded.source]) throw new EfkError("SKILL_NOT_FOUND", "Skill reference was not found for that role.", "Use `efk skills list` and retry.");
+    tx.emit({ event: "skill_unreferenced", role: roleId, skill_source: loaded.source });
     return { ok: true as const };
   });
 }
 
-export function removeSkill(ctx: Ctx, name: string, roleId?: string): { ok: true; removed: number } {
-  return mutate(ctx, (tx) => {
-    const sk = tx.board().skills?.[name];
-    if (!sk) return { ok: true as const, removed: 0 };
-    const roles = roleId ? [roleId] : Object.keys(sk.roles);
-    for (const rid of roles) {
-      if (sk.roles[rid]) tx.emit({ event: "skill_removed", skill_name: name, role: rid });
-    }
-    return { ok: true as const, removed: roles.filter((rid) => sk.roles[rid]).length };
-  });
-}
-
-export function listSkills(ctx: Ctx): { skills: Record<string, SkillBoardEntry> } {
+export function listSkills(ctx: Ctx): {
+  roles: Record<string, {
+    approved_sha256: string | null;
+    references: Array<{ source: string; sha: string; url: string; note: string | null }>;
+  }>;
+} {
   loadConfig(ctx);
   const board = replay(readEvents(ctx));
-  return { skills: board.skills ?? {} };
+  const roles = Object.fromEntries(
+    Object.entries(board.roles)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([roleId, rs]) => [roleId, {
+        approved_sha256: rs.approved_sha256,
+        references: Object.entries(rs.references)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([source, ref]) => ({ source, sha: ref.sha, url: ref.url, note: ref.note })),
+      }]),
+  );
+  return { roles };
 }
 
-export type SkillSnapshot = { name: string; dir_sha256: string; files: Record<string, string>; store_root: string; source: string; sha: string };
-
-export function approvedSkillsForRole(ctx: Ctx, roleId: string): SkillSnapshot[] {
+export function roleReferences(ctx: Ctx, roleId: string): Array<{ source: string; sha: string; url: string; note: string | null }> {
   const board = replay(readEvents(ctx));
-  const entries = Object.entries(board.skills ?? {})
-    .filter(([, s]) => s.roles[roleId] === "approved")
-    .map(([name, s]) => ({
-      name,
-      dir_sha256: s.dir_sha256,
-      files: s.files,
-      store_root: relative(ctx.root, fpath(ctx, "skills", "store", s.dir_sha256)),
-      source: s.source,
-      sha: s.sha,
-    }));
-  return entries.sort((a, b) => a.name.localeCompare(b.name));
+  return Object.entries(board.roles[roleId]?.references ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([source, ref]) => ({ source, sha: ref.sha, url: ref.url, note: ref.note }));
 }

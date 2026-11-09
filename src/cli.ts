@@ -31,6 +31,7 @@ import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
 import { auditFactory } from "./audit";
 import { skills } from "./commands/skills";
+import { rolesApprove, rolesDiff } from "./commands/roles";
 import { clusters, readRunFiles, runRows } from "./introspect";
 import { proposal } from "./improve";
 import type { Actor } from "./events";
@@ -129,6 +130,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" },
+          note: { type: "string" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -149,7 +151,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
 
     const interactive =
       (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
-      (positionals[0] === "skills" && positionals[1] === "approve") ||
+      (positionals[0] === "roles" && positionals[1] === "approve") ||
       (positionals[0] === "unlock");
     const c: Ctx = {
       ...ctx,
@@ -194,7 +196,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out({ runs });
         break;
       }
-      case "skills": out(await skills(c, positionals.slice(1), { role: values.role, query: values.query, json: values.json, byChat: values["by-chat"] })); break;
+      case "skills": out(await skills(c, positionals.slice(1), { role: values.role, query: values.query, json: values.json, note: values.note })); break;
+      case "roles": {
+        if (a === "diff") {
+          out(rolesDiff(c, need(b, "role id")));
+          break;
+        }
+        if (a === "approve") {
+          if (values["by-chat"]) throw new EfkError("USAGE", "roles approve does not support --by-chat", "Run this command in your own terminal.");
+          out(await rolesApprove(c, need(b, "role id")));
+          break;
+        }
+        throw new EfkError("USAGE", "usage: efk roles diff <id> | efk roles approve <id>", "Run `efk --help`.");
+      }
       case "doctor": {
         const findings = doctor(c);
         out(findings.map((f) => `${f.level} ${f.code} ${f.message}\n`).join(""));

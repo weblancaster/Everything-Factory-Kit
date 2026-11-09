@@ -148,6 +148,9 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   skill_proposed: (e) => `Skill proposed: ${e.skill_name ?? "(skill)"} for ${e.role ?? "(role)"}`,
   skill_approved: (e) => `Skill approved: ${e.skill_name ?? "(skill)"} for ${e.role ?? "(role)"}`,
   skill_removed: (e) => `Skill removed: ${e.skill_name ?? "(skill)"} from ${e.role ?? "(role)"}`,
+  skill_referenced: (e) => `Skill referenced: ${e.skill_source ?? "(source)"} for ${e.role ?? "(role)"}`,
+  skill_unreferenced: (e) => `Skill unreferenced: ${e.skill_source ?? "(source)"} from ${e.role ?? "(role)"}`,
+  role_prompt_approved: (e) => `Role prompt approved: ${e.role ?? "(role)"}`,
 };
 
 const median = (vals: number[]): number | null => {
