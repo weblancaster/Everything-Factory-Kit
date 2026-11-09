@@ -14,7 +14,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N}", supportsOpId: true },
   { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
   { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>"], json: "{\"ok\":true}", supportsOpId: true },
-  { verb: "skills", args: "suggest [--role <id>] [--query <text>]", flags: ["--json"], json: "text list or {suggestions:[...]}", supportsOpId: false },
+  { verb: "skills", args: "suggest [--role <id>] [--query <text>]", flags: ["--json"], json: "text list or {suggestions:[{for,skills:[...]}]}", supportsOpId: false },
   { verb: "skills", args: "add <source> --role <id>", flags: [], json: "{ok:true,name,status}", supportsOpId: true },
   { verb: "skills", args: "approve <name> --role <id>", flags: [], json: "{ok:true}", supportsOpId: true },
   { verb: "skills", args: "remove <name> [--role <id>]", flags: [], json: "{ok:true,removed:N}", supportsOpId: true },

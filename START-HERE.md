@@ -151,7 +151,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 ### skills
 - Usage: `efk skills suggest [--role <id>] [--query <text>]`
 - Flags: --json
-- JSON output: text list or {suggestions:[...]}
+- JSON output: text list or {suggestions:[{for,skills:[...]}]}
 - Supports --op-id: no
 
 ### skills

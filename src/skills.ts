@@ -15,6 +15,7 @@ const ALLOWED_EXT = new Set([".md", ".txt", ".yaml", ".yml"]);
 const STOPWORDS = new Set([
   "a", "an", "the", "to", "for", "of", "in", "on", "at", "with", "from", "by", "and", "or", "not", "is", "are", "be", "as", "it", "this", "that", "we", "you", "your", "our",
 ]);
+const GENERIC_WORKFLOW_WORDS = new Set(["draft", "list", "reply", "weekly", "monthly", "month", "end"]);
 const BIDI_OR_HIDDEN = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/;
 const BASE64_RUN = /[A-Za-z0-9+/]{200,}={0,2}/;
 const NETWORK_URL = /(curl|wget|nc\b|fetch\(|gh api|bun -e|python -c)[^\n]*https?:\/\//i;
@@ -49,6 +50,9 @@ type SuggestedSkill = {
   license: string;
 };
 
+type SuggestionGroup = { for: string; skills: SuggestedSkill[] };
+type SuggestQuery = { label: string; terms: string[] };
+
 type ParsedSource = {
   owner: string;
   repo: string;
@@ -65,7 +69,7 @@ function ghUnavailable(detail: string): never {
 
 function ghCall(argv: string[]): string {
   const cmd = process.env.EFK_GH ?? "gh";
-  const out = spawnSync(cmd, argv, { encoding: "utf8" });
+  const out = spawnSync(cmd, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (out.error) ghUnavailable(`Unable to run ${cmd}: ${out.error.message}`);
   if (out.status !== 0) ghUnavailable((out.stderr || out.stdout || "GitHub CLI is unavailable").trim());
   return out.stdout;
@@ -80,14 +84,16 @@ function ghJson<T>(argv: string[]): T {
   }
 }
 
-function normalizeTerms(text: string): string[] {
+function normalizeTerms(text: string, opts: { maxTerms?: number; extraStopwords?: Set<string> } = {}): string[] {
+  const maxTerms = opts.maxTerms ?? 5;
+  const extraStopwords = opts.extraStopwords ?? new Set<string>();
   return text
     .toLowerCase()
     .replace(/[^a-z0-9 ]+/g, " ")
     .split(/\s+/)
     .map((w) => w.trim())
-    .filter((w) => w !== "" && !STOPWORDS.has(w) && w !== "and" && w !== "or" && w !== "not")
-    .slice(0, 5);
+    .filter((w) => w !== "" && !STOPWORDS.has(w) && !extraStopwords.has(w) && w !== "and" && w !== "or" && w !== "not")
+    .slice(0, maxTerms);
 }
 
 function firstHeading(md: string): string {
@@ -121,16 +127,28 @@ function roleForSkills(ctx: Ctx, roleId?: string): Role | null {
   return role;
 }
 
-function termsForSuggest(ctx: Ctx, roleId?: string, query?: string): string[] {
+function suggestQueries(ctx: Ctx, roleId?: string, query?: string): SuggestQuery[] {
   const role = roleForSkills(ctx, roleId);
-  if (query && query.trim() !== "") return normalizeTerms(query);
+  if (query && query.trim() !== "") {
+    const label = query.trim();
+    const terms = normalizeTerms(label);
+    if (terms.length === 0) throw new EfkError("USAGE", "No searchable terms found.", "Pass --query <text>.");
+    return [{ label, terms }];
+  }
+
+  const titles = workflowTitles(ctx).slice(0, 3);
+  const groups = titles
+    .map((title) => ({
+      label: title,
+      terms: normalizeTerms(title, { maxTerms: 4, extraStopwords: GENERIC_WORKFLOW_WORDS }),
+    }))
+    .filter((g) => g.terms.length > 0);
+  if (groups.length > 0) return groups;
 
   const roleHeading = role ? firstHeading(readFileSync(fpath(ctx, "roles", `${role.id}.md`), "utf8")) : "";
-  const terms = normalizeTerms([roleHeading, role?.id ?? "", ...workflowTitles(ctx)].join(" "));
-  if (terms.length > 0) return terms;
+  const terms = normalizeTerms(roleHeading, { maxTerms: 4 });
+  if (terms.length > 0) return [{ label: roleHeading, terms }];
 
-  const fallback = normalizeTerms(role?.id ?? "");
-  if (fallback.length > 0) return fallback;
   throw new EfkError("USAGE", "No searchable terms found.", "Pass --query <text>.");
 }
 
@@ -257,53 +275,91 @@ function renderSkillPath(owner: string, repo: string, dir: string, sha: string):
   return `${owner}/${repo}${dir ? `/${dir}` : ""}@${sha}`;
 }
 
-export function suggestSkills(ctx: Ctx, opts: { role?: string; query?: string; json?: boolean }): { suggestions: SuggestedSkill[] } | string {
+function scoreSuggestion(terms: string[], skill: { name: string; description: string }): number {
+  const haystack = `${skill.name} ${skill.description}`.toLowerCase();
+  return terms.reduce((n, term) => (haystack.includes(term.toLowerCase()) ? n + 1 : n), 0);
+}
+
+export function suggestSkills(ctx: Ctx, opts: { role?: string; query?: string; json?: boolean }): { suggestions: SuggestionGroup[] } | string {
   roleForSkills(ctx, opts.role);
-  const terms = termsForSuggest(ctx, opts.role, opts.query);
-  const hits = ghJson<GhSearchHit[]>(["search", "code", "filename:SKILL.md", ...terms, "--limit", "20", "--json", "repository,path"]);
+  const queries = suggestQueries(ctx, opts.role, opts.query);
 
-  const seen = new Set<string>();
-  const out: SuggestedSkill[] = [];
+  const deduped = new Set<string>();
+  const groups: SuggestionGroup[] = [];
 
-  for (const hit of hits) {
-    const nameWithOwner = hit.repository?.nameWithOwner;
-    const skillPath = hit.path ?? "";
-    if (!nameWithOwner || !skillPath.endsWith("SKILL.md")) continue;
-    const [owner, repo] = nameWithOwner.split("/");
-    if (!owner || !repo) continue;
-    const dir = dirname(skillPath) === "." ? "" : dirname(skillPath);
-    const key = `${owner}/${repo}/${dir}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+  for (const [idx, group] of queries.entries()) {
+    let hits: GhSearchHit[] = [];
+    try {
+      hits = ghJson<GhSearchHit[]>(["search", "code", "filename:SKILL.md", ...group.terms, "--limit", "20", "--json", "repository,path"]);
+    } catch (error) {
+      if (idx === 0) throw error;
+      continue;
+    }
 
-    const repoMeta = repoInfo(owner, repo);
-    const sha = defaultSha(owner, repo, repoMeta.default_branch);
-    const tree = treeForSha(owner, repo, sha);
-    const rootOnly = dir === "";
-    const entries = filesForDir(tree, dir, rootOnly);
-    if (!ensureCandidateShape(entries, rootOnly)) continue;
+    const seen = new Set<string>();
+    const scored: Array<SuggestedSkill & { score: number }> = [];
 
-    const files = loadCandidateFiles(owner, repo, dir, rootOnly, entries);
-    const scan = skillScan(files);
-    if (!scan.ok) continue;
+    for (const hit of hits) {
+      const nameWithOwner = hit.repository?.nameWithOwner;
+      const skillPath = hit.path ?? "";
+      if (!nameWithOwner || !skillPath.endsWith("SKILL.md")) continue;
+      const [owner, repo] = nameWithOwner.split("/");
+      if (!owner || !repo) continue;
+      const dir = dirname(skillPath) === "." ? "" : dirname(skillPath);
+      const key = `${owner}/${repo}/${dir}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
 
-    out.push({
-      source: renderSkillPath(owner, repo, dir, sha),
-      name: scan.name,
-      description: scan.description,
-      stars: repoMeta.stargazers_count,
-      pushed_at: repoMeta.pushed_at,
-      license: repoMeta.license?.spdx_id ?? "UNKNOWN",
-    });
-    if (seen.size >= 10) break;
+      try {
+        const repoMeta = repoInfo(owner, repo);
+        const sha = defaultSha(owner, repo, repoMeta.default_branch);
+        const tree = treeForSha(owner, repo, sha);
+        const rootOnly = dir === "";
+        const entries = filesForDir(tree, dir, rootOnly);
+        if (!ensureCandidateShape(entries, rootOnly)) continue;
+
+        const files = loadCandidateFiles(owner, repo, dir, rootOnly, entries);
+        const scan = skillScan(files);
+        if (!scan.ok) continue;
+
+        const candidate: SuggestedSkill = {
+          source: renderSkillPath(owner, repo, dir, sha),
+          name: scan.name,
+          description: scan.description,
+          stars: repoMeta.stargazers_count,
+          pushed_at: repoMeta.pushed_at,
+          license: repoMeta.license?.spdx_id ?? "UNKNOWN",
+        };
+        const score = scoreSuggestion(group.terms, candidate);
+        if (score === 0) continue;
+        scored.push({ ...candidate, score });
+      } catch {
+        continue;
+      }
+
+      if (seen.size >= 10) break;
+    }
+
+    const skills = scored
+      .sort((a, b) => (b.score - a.score) || (b.stars - a.stars) || b.pushed_at.localeCompare(a.pushed_at))
+      .filter((s) => {
+        if (deduped.has(s.source)) return false;
+        deduped.add(s.source);
+        return true;
+      })
+      .slice(0, 3)
+      .map(({ score: _score, ...skill }) => skill);
+
+    groups.push({ for: group.label, skills });
   }
 
-  const suggestions = out
-    .sort((a, b) => (b.stars - a.stars) || b.pushed_at.localeCompare(a.pushed_at))
-    .slice(0, 5);
-
-  if (opts.json) return { suggestions };
-  return suggestions.map((s) => `${s.source}\n  ${s.name}: ${s.description}\n  stars=${s.stars} pushed_at=${s.pushed_at} license=${s.license}`).join("\n");
+  if (opts.json) return { suggestions: groups };
+  return groups
+    .map((group) => [
+      `For: ${group.for}`,
+      ...group.skills.map((s) => `${s.source}\n  ${s.name}: ${s.description}\n  stars=${s.stars} pushed_at=${s.pushed_at} license=${s.license}`),
+    ].join("\n"))
+    .join("\n");
 }
 
 function resolveSkillShDir(owner: string, repo: string, sha: string, skillName: string): string {

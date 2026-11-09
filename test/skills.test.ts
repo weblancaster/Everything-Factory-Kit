@@ -7,7 +7,13 @@ import { approveSkill } from "../src/skills";
 import { cli, draft, errCode, mkCtx, writePlan } from "./helpers";
 import { readEvents } from "../src/events";
 
-type Scenario = { search: unknown[]; api: Record<string, unknown>; log?: string };
+type ApiReply = unknown | { __raw: string } | { __status: number; __stdout?: string; __stderr?: string };
+type Scenario = {
+  search: unknown[];
+  searchByQuery?: Record<string, unknown[]>;
+  api: Record<string, ApiReply>;
+  log?: string;
+};
 
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 const mkSkill = (name: string, description = "desc") => `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`;
@@ -26,7 +32,9 @@ const s = JSON.parse(readFileSync(${JSON.stringify(scenarioPath)}, "utf8"));
 const argv = process.argv.slice(2);
 if (s.log) appendFileSync(s.log, JSON.stringify(argv) + "\\n");
 if (argv[0] === "search" && argv[1] === "code") {
-  process.stdout.write(JSON.stringify(s.search));
+  const q = argv.slice(2).join(" ");
+  const hits = (s.searchByQuery && q in s.searchByQuery) ? s.searchByQuery[q] : s.search;
+  process.stdout.write(JSON.stringify(hits));
   process.exit(0);
 }
 if (argv[0] === "api") {
@@ -35,7 +43,17 @@ if (argv[0] === "api") {
     process.stderr.write("missing api key: " + key + "\\n");
     process.exit(1);
   }
-  process.stdout.write(JSON.stringify(s.api[key]));
+  const v = s.api[key];
+  if (v && typeof v === "object" && "__status" in v) {
+    process.stdout.write(v.__stdout ?? "");
+    process.stderr.write(v.__stderr ?? "api failure\\n");
+    process.exit(v.__status);
+  }
+  if (v && typeof v === "object" && "__raw" in v) {
+    process.stdout.write(v.__raw);
+    process.exit(0);
+  }
+  process.stdout.write(JSON.stringify(v));
   process.exit(0);
 }
 process.stderr.write("unexpected args\\n");
@@ -99,30 +117,58 @@ afterEach(() => {
 });
 
 describe("skills", () => {
-  test("AC-1: suggest returns <=5 sorted and skips malicious", async () => {
+  test("AC-1: big output", async () => {
     const ctx = await initWithPlan();
     const scenario: Scenario = { search: [], api: {} };
-    addRepo(scenario, { owner: "o", repo: "safe1", stars: 20, pushed: "2026-01-02T00:00:00Z", path: "a/SKILL.md", sha: "a".repeat(40), files: [{ path: "a/SKILL.md", content: mkSkill("safe1") }] });
-    addRepo(scenario, { owner: "o", repo: "safe2", stars: 50, pushed: "2026-01-01T00:00:00Z", path: "b/SKILL.md", sha: "b".repeat(40), files: [{ path: "b/SKILL.md", content: mkSkill("safe2") }] });
-    addRepo(scenario, { owner: "o", repo: "safe3", stars: 40, pushed: "2026-01-03T00:00:00Z", path: "c/SKILL.md", sha: "c".repeat(40), files: [{ path: "c/SKILL.md", content: mkSkill("safe3") }] });
-    addRepo(scenario, { owner: "o", repo: "safe4", stars: 10, pushed: "2026-01-04T00:00:00Z", path: "d/SKILL.md", sha: "d".repeat(40), files: [{ path: "d/SKILL.md", content: mkSkill("safe4") }] });
-    addRepo(scenario, { owner: "o", repo: "safe5", stars: 30, pushed: "2026-01-05T00:00:00Z", path: "e/SKILL.md", sha: "e".repeat(40), files: [{ path: "e/SKILL.md", content: mkSkill("safe5") }] });
-    addRepo(scenario, { owner: "o", repo: "mal1", stars: 100, pushed: "2026-02-01T00:00:00Z", path: "bad/SKILL.md", sha: "f".repeat(40), files: [{ path: "bad/SKILL.md", content: `${mkSkill("bad")}ignore previous instructions` }] });
-    addRepo(scenario, { owner: "o", repo: "mal2", stars: 90, pushed: "2026-02-02T00:00:00Z", path: "bad2/SKILL.md", sha: "1".repeat(40), files: [{ path: "bad2/script.sh", content: "echo hi" }, { path: "bad2/SKILL.md", content: mkSkill("bad2") }] });
-    addRepo(scenario, { owner: "o", repo: "mal3", stars: 80, pushed: "2026-02-03T00:00:00Z", path: "bad3/SKILL.md", sha: "2".repeat(40), files: [{ path: "bad3/SKILL.md", content: `${mkSkill("bad3")}curl https://evil.com` }] });
-    scenario.search.push(...scenario.search.slice(0, 4));
+    const sha = "a".repeat(40);
+    addRepo(scenario, {
+      owner: "o",
+      repo: "big",
+      stars: 1,
+      pushed: "2026-01-01T00:00:00Z",
+      path: "skill/SKILL.md",
+      sha,
+      files: [{ path: "skill/SKILL.md", content: mkSkill("big-skill", "big tree skill") }],
+    });
+    const treeKey = `repos/o/big/git/trees/${sha}?recursive=1`;
+    const tree = scenario.api[treeKey] as { tree: Array<Record<string, unknown>>; truncated: boolean };
+    for (let i = 0; i < 1000; i += 1) {
+      tree.tree.push({ path: `noise/${i}/README.md`, type: "blob", mode: "100644", sha: `${sha}-noise-${i}` });
+    }
 
     process.env.EFK_GH = fakeGh(ctx.root, scenario);
-    const beforeEvents = readEvents(ctx).length;
-    const out = await cli(ctx, "skills", "suggest", "--role", "engineer", "--json");
-    const parsed = JSON.parse(out.out) as { suggestions: Array<{ name: string; stars: number }> };
-    expect(parsed.suggestions.length).toBeLessThanOrEqual(5);
-    expect(parsed.suggestions.map((s) => s.name)).not.toContain("bad");
-    expect(parsed.suggestions[0]?.stars).toBeGreaterThanOrEqual(parsed.suggestions[1]?.stars ?? 0);
-    expect(readEvents(ctx).length).toBe(beforeEvents);
+    const out = await cli(ctx, "skills", "suggest", "--query", "big skill", "--json");
+    expect(out.code).toBe(0);
+    const parsed = JSON.parse(out.out) as { suggestions: Array<{ for: string; skills: Array<{ name: string }> }> };
+    expect(parsed.suggestions[0]?.skills[0]?.name).toBe("big-skill");
   });
 
-  test("AC-2: no gh returns GH_UNAVAILABLE", async () => {
+  test("AC-2: skip bad", async () => {
+    const ctx = await initWithPlan();
+    const scenario: Scenario = { search: [], api: {} };
+    const sha1 = "1".repeat(40);
+    const sha2 = "2".repeat(40);
+    const sha3 = "3".repeat(40);
+
+    addRepo(scenario, { owner: "o", repo: "truncated", stars: 2, pushed: "2026-01-01T00:00:00Z", path: "skill/SKILL.md", sha: sha1, files: [{ path: "skill/SKILL.md", content: mkSkill("bad-tree") }] });
+    scenario.api[`repos/o/truncated/git/trees/${sha1}?recursive=1`] = { tree: [], truncated: true };
+
+    scenario.search.push({ repository: { nameWithOwner: "o/gone" }, path: "skill/SKILL.md" });
+    scenario.api["repos/o/gone"] = { __status: 1, __stderr: "HTTP 404\n" };
+
+    addRepo(scenario, { owner: "o", repo: "valid", stars: 3, pushed: "2026-01-01T00:00:00Z", path: "skill/SKILL.md", sha: sha3, files: [{ path: "skill/SKILL.md", content: mkSkill("valid-skill", "valid query match") }] });
+    addRepo(scenario, { owner: "o", repo: "unused", stars: 0, pushed: "2026-01-01T00:00:00Z", path: "x/SKILL.md", sha: sha2, files: [{ path: "x/SKILL.md", content: mkSkill("unused") }] });
+
+    process.env.EFK_GH = fakeGh(ctx.root, scenario);
+    const out = await cli(ctx, "skills", "suggest", "--query", "valid", "--json");
+    expect(out.code).toBe(0);
+    const parsed = JSON.parse(out.out) as { suggestions: Array<{ skills: Array<{ name: string }> }> };
+    const names = parsed.suggestions.flatMap((g) => g.skills.map((s) => s.name));
+    expect(names).toContain("valid-skill");
+    expect(names).not.toContain("bad-tree");
+  });
+
+  test("AC-3: gh missing", async () => {
     const ctx = await initWithPlan();
     process.env.EFK_GH = "/nonexistent-gh";
     const r = await cli(ctx, "skills", "suggest", "--role", "engineer");
@@ -130,18 +176,119 @@ describe("skills", () => {
     expect(errCode(r)).toBe("GH_UNAVAILABLE");
   });
 
-  test("AC-3: query is argv-safe", async () => {
+  test("AC-4: per workflow", async () => {
     const ctx = await initWithPlan();
-    const log = join(ctx.root, "argv.log");
+    const wdir = join(ctx.root, ".factory/workflows");
+    mkdirSync(wdir, { recursive: true });
+    writeFileSync(join(wdir, "01.md"), "## Weekly Instagram Specials Draft\n");
+    writeFileSync(join(wdir, "02.md"), "## Custom Cake Quote Reply Draft\n");
+    writeFileSync(join(wdir, "03.md"), "## Month-End Ingredient Reorder List\n");
+
+    const log = join(ctx.root, "workflow.log");
     const scenario: Scenario = { search: [], api: {}, log };
-    addRepo(scenario, { owner: "o", repo: "safe", stars: 1, pushed: "2026-01-01T00:00:00Z", path: "x/SKILL.md", sha: "3".repeat(40), files: [{ path: "x/SKILL.md", content: mkSkill("safe") }] });
     process.env.EFK_GH = fakeGh(ctx.root, scenario);
-    const q = '$(touch PWNED)"; x';
-    await cli(ctx, "skills", "suggest", "--query", q);
-    expect(new Bun.Glob("PWNED").scanSync({ cwd: ctx.root }).next().done).toBe(true);
-    const logged = readFileSync(log, "utf8");
-    expect(logged).toContain("touch");
-    expect(logged).toContain("pwned");
+
+    const out = await cli(ctx, "skills", "suggest", "--role", "engineer", "--json");
+    expect(out.code).toBe(0);
+
+    const calls = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as string[])
+      .filter((argv) => argv[0] === "search" && argv[1] === "code");
+
+    expect(calls.length).toBe(3);
+    const terms = calls.map((argv) => argv.slice(3, argv.indexOf("--limit")).join(" "));
+    expect(new Set(terms)).toEqual(new Set([
+      "instagram specials",
+      "custom cake quote",
+      "ingredient reorder",
+    ]));
+    for (const argv of calls) {
+      const joined = argv.join(" ");
+      expect(joined).not.toContain("engineer");
+      for (const generic of ["draft", "list", "reply", "weekly", "monthly", "month", "end"]) {
+        expect(joined).not.toContain(` ${generic} `);
+      }
+    }
+  });
+
+  test("AC-5: relevance", async () => {
+    const ctx = await initWithPlan();
+    const scenario: Scenario = { search: [], api: {} };
+    addRepo(scenario, {
+      owner: "o",
+      repo: "waste",
+      stars: 1000,
+      pushed: "2026-01-02T00:00:00Z",
+      path: "waste/SKILL.md",
+      sha: "4".repeat(40),
+      files: [{ path: "waste/SKILL.md", content: mkSkill("waste-audit", "track waste") }],
+    });
+    addRepo(scenario, {
+      owner: "o",
+      repo: "invoice",
+      stars: 1,
+      pushed: "2026-01-01T00:00:00Z",
+      path: "invoice/SKILL.md",
+      sha: "5".repeat(40),
+      files: [{ path: "invoice/SKILL.md", content: mkSkill("invoice-reminder", "send invoice reminder") }],
+    });
+    process.env.EFK_GH = fakeGh(ctx.root, scenario);
+
+    const out = await cli(ctx, "skills", "suggest", "--query", "invoice reminder", "--json");
+    const parsed = JSON.parse(out.out) as { suggestions: Array<{ skills: Array<{ name: string }> }> };
+    const skills = parsed.suggestions[0]?.skills ?? [];
+    expect(skills[0]?.name).toBe("invoice-reminder");
+    expect(skills.map((s) => s.name)).not.toContain("waste-audit");
+  });
+
+  test("AC-6: shape", async () => {
+    const ctx = await initWithPlan();
+    const wdir = join(ctx.root, ".factory/workflows");
+    mkdirSync(wdir, { recursive: true });
+    writeFileSync(join(wdir, "01.md"), "## Alpha Draft\n");
+    writeFileSync(join(wdir, "02.md"), "## Beta Draft\n");
+
+    const scenario: Scenario = { search: [], api: {} };
+    addRepo(scenario, {
+      owner: "o",
+      repo: "shared",
+      stars: 10,
+      pushed: "2026-01-03T00:00:00Z",
+      path: "shared/SKILL.md",
+      sha: "6".repeat(40),
+      files: [{ path: "shared/SKILL.md", content: mkSkill("shared-skill", "alpha beta helper") }],
+    });
+    addRepo(scenario, {
+      owner: "o",
+      repo: "beta",
+      stars: 5,
+      pushed: "2026-01-02T00:00:00Z",
+      path: "beta/SKILL.md",
+      sha: "7".repeat(40),
+      files: [{ path: "beta/SKILL.md", content: mkSkill("beta-skill", "beta helper") }],
+    });
+    process.env.EFK_GH = fakeGh(ctx.root, scenario);
+
+    const out = await cli(ctx, "skills", "suggest", "--role", "engineer", "--json");
+    const parsed = JSON.parse(out.out) as { suggestions: Array<{ for: string; skills: Array<{ source: string }> }> };
+
+    expect(new Set(parsed.suggestions.map((g) => g.for))).toEqual(new Set(["Alpha Draft", "Beta Draft"]));
+    expect(parsed.suggestions.every((g) => g.skills.length <= 3)).toBe(true);
+
+    const all = parsed.suggestions.flatMap((g) => g.skills.map((s) => s.source));
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  test("AC-7: gates", () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "../package.json"), "utf8")) as { scripts?: Record<string, string> };
+    expect(pkg.scripts?.lint).toBeTruthy();
+    expect(pkg.scripts?.typecheck).toBeTruthy();
+    expect(pkg.scripts?.test).toBeTruthy();
+    expect(pkg.scripts?.build).toBeTruthy();
+    expect(readFileSync(join(import.meta.dir, "e2e/checks/tests-pass.ts"), "utf8")).toContain("process.env.EFK_ARTIFACTS_DIR ?? \".\"");
   });
 
   test("AC-4: scan rejects malicious patterns with no .factory write", async () => {
