@@ -32,7 +32,7 @@ export function init(ctx: Ctx, draftPath: string): void {
   writeFileSync(fpath(ctx, "events.jsonl"), "");
   writeFileSync(fpath(ctx, "format"), "2\n");
   writeFileSync(fpath(ctx, "lessons.jsonl"), "");
-  writeFileSync(fpath(ctx, "board.json"), canonicalJson({ state_version: 0, plans: {}, tasks: {} }));
+  writeFileSync(fpath(ctx, "board.json"), canonicalJson({ state_version: 0, plans: {}, tasks: {}, skills: {} }));
   const gi = join(ctx.root, ".gitignore");
   const cur = existsSync(gi) ? readFileSync(gi, "utf8") : "";
   if (!cur.includes(".factory/artifacts")) writeFileSync(gi, `${cur}${cur && !cur.endsWith("\n") ? "\n" : ""}.factory/artifacts/\n.factory/lock\n.factory/runs/*/worker.log\n.worktrees/\n`);

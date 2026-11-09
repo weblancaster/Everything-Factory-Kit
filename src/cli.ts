@@ -30,6 +30,7 @@ import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
 import { auditFactory } from "./audit";
+import { skills } from "./commands/skills";
 import { clusters, readRunFiles, runRows } from "./introspect";
 import { proposal } from "./improve";
 import type { Actor } from "./events";
@@ -127,6 +128,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" }, "plan-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
+          query: { type: "string" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -145,7 +147,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       return 0;
     }
 
-    const interactive = (positionals[0] === "approve" && !(values["by-chat"] ?? false)) || (positionals[0] === "unlock");
+    const interactive =
+      (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
+      (positionals[0] === "skills" && positionals[1] === "approve") ||
+      (positionals[0] === "unlock");
     const c: Ctx = {
       ...ctx,
       expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion,
@@ -189,6 +194,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out({ runs });
         break;
       }
+      case "skills": out(await skills(c, positionals.slice(1), { role: values.role, query: values.query, json: values.json, byChat: values["by-chat"] })); break;
       case "doctor": {
         const findings = doctor(c);
         out(findings.map((f) => `${f.level} ${f.code} ${f.message}\n`).join(""));

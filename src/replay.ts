@@ -19,10 +19,19 @@ export type PlanState = {
   quote: string | null;
 };
 
+export type SkillBoardEntry = {
+  source: string;
+  sha: string;
+  dir_sha256: string;
+  files: Record<string, string>;
+  roles: Record<string, "pending" | "approved">;
+};
+
 export type Board = {
   state_version: number;
   plans: Record<string, PlanState>;
   tasks: Record<string, TaskState>;
+  skills: Record<string, SkillBoardEntry>;
 };
 
 const STATUSES: readonly string[] = [
@@ -31,7 +40,7 @@ const STATUSES: readonly string[] = [
 
 /** Pure fold: the board is nothing but a function of the event log. */
 export function replay(events: readonly Envelope[]): Board {
-  const board: Board = { state_version: 0, plans: {}, tasks: {} };
+  const board: Board = { state_version: 0, plans: {}, tasks: {}, skills: {} };
   for (const e of events) {
     board.state_version = e.state_version;
     if ((e.event === "plan_added" || e.event === "plan_revised") && e.plan_id) {
@@ -70,6 +79,28 @@ export function replay(events: readonly Envelope[]): Board {
         quote: e.quote ?? null,
       };
     }
+    if (e.event === "skill_proposed" && e.skill_name && e.skill_source && e.skill_sha && e.skill_dir_sha256 && e.skill_files && e.role) {
+      const prev = board.skills[e.skill_name];
+      board.skills[e.skill_name] = {
+        source: e.skill_source,
+        sha: e.skill_sha,
+        dir_sha256: e.skill_dir_sha256,
+        files: e.skill_files,
+        roles: { ...(prev?.roles ?? {}), [e.role]: "pending" },
+      };
+    }
+    if (e.event === "skill_approved" && e.skill_name && e.role) {
+      const sk = board.skills[e.skill_name];
+      if (sk) sk.roles[e.role] = "approved";
+    }
+    if (e.event === "skill_removed" && e.skill_name && e.role) {
+      const sk = board.skills[e.skill_name];
+      if (sk) {
+        delete sk.roles[e.role];
+        if (Object.keys(sk.roles).length === 0) delete board.skills[e.skill_name];
+      }
+    }
+
     if (!e.task_id) continue;
     if (e.event === "task_queued") {
       const prev = board.tasks[e.task_id];
