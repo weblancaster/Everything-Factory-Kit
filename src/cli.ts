@@ -12,7 +12,7 @@ import { init, initExample } from "./commands/init";
 import { planAdd } from "./commands/plan";
 import { approve } from "./commands/approve";
 import { runLoop } from "./commands/run-loop";
-import { canary, doctor } from "./commands/doctor";
+import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { renderAgents } from "./render";
 import { execScript } from "./commands/exec";
 import { board, next, release, resume, submit, verify } from "./commands/work";
@@ -207,9 +207,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"] })); break;
       case "doctor": {
         const findings = doctor(c);
-        out(findings.map((f) => `${f.level} ${f.code} ${f.message}\n`).join(""));
+        const skills_audit = skillsAuditStatus(c);
+        if (values.json) {
+          const canaryOut = values.canary ? { canary: "pass", ...(await canary(c, values.adapter)) } : {};
+          out({ skills_audit, findings, ...canaryOut });
+        } else {
+          out(findings.map((f) => `${f.level} ${f.code} ${f.message}\n`).join(""));
+        }
         if (findings.some((f) => f.level === "ERROR")) return 1;
-        if (values.canary) out({ canary: "pass", ...(await canary(c, values.adapter)) });
+        if (values.canary && !values.json) out({ canary: "pass", ...(await canary(c, values.adapter)) });
         break;
       }
       case "exec": return await execScript(need(a, "script file"), positionals.slice(2));

@@ -82,11 +82,15 @@ Run this order:
 4. Run `efk import-workflows workflows.md`.
 5. Run `efk guide --plan-template`, fill one smoke task plan, save it as `plan.yaml`, then run `efk plan add plan.yaml && efk approve <plan-id>`.
 6. Run the smoke task through to `released`.
-7. For each PRODUCE role, run `efk skills suggest --role <id>` (add repeated `--candidate skills.sh:<owner>/<repo>/<name>` for skills.sh picks you looked up; do **not** use `--wide` unless the user explicitly asks for wider GitHub search). If this returns GH_UNAVAILABLE, skip silently and continue.
-8. For each selected skill, run `efk skills audit <source>` first. Only if verdict is `pass`, run `efk skills show <source>`, write short guidance in your own words into `.factory/roles/<id>.md` (do not paste passages, commands, or URLs), then run `efk skills ref <source> --role <id>`.
-9. Ask the user to run `efk roles diff <id>` and `efk roles approve <id>` in their own terminal.
-10. For chat-only apps, list skill links in workflows.md.
-11. Run `efk watch`.
+7. Before any skills command, set `skills.audit_cmd` (and `skills.audit_model`) in `.factory/efk.yaml` for the harness this setup AI is currently running in:
+   - Pi: `pi -p --no-tools --no-session --model {model}` and set `skills.audit_model` to this AI's current model.
+   - Claude Code: `claude -p --tools "" --model {model}` and set `skills.audit_model` to this AI's current model.
+   - Any other harness: do not set `skills.audit_cmd`; skip all remaining skills steps and tell the user exactly: `Skill suggestions are off: this AI tool can't run a safe tools-off review.`
+8. For each PRODUCE role, run `efk skills suggest --role <id>` (add repeated `--candidate skills.sh:<owner>/<repo>/<name>` for skills.sh picks you looked up; do **not** use `--wide` unless the user explicitly asks for wider GitHub search). If this returns GH_UNAVAILABLE, skip silently and continue.
+9. For each selected skill, run `efk skills audit <source>` first. If audit returns `SKILL_AUDIT_UNAVAILABLE`, stop the skills step immediately (do not retry per skill). Only if verdict is `pass`, run `efk skills show <source>`, write short guidance in your own words into `.factory/roles/<id>.md` (do not paste passages, commands, or URLs), then run `efk skills ref <source> --role <id>`. Never read a skill by any other route (no curl, browser, gh api, or raw.githubusercontent) — only `efk skills show` after a pass.
+10. Ask the user to run `efk roles diff <id>` and `efk roles approve <id>` in their own terminal.
+11. For chat-only apps, list skill links in workflows.md.
+12. Run `efk watch`.
 
 Mapping rules:
 
@@ -289,8 +293,8 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### doctor
 - Usage: `efk doctor`
-- Flags: --canary, --adapter <name>
-- JSON output: text or canary JSON
+- Flags: --canary, --adapter <name>, --json
+- JSON output: text or {skills_audit,findings[,canary,adapter,nonce]}
 - Supports --op-id: no
 
 ### exec
