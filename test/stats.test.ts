@@ -344,11 +344,38 @@ describe("stats cost (self-35)", () => {
     expect(s.cost.per_released).toBe(1.5);
 
     expect(s.cost.by_role.engineer).toEqual({ usd: 1.5, runs: 2, input_tokens: 150, output_tokens: 15 });
-    expect(s.cost.by_role.reviewer).toEqual({ usd: 0.25, runs: 3, input_tokens: 20, output_tokens: 2 });
+    expect(s.cost.by_role.checker).toEqual({ usd: 0.25, runs: 3, input_tokens: 20, output_tokens: 2 });
+    expect(s.cost.by_role.reviewer).toBeUndefined();
 
     expect(s.cost.by_model.mA).toEqual({ usd: 1, runs: 1, pass_rate: 0 });
     expect(s.cost.by_model.unknown).toEqual({ usd: 0.5, runs: 1, pass_rate: 1 });
     expect(s.cost.by_model.mR).toEqual({ usd: 0.25, runs: 3, pass_rate: null });
+  });
+});
+
+describe("stats scorers (self-36)", () => {
+  test("AC-7: scorer rates roll up with round2", () => {
+    const s = stats([{ path: ".factory/events.jsonl", events: [
+      env(1, "scored", { scorer_id: "generic-padding", flagged: true, run_id: "p.build-a1" }),
+      env(2, "scored", { scorer_id: "generic-padding", flagged: true, run_id: "p.build-a2" }),
+      env(3, "scored", { scorer_id: "generic-padding", flagged: false, run_id: "p.build-a3" }),
+    ] }], []);
+
+    expect(s.scorers["generic-padding"]).toEqual({ sampled: 3, flagged: 2, rate: 0.67 });
+  });
+
+  test("AC-13: scored events do not change cost totals", () => {
+    const base = [
+      env(1, "submitted", { task_id: "p1.build", role: "engineer", status: "submitted", attempt: 1, model: "m1", input_tokens: 10, output_tokens: 3, cost_usd: 0.2 }),
+      env(2, "verified_pass", { task_id: "p1.build", role: "reviewer", status: "verified_pass", attempt: 1, model: "m2", input_tokens: 5, output_tokens: 1, cost_usd: 0.1 }),
+      env(3, "released", { task_id: "p1.build", status: "released", attempt: 1 }),
+    ] as Envelope[];
+
+    const before = stats([{ path: "x/events.jsonl", events: base }], []);
+    const after = stats([{ path: "x/events.jsonl", events: [...base, env(4, "scored", { scorer_id: "generic-padding", flagged: true, run_id: "p1.build-a1" })] }], []);
+
+    expect(after.cost).toEqual(before.cost);
+    expect(after.cost.runs_total).toBe(before.cost.runs_total);
   });
 });
 

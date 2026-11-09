@@ -73,7 +73,11 @@ Runnable references in `examples/<dir>/` (factory.yaml, plan.yaml, checks, pass/
 
 Run `efk watch` to open a read-only local view of the PLAN -> PRODUCE -> VERIFY -> RELEASE pipeline.
 
-Cost telemetry is available in `efk stats` as `.cost` (tokens and USD by role/model, plus cost per released task). Example:
+Cost telemetry is available in `efk stats` as `.cost` (tokens and USD by role/model, plus cost per released task). `efk stats` also reports `.scorers` (sampled/flagged rates from cross-run scorer judgments).
+
+Use `efk score plan [--since ISO]` to get a deterministic work list, then `efk score record <scorer_id> <run_id> <score.json>` to save a binary flagged/pass judgment with a short citation hash in the event log.
+
+Example cost query:
 
 ```sh
 efk stats | jq .cost

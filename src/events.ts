@@ -11,7 +11,7 @@ export type Stage = (typeof STAGES)[number];
 
 export const EVENT_NAMES = [
   "plan_added", "plan_revised", "plan_approved", "task_queued", "task_cancelled", "claimed", "submitted", "verified_pass",
-  "verified_fail", "requeued", "reverify", "blocked_founder", "blocked", "released",
+  "verified_fail", "requeued", "reverify", "blocked_founder", "blocked", "released", "scored",
   "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
   "skill_proposed", "skill_approved", "skill_removed",
   "skill_referenced", "skill_unreferenced", "skill_audited", "role_prompt_approved",
@@ -19,7 +19,7 @@ export const EVENT_NAMES = [
 export type EventName = (typeof EVENT_NAMES)[number];
 
 /** Events that do not move the board's state_version. */
-const NON_MUTATING: readonly EventName[] = ["LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported"];
+const NON_MUTATING: readonly EventName[] = ["LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported", "scored"];
 
 export type Actor = { kind: "human" | "agent"; id: string; session: string };
 
@@ -32,11 +32,11 @@ export const OPTIONAL_STRING_FIELDS = [
   "approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id",
   "workflow_title", "workflow_source", "workflow_sha256",
   "skill_name", "skill_source", "skill_sha", "skill_dir_sha256", "skill_url", "skill_note", "skill_tier", "skill_audit_verdict",
-  "prompt_sha256", "prompt_body", "usage_source",
+  "prompt_sha256", "prompt_body", "usage_source", "scorer_id", "citation_sha256",
 ] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
 export const OPTIONAL_NUMBER_FIELDS = ["input_tokens", "output_tokens", "cost_usd"] as const;
-export const BOOLEAN_FIELDS = ["merged_externally", "head_matches"] as const;
+export const BOOLEAN_FIELDS = ["merged_externally", "head_matches", "flagged"] as const;
 export const OBJECT_FIELDS = ["skill_files"] as const;
 export const STRING_ARRAY_FIELDS = ["references", "skill_audit_reasons"] as const;
 
@@ -79,7 +79,8 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     skill_name: null, skill_source: null, skill_sha: null, skill_dir_sha256: null, skill_files: null,
     skill_url: null, skill_note: null, skill_tier: null, skill_audit_verdict: null,
     prompt_sha256: null, prompt_body: null, references: null,
-    merged_externally: null, head_matches: null,
+    scorer_id: null, citation_sha256: null,
+    merged_externally: null, head_matches: null, flagged: null,
   };
   return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version, v: 2, actor: ctx.actor, op_id: ctx.opId, parent_version: parentVersion });
 }
@@ -159,6 +160,9 @@ export function upcastV1Event(e: Record<string, unknown>, opId: string): Envelop
     prompt_sha256: null,
     prompt_body: null,
     references: null,
+    scorer_id: null,
+    citation_sha256: null,
+    flagged: null,
   } as Envelope;
   return out;
 }

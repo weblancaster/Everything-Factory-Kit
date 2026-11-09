@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope } from "./events";
+import { MIN_CLUSTER } from "./improve";
 
 export type RunFiles = {
   capsule: number;
@@ -150,6 +151,24 @@ export function clusters(rows: readonly RunRow[], opts?: { includeStale?: boolea
       return { key, count: entry.runs.length, runs: entry.runs, last_ts: entry.last_ts, stale };
     })
     .filter((c) => opts?.includeStale || !c.stale)
+    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+}
+
+export function scorerClusters(events: readonly Envelope[]): Cluster[] {
+  const grouped = new Map<string, { runs: Set<string>; last_ts: string }>();
+
+  for (const e of events) {
+    if (e.event !== "scored" || e.flagged !== true || e.scorer_id === null || e.run_id === null) continue;
+    const key = `scorer:${e.scorer_id}`;
+    const prev = grouped.get(key) ?? { runs: new Set<string>(), last_ts: e.ts };
+    prev.runs.add(e.run_id);
+    if (e.ts > prev.last_ts) prev.last_ts = e.ts;
+    grouped.set(key, prev);
+  }
+
+  return [...grouped.entries()]
+    .map(([key, row]) => ({ key, count: row.runs.size, runs: [...row.runs].sort(), last_ts: row.last_ts, stale: false }))
+    .filter((c) => c.count >= MIN_CLUSTER)
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 }
 

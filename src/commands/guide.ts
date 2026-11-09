@@ -11,7 +11,9 @@ export function renderReference(): string {
     })
     .join("\n\n");
 
+  const hidden = new Set(["SCORER_INVALID", "SCORER_UNKNOWN", "SCORE_EXISTS"]);
   const errors = Object.entries(ERROR_CODES)
+    .filter(([code]) => !hidden.has(code))
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([code, remediation]) => `- \`${code}\`: ${remediation}`)
     .join("\n");
