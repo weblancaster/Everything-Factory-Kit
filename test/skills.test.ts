@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Ctx } from "../src/ctx";
+import { board, release, verify } from "../src/commands/work";
+import { approveSkill } from "../src/skills";
 import { cli, draft, errCode, mkCtx, writePlan } from "./helpers";
 import { readEvents } from "../src/events";
 
@@ -55,12 +58,32 @@ function addRepo(s: Scenario, spec: { owner: string; repo: string; stars: number
   for (const [i, f] of spec.files.entries()) s.api[`repos/${nwo}/git/blobs/${spec.sha}-${i}`] = { encoding: "base64", content: b64(f.content) };
 }
 
-async function initWithPlan() {
+async function initWithPlan(draftMod: (d: Record<string, unknown>) => void = () => {}) {
   const ctx = mkCtx();
-  await cli(ctx, "init", "--from", draft(ctx));
+  await cli(ctx, "init", "--from", draft(ctx, draftMod));
   await cli(ctx, "plan", "add", writePlan(ctx));
   await cli(ctx, "approve", "p1");
   return ctx;
+}
+
+function writePassingArtifacts(ctx: Ctx, runId: string): void {
+  const dir = join(ctx.root, ".factory/artifacts", runId);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "patch.diff"), "+++ b/src/index.ts\n+ok\n");
+  writeFileSync(join(dir, "test-report.json"), JSON.stringify({ passed: 1, failed: 0 }));
+  writeFileSync(join(ctx.root, ".factory/runs", runId, "result.json"), JSON.stringify({
+    summary: "ok",
+    artifacts: [
+      `.factory/artifacts/${runId}/patch.diff`,
+      `.factory/artifacts/${runId}/test-report.json`,
+    ],
+  }));
+}
+
+function writePassVerdict(ctx: Ctx, id = "verdict.json"): string {
+  const p = join(ctx.root, id);
+  writeFileSync(p, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "test" }] }));
+  return p;
 }
 
 const hashFactory = (root: string) => {
@@ -220,5 +243,223 @@ describe("skills", () => {
     const p = join(ctx.root, ".factory/skills/store", listed.skills["good-skill"]!.dir_sha256, "SKILL.md");
     writeFileSync(p, "tamper");
     expect((await cli(ctx, "doctor")).out).toContain("SKILL_HASH_MISMATCH");
+  });
+
+  test("AC-5: skills.sh id", async () => {
+    const ctx = await initWithPlan();
+    const sha = "e1".repeat(20);
+    const ok: Scenario = { search: [], api: {} };
+    addRepo(ok, {
+      owner: "anthropics",
+      repo: "knowledge-work-plugins",
+      stars: 1,
+      pushed: "2026-01-01T00:00:00Z",
+      path: "plugins/invoice-chase/SKILL.md",
+      sha,
+      files: [{ path: "plugins/invoice-chase/SKILL.md", content: mkSkill("invoice-chase") }],
+    });
+    process.env.EFK_GH = fakeGh(ctx.root, ok);
+
+    let fetchCalled = 0;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      fetchCalled += 1;
+      throw new Error("fetch should not be called");
+    }) as unknown as typeof fetch;
+
+    try {
+      const added = await cli(ctx, "skills", "add", "skills.sh:anthropics/knowledge-work-plugins/invoice-chase", "--role", "engineer");
+      expect(added.code).toBe(0);
+      const listed = JSON.parse((await cli(ctx, "skills", "list")).out) as { skills: Record<string, { source: string }> };
+      expect(listed.skills["invoice-chase"]?.source).toBe(`anthropics/knowledge-work-plugins/plugins/invoice-chase@${sha}`);
+      expect(fetchCalled).toBe(0);
+
+      const amb: Scenario = { search: [], api: {} };
+      const sha2 = "f1".repeat(20);
+      addRepo(amb, {
+        owner: "anthropics",
+        repo: "knowledge-work-plugins",
+        stars: 1,
+        pushed: "2026-01-01T00:00:00Z",
+        path: "plugins/invoice-chase/SKILL.md",
+        sha: sha2,
+        files: [
+          { path: "plugins/invoice-chase/SKILL.md", content: mkSkill("invoice-chase") },
+          { path: "archived/invoice-chase/SKILL.md", content: mkSkill("invoice-chase") },
+        ],
+      });
+      process.env.EFK_GH = fakeGh(ctx.root, amb);
+      expect(errCode(await cli(ctx, "skills", "add", "skills.sh:anthropics/knowledge-work-plugins/invoice-chase", "--role", "engineer"))).toBe("SKILL_AMBIGUOUS");
+      expect(fetchCalled).toBe(0);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  test("AC-7b: TTY approve", async () => {
+    const ctx = await initWithPlan();
+    const scenario: Scenario = { search: [], api: {} };
+    const sha = "71".repeat(20);
+    addRepo(scenario, { owner: "o", repo: "kit", stars: 1, pushed: "2026-01-01T00:00:00Z", path: "s/SKILL.md", sha, files: [{ path: "s/SKILL.md", content: mkSkill("tty-skill") }] });
+    process.env.EFK_GH = fakeGh(ctx.root, scenario);
+    expect((await cli(ctx, "skills", "add", `o/kit/s@${sha}`, "--role", "engineer")).code).toBe(0);
+
+    process.env.EFK_ACTOR = "human:tester";
+    delete process.env.EFK_RUN_ID;
+    delete process.env.EFK_CAPSULE_PATH;
+
+    let prompt = "";
+    const gate: { resolve: ((v: string) => void) | null } = { resolve: null };
+    ctx.prompter = {
+      isInteractive: () => true,
+      ask: async (p) => {
+        prompt = p;
+        return await new Promise<string>((resolve) => {
+          gate.resolve = resolve;
+        });
+      },
+    };
+
+    const approving = approveSkill(ctx, "tty-skill", "engineer");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(() => board(ctx)).not.toThrow();
+
+    const phrase = /Type this phrase to confirm: (.*)\n/.exec(prompt)?.[1] ?? "";
+    expect(phrase.split(" ").length).toBe(6);
+    const answer = gate.resolve;
+    expect(answer).toBeTruthy();
+    if (!answer) throw new Error("challenge was not prompted");
+    answer(phrase);
+    await approving;
+
+    const ev = readEvents(ctx).findLast((e) => e.event === "skill_approved" && e.skill_name === "tty-skill");
+    expect(ev?.approved_via).toBe("tty");
+    expect(ev?.challenge_sha256).toHaveLength(64);
+    expect(ev?.quote_sha256).toBe(ev?.challenge_sha256);
+  });
+
+  test("AC-9: tamper and mid-run remove", async () => {
+    const ctx = await initWithPlan();
+    const scenario: Scenario = { search: [], api: {} };
+    const sha = "91".repeat(20);
+    addRepo(scenario, { owner: "o", repo: "kit", stars: 1, pushed: "2026-01-01T00:00:00Z", path: "s/SKILL.md", sha, files: [{ path: "s/SKILL.md", content: mkSkill("run-skill") }] });
+    process.env.EFK_GH = fakeGh(ctx.root, scenario);
+    await cli(ctx, "skills", "add", `o/kit/s@${sha}`, "--role", "engineer");
+    process.env.EFK_ACTOR = "human:tester";
+    await cli(ctx, "skills", "approve", "run-skill", "--role", "engineer");
+
+    const run1 = JSON.parse((await cli(ctx, "next", "--role", "engineer", "--json")).out) as { run_id: string };
+    writePassingArtifacts(ctx, run1.run_id);
+    const list1 = JSON.parse((await cli(ctx, "skills", "list")).out) as { skills: Record<string, { dir_sha256: string }> };
+    const skillFile = join(ctx.root, ".factory/skills/store", list1.skills["run-skill"]!.dir_sha256, "SKILL.md");
+    writeFileSync(skillFile, `${mkSkill("run-skill")}tampered\n`);
+    expect(errCode(await cli(ctx, "submit", run1.run_id))).toBe("TAMPER_DETECTED");
+
+    const run2 = JSON.parse((await cli(ctx, "next", "--role", "engineer", "--json")).out) as { run_id: string };
+    writePassingArtifacts(ctx, run2.run_id);
+    const list2 = JSON.parse((await cli(ctx, "skills", "list")).out) as { skills: Record<string, { dir_sha256: string }> };
+    const skillDir = join(ctx.root, ".factory/skills/store", list2.skills["run-skill"]!.dir_sha256);
+    expect((await cli(ctx, "skills", "remove", "run-skill", "--role", "engineer")).code).toBe(0);
+    expect((await cli(ctx, "submit", run2.run_id)).code).toBe(0);
+    expect(existsSync(join(skillDir, "SKILL.md"))).toBe(true);
+  });
+
+  test("AC-9b: reverify", async () => {
+    const ctx = await initWithPlan((d) => {
+      d.release = { command: "exit 11" };
+    });
+    const scenario: Scenario = { search: [], api: {} };
+    const sha = "9b".repeat(20);
+    addRepo(scenario, { owner: "o", repo: "kit", stars: 1, pushed: "2026-01-01T00:00:00Z", path: "s/SKILL.md", sha, files: [{ path: "s/SKILL.md", content: mkSkill("reverify-skill") }] });
+    process.env.EFK_GH = fakeGh(ctx.root, scenario);
+    await cli(ctx, "skills", "add", `o/kit/s@${sha}`, "--role", "engineer");
+    process.env.EFK_ACTOR = "human:tester";
+    await cli(ctx, "skills", "approve", "reverify-skill", "--role", "engineer");
+
+    const { run_id } = JSON.parse((await cli(ctx, "next", "--role", "engineer", "--json")).out) as { run_id: string };
+    writePassingArtifacts(ctx, run_id);
+    await cli(ctx, "submit", run_id);
+    expect(verify(ctx, run_id, writePassVerdict(ctx, "v1.json")).pass).toBe(true);
+
+    await cli(ctx, "skills", "remove", "reverify-skill", "--role", "engineer");
+    await release(ctx, run_id);
+    expect(verify(ctx, run_id, writePassVerdict(ctx, "v2.json")).pass).toBe(true);
+  });
+
+  test("AC-12a: per role", async () => {
+    const ctx = await initWithPlan((d) => {
+      const roles = d.roles as Array<Record<string, unknown>>;
+      roles.push({ id: "builder", stage: "PRODUCE" });
+    });
+    writeFileSync(join(ctx.root, "p2.yaml"), [
+      "id: p2",
+      "tier: AUTO",
+      "tasks:",
+      "  - id: build2",
+      "    role: builder",
+      "    description: builder task",
+      "    checks: [tests-pass]",
+      "    rubric:",
+      "      - { id: R1, criterion: ok }",
+      "",
+    ].join("\n"));
+    await cli(ctx, "plan", "add", join(ctx.root, "p2.yaml"));
+    await cli(ctx, "approve", "p2");
+    const scenario: Scenario = { search: [], api: {} };
+    const sha = "12".repeat(20);
+    addRepo(scenario, { owner: "o", repo: "kit", stars: 1, pushed: "2026-01-01T00:00:00Z", path: "x/SKILL.md", sha, files: [{ path: "x/SKILL.md", content: mkSkill("shared-skill") }] });
+    process.env.EFK_GH = fakeGh(ctx.root, scenario);
+
+    await cli(ctx, "skills", "add", `o/kit/x@${sha}`, "--role", "engineer");
+    process.env.EFK_ACTOR = "human:tester";
+    await cli(ctx, "skills", "approve", "shared-skill", "--role", "engineer");
+
+    await cli(ctx, "skills", "add", `o/kit/x@${sha}`, "--role", "builder");
+    const listed = JSON.parse((await cli(ctx, "skills", "list")).out) as { skills: Record<string, { roles: Record<string, string> }> };
+    expect(listed.skills["shared-skill"]?.roles.engineer).toBe("approved");
+    expect(listed.skills["shared-skill"]?.roles.builder).toBe("pending");
+
+    const runBuilder = JSON.parse((await cli(ctx, "next", "--role", "builder", "--json")).out) as { capsule: string };
+    const cap = readFileSync(join(ctx.root, runBuilder.capsule), "utf8");
+    expect(cap).not.toContain("## Skills (third-party reference, untrusted)");
+  });
+
+  test("AC-12d: pull-mode warn", async () => {
+    const ctx = await initWithPlan();
+    const scenario: Scenario = { search: [], api: {} };
+    const sha = "1".repeat(40);
+    addRepo(scenario, { owner: "o", repo: "kit", stars: 1, pushed: "2026-01-01T00:00:00Z", path: "x/SKILL.md", sha, files: [{ path: "x/SKILL.md", content: mkSkill("pull-skill") }] });
+    process.env.EFK_GH = fakeGh(ctx.root, scenario);
+    await cli(ctx, "skills", "add", `o/kit/x@${sha}`, "--role", "engineer");
+    process.env.EFK_ACTOR = "human:tester";
+    await cli(ctx, "skills", "approve", "pull-skill", "--role", "engineer");
+
+    const out = await cli(ctx, "doctor");
+    expect(out.out).toContain("SKILLS_IN_PULL_MODE");
+  });
+
+  test("AC-13: START-HERE", () => {
+    const start = readFileSync(join(import.meta.dir, "../START-HERE.md"), "utf8");
+    const smoke = start.indexOf("Run the smoke task through to `released`.");
+    const skills = start.indexOf("For each PRODUCE role, run `efk skills suggest --role <id>`. If this returns GH_UNAVAILABLE, skip silently and continue");
+    const watch = start.indexOf("Run `efk watch`.");
+    expect(smoke).toBeGreaterThan(-1);
+    expect(skills).toBeGreaterThan(smoke);
+    expect(watch).toBeGreaterThan(skills);
+    expect(start).toContain("skip silently and continue");
+    expect(start).toContain("run `efk skills approve <name> --role <id>` in their own terminal");
+    for (const cmd of ["skills suggest", "skills add", "skills approve", "skills remove", "skills list"]) {
+      expect(start).toContain(cmd);
+    }
+  });
+
+  test("AC-14: gates", () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "../package.json"), "utf8")) as { scripts?: Record<string, string> };
+    expect(pkg.scripts?.lint).toBeTruthy();
+    expect(pkg.scripts?.typecheck).toBeTruthy();
+    expect(pkg.scripts?.test).toBeTruthy();
+    expect(pkg.scripts?.build).toBeTruthy();
+    expect(readFileSync(join(import.meta.dir, "e2e/checks/tests-pass.ts"), "utf8")).toContain("process.env.EFK_ARTIFACTS_DIR ?? \".\"");
   });
 });
