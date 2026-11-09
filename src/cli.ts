@@ -91,12 +91,13 @@ const parseIsoMs = (value: string): number => {
   return Date.parse(normalized);
 };
 
-function loadIntrospectRows(ctx: Ctx, opts: { since?: string; history?: boolean }) {
+function loadIntrospectRows(ctx: Ctx, opts: { since?: string; history?: boolean }): { rows: ReturnType<typeof runRows>; allRows: ReturnType<typeof runRows> } {
   const sinceMs = opts.since === undefined ? null : parseIsoMs(opts.since);
   if (sinceMs !== null && Number.isNaN(sinceMs)) throw new EfkError("USAGE", "invalid --since timestamp", "Pass an ISO-8601 timestamp.");
   const { sources } = loadStatsSources(ctx, opts.history ?? false);
   const allRows = runRows(sources.flatMap((s) => s.events), readRunFiles(fpath(ctx, "runs")));
-  return allRows.filter((r) => sinceMs === null || parseIsoMs(r.claimed_ts) >= sinceMs);
+  const rows = allRows.filter((r) => sinceMs === null || parseIsoMs(r.claimed_ts) >= sinceMs);
+  return { rows, allRows };
 }
 
 const PROCESS_SESSION = process.env.EFK_SESSION ?? randomUUID();
@@ -125,7 +126,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         options: {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
-          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" },
+          task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -216,15 +217,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "introspect": {
-        const rows = loadIntrospectRows(c, { since: values.since, history: values.history });
-        out(canonicalJson({ runs: rows.length, clusters: clusters(rows), rows }));
+        const { rows, allRows } = loadIntrospectRows(c, { since: values.since, history: values.history });
+        out(canonicalJson({ runs: rows.length, clusters: clusters(rows, { includeStale: values.all, allRows }), rows }));
         break;
       }
       case "improve": {
         const cfg = loadConfig(c);
         const role = cfg.roles.find((r) => r.stage === "PRODUCE");
         if (!role) throw new EfkError("USAGE", "no PRODUCE role in this factory", "Add one to efk.yaml.");
-        const p = proposal(c.now().toISOString(), role.id, clusters(loadIntrospectRows(c, { since: values.since, history: values.history })), auditFactory(c));
+        const { rows, allRows } = loadIntrospectRows(c, { since: values.since, history: values.history });
+        const p = proposal(c.now().toISOString(), role.id, clusters(rows, { includeStale: values.all, allRows }), auditFactory(c));
         if (!p) {
           out({ ok: true, proposal: null });
           break;

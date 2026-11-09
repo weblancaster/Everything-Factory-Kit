@@ -2,7 +2,13 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope } from "./events";
 
-export type RunFiles = { capsule: number; worker_log: number; failed_checks: string[]; failed_criteria: string[] };
+export type RunFiles = {
+  capsule: number;
+  worker_log: number;
+  failed_checks: string[];
+  failed_criteria: string[];
+  check_signatures?: Record<string, string>;
+};
 export type RunRow = {
   run_id: string;
   task_id: string | null;
@@ -17,11 +23,15 @@ export type RunRow = {
   worker_log_bytes: number | null;
   failed_checks: string[];
   failed_criteria: string[];
+  check_signatures: Record<string, string>;
   error_code: string | null;
 };
-export type Cluster = { key: string; count: number; runs: string[] };
+export type Cluster = { key: string; count: number; runs: string[]; last_ts: string; stale: boolean };
 
 const OUTCOMES = new Set(["verified_pass", "verified_fail", "RESULT_INVALID", "CLAIM_EXPIRED", "review_failed", "TAMPER_DETECTED"]);
+const ERROR_LINE = /^(\w*Error|error): /;
+const ANSI = /\x1b\[[0-9;]*m/g;
+const STALE_AFTER = 3;
 
 export function runRows(events: readonly Envelope[], files: Readonly<Record<string, RunFiles>>): RunRow[] {
   const rows = new Map<string, RunRow>();
@@ -47,6 +57,7 @@ export function runRows(events: readonly Envelope[], files: Readonly<Record<stri
         worker_log_bytes: f?.worker_log ?? null,
         failed_checks: f?.failed_checks ?? [],
         failed_criteria: f?.failed_criteria ?? [],
+        check_signatures: f?.check_signatures ?? {},
         error_code: null,
       };
       rows.set(e.run_id, row);
@@ -70,9 +81,45 @@ export function runRows(events: readonly Envelope[], files: Readonly<Record<stri
   return [...rows.values()];
 }
 
-export function clusters(rows: readonly RunRow[]): Cluster[] {
-  const grouped = new Map<string, string[]>();
-  const add = (key: string, runId: string) => grouped.set(key, [...(grouped.get(key) ?? []), runId]);
+const normalizeLine = (line: string): string => line.replace(/\r/g, "").replace(ANSI, "").trimEnd();
+
+const normalizeSignature = (s: string): string => s.replaceAll("|", "/").trim().slice(0, 120);
+
+function signatureFromLog(log: string): string {
+  const lines = log.split("\n").map(normalizeLine);
+
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== "# Unhandled error between tests") continue;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (ERROR_LINE.test(lines[j] ?? "")) return normalizeSignature(lines[j] as string);
+    }
+  }
+
+  for (const line of lines) {
+    if (!line.startsWith("(fail) ")) continue;
+    const text = line.slice("(fail) ".length).replace(/ \[\d+(?:\.\d+)?ms\]$/, "");
+    return normalizeSignature(text);
+  }
+
+  for (const line of lines) {
+    if (ERROR_LINE.test(line)) return normalizeSignature(line);
+  }
+
+  return "unknown";
+}
+
+const size = (path: string) => (existsSync(path) ? statSync(path).size : 0);
+
+export function clusters(rows: readonly RunRow[], opts?: { includeStale?: boolean; allRows?: readonly RunRow[] }): Cluster[] {
+  const grouped = new Map<string, { runs: string[]; last_ts: string }>();
+  const add = (key: string, runId: string, claimedTs: string) => {
+    const prev = grouped.get(key);
+    if (!prev) {
+      grouped.set(key, { runs: [runId], last_ts: claimedTs });
+      return;
+    }
+    grouped.set(key, { runs: [...prev.runs, runId], last_ts: prev.last_ts > claimedTs ? prev.last_ts : claimedTs });
+  };
 
   for (const row of rows) {
     if (row.outcome === "verified_pass" || row.outcome === null) continue;
@@ -80,18 +127,31 @@ export function clusters(rows: readonly RunRow[]): Cluster[] {
     const checks = new Set(row.failed_checks);
     const criteria = new Set(row.failed_criteria);
 
-    for (const check of checks) add(`check:${check}`, row.run_id);
-    for (const criterion of criteria) add(`criterion:${criterion}`, row.run_id);
-    if (row.error_code) add(`error:${row.error_code}`, row.run_id);
-    if (checks.size + criteria.size === 0 && !row.error_code) add(`outcome:${row.outcome}`, row.run_id);
+    for (const check of checks) {
+      const sig = row.check_signatures?.[check] ?? "unknown";
+      add(`check:${check}: ${sig}`, row.run_id, row.claimed_ts);
+    }
+    for (const criterion of criteria) add(`criterion:${criterion}`, row.run_id, row.claimed_ts);
+    if (row.error_code) add(`error:${row.error_code}`, row.run_id, row.claimed_ts);
+    if (checks.size + criteria.size === 0 && !row.error_code) add(`outcome:${row.outcome}`, row.run_id, row.claimed_ts);
   }
 
+  const allRows = opts?.allRows ?? rows;
+  const passTimes = allRows
+    .filter((r) => r.outcome === "verified_pass")
+    .map((r) => Date.parse(r.claimed_ts))
+    .filter((n) => !Number.isNaN(n));
+
   return [...grouped.entries()]
-    .map(([key, runs]) => ({ key, count: runs.length, runs }))
+    .map(([key, entry]) => {
+      const lastTsMs = Date.parse(entry.last_ts);
+      const passAfter = Number.isNaN(lastTsMs) ? 0 : passTimes.filter((ms) => ms > lastTsMs).length;
+      const stale = passAfter >= STALE_AFTER;
+      return { key, count: entry.runs.length, runs: entry.runs, last_ts: entry.last_ts, stale };
+    })
+    .filter((c) => opts?.includeStale || !c.stale)
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 }
-
-const size = (path: string) => (existsSync(path) ? statSync(path).size : 0);
 
 export function readRunFiles(runsDir: string): Record<string, RunFiles> {
   const out: Record<string, RunFiles> = {};
@@ -104,6 +164,7 @@ export function readRunFiles(runsDir: string): Record<string, RunFiles> {
 
     let failed_checks: string[] = [];
     let failed_criteria: string[] = [];
+    const check_signatures: Record<string, string> = {};
     const verdictPath = join(dir, "verdict.json");
 
     if (existsSync(verdictPath)) {
@@ -124,11 +185,21 @@ export function readRunFiles(runsDir: string): Record<string, RunFiles> {
       }
     }
 
+    for (const check of new Set(failed_checks)) {
+      try {
+        const log = readFileSync(join(dir, `${check}.log`), "utf8");
+        check_signatures[check] = signatureFromLog(log);
+      } catch {
+        check_signatures[check] = "unknown";
+      }
+    }
+
     out[run] = {
       capsule: size(join(dir, "capsule.md")),
       worker_log: size(join(dir, "worker.log")),
       failed_checks,
       failed_criteria,
+      check_signatures,
     };
   }
 
