@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clusters, readRunFiles, runRows } from "../src/introspect";
+import { clusters, readRunFiles, runRows, type RunRow } from "../src/introspect";
 import type { Envelope } from "../src/events";
-import { cli, env, errCode, mkCtx } from "./helpers";
+import { cli, draft, env, errCode, mkCtx } from "./helpers";
 
 const writeEvents = (path: string, events: Envelope[]) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -40,6 +40,7 @@ describe("introspect", () => {
         worker_log_bytes: 50,
         failed_checks: ["pr-gates"],
         failed_criteria: ["AC-2"],
+        check_signatures: {},
         error_code: null,
       },
       {
@@ -56,6 +57,7 @@ describe("introspect", () => {
         worker_log_bytes: 70,
         failed_checks: [],
         failed_criteria: [],
+        check_signatures: {},
         error_code: null,
       },
     ]);
@@ -63,13 +65,13 @@ describe("introspect", () => {
 
   test("AC-2: clusters failures by check / criterion / error code, most frequent first", () => {
     expect(clusters(runRows(ev, files))).toEqual([
-      { key: "check:pr-gates", count: 1, runs: ["p.build-a1"] },
-      { key: "criterion:AC-2", count: 1, runs: ["p.build-a1"] },
+      { key: "check:pr-gates: unknown", count: 1, runs: ["p.build-a1"], last_ts: "2024-01-01T00:00:01.000Z", stale: false },
+      { key: "criterion:AC-2", count: 1, runs: ["p.build-a1"], last_ts: "2024-01-01T00:00:01.000Z", stale: false },
     ]);
   });
 
   test("AC-2b: dedupes ids per run and includes error/outcome keys with count-desc ordering", () => {
-    const rows = [
+    const rows: RunRow[] = [
       {
         run_id: "r1",
         task_id: "t",
@@ -84,6 +86,7 @@ describe("introspect", () => {
         worker_log_bytes: 1,
         failed_checks: ["pr-gates", "pr-gates"],
         failed_criteria: ["AC-1", "AC-1"],
+        check_signatures: {},
         error_code: "USAGE",
       },
       {
@@ -100,6 +103,7 @@ describe("introspect", () => {
         worker_log_bytes: 1,
         failed_checks: ["pr-gates"],
         failed_criteria: [],
+        check_signatures: { "pr-gates": "slow" },
         error_code: null,
       },
       {
@@ -116,15 +120,17 @@ describe("introspect", () => {
         worker_log_bytes: 1,
         failed_checks: [],
         failed_criteria: [],
+        check_signatures: {},
         error_code: null,
       },
     ];
 
     expect(clusters(rows)).toEqual([
-      { key: "check:pr-gates", count: 2, runs: ["r1", "r2"] },
-      { key: "criterion:AC-1", count: 1, runs: ["r1"] },
-      { key: "error:USAGE", count: 1, runs: ["r1"] },
-      { key: "outcome:review_failed", count: 1, runs: ["r3"] },
+      { key: "check:pr-gates: slow", count: 1, runs: ["r2"], last_ts: "2024-01-01T00:00:02.000Z", stale: false },
+      { key: "check:pr-gates: unknown", count: 1, runs: ["r1"], last_ts: "2024-01-01T00:00:01.000Z", stale: false },
+      { key: "criterion:AC-1", count: 1, runs: ["r1"], last_ts: "2024-01-01T00:00:01.000Z", stale: false },
+      { key: "error:USAGE", count: 1, runs: ["r1"], last_ts: "2024-01-01T00:00:01.000Z", stale: false },
+      { key: "outcome:review_failed", count: 1, runs: ["r3"], last_ts: "2024-01-01T00:00:03.000Z", stale: false },
     ]);
   });
 
@@ -145,8 +151,8 @@ describe("introspect", () => {
     writeFileSync(join(runs, "README.txt"), "not a run dir");
 
     expect(readRunFiles(runs)).toEqual({
-      r1: { capsule: 3, worker_log: 0, failed_checks: ["pr-gates"], failed_criteria: ["AC-1"] },
-      r2: { capsule: 0, worker_log: 0, failed_checks: [], failed_criteria: [] },
+      r1: { capsule: 3, worker_log: 0, failed_checks: ["pr-gates"], failed_criteria: ["AC-1"], check_signatures: { "pr-gates": "unknown" } },
+      r2: { capsule: 0, worker_log: 0, failed_checks: [], failed_criteria: [], check_signatures: {} },
     });
 
     expect(readRunFiles(join(ctx.root, ".factory/missing-runs"))).toEqual({});
@@ -192,5 +198,238 @@ describe("introspect", () => {
     expect(typeof runRows).toBe("function");
     expect(typeof clusters).toBe("function");
     expect(typeof readRunFiles).toBe("function");
+  });
+
+  test("AC-d1: Unhandled-error line beats (fail)", () => {
+    const ctx = mkCtx();
+    const runDir = join(ctx.root, ".factory/runs/r1");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "verdict.json"), '{"l1":[{"id":"pr-gates","code":1}],"l2":[]}');
+    writeFileSync(join(runDir, "pr-gates.log"), ["(pass) a", "(fail) s > t [874.69ms]", "# Unhandled error between tests", "----", "1 | x", "TypeError: boom"].join("\n"));
+
+    expect(readRunFiles(join(ctx.root, ".factory/runs")).r1?.check_signatures?.["pr-gates"]).toBe("TypeError: boom");
+  });
+
+  test("AC-d2: (fail) strip/error fallback/unknown and line normalization", () => {
+    const ctx = mkCtx();
+    const runs = join(ctx.root, ".factory/runs");
+
+    mkdirSync(join(runs, "r1"), { recursive: true });
+    writeFileSync(join(runs, "r1/verdict.json"), '{"l1":[{"id":"pr-gates","code":1}],"l2":[]}');
+    writeFileSync(join(runs, "r1/pr-gates.log"), `(fail) \x1b[31mfoo|bar ${"x".repeat(130)} [12.34ms]\r\n`);
+
+    mkdirSync(join(runs, "r2"), { recursive: true });
+    writeFileSync(join(runs, "r2/verdict.json"), '{"l1":[{"id":"pr-gates","code":1}],"l2":[]}');
+    writeFileSync(join(runs, "r2/pr-gates.log"), "RuntimeError: bad|pipe\r\n");
+
+    mkdirSync(join(runs, "r3"), { recursive: true });
+    writeFileSync(join(runs, "r3/verdict.json"), '{"l1":[{"id":"pr-gates","code":1}],"l2":[]}');
+    writeFileSync(join(runs, "r3/pr-gates.log"), "(pass) only\n");
+
+    mkdirSync(join(runs, "r4"), { recursive: true });
+    writeFileSync(join(runs, "r4/verdict.json"), '{"l1":[{"id":"pr-gates","code":1}],"l2":[]}');
+
+    mkdirSync(join(runs, "r5"), { recursive: true });
+    writeFileSync(join(runs, "r5/verdict.json"), '{"l1":[{"id":"pr-gates","code":1}],"l2":[]}');
+    mkdirSync(join(runs, "r5/pr-gates.log"), { recursive: true });
+
+    const parsed = readRunFiles(runs);
+    expect(parsed.r1?.check_signatures?.["pr-gates"]).toBe((`foo/bar ${"x".repeat(130)}`).slice(0, 120));
+    expect(parsed.r2?.check_signatures?.["pr-gates"]).toBe("RuntimeError: bad/pipe");
+    expect(parsed.r3?.check_signatures?.["pr-gates"]).toBe("unknown");
+    expect(parsed.r4?.check_signatures?.["pr-gates"]).toBe("unknown");
+    expect(parsed.r5?.check_signatures?.["pr-gates"]).toBe("unknown");
+  });
+
+  test("AC-d3: check clusters split by signature and use unknown fallback", () => {
+    const rows: RunRow[] = [
+      {
+        run_id: "a1",
+        task_id: "t",
+        plan_id: "p",
+        attempt: 1,
+        claimed_ts: "2024-01-01T00:00:01.000Z",
+        harness: "h",
+        model: "m",
+        outcome: "verified_fail",
+        duration_ms: 1,
+        capsule_bytes: 1,
+        worker_log_bytes: 1,
+        failed_checks: ["pr-gates"],
+        failed_criteria: [],
+        check_signatures: { "pr-gates": "TypeError: boom" },
+        error_code: null,
+      },
+      {
+        run_id: "a2",
+        task_id: "t",
+        plan_id: "p",
+        attempt: 2,
+        claimed_ts: "2024-01-01T00:00:02.000Z",
+        harness: "h",
+        model: "m",
+        outcome: "verified_fail",
+        duration_ms: 1,
+        capsule_bytes: 1,
+        worker_log_bytes: 1,
+        failed_checks: ["pr-gates"],
+        failed_criteria: [],
+        check_signatures: { "pr-gates": "watch server > latency under 500ms" },
+        error_code: null,
+      },
+      {
+        run_id: "a3",
+        task_id: "t",
+        plan_id: "p",
+        attempt: 3,
+        claimed_ts: "2024-01-01T00:00:03.000Z",
+        harness: "h",
+        model: "m",
+        outcome: "verified_fail",
+        duration_ms: 1,
+        capsule_bytes: 1,
+        worker_log_bytes: 1,
+        failed_checks: ["pr-gates"],
+        failed_criteria: [],
+        check_signatures: {},
+        error_code: null,
+      },
+    ];
+
+    expect(clusters(rows).map((c) => c.key).sort()).toEqual([
+      "check:pr-gates: TypeError: boom",
+      "check:pr-gates: unknown",
+      "check:pr-gates: watch server > latency under 500ms",
+    ]);
+    expect(clusters(rows).some((c) => c.key.includes("undefined"))).toBe(false);
+  });
+
+  test("AC-d4: staleness excludes by default and includes with includeStale", () => {
+    const rows: RunRow[] = [
+      {
+        run_id: "f1",
+        task_id: "t",
+        plan_id: "p",
+        attempt: 1,
+        claimed_ts: "2024-01-01T00:00:01.000Z",
+        harness: "h",
+        model: "m",
+        outcome: "verified_fail",
+        duration_ms: 1,
+        capsule_bytes: 1,
+        worker_log_bytes: 1,
+        failed_checks: ["pr-gates"],
+        failed_criteria: [],
+        check_signatures: { "pr-gates": "recurring" },
+        error_code: null,
+      },
+      {
+        run_id: "f2",
+        task_id: "t",
+        plan_id: "p",
+        attempt: 1,
+        claimed_ts: "2024-01-01T00:00:02.000Z",
+        harness: "h",
+        model: "m",
+        outcome: "verified_fail",
+        duration_ms: 1,
+        capsule_bytes: 1,
+        worker_log_bytes: 1,
+        failed_checks: ["pr-gates"],
+        failed_criteria: [],
+        check_signatures: { "pr-gates": "stale" },
+        error_code: null,
+      },
+      { run_id: "p1", task_id: "t", plan_id: "p", attempt: 1, claimed_ts: "2024-01-01T00:00:03.000Z", harness: "h", model: "m", outcome: "verified_pass", duration_ms: 1, capsule_bytes: 1, worker_log_bytes: 1, failed_checks: [], failed_criteria: [], check_signatures: {}, error_code: null },
+      { run_id: "p2", task_id: "t", plan_id: "p", attempt: 1, claimed_ts: "2024-01-01T00:00:04.000Z", harness: "h", model: "m", outcome: "verified_pass", duration_ms: 1, capsule_bytes: 1, worker_log_bytes: 1, failed_checks: [], failed_criteria: [], check_signatures: {}, error_code: null },
+      {
+        run_id: "f3",
+        task_id: "t",
+        plan_id: "p",
+        attempt: 1,
+        claimed_ts: "2024-01-01T00:00:05.000Z",
+        harness: "h",
+        model: "m",
+        outcome: "verified_fail",
+        duration_ms: 1,
+        capsule_bytes: 1,
+        worker_log_bytes: 1,
+        failed_checks: ["pr-gates"],
+        failed_criteria: [],
+        check_signatures: { "pr-gates": "recurring" },
+        error_code: null,
+      },
+      {
+        run_id: "f4",
+        task_id: "t",
+        plan_id: "p",
+        attempt: 1,
+        claimed_ts: "2024-01-01T00:00:06.000Z",
+        harness: "h",
+        model: "m",
+        outcome: "verified_fail",
+        duration_ms: 1,
+        capsule_bytes: 1,
+        worker_log_bytes: 1,
+        failed_checks: ["pr-gates"],
+        failed_criteria: [],
+        check_signatures: { "pr-gates": "two-passes" },
+        error_code: null,
+      },
+      { run_id: "p3", task_id: "t", plan_id: "p", attempt: 1, claimed_ts: "2024-01-01T00:00:07.000Z", harness: "h", model: "m", outcome: "verified_pass", duration_ms: 1, capsule_bytes: 1, worker_log_bytes: 1, failed_checks: [], failed_criteria: [], check_signatures: {}, error_code: null },
+      { run_id: "p4", task_id: "t", plan_id: "p", attempt: 1, claimed_ts: "2024-01-01T00:00:08.000Z", harness: "h", model: "m", outcome: "verified_pass", duration_ms: 1, capsule_bytes: 1, worker_log_bytes: 1, failed_checks: [], failed_criteria: [], check_signatures: {}, error_code: null },
+    ];
+
+    const defaultClusters = clusters(rows);
+    expect(defaultClusters.map((c) => c.key).sort()).toEqual(["check:pr-gates: recurring", "check:pr-gates: two-passes"]);
+
+    const withStale = clusters(rows, { includeStale: true });
+    const stale = withStale.find((c) => c.key === "check:pr-gates: stale");
+    const twoPasses = withStale.find((c) => c.key === "check:pr-gates: two-passes");
+    const recurring = withStale.find((c) => c.key === "check:pr-gates: recurring");
+    expect(stale?.stale).toBe(true);
+    expect(twoPasses?.stale).toBe(false);
+    expect(recurring?.last_ts).toBe("2024-01-01T00:00:05.000Z");
+  });
+
+  test("AC-d5: CLI --all includes stale clusters; improve ignores stale-only failures", async () => {
+    const ctx = mkCtx();
+    writeEvents(join(ctx.root, ".factory/events.jsonl"), [
+      env(1, "claimed", { run_id: "p.build-a1", task_id: "p.build", plan_id: "p", attempt: 1 }),
+      env(2, "verified_fail", { run_id: "p.build-a1", task_id: "p.build" }),
+      env(3, "claimed", { run_id: "pass-1", task_id: "p.build", plan_id: "p", attempt: 1 }),
+      env(4, "verified_pass", { run_id: "pass-1", task_id: "p.build" }),
+      env(5, "claimed", { run_id: "pass-2", task_id: "p.build", plan_id: "p", attempt: 1 }),
+      env(6, "verified_pass", { run_id: "pass-2", task_id: "p.build" }),
+      env(7, "claimed", { run_id: "pass-3", task_id: "p.build", plan_id: "p", attempt: 1 }),
+      env(8, "verified_pass", { run_id: "pass-3", task_id: "p.build" }),
+    ]);
+    mkdirSync(join(ctx.root, ".factory/runs/p.build-a1"), { recursive: true });
+    writeFileSync(join(ctx.root, ".factory/runs/p.build-a1/verdict.json"), '{"l1":[{"id":"pr-gates","code":1}],"l2":[]}');
+
+    const base = await cli(ctx, "introspect");
+    const all = await cli(ctx, "introspect", "--all");
+    expect(base.code).toBe(0);
+    expect(all.code).toBe(0);
+    const baseOut = JSON.parse(base.out) as { runs: number; clusters: { key: string }[] };
+    const allOut = JSON.parse(all.out) as { runs: number; clusters: { key: string }[] };
+    expect(baseOut.runs).toBe(allOut.runs);
+    expect(baseOut.clusters).toEqual([]);
+    expect(allOut.clusters.map((c) => c.key)).toEqual(["check:pr-gates: unknown"]);
+
+    expect((await cli(ctx, "init", "--from", draft(ctx))).code).toBe(0);
+    const improved = await cli(ctx, "improve");
+    expect(improved.code).toBe(0);
+    expect((JSON.parse(improved.out) as { proposal: string | null }).proposal).toBeNull();
+  });
+
+  test("AC-d6: legacy expectations updated (unknown key, last_ts/stale, help prefix unchanged)", async () => {
+    const c = clusters(runRows(ev, files));
+    expect(c[0]?.key).toBe("check:pr-gates: unknown");
+    expect(c[0]?.last_ts).toBe("2024-01-01T00:00:01.000Z");
+    expect(c[0]?.stale).toBe(false);
+
+    const help = await cli(mkCtx(), "--help");
+    expect(help.out).toContain("introspect [--since ISO] per-run metrics and failure clusters (read-only)");
   });
 });

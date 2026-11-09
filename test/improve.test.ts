@@ -9,8 +9,8 @@ import { cli, draft, env, errCode, mkCtx } from "./helpers";
 
 const at = "2026-11-08T20:15:00.000Z";
 const hot = [
-  { key: "check:pr-gates", count: 3, runs: ["a", "b", "c"] },
-  { key: "criterion:AC-1", count: 1, runs: ["d"] },
+  { key: "check:pr-gates: unknown", count: 3, runs: ["a", "b", "c"], last_ts: "2026-01-01T00:00:00.000Z", stale: false },
+  { key: "criterion:AC-1", count: 1, runs: ["d"], last_ts: "2026-01-01T00:00:00.000Z", stale: false },
 ];
 
 const writeEvents = (path: string, events: Envelope[]) => {
@@ -45,7 +45,7 @@ describe("improve proposal", () => {
   });
 
   test("AC-3: nothing to propose returns null", () => {
-    expect(proposal(at, "engineer", [{ key: "x", count: 1, runs: ["a"] }], [])).toBeNull();
+    expect(proposal(at, "engineer", [{ key: "x", count: 1, runs: ["a"], last_ts: "2026-01-01T00:00:00.000Z", stale: false }], [])).toBeNull();
   });
 });
 
