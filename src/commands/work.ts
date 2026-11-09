@@ -11,6 +11,7 @@ import { readEvents } from "../events";
 import { scrubString } from "../scrub";
 import { artifactsDir, assertPlanIntact, effectiveTier, mutate, needsMigrate, runDir, type Tx } from "../state";
 import { prependOwnExecDirToPath, rewriteSelfEfkCommand, runShell } from "../shell";
+import { parseUsage, type Usage } from "../usage";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const rd = (ctx: Ctx, run: string) => runDir(ctx, run);
@@ -178,7 +179,7 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     let capsule = `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n`;
     if (continueBranch) capsule += `\nContinue from branch ${continueBranch}; open a new PR; fix the listed failures first.\n`;
     if (prevRunId) capsule += `\n${previousAttemptSection(ctx, prevRunId)}`;
-    capsule += `\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`;
+    capsule += `\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- If your tool shows token usage, add \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"} to the JSON; otherwise omit it.\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`;
     writeFileSync(fpath(ctx, "runs", run_id, "capsule.md"), capsule);
     writeFileSync(fpath(ctx, "runs", run_id, "rubric.json"), `${JSON.stringify({ criteria: spec.rubric, checks: spec.checks }, null, 2)}\n`);
     writeFileSync(fpath(ctx, "runs", run_id, "progress.md"), "");
@@ -216,7 +217,7 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
     path,
-    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
   );
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
 }
@@ -224,11 +225,19 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
 const MAX_REVIEW_FAILURES = 2;
 
 /** A reviewer crash/timeout/invalid output: task stays submitted, producer attempt untouched; 2nd failure on one run blocks the task. */
-export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "REVIEW_INVALID", durationMs?: number): { blocked: boolean } {
+export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "REVIEW_INVALID", durationMs?: number, usage?: Usage | null): { blocked: boolean } {
   return mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "submitted");
-    tx.emit({ event: "review_failed", ...base(t), status: "submitted", error_code: code, duration_ms: durationMs ?? null });
+    tx.emit({
+      event: "review_failed", ...base(t), status: "submitted", error_code: code, duration_ms: durationMs ?? null,
+      ...(usage ? {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cost_usd: usage.cost_usd,
+        usage_source: usage.source,
+      } : {}),
+    });
     const taskEvents = readEvents(ctx).filter((e) => e.task_id === t.task_id);
     const lastReverifySeq = taskEvents.filter((e) => e.event === "reverify").at(-1)?.seq ?? 0;
     const lastQueuedSeq = taskEvents.filter((e) => e.event === "task_queued").at(-1)?.seq ?? 0;
@@ -241,21 +250,21 @@ export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "RE
 }
 
 /** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_founder on the 2nd attempt). */
-export function expireAttempt(ctx: Ctx, run: string, durationMs?: number): void {
+export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
-    if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED", durationMs);
+    if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED", durationMs, usage);
   });
 }
 
-export function submit(ctx: Ctx, run: string, durationMs?: number): void {
+export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "claimed");
     assertPlanIntact(ctx, t.plan_id);
     assertContract(ctx, tx, t);
     const invalid = (why: string) => {
-      tx.endAttempt(t, "RESULT_INVALID", durationMs);
+      tx.endAttempt(t, "RESULT_INVALID", durationMs, usage ?? null);
       return new EfkError("RESULT_INVALID", `result.json ${why}`, "The attempt was ended. Run `efk next` again.");
     };
     const p = fpath(ctx, "runs", run, "result.json");
@@ -268,6 +277,17 @@ export function submit(ctx: Ctx, run: string, durationMs?: number): void {
     }
     if (!isObj(r) || typeof r.summary !== "string" || !Array.isArray(r.artifacts) || !r.artifacts.every((a) => typeof a === "string"))
       throw invalid('must be {"summary": string, "artifacts": string[]}');
+
+    let resultUsage: Usage | null = null;
+    if (usage === undefined) {
+      try {
+        const parsed = parseUsage(r.usage);
+        resultUsage = parsed ? { ...parsed, source: "self" } : null;
+      } catch {
+        throw invalid("usage must be {input_tokens, output_tokens, cost_usd, source}");
+      }
+    }
+    const finalUsage = usage ?? resultUsage;
     const artifacts = r.artifacts as string[];
     const missing = artifacts.find((a) => !existsSync(fpath(ctx, "..", a)));
     if (missing) throw invalid(`lists a missing artifact: ${missing}`);
@@ -301,13 +321,19 @@ export function submit(ctx: Ctx, run: string, durationMs?: number): void {
       event: "submitted", ...base(t), tier, status: "submitted",
       artifacts_sha256: artHash,
       duration_ms: durationMs ?? null,
+      ...(finalUsage ? {
+        input_tokens: finalUsage.input_tokens,
+        output_tokens: finalUsage.output_tokens,
+        cost_usd: finalUsage.cost_usd,
+        usage_source: finalUsage.source,
+      } : {}),
     });
   });
 }
 
 type Verdict = { criteria: { id: string; score: number; citation: string }[] };
 
-export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number): { pass: boolean } {
+export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number, usage?: Usage | null): { pass: boolean } {
   return mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "submitted");
@@ -325,12 +351,22 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
     const l1Pass = l1.length > 0 && l1.every((c) => c.code === 0);
 
     let verdict: Verdict = { criteria: [] };
+    let reviewUsage: Usage | null = null;
     try {
       const v = JSON.parse(readFileSync(verdictFile, "utf8")) as unknown;
       if (isObj(v) && Array.isArray(v.criteria)) verdict = v as Verdict;
+      if (usage === undefined && isObj(v)) {
+        try {
+          const parsed = parseUsage(v.usage);
+          reviewUsage = parsed ? { ...parsed, source: "self" } : null;
+        } catch {
+          reviewUsage = null;
+        }
+      }
     } catch {
       /* unreadable verdict file scores nothing, so any rubric criterion fails */
     }
+    const finalUsage = usage ?? reviewUsage;
     const l2Pass = (spec?.rubric ?? []).every((c) => {
       const s = verdict.criteria.find((x) => x.id === c.id);
       return s !== undefined && s.score === 1 && typeof s.citation === "string" && s.citation.trim() !== "";
@@ -338,12 +374,26 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
     const pass = l1Pass && l2Pass;
     writeFileSync(fpath(ctx, "runs", run, "verdict.json"), `${JSON.stringify({ pass, l1, l2: verdict.criteria }, null, 2)}\n`);
     if (pass) {
-      tx.emit({ event: "verified_pass", ...base(t), status: "verified_pass", gate_status: "pass", duration_ms: durationMs ?? null });
+      tx.emit({
+        event: "verified_pass", ...base(t), status: "verified_pass", gate_status: "pass", duration_ms: durationMs ?? null,
+        ...(finalUsage ? {
+          input_tokens: finalUsage.input_tokens,
+          output_tokens: finalUsage.output_tokens,
+          cost_usd: finalUsage.cost_usd,
+          usage_source: finalUsage.source,
+        } : {}),
+      });
       return { pass };
     }
     tx.emit({
       event: "verified_fail", ...base(t), status: "verified_fail", gate_status: "fail",
       error_code: timedOut ? "CHECK_TIMEOUT" : null, duration_ms: durationMs ?? null,
+      ...(finalUsage ? {
+        input_tokens: finalUsage.input_tokens,
+        output_tokens: finalUsage.output_tokens,
+        cost_usd: finalUsage.cost_usd,
+        usage_source: finalUsage.source,
+      } : {}),
     });
     tx.emit({ event: "requeued", ...base(t), status: t.attempt - t.attempt_base >= 2 ? "blocked_founder" : "queued" });
     return { pass };
