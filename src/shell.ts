@@ -68,3 +68,62 @@ export function killProcessTree(pid: number, signal: NodeJS.Signals, o: { platfo
   }
   process.kill(k.pid, k.signal);
 }
+
+/** Minimal POSIX-like shell-words split: supports spaces, single/double quotes, and backslash escapes. */
+export function splitShellWords(input: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote: "single" | "double" | null = null;
+  let escape = false;
+  const push = () => {
+    if (cur !== "") out.push(cur);
+    cur = "";
+  };
+
+  for (const ch of input) {
+    if (escape) {
+      cur += ch;
+      escape = false;
+      continue;
+    }
+    if (quote === "single") {
+      if (ch === "'") quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (quote === "double") {
+      if (ch === '"') {
+        quote = null;
+        continue;
+      }
+      if (ch === "\\") {
+        escape = true;
+        continue;
+      }
+      cur += ch;
+      continue;
+    }
+
+    if (/\s/.test(ch)) {
+      push();
+      continue;
+    }
+    if (ch === "'") {
+      quote = "single";
+      continue;
+    }
+    if (ch === '"') {
+      quote = "double";
+      continue;
+    }
+    if (ch === "\\") {
+      escape = true;
+      continue;
+    }
+    cur += ch;
+  }
+
+  if (escape || quote) throw new Error("unterminated shell word");
+  push();
+  return out;
+}

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli, draft, errCode, mkCtx, writePlan } from "./helpers";
@@ -56,6 +56,13 @@ async function initWriter() {
   return ctx;
 }
 
+afterEach(() => {
+  delete process.env.EFK_GH;
+  delete process.env.EFK_ACTOR;
+  delete process.env.EFK_RUN_ID;
+  delete process.env.EFK_CAPSULE_PATH;
+});
+
 describe("role prompt approvals", () => {
   test("AC-8: gate + approve + re-edit", async () => {
     const ctx = await initWriter();
@@ -64,9 +71,22 @@ describe("role prompt approvals", () => {
     addRepo(scenario, "owner", "repo", "dir", sha);
     process.env.EFK_GH = fakeGh(ctx.root, scenario);
 
+    const auditor = join(ctx.root, "pass-auditor.ts");
+    writeFileSync(
+      auditor,
+      "const stdin = await Bun.stdin.text(); const nonce = /EFK-AUDIT-([0-9a-f]{32})/.exec(stdin)?.[1] ?? ''; process.stdout.write(`EFK-AUDIT-${nonce} {\"verdict\":\"pass\",\"reasons\":[\"ok\"]}\\n`);",
+    );
+    const cfg = Bun.YAML.parse(readFileSync(join(ctx.root, ".factory/efk.yaml"), "utf8")) as Record<string, unknown>;
+    cfg.skills = { audit_cmd: `bun ${auditor}` };
+    writeFileSync(join(ctx.root, ".factory/efk.yaml"), Bun.YAML.stringify(cfg));
+
+    expect((await cli(ctx, "skills", "audit", "owner/repo/dir")).code).toBe(0);
     expect((await cli(ctx, "skills", "ref", "owner/repo/dir", "--role", "writer")).code).toBe(0);
     expect(errCode(await cli(ctx, "next", "--role", "writer"))).toBe("ROLE_PROMPT_UNAPPROVED");
 
+    process.env.EFK_ACTOR = "human:test";
+    delete process.env.EFK_RUN_ID;
+    delete process.env.EFK_CAPSULE_PATH;
     const approve = await cli(ctx, "roles", "approve", "writer");
     expect(approve.code).toBe(0);
 

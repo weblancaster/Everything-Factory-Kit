@@ -82,10 +82,11 @@ Run this order:
 4. Run `efk import-workflows workflows.md`.
 5. Run `efk guide --plan-template`, fill one smoke task plan, save it as `plan.yaml`, then run `efk plan add plan.yaml && efk approve <plan-id>`.
 6. Run the smoke task through to `released`.
-7. For each PRODUCE role, run `efk skills suggest --role <id>`. If this returns GH_UNAVAILABLE, skip silently and continue.
-8. For skills the user wants: run `efk skills show <source>`, write short guidance in your own words into `.factory/roles/<id>.md` (do not paste passages, commands, or URLs), run `efk skills ref <source> --role <id>`, then ask the user to run `efk roles diff <id>` and `efk roles approve <id>` in their own terminal.
-9. For chat-only apps, list skill links in workflows.md.
-10. Run `efk watch`.
+7. For each PRODUCE role, run `efk skills suggest --role <id>` (add repeated `--candidate skills.sh:<owner>/<repo>/<name>` for skills.sh picks you looked up; do **not** use `--wide` unless the user explicitly asks for wider GitHub search). If this returns GH_UNAVAILABLE, skip silently and continue.
+8. For each selected skill, run `efk skills audit <source>` first. Only if verdict is `pass`, run `efk skills show <source>`, write short guidance in your own words into `.factory/roles/<id>.md` (do not paste passages, commands, or URLs), then run `efk skills ref <source> --role <id>`.
+9. Ask the user to run `efk roles diff <id>` and `efk roles approve <id>` in their own terminal.
+10. For chat-only apps, list skill links in workflows.md.
+11. Run `efk watch`.
 
 Mapping rules:
 
@@ -149,10 +150,16 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - Supports --op-id: yes
 
 ### skills
-- Usage: `efk skills suggest [--role <id>] [--query <text>]`
+- Usage: `efk skills suggest [--role <id>] [--query <text>] [--candidate skills.sh:o/r/name ...] [--wide]`
 - Flags: --json
 - JSON output: text list or {suggestions:[{for,skills:[...]}]}
 - Supports --op-id: no
+
+### skills
+- Usage: `efk skills audit <source>`
+- Flags: (none)
+- JSON output: {ok,source,sha,skill_dir_sha256,verdict,reasons}
+- Supports --op-id: yes
 
 ### skills
 - Usage: `efk skills show <source>`
@@ -175,7 +182,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 ### skills
 - Usage: `efk skills list`
 - Flags: (none)
-- JSON output: {roles:{...}}
+- JSON output: {roles:{approved_sha256,references[{source,sha,tier,audit_verdict,...}]}}
 - Supports --op-id: no
 
 ### roles
@@ -366,8 +373,12 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `ROLE_UNKNOWN`: Use `--role` with a configured role id.
 - `RUN_NOT_FOUND`: Use an existing run id.
 - `SKILL_AMBIGUOUS`: Use a full owner/repo/<dir> source path.
+- `SKILL_AUDIT_FAILED`: Audit the skill output and pick a safer source.
+- `SKILL_AUDIT_UNAVAILABLE`: Set skills.audit_cmd in efk.yaml, then retry.
+- `SKILL_NOT_AUDITED`: Run `efk skills audit <source>` and retry.
 - `SKILL_NOT_FOUND`: Check the source path or skill id and retry.
 - `SKILL_REJECTED`: Pick a safer skill source.
+- `SKILLS_CONFIG_INVALID`: Fix the skills config in efk.yaml and retry.
 - `STATE_VERSION_CONFLICT`: Read latest board state and retry with a new `--op-id`.
 - `TAMPER_DETECTED`: Do not edit contract files after claim; re-claim and resubmit.
 - `TIER_RULE_INVALID`: Fix each tier rule to include match and min_tier.

@@ -19,7 +19,7 @@ export type PlanState = {
   quote: string | null;
 };
 
-export type RoleReference = { sha: string; url: string; note: string | null };
+export type RoleReference = { sha: string; url: string; note: string | null; tier: "official" | "skills.sh" | "community" };
 export type RoleBoardEntry = {
   approved_sha256: string | null;
   approved_body: string | null;
@@ -87,7 +87,8 @@ export function replay(events: readonly Envelope[]): Board {
     }
     if (e.event === "skill_referenced" && e.role && e.skill_source && e.skill_sha && e.skill_url) {
       const entry = roleEntry(e.role);
-      entry.references[e.skill_source] = { sha: e.skill_sha, url: e.skill_url, note: e.skill_note ?? null };
+      const tier = e.skill_tier === "official" || e.skill_tier === "skills.sh" || e.skill_tier === "community" ? e.skill_tier : "community";
+      entry.references[e.skill_source] = { sha: e.skill_sha, url: e.skill_url, note: e.skill_note ?? null, tier };
     }
     if (e.event === "skill_unreferenced" && e.role && e.skill_source) {
       const entry = roleEntry(e.role);
@@ -107,7 +108,7 @@ export function replay(events: readonly Envelope[]): Board {
         const sha = ref.slice(idx + 1);
         if (!source || !sha) continue;
         const prev = prevRefs[source];
-        entry.references[source] = { sha, url: prev?.url ?? "", note: prev?.note ?? null };
+        entry.references[source] = { sha, url: prev?.url ?? "", note: prev?.note ?? null, tier: prev?.tier ?? "community" };
       }
       for (const [source, ref] of Object.entries(entry.references)) {
         if (ref.url) continue;

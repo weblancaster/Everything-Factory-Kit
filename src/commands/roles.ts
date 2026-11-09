@@ -12,6 +12,7 @@ import { hasSecretPattern } from "../scrub";
 import { mutate } from "../state";
 import { assertRolePromptApprovalAllowed, founderChallenge } from "../challenge";
 import { loadConfig } from "../config";
+import { assertRoleReferencesAudited, referencesFingerprint } from "../skills";
 
 const BIDI_OR_HIDDEN = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/;
 const CONTROL_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
@@ -94,12 +95,23 @@ export async function rolesApprove(ctx: Ctx, roleId: string): Promise<{ ok: true
   const body = readPromptBody(ctx, roleId);
   scanPrompt(body);
 
-  const challenge_sha256 = await founderChallenge(ctx, `Approve role prompt ${roleId}?`);
+  const preStatuses = assertRoleReferencesAudited(ctx, roleId);
+  const preFingerprint = referencesFingerprint(preStatuses);
+  const refsSummary = preStatuses.length === 0
+    ? "Referenced skills: (none)"
+    : `Referenced skills:\n${preStatuses.map((s) => `- ${s.source}@${s.sha.slice(0, 7)} [${s.tier}] ${s.verdict}`).join("\n")}`;
+
+  const challenge_sha256 = await founderChallenge(ctx, `Approve role prompt ${roleId}?\n${refsSummary}`);
 
   return mutate(ctx, (tx) => {
     const role = tx.cfg.roles.find((r) => r.id === roleId);
     if (!role) throw new EfkError("ROLE_UNKNOWN", `No role ${roleId}.`, "Use `--role` with a configured role id.");
     if (role.stage !== "PRODUCE") throw new EfkError("ROLE_STAGE_INVALID", `Role ${roleId} is ${role.stage}; prompt approvals only apply to PRODUCE roles.`, "Use a PRODUCE role id.");
+
+    const inLockStatuses = assertRoleReferencesAudited(ctx, roleId);
+    if (referencesFingerprint(inLockStatuses) !== preFingerprint)
+      throw new EfkError("STATE_VERSION_CONFLICT", "Referenced skills changed while waiting for approval.", "Re-run `efk roles approve <id>`.");
+
     const prompt = readPromptBody(ctx, roleId);
     const refs = tx.board().roles[roleId]?.references ?? {};
     tx.emit({
