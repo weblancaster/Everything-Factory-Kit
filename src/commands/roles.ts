@@ -55,7 +55,7 @@ function scanPrompt(body: string): void {
   }
 }
 
-function unifiedDiff(approved: string, current: string): string {
+function unifiedDiff(roleId: string, approved: string, current: string): string {
   const dir = mkdtempSync(join(tmpdir(), "efk-role-diff-"));
   const left = join(dir, "approved.txt");
   const right = join(dir, "current.txt");
@@ -67,7 +67,14 @@ function unifiedDiff(approved: string, current: string): string {
   const text = out.stdout || "";
   const lines = text.split("\n");
   const first = lines.findIndex((l) => l.startsWith("--- "));
-  return first >= 0 ? `${lines.slice(first).join("\n").trimEnd()}\n` : text;
+  if (first >= 0) {
+    const sliced = lines.slice(first);
+    if (sliced[0]?.startsWith("--- ")) sliced[0] = `--- approved/${roleId}.md`;
+    const second = sliced.findIndex((l) => l.startsWith("+++ "));
+    if (second >= 0) sliced[second] = `+++ current/${roleId}.md`;
+    return `${sliced.join("\n").trimEnd()}\n`;
+  }
+  return text;
 }
 
 export function rolesDiff(ctx: Ctx, roleId: string): string {
@@ -77,7 +84,7 @@ export function rolesDiff(ctx: Ctx, roleId: string): string {
   const hasApproval = Boolean(board.roles[roleId]?.approved_sha256);
   const current = readPromptBody(ctx, roleId);
   const prefix = hasApproval ? "" : "(no approved version yet — whole prompt shown)\n";
-  return `${prefix}${unifiedDiff(approved, current)}`;
+  return `${prefix}${unifiedDiff(roleId, approved, current)}`;
 }
 
 export async function rolesApprove(ctx: Ctx, roleId: string): Promise<{ ok: true }> {

@@ -121,11 +121,13 @@ describe("role prompt approvals", () => {
     const d = await cli(ctx, "roles", "diff", "writer");
     expect(d.out).toContain("+new\\u200bline");
 
+    expect(d.out).toContain("--- approved/writer.md");
+    expect(d.out).toContain("+++ current/writer.md");
+
     const other = join(ctx.root, ".factory/roles/reviewer.md");
     writeFileSync(other, "mutated");
     const again = await cli(ctx, "roles", "diff", "writer");
-    const scrubPaths = (x: string) => x.replace(/\/tmp\/efk-role-diff-[^/]+/g, "/tmp/efk-role-diff-XXX");
-    expect(scrubPaths(again.out)).toBe(scrubPaths(d.out));
+    expect(again.out).toBe(d.out);
   });
 
   test("AC-9: concurrent board works while challenge waits", async () => {
