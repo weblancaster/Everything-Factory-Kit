@@ -81,7 +81,11 @@ Run this order:
 3. Run `efk init --from draft.yaml`.
 4. Run `efk import-workflows workflows.md`.
 5. Run `efk guide --plan-template`, fill one smoke task plan, save it as `plan.yaml`, then run `efk plan add plan.yaml && efk approve <plan-id>`.
-6. Run the smoke task through to `released`, then run `efk watch`.
+6. Run the smoke task through to `released`.
+7. For each PRODUCE role, run `efk skills suggest --role <id>`. If this returns GH_UNAVAILABLE, skip silently and continue (skills can be added later with `efk skills suggest`).
+8. Explain top picks in plain words. Add what the user wants with `efk skills add <source> --role <id>`, then ask the user to run `efk skills approve <name> --role <id>` in their own terminal.
+9. If `efk doctor` shows `SKILLS_IN_PULL_MODE`, it means that role sees the host environment while using third-party skill text.
+10. Run `efk watch`.
 
 Mapping rules:
 
@@ -92,6 +96,7 @@ Mapping rules:
 | Budgets | `wall_sec: 1800`, `claim_ttl_sec: 3600`, `max_active_runs: 2` |
 | Check | save `efk guide --check-template` output to `checks/check-nonempty.ts` unchanged, and set checks to exactly `{ id: artifact-nonempty, kind: script, command: "bun .factory/checks/check-nonempty.ts", timeout_sec: 20, file: checks/check-nonempty.ts }` |
 | More than 3 workflows | group similar workflows into at most 3 producer roles; ask only if grouping is unclear |
+| Chat-only app | put “skills to look for” notes in workflows.md (the user approves later in their own terminal) |
 
 ## 6) Files path
 
@@ -142,6 +147,36 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - Flags: --by-chat, --quote <text>
 - JSON output: {"ok":true}
 - Supports --op-id: yes
+
+### skills
+- Usage: `efk skills suggest [--role <id>] [--query <text>]`
+- Flags: --json
+- JSON output: text list or {suggestions:[...]}
+- Supports --op-id: no
+
+### skills
+- Usage: `efk skills add <source> --role <id>`
+- Flags: (none)
+- JSON output: {ok:true,name,status}
+- Supports --op-id: yes
+
+### skills
+- Usage: `efk skills approve <name> --role <id>`
+- Flags: (none)
+- JSON output: {ok:true}
+- Supports --op-id: yes
+
+### skills
+- Usage: `efk skills remove <name> [--role <id>]`
+- Flags: (none)
+- JSON output: {ok:true,removed:N}
+- Supports --op-id: yes
+
+### skills
+- Usage: `efk skills list`
+- Flags: (none)
+- JSON output: {skills:{...}}
+- Supports --op-id: no
 
 ### next
 - Usage: `efk next --role <role>`
@@ -262,6 +297,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `APPROVAL_FROM_WORKER`: Run approval from a user terminal/chat, not from a worker run.
 - `APPROVAL_INVALID`: Set `approval` to `tty` or `chat`.
 - `APPROVAL_QUOTE_REQUIRED`: Pass `--quote "<user words>"` when using `--by-chat`.
+- `APPROVAL_REFUSED`: Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.
 - `APPROVAL_REQUIRES_TTY`: Run the command in a real terminal session.
 - `BASE_NOT_MAIN`: Retarget the PR to main and retry release.
 - `BOARD_LOCKED`: Wait and retry, or run `efk unlock --force` if you are sure no worker is active.
@@ -278,6 +314,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `EXAMPLE_NOT_FOUND`: Use `efk init --example` with one of the listed names.
 - `EXEC_FAILED`: Fix the script or command and retry.
 - `FOUNDER_REQUIRED`: Founder approval is required before this run can continue.
+- `GH_UNAVAILABLE`: Run `gh auth login` and retry.
 - `HISTORY_INDEX_INVALID`: Fix `factory/history/index.txt` format and paths.
 - `INDEX_TOO_LONG`: Shorten FACTORY.md in the draft.
 - `INVALID_STATE`: Run `efk board`/`efk resume` and continue from current state.
@@ -314,6 +351,10 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `ROLE_TOO_LONG`: Shorten the role instructions.
 - `ROLE_UNKNOWN`: Use `--role` with a configured role id.
 - `RUN_NOT_FOUND`: Use an existing run id.
+- `SKILL_AMBIGUOUS`: Use a full owner/repo/<dir> source path.
+- `SKILL_NAME_TAKEN`: Remove this skill name from all roles, then add the new content.
+- `SKILL_NOT_FOUND`: Check the source path or skill id and retry.
+- `SKILL_REJECTED`: Pick a safer skill source.
 - `STATE_VERSION_CONFLICT`: Read latest board state and retry with a new `--op-id`.
 - `TAMPER_DETECTED`: Do not edit contract files after claim; re-claim and resubmit.
 - `TIER_RULE_INVALID`: Fix each tier rule to include match and min_tier.

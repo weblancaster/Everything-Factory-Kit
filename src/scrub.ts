@@ -1,16 +1,35 @@
 const R = "[REDACTED]";
-const PLAIN: RegExp[] = [
+export const SECRET_PLAIN_PATTERNS: readonly RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{16,}/g,
   /\bAKIA[0-9A-Z]{16}\b/g,
   /\bghp_[A-Za-z0-9]{20,}/g,
   /-----BEGIN[\s\S]*?(?:-----END[^-]*-----|$)/g,
   /\bxox[bp]-[A-Za-z0-9-]{10,}/g,
 ];
-const KV = /\b(key|token|secret|password)(\s*[=:]\s*)["']?[A-Za-z0-9+/=_-]{32,}["']?/gi;
+export const SECRET_KV_PATTERN = /\b(key|token|secret|password)(\s*[=:]\s*)["']?[A-Za-z0-9+/=_-]{32,}["']?/gi;
+
+export function hasSecretPattern(s: string): boolean {
+  if (SECRET_KV_PATTERN.test(s)) {
+    SECRET_KV_PATTERN.lastIndex = 0;
+    return true;
+  }
+  for (const p of SECRET_PLAIN_PATTERNS) {
+    if (p.test(s)) {
+      p.lastIndex = 0;
+      return true;
+    }
+    p.lastIndex = 0;
+  }
+  return false;
+}
 
 export function scrubString(s: string): string {
-  let out = s.replace(KV, (_m, k: string, sep: string) => `${k}${sep}${R}`);
-  for (const p of PLAIN) out = out.replace(p, R);
+  let out = s.replace(SECRET_KV_PATTERN, (_m, k: string, sep: string) => `${k}${sep}${R}`);
+  SECRET_KV_PATTERN.lastIndex = 0;
+  for (const p of SECRET_PLAIN_PATTERNS) {
+    out = out.replace(p, R);
+    p.lastIndex = 0;
+  }
   return out;
 }
 

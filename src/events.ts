@@ -13,6 +13,7 @@ export const EVENT_NAMES = [
   "plan_added", "plan_revised", "plan_approved", "task_queued", "task_cancelled", "claimed", "submitted", "verified_pass",
   "verified_fail", "requeued", "reverify", "blocked_founder", "blocked", "released",
   "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
+  "skill_proposed", "skill_approved", "skill_removed",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
@@ -29,9 +30,11 @@ export const STRING_FIELDS = [
 export const OPTIONAL_STRING_FIELDS = [
   "approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id",
   "workflow_title", "workflow_source", "workflow_sha256",
+  "skill_name", "skill_source", "skill_sha", "skill_dir_sha256",
 ] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
 export const BOOLEAN_FIELDS = ["merged_externally", "head_matches"] as const;
+export const OBJECT_FIELDS = ["skill_files"] as const;
 
 export type Envelope = {
   ts: string;
@@ -45,7 +48,8 @@ export type Envelope = {
   Record<(typeof STRING_FIELDS)[number], string | null> &
   Partial<Record<(typeof OPTIONAL_STRING_FIELDS)[number], string | null>> &
   Record<(typeof NUMBER_FIELDS)[number], number | null> &
-  Partial<Record<(typeof BOOLEAN_FIELDS)[number], boolean | null>>;
+  Partial<Record<(typeof BOOLEAN_FIELDS)[number], boolean | null>> &
+  Partial<Record<(typeof OBJECT_FIELDS)[number], Record<string, string> | null>>;
 
 export type EmitInput = { event: EventName } & Partial<Omit<Envelope, "ts" | "seq" | "state_version" | "event" | "v" | "actor">>;
 
@@ -66,6 +70,7 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     error_code: null, missing_capability: null, artifacts_sha256: null,
     approved_via: null, quote_sha256: null, plan_body: null, plan_sha256: null, challenge_sha256: null, quote: null,
     workflow_title: null, workflow_source: null, workflow_sha256: null,
+    skill_name: null, skill_source: null, skill_sha: null, skill_dir_sha256: null, skill_files: null,
     merged_externally: null, head_matches: null,
   };
   return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version, v: 2, actor: ctx.actor, op_id: ctx.opId, parent_version: parentVersion });
@@ -89,6 +94,11 @@ export function validateEvent(e: unknown): string | null {
   if (!("op_id" in r) || (r.op_id !== null && typeof r.op_id !== "string")) return "op_id";
   if (!("parent_version" in r) || (r.parent_version !== null && typeof r.parent_version !== "number")) return "parent_version";
   for (const f of BOOLEAN_FIELDS) if (f in r && r[f] !== null && typeof r[f] !== "boolean") return f;
+  for (const f of OBJECT_FIELDS) {
+    if (!(f in r) || r[f] === null) continue;
+    if (typeof r[f] !== "object" || Array.isArray(r[f])) return f;
+    for (const v of Object.values(r[f] as Record<string, unknown>)) if (typeof v !== "string") return f;
+  }
   return null;
 }
 
@@ -123,6 +133,11 @@ export function upcastV1Event(e: Record<string, unknown>, opId: string): Envelop
     workflow_title: null,
     workflow_source: null,
     workflow_sha256: null,
+    skill_name: null,
+    skill_source: null,
+    skill_sha: null,
+    skill_dir_sha256: null,
+    skill_files: null,
   } as Envelope;
   return out;
 }

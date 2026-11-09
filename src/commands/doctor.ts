@@ -1,15 +1,19 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
 import { loadConfig } from "../config";
 import { filterEnv, interpolate, runWorker } from "../spawn";
+import { readEvents } from "../events";
+import { replay } from "../replay";
+import { sha256 } from "../hash";
 import { commandLookupCmd, runShell } from "../shell";
 
 export type Finding = { level: "OK" | "WARN" | "ERROR"; code: string; message: string };
 
 const firstWord = (cmd: string) => cmd.trim().split(/\s+/)[0] ?? "";
+const relativeSkillPath = (root: string, p: string) => relative(root, p) || p;
 const onPath = (bin: string, platform: NodeJS.Platform = process.platform) => runShell(commandLookupCmd(bin, platform), { stdio: "ignore", platform }).status === 0;
 const isExecutableFile = (p: string, platform: NodeJS.Platform = process.platform) => {
   try {
@@ -63,10 +67,26 @@ export function doctor(ctx: Ctx): Finding[] {
       }
     }
   }
+  const board = replay(readEvents(ctx));
+  for (const [name, sk] of Object.entries(board.skills ?? {})) {
+    for (const [file, expected] of Object.entries(sk.files)) {
+      const p = fpath(ctx, "skills", "store", sk.dir_sha256, file);
+      if (!existsSync(p)) {
+        out.push({ level: "WARN", code: "SKILL_HASH_MISMATCH", message: `skill ${name}: missing ${relativeSkillPath(ctx.root, p)}` });
+        continue;
+      }
+      const got = sha256(readFileSync(p));
+      if (got !== expected) out.push({ level: "WARN", code: "SKILL_HASH_MISMATCH", message: `skill ${name}: ${relativeSkillPath(ctx.root, p)} hash mismatch` });
+    }
+  }
+
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE" || x.stage === "VERIFY")) {
     const a = r.adapter ? cfg.adapters[r.adapter] : undefined;
     if (a?.mode === "run") continue;
     out.push({ level: "WARN", code: "PULL_MODE_ENV_UNFILTERED", message: `role ${r.id} runs in pull mode: the host harness's full environment (including secrets) is visible to it; env_allow applies to run-loop only` });
+
+    const hasApprovedSkill = Object.values(board.skills ?? {}).some((s) => s.roles[r.id] === "approved");
+    if (hasApprovedSkill) out.push({ level: "WARN", code: "SKILLS_IN_PULL_MODE", message: `role ${r.id} has approved skills in pull mode; environment is unfiltered.` });
   }
   return out;
 }
