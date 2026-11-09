@@ -50,10 +50,14 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
     for (const t of plan.tasks) {
       const task_id = `${planId}.${t.id}`;
       const existing = tx.board().tasks[task_id];
-      if (existing && existing.status !== "queued") continue;
+      const shouldQueue =
+        !existing ||
+        (existing.status === "blocked_founder" && existing.queued_plan_sha256 !== plan_sha256);
+      if (!shouldQueue) continue;
       tx.emit({
         event: "task_queued", plan_id: planId, task_id, lineage_id: task_id, role: t.role, status: "queued",
         tier: effectiveTier(tx.cfg, plan.tier, t.role, t.checks, []),
+        plan_sha256,
       });
     }
 

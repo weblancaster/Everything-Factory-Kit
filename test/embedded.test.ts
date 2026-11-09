@@ -8,6 +8,7 @@ const ROOT = join(import.meta.dir, "..");
 const START = join(ROOT, "START-HERE.md");
 const DRAFT_TEMPLATE = join(ROOT, "templates", "draft.example.yaml");
 const CHECK_TEMPLATE = join(ROOT, "templates", "check-nonempty.ts");
+const PLAN_TEMPLATE = join(ROOT, "templates", "plan.example.yaml");
 
 const target = (): string | null => {
   const p = process.platform;
@@ -43,6 +44,10 @@ describe("embedded binary assets", () => {
       const checkTemplate = spawnSync(bin, ["guide", "--check-template"], { cwd: dir, encoding: "utf8" });
       expect(checkTemplate.status).toBe(0);
       expect(checkTemplate.stdout).toBe(readFileSync(CHECK_TEMPLATE, "utf8"));
+
+      const planTemplate = spawnSync(bin, ["guide", "--plan-template"], { cwd: dir, encoding: "utf8" });
+      expect(planTemplate.status).toBe(0);
+      expect(planTemplate.stdout).toBe(readFileSync(PLAN_TEMPLATE, "utf8"));
 
       const initDir = join(dir, "outside-repo");
       mkdirSync(initDir, { recursive: true });

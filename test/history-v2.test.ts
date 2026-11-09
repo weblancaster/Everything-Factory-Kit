@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { buildEvent, readEvents, validateEvent } from "../src/events";
+import { replay } from "../src/replay";
+import { reviewFailed } from "../src/commands/work";
 import { cli, draft, echoPhrase, errCode, fakePrompter, mkCtx } from "./helpers";
 
 const CLI = join(import.meta.dir, "../src/cli.ts");
@@ -41,6 +43,49 @@ function runShell(cwd: string, command: string): Promise<{ code: number | null; 
     p.stderr.on("data", (d) => { stderr += String(d); });
     p.on("close", (code) => resolve({ code, stderr }));
   });
+}
+
+async function setupResumeCtx() {
+  const ctx = mkCtx();
+  await cli(ctx, "init", "--from", draft(ctx));
+  const plan = join(ctx.root, "plan.yaml");
+  writeFileSync(
+    plan,
+    [
+      "id: p1",
+      "tier: AUTO",
+      "tasks:",
+      "  - id: build",
+      "    role: engineer",
+      "    description: build",
+      "    checks: []",
+      "    rubric:",
+      "      - { id: R1, criterion: ok }",
+      "",
+    ].join("\n"),
+  );
+  await cli(ctx, "plan", "add", plan);
+  await cli(ctx, "approve", "p1");
+  return { ctx, plan };
+}
+
+async function submitRun(ctx: ReturnType<typeof mkCtx>, run: string) {
+  const artifactRel = `.factory/artifacts/${run}/a.txt`;
+  writeFileSync(join(ctx.root, artifactRel), "ok\n");
+  writeFileSync(join(ctx.root, ".factory", "runs", run, "result.json"), `${JSON.stringify({ summary: "ok", artifacts: [artifactRel] })}\n`);
+  const s = await cli(ctx, "submit", run);
+  expect(s.code).toBe(0);
+}
+
+async function failVerifyAttempt(ctx: ReturnType<typeof mkCtx>): Promise<string> {
+  const next = JSON.parse((await cli(ctx, "next", "--role", "engineer", "--json")).out) as { run_id: string };
+  const run = next.run_id;
+  await submitRun(ctx, run);
+  const verdict = join(ctx.root, `.factory/runs/${run}/review.json`);
+  writeFileSync(verdict, '{"criteria":[{"id":"R1","score":0,"citation":"nope"}]}\n');
+  const v = await cli(ctx, "verify", run, "--verdict", verdict);
+  expect(v.code).toBe(0);
+  return run;
 }
 
 describe("history/v2 behaviors", () => {
@@ -189,6 +234,95 @@ describe("history/v2 behaviors", () => {
     expect(events.every((e, i) => i === 0 || e.seq > events[i - 1]!.seq)).toBe(true);
     expect(events.some((e) => e.event === "LOCK_RECOVERED")).toBe(false);
   }, 60000);
+
+  test("AC-5: blocked_founder resumes only on revised plan and resets budget via attempt_base", async () => {
+    const { ctx, plan } = await setupResumeCtx();
+
+    const a1 = await failVerifyAttempt(ctx);
+    const a2 = await failVerifyAttempt(ctx);
+    expect(a1.endsWith("-a1")).toBe(true);
+    expect(a2.endsWith("-a2")).toBe(true);
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_founder");
+
+    const same = await cli(ctx, "approve", "p1");
+    expect(same.code).toBe(0);
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_founder");
+
+    writeFileSync(
+      plan,
+      [
+        "id: p1",
+        "tier: AUTO",
+        "tasks:",
+        "  - id: build",
+        "    role: engineer",
+        "    description: build again",
+        "    checks: []",
+        "    rubric:",
+        "      - { id: R1, criterion: ok }",
+        "",
+      ].join("\n"),
+    );
+    await cli(ctx, "plan", "add", plan);
+    await cli(ctx, "approve", "p1");
+
+    const a3 = JSON.parse((await cli(ctx, "next", "--role", "engineer", "--json")).out) as { run_id: string };
+    expect(a3.run_id.endsWith("-a3")).toBe(true);
+
+    await submitRun(ctx, a3.run_id);
+    const verdict = join(ctx.root, `.factory/runs/${a3.run_id}/review.json`);
+    writeFileSync(verdict, '{"criteria":[{"id":"R1","score":0,"citation":"nope"}]}\n');
+    await cli(ctx, "verify", a3.run_id, "--verdict", verdict);
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("queued");
+
+    await failVerifyAttempt(ctx);
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_founder");
+  });
+
+  test("AC-5b: review_failed budget resets after revised plan re-approval", async () => {
+    const { ctx, plan } = await setupResumeCtx();
+    const a1 = JSON.parse((await cli(ctx, "next", "--role", "engineer", "--json")).out) as { run_id: string };
+    await submitRun(ctx, a1.run_id);
+    reviewFailed(ctx, a1.run_id, "REVIEW_INVALID");
+    reviewFailed(ctx, a1.run_id, "REVIEW_INVALID");
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_founder");
+
+    writeFileSync(
+      plan,
+      [
+        "id: p1",
+        "tier: AUTO",
+        "tasks:",
+        "  - id: build",
+        "    role: engineer",
+        "    description: build v2",
+        "    checks: []",
+        "    rubric:",
+        "      - { id: R1, criterion: ok }",
+        "",
+      ].join("\n"),
+    );
+    await cli(ctx, "plan", "add", plan);
+    await cli(ctx, "approve", "p1");
+
+    const a2 = JSON.parse((await cli(ctx, "next", "--role", "engineer", "--json")).out) as { run_id: string };
+    await submitRun(ctx, a2.run_id);
+    const first = reviewFailed(ctx, a2.run_id, "REVIEW_INVALID");
+    expect(first.blocked).toBe(false);
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("submitted");
+  });
+
+  test("AC-5c: EFK_ACTOR env is honored", async () => {
+    await withEnv("EFK_ACTOR", "agent:codex", async () => {
+      const ctx = await initOnly();
+      const plan = join(ctx.root, "plan.yaml");
+      writeFileSync(plan, "id: p1\ntasks:\n  - { id: build, role: engineer }\n");
+      const add = await cli(ctx, "plan", "add", plan);
+      expect(add.code).toBe(0);
+      const event = readEvents(ctx).find((e) => e.event === "plan_added");
+      expect(event?.actor?.id).toBe("codex");
+    });
+  });
 
   test("AC-11: invalid actor env is rejected; interactive approve without harness records human actor", async () => {
     await withEnv("EFK_ACTOR", "bogus", async () => {

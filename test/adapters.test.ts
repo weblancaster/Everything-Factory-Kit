@@ -751,6 +751,48 @@ describe("telemetry", () => {
     expect((submitted?.duration_ms ?? -1)).toBeGreaterThanOrEqual(0);
   });
 
+  test("AC-3: run-loop stamps claimed/submitted actor as adapter and passes EFK_ACTOR env", async () => {
+    const ctx = mkCtx();
+    await socialFactory(
+      `d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; printf '%s|%s|%s' "$EFK_ACTOR" "$EFK_HARNESS" "$EFK_MODEL" > $d/env.txt; printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/env.txt"]}' $EFK_RUN_ID > $EFK_RUN_DIR/result.json`,
+      (d) => {
+        d.adapters = { "pi-build": { mode: "run", worker_cmd: `d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; printf '%s|%s|%s' "$EFK_ACTOR" "$EFK_HARNESS" "$EFK_MODEL" > $d/env.txt; printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/env.txt"]}' $EFK_RUN_ID > $EFK_RUN_DIR/result.json`, model: "m-1" } };
+        writer(d).adapter = "pi-build";
+      },
+      ctx,
+    );
+
+    const out = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
+    const run = out.runs[0]!.run_id;
+    const events = readEvents(ctx).filter((e) => e.run_id === run);
+    const claimed = events.find((e) => e.event === "claimed");
+    const submitted = events.find((e) => e.event === "submitted");
+
+    expect(claimed?.actor).toEqual({ kind: "agent", id: "pi-build", session: run });
+    expect(submitted?.actor).toEqual({ kind: "agent", id: "pi-build", session: run });
+    expect(readFileSync(join(ctx.root, ".factory", "artifacts", run, "env.txt"), "utf8")).toBe("agent:pi-build|pi-build|m-1");
+  });
+
+  test("AC-4: full run-loop cycle writes no agent:unknown history rows", async () => {
+    const ctx = mkCtx();
+    await socialFactory(postWorker(240), (d) => {
+      d.adapters = {
+        w: { mode: "run", worker_cmd: postWorker(240), model: "m-1" },
+        r: { mode: "run", worker_cmd: `printf '{"criteria":[{"id":"R1","score":1,"citation":"post.txt:1"}]}' > "$EFK_RUN_DIR/review.json"`, model: "m-2" },
+      };
+      writer(d).adapter = "w";
+      const reviewer = (d.roles as Obj[]).find((r) => r.id === "brand-checker") as Obj;
+      reviewer.adapter = "r";
+      reviewer.env_allow = ["PATH"];
+    }, ctx);
+
+    await cli(ctx, "run-loop", "--role", "writer", "--once");
+    await cli(ctx, "run-loop", "--role", "brand-checker", "--once");
+    const history = await cli(ctx, "history");
+    expect(history.code).toBe(0);
+    expect(history.out).not.toContain("agent:unknown/");
+  });
+
   test("telemetry AC-3: timeout emits CLAIM_EXPIRED with harness and duration", async () => {
     const ctx = mkCtx({ graceMs: 200 });
     await socialFactory("sleep 999", (d) => {

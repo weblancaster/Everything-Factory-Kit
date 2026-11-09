@@ -80,7 +80,8 @@ Run this order:
 2. Run `efk validate draft.yaml` until it returns `{"ok":true}`.
 3. Run `efk init --from draft.yaml`.
 4. Run `efk import-workflows workflows.md`.
-5. Add one smoke task, run it through to `released`, then run `efk watch`.
+5. Run `efk guide --plan-template`, fill one smoke task plan, save it as `plan.yaml`, then run `efk plan add plan.yaml && efk approve <plan-id>`.
+6. Run the smoke task through to `released`, then run `efk watch`.
 
 Mapping rules:
 
@@ -108,7 +109,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 ### Commands
 ### guide
 - Usage: `efk guide`
-- Flags: --reference, --draft-template, --check-template
+- Flags: --reference, --draft-template, --check-template, --plan-template
 - JSON output: Markdown text
 - Supports --op-id: no
 

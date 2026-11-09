@@ -21,7 +21,8 @@ export type LoopRun = {
 
 /**
  * Headless worker loop for one PRODUCE role: claim -> spawn adapter worker -> submit, until the queue is empty.
- * The worker sees ONLY roles[].env_allow (plus EFK_RUN_ID/EFK_RUN_DIR); the parent env is never forwarded.
+ * The worker sees ONLY roles[].env_allow plus EFK_RUN_ID/EFK_RUN_DIR/EFK_SESSION and adapter identity env
+ * (EFK_ACTOR, EFK_HARNESS, and EFK_MODEL when the adapter sets one); the parent env is never forwarded.
  * Pull mode (no run adapter) is refused: there is nothing to spawn.
  */
 export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean } = {}): Promise<LoopRun[]> {
@@ -37,7 +38,17 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
   for (;;) {
     const claimed = Object.values(replay(readEvents(ctx)).tasks).filter((t) => t.status === "claimed").length;
     if (claimed >= cfg.budgets.max_active_runs) throw new EfkError("MAX_ACTIVE_RUNS", `${claimed} runs already claimed (max_active_runs ${cfg.budgets.max_active_runs}).`, "Submit or let those claims expire first.");
-    const runCtx = { ...ctx, harness: role.adapter ?? null, model: adapter.model ?? null, opId: `${ctx.opId || "run-loop"}-${Date.now()}-${Math.random().toString(16).slice(2)}` };
+    const queued = Object.values(replay(readEvents(ctx)).tasks)
+      .filter((t) => t.status === "queued" && t.role === roleId)
+      .sort((a, b) => a.queued_seq - b.queued_seq)[0];
+    const nextRunId = queued ? `${queued.task_id}-a${queued.attempt + 1}` : "run-loop";
+    const runCtx = {
+      ...ctx,
+      harness: role.adapter ?? null,
+      model: adapter.model ?? null,
+      actor: { kind: "agent" as const, id: role.adapter ?? "unknown", session: nextRunId },
+      opId: `${ctx.opId || "run-loop"}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    };
     const n = next(runCtx, roleId) as { task: string | null; run_id?: string; capsule?: string };
     if (!n.task || !n.run_id || !n.capsule) return results;
 
@@ -49,7 +60,14 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
       root: resolve(ctx.root),
       model: adapter.model ?? "",
     });
-    const env = filterEnv(process.env, role.env_allow, { EFK_RUN_ID: n.run_id, EFK_RUN_DIR: dir, EFK_SESSION: n.run_id });
+    const env = filterEnv(process.env, role.env_allow, {
+      EFK_RUN_ID: n.run_id,
+      EFK_RUN_DIR: dir,
+      EFK_SESSION: n.run_id,
+      EFK_ACTOR: `agent:${role.adapter ?? "unknown"}`,
+      EFK_HARNESS: role.adapter ?? "unknown",
+      ...(adapter.model ? { EFK_MODEL: adapter.model } : {}),
+    });
     const started = Date.now();
     const workerLogPath = resolve(fpath(ctx, "runs", n.run_id, "worker.log"));
     const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: workerLogPath });

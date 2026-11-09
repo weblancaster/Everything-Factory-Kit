@@ -205,7 +205,9 @@ export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "RE
     tx.emit({ event: "review_failed", ...base(t), status: "submitted", error_code: code, duration_ms: durationMs ?? null });
     const taskEvents = readEvents(ctx).filter((e) => e.task_id === t.task_id);
     const lastReverifySeq = taskEvents.filter((e) => e.event === "reverify").at(-1)?.seq ?? 0;
-    const n = taskEvents.filter((e) => e.event === "review_failed" && e.seq > lastReverifySeq).length;
+    const lastQueuedSeq = taskEvents.filter((e) => e.event === "task_queued").at(-1)?.seq ?? 0;
+    const floorSeq = Math.max(lastReverifySeq, lastQueuedSeq);
+    const n = taskEvents.filter((e) => e.event === "review_failed" && e.seq > floorSeq).length;
     if (n < MAX_REVIEW_FAILURES) return { blocked: false };
     tx.emit({ event: "blocked_founder", ...base(t), status: "blocked_founder", error_code: "REVIEW_FAILED_TWICE" });
     return { blocked: true };
@@ -317,7 +319,7 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       event: "verified_fail", ...base(t), status: "verified_fail", gate_status: "fail",
       error_code: timedOut ? "CHECK_TIMEOUT" : null, duration_ms: durationMs ?? null,
     });
-    tx.emit({ event: "requeued", ...base(t), status: t.attempt >= 2 ? "blocked_founder" : "queued" });
+    tx.emit({ event: "requeued", ...base(t), status: t.attempt - t.attempt_base >= 2 ? "blocked_founder" : "queued" });
     return { pass };
   });
 }

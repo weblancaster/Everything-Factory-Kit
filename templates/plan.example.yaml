@@ -1,0 +1,9 @@
+id: <plan-id>
+tier: AUTO
+tasks:
+  - id: t1
+    role: <role>
+    description: <what to do>
+    checks: [<check-id>]
+    rubric:
+      - { id: R1, criterion: <what good looks like> }

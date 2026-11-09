@@ -124,7 +124,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       parsed = parseArgs({
         args: argv, allowPositionals: true,
         options: {
-          from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" },
+          from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" }, "plan-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           "by-chat": { type: "boolean" }, quote: { type: "string" },
@@ -161,9 +161,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     const out = (x: unknown) => process.stdout.write(typeof x === "string" ? x : `${JSON.stringify(x)}\n`);
     switch (verb) {
       case "guide": {
-        const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false);
-        if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template", "Run `efk --help`.");
-        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"] }));
+        const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false) + Number(values["plan-template"] ?? false);
+        if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
+        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"] }));
         break;
       }
       case "validate": validateDraft(need(a, "draft path")); out({ ok: true }); break;
@@ -267,11 +267,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
 
 if (import.meta.main) {
   const harness = process.env.EFK_HARNESS ?? null;
-  const ctx: Ctx = {
+  const baseCtx: Ctx = {
     root: process.cwd(), now: () => new Date(), prompter: ttyPrompter, expectVersion: null,
     harness, model: process.env.EFK_MODEL ?? null,
     actor: { kind: "agent", id: harness ?? "unknown", session: PROCESS_SESSION },
     opId: randomUUID(),
   };
+  const ctx: Ctx = { ...baseCtx, actor: deriveActor(baseCtx, false) };
   process.exit(await run(process.argv.slice(2), ctx));
 }

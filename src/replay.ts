@@ -5,8 +5,8 @@ export type TaskStatus =
 
 export type TaskState = {
   task_id: string; plan_id: string; role: string; lineage_id: string; status: TaskStatus; tier: string;
-  attempt: number; run_id: string | null; contract_sha256: string | null; artifacts_sha256: string | null;
-  claimed_at: string | null; queued_seq: number; last_error: string | null;
+  attempt: number; attempt_base: number; run_id: string | null; contract_sha256: string | null; artifacts_sha256: string | null;
+  claimed_at: string | null; queued_seq: number; queued_plan_sha256: string | null; last_error: string | null;
 };
 
 export type PlanState = {
@@ -73,10 +73,12 @@ export function replay(events: readonly Envelope[]): Board {
     if (!e.task_id) continue;
     if (e.event === "task_queued") {
       const prev = board.tasks[e.task_id];
+      const requeuedFromBlockedFounder = prev?.status === "blocked_founder" && prev.queued_plan_sha256 !== (e.plan_sha256 ?? null);
       board.tasks[e.task_id] = {
         task_id: e.task_id, plan_id: e.plan_id ?? prev?.plan_id ?? "", role: e.role ?? prev?.role ?? "", lineage_id: e.lineage_id ?? prev?.lineage_id ?? e.task_id,
-        status: "queued", tier: e.tier ?? prev?.tier ?? "AUTO", attempt: prev?.attempt ?? 0, run_id: prev?.run_id ?? null, contract_sha256: prev?.contract_sha256 ?? null,
-        artifacts_sha256: prev?.artifacts_sha256 ?? null, claimed_at: null, queued_seq: e.seq, last_error: null,
+        status: "queued", tier: e.tier ?? prev?.tier ?? "AUTO", attempt: prev?.attempt ?? 0, attempt_base: requeuedFromBlockedFounder ? (prev?.attempt ?? 0) : (prev?.attempt_base ?? 0), run_id: prev?.run_id ?? null,
+        contract_sha256: prev?.contract_sha256 ?? null,
+        artifacts_sha256: prev?.artifacts_sha256 ?? null, claimed_at: null, queued_seq: e.seq, queued_plan_sha256: e.plan_sha256 ?? prev?.queued_plan_sha256 ?? null, last_error: null,
       };
       continue;
     }
@@ -95,6 +97,7 @@ export function replay(events: readonly Envelope[]): Board {
     }
     if (e.event === "submitted") t.artifacts_sha256 = e.artifacts_sha256;
     if (e.status === "queued") t.queued_seq = e.seq;
+    if (e.plan_sha256) t.queued_plan_sha256 = e.plan_sha256;
     if (e.event === "task_cancelled") t.status = "cancelled";
   }
   return board;

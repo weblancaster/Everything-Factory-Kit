@@ -132,7 +132,7 @@ export function mutate<T>(ctx: Ctx, fn: (tx: Tx) => T, opts: MutateOptions<T> = 
         emit({
           event: code, task_id: t.task_id, plan_id: t.plan_id, run_id: t.run_id, lineage_id: t.lineage_id, role: t.role,
           tier: t.tier, attempt: t.attempt, error_code: code,
-          status: t.attempt >= MAX_ATTEMPTS ? "blocked_founder" : "queued",
+          status: t.attempt - t.attempt_base >= MAX_ATTEMPTS ? "blocked_founder" : "queued",
           duration_ms: durationMs ?? null,
         });
       },

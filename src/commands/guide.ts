@@ -1,4 +1,4 @@
-import { embeddedCheckTemplate, embeddedDraftTemplate, embeddedGuide } from "../embedded";
+import { embeddedCheckTemplate, embeddedDraftTemplate, embeddedGuide, embeddedPlanTemplate } from "../embedded";
 import { COMMANDS } from "./registry";
 import { ERROR_CODES } from "../errors";
 
@@ -34,9 +34,10 @@ export function renderReference(): string {
   ].join("\n");
 }
 
-export const guide = (opts: { reference?: boolean; draftTemplate?: boolean; checkTemplate?: boolean } = {}): string => {
+export const guide = (opts: { reference?: boolean; draftTemplate?: boolean; checkTemplate?: boolean; planTemplate?: boolean } = {}): string => {
   if (opts.reference) return renderReference();
   if (opts.draftTemplate) return embeddedDraftTemplate();
   if (opts.checkTemplate) return embeddedCheckTemplate();
+  if (opts.planTemplate) return embeddedPlanTemplate();
   return embeddedGuide();
 };
