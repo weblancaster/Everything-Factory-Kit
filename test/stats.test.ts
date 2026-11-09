@@ -292,6 +292,66 @@ describe("stats flow (self-34)", () => {
   });
 });
 
+describe("stats cost (self-35)", () => {
+  test("AC-4: no usage anywhere keeps total_usd and per_released null", () => {
+    const s = stats([
+      {
+        path: ".factory/events.jsonl",
+        events: [
+          env(1, "submitted", { task_id: "p1.build", role: "engineer", status: "submitted", attempt: 1, model: "m1" }),
+          env(2, "verified_pass", { task_id: "p1.build", role: "reviewer", status: "verified_pass", attempt: 1, model: "m2" }),
+          env(3, "released", { task_id: "p1.build", status: "released", attempt: 1 }),
+        ],
+      },
+    ], []);
+
+    expect(s.cost.runs_total).toBe(2);
+    expect(s.cost.runs_with_usage).toBe(0);
+    expect(s.cost.total_usd).toBeNull();
+    expect(s.cost.per_released).toBeNull();
+  });
+
+  test("AC-5/6/7: per_released includes failed attempt spend; by_role and by_model split; pass_rate uses builder model", () => {
+    const s = stats([
+      {
+        path: ".factory/events.jsonl",
+        events: [
+          env(1, "submitted", {
+            task_id: "p1.build", role: "engineer", status: "submitted", attempt: 1, model: "mA",
+            input_tokens: 100, output_tokens: 10, cost_usd: 1.0, usage_source: "self",
+          }),
+          env(2, "verified_fail", { task_id: "p1.build", role: "reviewer", status: "verified_fail", attempt: 1, model: "mR" }),
+          env(3, "requeued", { task_id: "p1.build", status: "queued", attempt: 1 }),
+          env(4, "submitted", {
+            task_id: "p1.build", role: "engineer", status: "submitted", attempt: 2, model: null,
+            input_tokens: 50, output_tokens: 5, cost_usd: 0.5, usage_source: "self",
+          }),
+          env(5, "verified_pass", { task_id: "p1.build", role: "reviewer", status: "verified_pass", attempt: 2, model: "mR" }),
+          env(6, "released", { task_id: "p1.build", status: "released", attempt: 2 }),
+          env(7, "review_failed", {
+            task_id: "p2.check", role: "reviewer", status: "submitted", attempt: 1, model: "mR",
+            input_tokens: 20, output_tokens: 2, cost_usd: 0.25, usage_source: "estimate",
+          }),
+        ],
+      },
+    ], []);
+
+    expect(s.cost.runs_total).toBe(5);
+    expect(s.cost.runs_with_usage).toBe(3);
+    expect(s.cost.input_tokens).toBe(170);
+    expect(s.cost.output_tokens).toBe(17);
+    expect(s.cost.total_usd).toBe(1.75);
+    expect(s.cost.per_released).toBe(1.5);
+
+    expect(s.cost.by_role.engineer).toEqual({ usd: 1.5, runs: 2, input_tokens: 150, output_tokens: 15 });
+    expect(s.cost.by_role.reviewer).toEqual({ usd: 0.25, runs: 3, input_tokens: 20, output_tokens: 2 });
+
+    expect(s.cost.by_model.mA).toEqual({ usd: 1, runs: 1, pass_rate: 0 });
+    expect(s.cost.by_model.unknown).toEqual({ usd: 0.5, runs: 1, pass_rate: 1 });
+    expect(s.cost.by_model.mR).toEqual({ usd: 0.25, runs: 3, pass_rate: null });
+  });
+});
+
 describe("stats CLI (AC-3..AC-6)", () => {
   test("AC-3 efk stats is read-only even with an expired claim", async () => {
     const ctx = mkCtx();

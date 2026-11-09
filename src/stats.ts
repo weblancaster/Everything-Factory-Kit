@@ -29,6 +29,19 @@ export type FlowStats = {
   cycle_ms: DurationStats;
 };
 
+export type RoleCostStats = { usd: number | null; runs: number; input_tokens: number; output_tokens: number };
+export type ModelCostStats = { usd: number | null; runs: number; pass_rate: number | null };
+export type CostStats = {
+  runs_total: number;
+  runs_with_usage: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_usd: number | null;
+  per_released: number | null;
+  by_role: Record<string, RoleCostStats>;
+  by_model: Record<string, ModelCostStats>;
+};
+
 export type StatsOut = {
   sources: number;
   sources_missing: string[];
@@ -40,6 +53,7 @@ export type StatsOut = {
   by_builder: Record<string, BuilderStats>;
   first_pass_yield: number | null;
   flow: FlowStats;
+  cost: CostStats;
 };
 
 const OUTCOME_EVENTS = new Set(["submitted", "RESULT_INVALID", "CLAIM_EXPIRED", "verified_pass", "verified_fail", "review_failed"]);
@@ -50,6 +64,9 @@ type HarnessRollup = { outcomes: number; pass: number; fail: number; model: stri
 type BuilderRollup = { attempts: Set<string>; pass: number; fail: number; first_pass: number; model: string | null };
 
 type FirstVerdict = { builder: string; pass: boolean };
+type CostRollup = { runs_total: number; runs_with_usage: number; input_tokens: number; output_tokens: number; total_usd: number; hasUsd: boolean };
+type CostRoleRollup = { runs: number; input_tokens: number; output_tokens: number; usd: number; hasUsd: boolean };
+type CostModelRollup = { runs: number; usd: number; hasUsd: boolean; pass: number; fail: number };
 type PlanTaskRollup = { lastStatus: string | null; releasedTs: number | null };
 type PlanRollup = { approvedTs: number | null; tasks: Map<string, PlanTaskRollup>; gates: number; interventions: number };
 
@@ -67,9 +84,13 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
   const tasks = new Map<string, TaskRollup>();
   const byHarness = new Map<string, HarnessRollup>();
   const byBuilder = new Map<string, BuilderRollup>();
-  const submittedByAttempt = new Map<string, { builder: string }>();
+  const submittedByAttempt = new Map<string, { builder: string; model: string }>();
   const firstVerdictAttempt1 = new Map<string, FirstVerdict>();
   const plans = new Map<string, PlanRollup>();
+  const costRollup: CostRollup = { runs_total: 0, runs_with_usage: 0, input_tokens: 0, output_tokens: 0, total_usd: 0, hasUsd: false };
+  const costByRole = new Map<string, CostRoleRollup>();
+  const costByModel = new Map<string, CostModelRollup>();
+  const taskCostUsd = new Map<string, number>();
   let totalEvents = 0;
 
   const getBuilder = (name: string): BuilderRollup => {
@@ -77,6 +98,22 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
     if (existing) return existing;
     const created = { attempts: new Set<string>(), pass: 0, fail: 0, first_pass: 0, model: null };
     byBuilder.set(name, created);
+    return created;
+  };
+
+  const getRoleCost = (name: string): CostRoleRollup => {
+    const existing = costByRole.get(name);
+    if (existing) return existing;
+    const created = { runs: 0, input_tokens: 0, output_tokens: 0, usd: 0, hasUsd: false };
+    costByRole.set(name, created);
+    return created;
+  };
+
+  const getModelCost = (name: string): CostModelRollup => {
+    const existing = costByModel.get(name);
+    if (existing) return existing;
+    const created = { runs: 0, usd: 0, hasUsd: false, pass: 0, fail: 0 };
+    costByModel.set(name, created);
     return created;
   };
 
@@ -129,22 +166,64 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
       if (e.duration_ms !== null) h.durations.push(e.duration_ms);
       byHarness.set(harness, h);
 
+      const isOutcome = OUTCOME_EVENTS.has(e.event);
+      if (isOutcome) {
+        costRollup.runs_total += 1;
+        const roleName = e.role ?? "unknown";
+        const modelName = e.model ?? "unknown";
+        const roleCost = getRoleCost(roleName);
+        const modelCost = getModelCost(modelName);
+        roleCost.runs += 1;
+        modelCost.runs += 1;
+
+        const hasUsage = e.input_tokens !== undefined || e.output_tokens !== undefined || e.cost_usd !== undefined;
+        if (hasUsage) {
+          costRollup.runs_with_usage += 1;
+          const inputTokens = e.input_tokens ?? 0;
+          const outputTokens = e.output_tokens ?? 0;
+          costRollup.input_tokens += inputTokens;
+          costRollup.output_tokens += outputTokens;
+          roleCost.input_tokens += inputTokens;
+          roleCost.output_tokens += outputTokens;
+
+          if (e.cost_usd !== null && e.cost_usd !== undefined) {
+            costRollup.hasUsd = true;
+            costRollup.total_usd += e.cost_usd;
+            roleCost.hasUsd = true;
+            roleCost.usd += e.cost_usd;
+            modelCost.hasUsd = true;
+            modelCost.usd += e.cost_usd;
+            if (e.task_id !== null) {
+              const taskKey = `${src.path}\u0000${e.task_id}`;
+              taskCostUsd.set(taskKey, (taskCostUsd.get(taskKey) ?? 0) + e.cost_usd);
+            }
+          }
+        }
+      }
+
       if (e.event === "submitted" && e.task_id !== null && e.attempt !== null) {
         const attemptKey = `${src.path}\u0000${e.task_id}\u0000${e.attempt}`;
         const builderName = e.harness ?? "unknown";
-        submittedByAttempt.set(attemptKey, { builder: builderName });
+        const builderModel = e.model ?? "unknown";
+        submittedByAttempt.set(attemptKey, { builder: builderName, model: builderModel });
         const b = getBuilder(builderName);
         b.attempts.add(attemptKey);
         if (e.model !== null) b.model = e.model;
       }
 
       if (e.event === "verified_pass" || e.event === "verified_fail") {
-        const builderName = e.task_id !== null && e.attempt !== null
-          ? (submittedByAttempt.get(`${src.path}\u0000${e.task_id}\u0000${e.attempt}`)?.builder ?? "unknown")
-          : "unknown";
+        const submitted = e.task_id !== null && e.attempt !== null
+          ? submittedByAttempt.get(`${src.path}\u0000${e.task_id}\u0000${e.attempt}`)
+          : undefined;
+        const builderName = submitted?.builder ?? "unknown";
         const b = getBuilder(builderName);
         if (e.event === "verified_pass") b.pass += 1;
         else b.fail += 1;
+
+        const builderModel = submitted?.model ?? "unknown";
+        const modelCost = getModelCost(builderModel);
+        if (e.event === "verified_pass") modelCost.pass += 1;
+        else modelCost.fail += 1;
 
         if (e.task_id !== null && e.attempt === 1) {
           const taskKey = `${src.path}\u0000${e.task_id}`;
@@ -232,6 +311,41 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
     },
   };
 
+  const byRoleOut: Record<string, RoleCostStats> = {};
+  for (const [role, row] of costByRole.entries()) {
+    byRoleOut[role] = {
+      usd: row.hasUsd ? round2(row.usd) : null,
+      runs: row.runs,
+      input_tokens: row.input_tokens,
+      output_tokens: row.output_tokens,
+    };
+  }
+
+  const byModelOut: Record<string, ModelCostStats> = {};
+  for (const [model, row] of costByModel.entries()) {
+    const denom = row.pass + row.fail;
+    byModelOut[model] = {
+      usd: row.hasUsd ? round2(row.usd) : null,
+      runs: row.runs,
+      pass_rate: denom === 0 ? null : round2(row.pass / denom),
+    };
+  }
+
+  const releasedTaskKeys = [...tasks.entries()].filter(([, t]) => t.lastStatus === "released").map(([k]) => k);
+  const releasedCostValues = releasedTaskKeys.map((k) => taskCostUsd.get(k)).filter((v): v is number => typeof v === "number");
+  const releasedCostTotal = releasedCostValues.reduce((sum, v) => sum + v, 0);
+
+  const cost: CostStats = {
+    runs_total: costRollup.runs_total,
+    runs_with_usage: costRollup.runs_with_usage,
+    input_tokens: costRollup.input_tokens,
+    output_tokens: costRollup.output_tokens,
+    total_usd: costRollup.hasUsd ? round2(costRollup.total_usd) : null,
+    per_released: released === 0 || releasedCostValues.length === 0 ? null : round2(releasedCostTotal / released),
+    by_role: byRoleOut,
+    by_model: byModelOut,
+  };
+
   return {
     sources: sources.length,
     sources_missing: [...missing],
@@ -243,5 +357,6 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
     by_builder: byBuilderOut,
     first_pass_yield: firstPassDenominator === 0 ? null : round2(firstPassNumerator / firstPassDenominator),
     flow,
+    cost,
   };
 }
