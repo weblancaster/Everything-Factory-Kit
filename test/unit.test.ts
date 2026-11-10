@@ -39,17 +39,43 @@ async function withUnsetWorkerEnv<T>(fn: () => Promise<T>): Promise<T> {
 
 describe("topology (AC-3, AC-4, AC-15)", () => {
   test("4 PRODUCE default limit -> PRODUCERS_GT_3", () => fail((d) => ((d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE"), role("c", "PRODUCE")), undefined), "PRODUCERS_GT_3"));
-  test("4 PRODUCE with limits.max_producers: 4 passes init and records limits in efk.yaml", async () => {
+  test("3 PRODUCE with no limits config passes init and uses default limit 3", async () => {
     const ctx = mkCtx();
     const p = draft(ctx, (d) => {
-      d.limits = { max_producers: 4 };
-      (d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE"), role("c", "PRODUCE"));
+      delete d.limits;
+      (d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE")); // 1 default + 2 added = 3 PRODUCE roles
+    });
+    const r = await cli(ctx, "init", "--from", p);
+    expect(r.code).toBe(0);
+    expect(existsSync(join(ctx.root, ".factory/efk.yaml"))).toBe(true);
+  });
+  test("5 PRODUCE with limits.max_producers: 5 passes init and records limits in efk.yaml", async () => {
+    const ctx = mkCtx();
+    const p = draft(ctx, (d) => {
+      d.limits = { max_producers: 5 };
+      (d.roles as unknown[]).push(
+        role("a", "PRODUCE"),
+        role("b", "PRODUCE"),
+        role("c", "PRODUCE"),
+        role("d", "PRODUCE"),
+      ); // 1 default + 4 added = 5 PRODUCE roles
     });
     const r = await cli(ctx, "init", "--from", p);
     expect(r.code).toBe(0);
     const saved = JSON.parse(readFileSync(join(ctx.root, ".factory/efk.yaml"), "utf8")) as Record<string, unknown>;
-    expect(saved.limits).toEqual({ max_producers: 4 });
+    expect(saved.limits).toEqual({ max_producers: 5 });
   });
+  test("6 PRODUCE with limits.max_producers: 5 -> PRODUCERS_GT_3", () =>
+    fail((d) => {
+      d.limits = { max_producers: 5 };
+      (d.roles as unknown[]).push(
+        role("a", "PRODUCE"),
+        role("b", "PRODUCE"),
+        role("c", "PRODUCE"),
+        role("d", "PRODUCE"),
+        role("e", "PRODUCE"),
+      ); // 1 default + 5 added = 6 PRODUCE roles
+    }, "PRODUCERS_GT_3"));
   test("PRODUCE count exceeding custom max_producers -> PRODUCERS_GT_3", () =>
     fail((d) => {
       d.limits = { max_producers: 2 };
