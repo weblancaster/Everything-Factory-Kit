@@ -279,9 +279,15 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - JSON output: {ok:true,...}
 - Supports --op-id: yes
 
+### unblock
+- Usage: `efk unblock <task_id>`
+- Flags: --by-chat, --quote <text>, --confirm <token>
+- JSON output: {"ok":true}
+- Supports --op-id: yes
+
 ### unlock
 - Usage: `efk unlock --force`
-- Flags: (none)
+- Flags: --by-chat, --quote <text>
 - JSON output: {"ok":true,...}
 - Supports --op-id: yes
 
@@ -327,7 +333,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `APPROVAL_FROM_WORKER`: Run approval from a user terminal/chat, not from a worker run.
 - `APPROVAL_INVALID`: Set `approval` to `tty` or `chat`.
 - `APPROVAL_QUOTE_REQUIRED`: Pass `--quote "<user words>"` when using `--by-chat`.
-- `APPROVAL_REFUSED`: Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.
+- `APPROVAL_REFUSED`: Use chat approval (`--by-chat --quote ...`) when enabled, or run in a human terminal with `EFK_ACTOR=human:<you>`.
 - `APPROVAL_REQUIRES_TTY`: Run the command in a real terminal session.
 - `APPROVAL_STALE`: The item changed since it was shown. Re-run `efk pending --json`, show the human the new summary, and ask again.
 - `BASE_NOT_MAIN`: Retarget the PR to main and retry release.
@@ -369,9 +375,9 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `PORT_IN_USE`: Pick another port with `--port`.
 - `PRODUCERS_GT_3`: Use at most three PRODUCE roles.
 - `PROPOSAL_EXISTS`: Wait a minute or delete the old proposal in .factory/proposals/.
-- `RELEASE_HOOK_FAILED`: Check release hook logs and fix the hook command.
+- `RELEASE_HOOK_FAILED`: Fix the release hook, then run `efk pending --json` and `efk unblock <task_id>` with its `--confirm` token.
 - `RESULT_INVALID`: Write `.factory/runs/<run>/result.json` with valid shape and paths.
-- `REVIEW_FAILED_TWICE`: A founder must intervene before retrying this workflow.
+- `REVIEW_FAILED_TWICE`: A human/founder must run `efk unblock <task_id>` (chat or terminal approval) before retrying this workflow.
 - `REVIEW_INVALID`: Fix verifier output format and resubmit verification.
 - `REVIEW_TIMEOUT`: Increase timeout or speed up verifier checks.
 - `ROLE_DUPLICATE`: Use unique role ids.
@@ -379,7 +385,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `ROLE_NOT_PULLABLE`: Use a pull-mode role for this command.
 - `ROLE_NOT_RUNNABLE`: Use a run-mode role for this command.
 - `ROLE_PROMPT_REJECTED`: Remove unsafe content from the role prompt and retry.
-- `ROLE_PROMPT_UNAPPROVED`: Run `efk roles diff <id>` then `efk roles approve <id>` in your own terminal.
+- `ROLE_PROMPT_UNAPPROVED`: Run `efk roles diff <id>`, then approve via `efk pending --json` (chat) or `efk roles approve <id>` (terminal).
 - `ROLE_STAGE_INVALID`: Use PLAN, PRODUCE, VERIFY, or RELEASE.
 - `ROLE_TOO_LONG`: Shorten the role instructions.
 - `ROLE_UNKNOWN`: Use `--role` with a configured role id.
@@ -402,7 +408,8 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### Approval rules
 - Approval words must come from the user.
-- `--by-chat` is only for factories set to chat approval (`approve`, `release`, `roles approve`).
+- Human-decision verbs: `approve <plan>`, `roles approve <id>`, `release <run>`, `unblock <task_id>`, `unlock --force`.
+- `--by-chat` is only for factories set to chat approval.
 - In chat mode, run `efk pending --json`, show the human each item's summary, then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).
-- Workers never approve plans or releases.
+- Workers never perform chat approvals.
 <!-- END GENERATED REFERENCE -->

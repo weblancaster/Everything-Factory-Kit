@@ -214,6 +214,14 @@ test("old event logs without approval metadata still replay", async () => {
   expect(resumed).toBe(boardJson);
 });
 
+test("old logs with blocked tasks still replay and keep blocked state", async () => {
+  const ctx = mkCtx();
+  await cli(ctx, "init", "--from", draft(ctx));
+  writeFileSync(join(ctx.root, ".factory/events.jsonl"), readFileSync("test/fixtures/watch/fail-loop.events.jsonl", "utf8"));
+  const board = JSON.parse((await cli(ctx, "board")).out) as { tasks: Record<string, { status: string }> };
+  expect(Object.values(board.tasks).some((t) => t.status === "blocked_founder" || t.status === "blocked")).toBe(true);
+});
+
 test("replay handles blocked_human and revised-plan requeue", () => {
   const run = "p1.build-a1";
   const rows = [

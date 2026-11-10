@@ -51,10 +51,10 @@ function assertRolePromptApproved(ctx: Ctx, tx: Tx, roleId: string): void {
   const hasGate = Boolean(roleState?.approved_sha256) || Object.keys(roleState?.references ?? {}).length > 0;
   if (!hasGate) return;
   const path = fpath(ctx, "roles", `${roleId}.md`);
-  if (!existsSync(path)) throw new EfkError("ROLE_PROMPT_UNAPPROVED", `Role prompt ${roleId} is missing.`, "Restore `.factory/roles/<id>.md`, then run `efk roles approve <id>`.");
+  if (!existsSync(path)) throw new EfkError("ROLE_PROMPT_UNAPPROVED", `Role prompt ${roleId} is missing.`, "Restore `.factory/roles/<id>.md`, then approve via `efk pending --json` (chat) or `efk roles approve <id>` (terminal).");
   const currentSha = sha256(readFileSync(path, "utf8"));
   if (roleState?.approved_sha256 === currentSha) return;
-  throw new EfkError("ROLE_PROMPT_UNAPPROVED", `Role prompt ${roleId} is not approved for its current content.`, "Run `efk roles diff <id>` then `efk roles approve <id>` in your own terminal.");
+  throw new EfkError("ROLE_PROMPT_UNAPPROVED", `Role prompt ${roleId} is not approved for its current content.`, "Run `efk roles diff <id>`, then approve via `efk pending --json` (chat) or `efk roles approve <id>` (terminal).");
 }
 
 function assertContract(ctx: Ctx, tx: Tx, t: TaskState): void {
@@ -458,7 +458,7 @@ export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; qu
     }
     if (code !== 0) {
       tx.emit({ event: "blocked", ...base(t), status: "blocked", error_code: "RELEASE_HOOK_FAILED" });
-      throw new EfkError("RELEASE_HOOK_FAILED", `Release hook exited ${code}.`, "Fix the hook, then unblock the task by hand.");
+      throw new EfkError("RELEASE_HOOK_FAILED", `Release hook exited ${code}.`, "Fix the hook, then run `efk pending --json` and `efk unblock <task_id>` with the listed `--confirm` token.");
     }
     tx.emit({ event: "released", ...base(t), status: "released", approved_via: proof?.approved_via, quote_sha256: proof?.quote_sha256 });
   });

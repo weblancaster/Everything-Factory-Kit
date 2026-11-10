@@ -543,6 +543,37 @@ describe("buildView", () => {
     expect(v.pipeline.producing.slice(0, 3).map((r) => r.task_id)).toEqual(["blocked", "quiet", "slow"]);
   });
 
+  test("unblocked event returns task to PRODUCE inbox and clears blocked attention", () => {
+    const base = {
+      state_version: 1,
+      duration_ms: null,
+      lineage_id: null,
+      role: "engineer",
+      stage: "PRODUCE",
+      tier: "FOUNDER",
+      contract_sha256: null,
+      harness: null,
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+    const v = buildView(cfg, [
+      { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "task_queued", task_id: "t-unblock", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "claimed", task_id: "t-unblock", plan_id: "p1", run_id: "run-u", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:02.000Z", seq: 3, event: "blocked_founder", task_id: "t-unblock", plan_id: "p1", run_id: "run-u", status: "blocked_founder", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:03.000Z", seq: 4, event: "unblocked", task_id: "t-unblock", plan_id: "p1", run_id: "run-u", status: "queued", attempt: 1, approved_via: "chat", ...base },
+    ]);
+
+    expect(v.tokens.find((t) => t.task_id === "t-unblock")?.pos).toEqual({ at: "stage_inbox", stage: "PRODUCE" });
+    expect(v.needs_you.some((n) => n.id === "t-unblock")).toBe(false);
+    expect(v.pipeline.producing.find((r) => r.task_id === "t-unblock")?.look).not.toBe("blocked");
+    expect(v.timeline.find((t) => t.seq === 4)?.label).toContain("unblocked -> queued in chat");
+  });
+
   test("needs_you blocked reason includes fail count and check id", () => {
     const ctx = mkCtx();
     const runDir = join(ctx.root, ".factory", "runs", "run2");

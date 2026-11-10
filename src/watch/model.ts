@@ -135,6 +135,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   blocked_human: (e) => `${e.task_id ?? "(task)"} waiting on human`,
   blocked_founder: (e) => `${e.task_id ?? "(task)"} waiting on founder`,
   blocked: (e) => `${e.task_id ?? "(task)"} blocked${e.error_code ? ` (${e.error_code})` : ""}`,
+  unblocked: (e) => `${e.task_id ?? "(task)"} unblocked -> ${e.status ?? "queued"}${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
   released: (e) => `${e.task_id ?? "(task)"} released${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
   scored: (e) => `Scored ${e.run_id ?? "(run)"} with ${e.scorer_id ?? "(scorer)"}${e.flagged === true ? " (flagged)" : ""}`,
   review_failed: (e) => `Review failed for ${e.task_id ?? "(task)"}${e.error_code ? ` (${e.error_code})` : ""}`,

@@ -60,7 +60,7 @@ export type StatsOut = {
 };
 
 const OUTCOME_EVENTS = new Set(["submitted", "RESULT_INVALID", "CLAIM_EXPIRED", "verified_pass", "verified_fail", "review_failed"]);
-const INTERVENTION_EVENTS = new Set(["requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "plan_revised"]);
+const INTERVENTION_EVENTS = new Set(["requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "unblocked", "plan_revised"]);
 
 type TaskRollup = { lastStatus: string | null; retried: boolean };
 type HarnessRollup = { outcomes: number; pass: number; fail: number; model: string | null; durations: number[] };

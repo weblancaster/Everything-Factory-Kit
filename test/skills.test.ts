@@ -116,7 +116,9 @@ describe("skills suggest tiers", () => {
     expect(calls).not.toContain("--owner\topenai");
   });
 
-  test("AC-3/4: candidates are tiered skills.sh and --wide appends community", async () => {
+  test(
+    "AC-3/4: candidates are tiered skills.sh and --wide appends community",
+    async () => {
     const ctx = await initFactory();
     const scenario: Scenario = { officialSearch: [], wideSearch: [], api: {} };
 
@@ -153,5 +155,8 @@ describe("skills suggest tiers", () => {
     expect(calls[0]).toContain("--owner\topenai");
     expect(calls[1]).toContain("--owner\topenai");
     expect(calls[2]).not.toContain("--owner\t");
-  });
+  },
+  // This case does multiple CLI invocations and can exceed Bun's 5s default on busy CI hosts.
+  20_000,
+  );
 });

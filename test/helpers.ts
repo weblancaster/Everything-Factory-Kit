@@ -103,7 +103,7 @@ export function writePlan(ctx: Ctx, name = "plan.yaml", tweak: (s: string) => st
 export const readJson = (p: string) => JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
 
 /** The confirm token `efk pending --json` currently shows for one item. */
-export async function confirmFor(ctx: Ctx, kind: "plan" | "release" | "role", id: string): Promise<string> {
+export async function confirmFor(ctx: Ctx, kind: "plan" | "release" | "role" | "blocked", id: string): Promise<string> {
   const r = await cli(ctx, "pending", "--json");
   const items = (JSON.parse(r.out) as { items: { kind: string; id: string; confirm: string }[] }).items;
   const hit = items.find((i) => i.kind === kind && i.id === id);
