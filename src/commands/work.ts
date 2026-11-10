@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
-import { founderApprovalProof, type ApprovalProof } from "../challenge";
+import { humanApprovalProof, type ApprovalProof } from "../challenge";
 import { runCheck } from "../checks";
 import { sha256, sha256Files } from "../hash";
 import { loadPlan } from "../plan";
@@ -244,12 +244,13 @@ export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "RE
     const floorSeq = Math.max(lastReverifySeq, lastQueuedSeq);
     const n = taskEvents.filter((e) => e.event === "review_failed" && e.seq > floorSeq).length;
     if (n < MAX_REVIEW_FAILURES) return { blocked: false };
-    tx.emit({ event: "blocked_founder", ...base(t), status: "blocked_founder", error_code: "REVIEW_FAILED_TWICE" });
+    const blockedStatus = t.tier === "HUMAN" ? "blocked_human" : "blocked_founder";
+    tx.emit({ event: blockedStatus, ...base(t), status: blockedStatus, error_code: "REVIEW_FAILED_TWICE" });
     return { blocked: true };
   });
 }
 
-/** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_founder on the 2nd attempt). */
+/** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_human/blocked_founder on the 2nd attempt). */
 export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
@@ -395,7 +396,8 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
         usage_source: finalUsage.source,
       } : {}),
     });
-    tx.emit({ event: "requeued", ...base(t), status: t.attempt - t.attempt_base >= 2 ? "blocked_founder" : "queued" });
+    const blockedStatus = t.tier === "HUMAN" ? "blocked_human" : "blocked_founder";
+    tx.emit({ event: "requeued", ...base(t), status: t.attempt - t.attempt_base >= 2 ? blockedStatus : "queued" });
     return { pass };
   });
 }
@@ -409,7 +411,7 @@ export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; qu
   });
 
   let proof: ApprovalProof | null = null;
-  if (pre.tier === "FOUNDER") proof = await founderApprovalProof(ctx, pre.cfg, `Release ${run} (tier FOUNDER)?`, opts);
+  if (pre.tier === "FOUNDER" || pre.tier === "HUMAN") proof = await humanApprovalProof(ctx, pre.cfg, `Release ${run} (tier ${pre.tier})?`, opts);
 
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);

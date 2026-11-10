@@ -1,7 +1,7 @@
 import type { Envelope } from "./events";
 
 export type TaskStatus =
-  | "queued" | "claimed" | "submitted" | "verified_pass" | "verified_fail" | "released" | "blocked_founder" | "blocked" | "cancelled";
+  | "queued" | "claimed" | "submitted" | "verified_pass" | "verified_fail" | "released" | "blocked_human" | "blocked_founder" | "blocked" | "cancelled";
 
 export type TaskState = {
   task_id: string; plan_id: string; role: string; lineage_id: string; status: TaskStatus; tier: string;
@@ -34,7 +34,7 @@ export type Board = {
 };
 
 const STATUSES: readonly string[] = [
-  "queued", "claimed", "submitted", "verified_pass", "verified_fail", "released", "blocked_founder", "blocked", "cancelled",
+  "queued", "claimed", "submitted", "verified_pass", "verified_fail", "released", "blocked_human", "blocked_founder", "blocked", "cancelled",
 ];
 
 /** Pure fold: the board is nothing but a function of the event log. */
@@ -121,10 +121,10 @@ export function replay(events: readonly Envelope[]): Board {
     if (!e.task_id) continue;
     if (e.event === "task_queued") {
       const prev = board.tasks[e.task_id];
-      const requeuedFromBlockedFounder = prev?.status === "blocked_founder" && prev.queued_plan_sha256 !== (e.plan_sha256 ?? null);
+      const requeuedFromBlockedHuman = (prev?.status === "blocked_founder" || prev?.status === "blocked_human") && prev.queued_plan_sha256 !== (e.plan_sha256 ?? null);
       board.tasks[e.task_id] = {
         task_id: e.task_id, plan_id: e.plan_id ?? prev?.plan_id ?? "", role: e.role ?? prev?.role ?? "", lineage_id: e.lineage_id ?? prev?.lineage_id ?? e.task_id,
-        status: "queued", tier: e.tier ?? prev?.tier ?? "AUTO", attempt: prev?.attempt ?? 0, attempt_base: requeuedFromBlockedFounder ? (prev?.attempt ?? 0) : (prev?.attempt_base ?? 0), run_id: prev?.run_id ?? null,
+        status: "queued", tier: e.tier ?? prev?.tier ?? "AUTO", attempt: prev?.attempt ?? 0, attempt_base: requeuedFromBlockedHuman ? (prev?.attempt ?? 0) : (prev?.attempt_base ?? 0), run_id: prev?.run_id ?? null,
         contract_sha256: prev?.contract_sha256 ?? null,
         artifacts_sha256: prev?.artifacts_sha256 ?? null, claimed_at: null, queued_seq: e.seq, queued_plan_sha256: e.plan_sha256 ?? prev?.queued_plan_sha256 ?? null, last_error: null,
       };

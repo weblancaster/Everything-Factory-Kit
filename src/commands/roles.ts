@@ -10,7 +10,7 @@ import { sha256 } from "../hash";
 import { replay } from "../replay";
 import { hasSecretPattern } from "../scrub";
 import { mutate } from "../state";
-import { assertRolePromptApprovalAllowed, founderChallenge } from "../challenge";
+import { assertRolePromptApprovalAllowed, humanChallenge } from "../challenge";
 import { loadConfig } from "../config";
 import { assertRoleReferencesAudited, referencesFingerprint } from "../skills";
 
@@ -101,7 +101,7 @@ export async function rolesApprove(ctx: Ctx, roleId: string): Promise<{ ok: true
     ? "Referenced skills: (none)"
     : `Referenced skills:\n${preStatuses.map((s) => `- ${s.source}@${s.sha.slice(0, 7)} [${s.tier}] ${s.verdict}`).join("\n")}`;
 
-  const challenge_sha256 = await founderChallenge(ctx, `Approve role prompt ${roleId}?\n${refsSummary}`);
+  const challenge_sha256 = await humanChallenge(ctx, `Approve role prompt ${roleId}?\n${refsSummary}`);
 
   return mutate(ctx, (tx) => {
     const role = tx.cfg.roles.find((r) => r.id === roleId);

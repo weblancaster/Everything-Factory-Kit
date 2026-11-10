@@ -132,6 +132,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   verified_fail: (e) => `${e.task_id ?? "(task)"} verified fail`,
   requeued: (e) => `${e.task_id ?? "(task)"} requeued as ${e.status ?? "queued"}`,
   reverify: (e) => `${e.task_id ?? "(task)"} queued for reverify`,
+  blocked_human: (e) => `${e.task_id ?? "(task)"} waiting on human`,
   blocked_founder: (e) => `${e.task_id ?? "(task)"} waiting on founder`,
   blocked: (e) => `${e.task_id ?? "(task)"} blocked${e.error_code ? ` (${e.error_code})` : ""}`,
   released: (e) => `${e.task_id ?? "(task)"} released${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
@@ -188,6 +189,7 @@ const posFromStatus = (status: TaskStatus, role: string | null, verifyRole: stri
       return { at: "stage_inbox", stage: "RELEASE" };
     case "verified_fail":
       return { at: "stage_inbox", stage: "PRODUCE" };
+    case "blocked_human":
     case "blocked_founder":
       return { at: "gate", gate: "founder_release" };
     case "blocked":
@@ -362,7 +364,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     if (e.event === "released") releasedTasks.add(e.task_id);
   }
 
-  const releaseTier = new Set(["FOUNDER", "REVIEWED"]);
+  const releaseTier = new Set(["HUMAN", "FOUNDER", "REVIEWED"]);
   const runPathHelp = (runId: string, errorCode: string | null) =>
     `See .factory/runs/${runId}/ — re-plan or resume${errorCode ? ` (${errorCode})` : ""}`;
 
@@ -415,7 +417,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
 
   const supersededByTask = new Map<string, string>();
   for (const t of tokens) {
-    if (t.status !== "blocked" && t.status !== "blocked_founder" && t.status !== "verified_pass") continue;
+    if (t.status !== "blocked" && t.status !== "blocked_founder" && t.status !== "blocked_human" && t.status !== "verified_pass") continue;
     const blockedAt = Date.parse(t.since);
     const planMatcher = supersedingPlanPattern(t.plan_id);
     const hit = releasedPlans.find((c) => c.released_at_ms > blockedAt && c.plan_id !== t.plan_id && planMatcher.test(c.plan_id));
@@ -423,7 +425,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   }
 
   const founderWaiting = tokens
-    .filter((t) => t.status === "blocked_founder" && !supersededByTask.has(t.task_id))
+    .filter((t) => (t.status === "blocked_founder" || t.status === "blocked_human") && !supersededByTask.has(t.task_id))
     .map((t) => t.task_id);
 
   const readFailReason = (taskId: string, runId: string | null, fallback: string | null): string => {
@@ -479,7 +481,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
         waited_ms: Math.max(0, nowMs - Date.parse(t.since)),
       })),
     ...tokens
-      .filter((t) => (t.status === "blocked_founder" || t.status === "blocked") && !supersededByTask.has(t.task_id))
+      .filter((t) => (t.status === "blocked_founder" || t.status === "blocked_human" || t.status === "blocked") && !supersededByTask.has(t.task_id))
       .map((t) => {
         const runId = taskMeta.get(t.task_id)?.run_id ?? t.task_id;
         const failCount = taskFailCount.get(t.task_id) ?? 0;
@@ -615,7 +617,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     } else if (status === "verified_fail") {
       bucket = "producing";
       stateLabel = "Failed checks";
-    } else if (status === "blocked" || status === "blocked_founder") {
+    } else if (status === "blocked" || status === "blocked_founder" || status === "blocked_human") {
       const supersededBy = supersededByTask.get(t.task_id);
       if (supersededBy) {
         bucket = "released";
@@ -632,7 +634,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     }
 
     let look: RowLook = null;
-    if ((status === "blocked" || status === "blocked_founder") && !supersededByTask.has(t.task_id)) look = "blocked";
+    if ((status === "blocked" || status === "blocked_founder" || status === "blocked_human") && !supersededByTask.has(t.task_id)) look = "blocked";
     else if (status === "claimed" && hbMs !== null && hbMs > QUIET_MS) look = "quiet";
     else if (usualMs !== null && elapsed > usualMs * 2) look = "slow";
 
@@ -879,7 +881,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       verifying: pipeline.verifying.length,
       releasing: pipeline.releasing.length,
       released: pipeline.released.length,
-      blocked: tokens.filter((t) => (t.status === "blocked" || t.status === "blocked_founder") && !supersededByTask.has(t.task_id)).length,
+      blocked: tokens.filter((t) => (t.status === "blocked" || t.status === "blocked_founder" || t.status === "blocked_human") && !supersededByTask.has(t.task_id)).length,
     },
     pipeline,
     metrics: {

@@ -60,7 +60,7 @@ export type StatsOut = {
 };
 
 const OUTCOME_EVENTS = new Set(["submitted", "RESULT_INVALID", "CLAIM_EXPIRED", "verified_pass", "verified_fail", "review_failed"]);
-const INTERVENTION_EVENTS = new Set(["requeued", "reverify", "blocked_founder", "blocked", "plan_revised"]);
+const INTERVENTION_EVENTS = new Set(["requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "plan_revised"]);
 
 type TaskRollup = { lastStatus: string | null; retried: boolean };
 type HarnessRollup = { outcomes: number; pass: number; fail: number; model: string | null; durations: number[] };
@@ -252,7 +252,7 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
   for (const t of tasks.values()) {
     if (t.lastStatus === "released") released += 1;
     if (t.retried) retried += 1;
-    if (t.lastStatus === "blocked" || t.lastStatus === "blocked_founder") blocked += 1;
+    if (t.lastStatus === "blocked" || t.lastStatus === "blocked_founder" || t.lastStatus === "blocked_human") blocked += 1;
   }
 
   for (const v of firstVerdictAttempt1.values()) {

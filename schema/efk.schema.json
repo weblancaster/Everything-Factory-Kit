@@ -21,7 +21,7 @@
         "chat"
       ],
       "default": "tty",
-      "description": "Founder approval mode: terminal challenge by default, or chat quote when explicitly opted in."
+      "description": "Human approval mode: terminal challenge by default, or chat quote when explicitly opted in."
     },
     "roles": {
       "type": "array",
@@ -146,6 +146,7 @@
                 "enum": [
                   "AUTO",
                   "REVIEWED",
+                  "HUMAN",
                   "FOUNDER"
                 ]
               }
