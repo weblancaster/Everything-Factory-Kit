@@ -3,6 +3,7 @@
 # Usage: worktree.sh <build|review> <root> <run_dir> <artifacts_dir> -- <cmd...>
 # build  -> new branch efk/run-$EFK_RUN_ID off origin/main, or origin/<continue branch> when available
 # review -> detached checkout of origin/<branch>, branch read from <artifacts_dir>/pr.json
+# setup is serialized by a mkdir lock at <root>/.worktrees/.git.lock
 set -uo pipefail
 if [ "$#" -lt 6 ] || [ "$5" != "--" ]; then
   echo "usage: worktree.sh <build|review> <root> <run_dir> <artifacts_dir> -- <cmd...>" >&2
@@ -12,6 +13,63 @@ mode="$1"; root="$2"; run_dir="$3"; artifacts="$4"
 shift 5
 : "${EFK_RUN_ID:?EFK_RUN_ID is required}"
 wt="$root/.worktrees/$EFK_RUN_ID"
+lock_parent="$root/.worktrees"
+lock_dir="$lock_parent/.git.lock"
+lock_pid_file="$lock_dir/pid"
+lock_held=0
+
+release_lock() {
+  if [ "$lock_held" -eq 1 ]; then
+    rm -f "$lock_pid_file" >/dev/null 2>&1 || true
+    rmdir "$lock_dir" >/dev/null 2>&1 || true
+    lock_held=0
+  fi
+}
+
+cleanup() {
+  release_lock
+  cd /
+  [ -n "${child_pid:-}" ] && kill -TERM "$child_pid" 2>/dev/null || true
+  git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1 || true
+}
+
+acquire_lock() {
+  mkdir -p "$lock_parent" || { echo "worktree.sh: failed to create $lock_parent" >&2; return 1; }
+
+  local attempts=0
+  local max_attempts=240
+  while true; do
+    if mkdir "$lock_dir" 2>/dev/null; then
+      if ! printf '%s\n' "$$" > "$lock_pid_file"; then
+        rmdir "$lock_dir" >/dev/null 2>&1 || true
+        echo "worktree.sh: failed to write lock pid at $lock_pid_file" >&2
+        return 1
+      fi
+      lock_held=1
+      return 0
+    fi
+
+    local holder=""
+    if [ -f "$lock_pid_file" ]; then
+      holder="$(tr -cd '0-9' < "$lock_pid_file" 2>/dev/null || true)"
+    fi
+    if [ -z "$holder" ] || ! kill -0 "$holder" 2>/dev/null; then
+      rm -f "$lock_pid_file" >/dev/null 2>&1 || true
+      rmdir "$lock_dir" >/dev/null 2>&1 || true
+      continue
+    fi
+
+    attempts=$((attempts + 1))
+    if [ "$attempts" -ge "$max_attempts" ]; then
+      echo "worktree.sh: timed out waiting for git setup lock at $lock_dir after 120s" >&2
+      return 1
+    fi
+    sleep 0.5
+  done
+}
+
+trap cleanup EXIT INT TERM
+acquire_lock || exit 1
 
 git -C "$root" fetch -q || { echo "worktree.sh: git fetch failed" >&2; exit 1; }
 case "$mode" in
@@ -33,8 +91,8 @@ case "$mode" in
     git -C "$root" worktree add -q --detach "$wt" "origin/$branch" || exit 1 ;;
   *) echo "worktree.sh: unknown mode '$mode'" >&2; exit 2 ;;
 esac
-trap 'cd /; [ -n "${child_pid:-}" ] && kill -TERM "$child_pid" 2>/dev/null || true; git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1' EXIT INT TERM
 
+release_lock
 cd "$wt" || exit 1
 "$@" &
 child_pid=$!
