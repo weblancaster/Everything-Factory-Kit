@@ -30,7 +30,7 @@ function makeDraftWithRoles(
 }
 
 describe("efk apply", () => {
-  test("preview output computes added, removed, changed for roles, checks, adapters and root config keys", async () => {
+  test("AC-7: preview lists added/removed/changed roles, checks, adapters and changed approval/tiers/release/plan_review/budgets keys and writes nothing", async () => {
     const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
     const draftPath1 = makeDraftWithRoles(ctx, (d) => {
       d.approval = "tty";
@@ -58,6 +58,12 @@ describe("efk apply", () => {
       ];
     });
     expect((await cli(ctx, "init", "--from", draftPath1)).code).toBe(0);
+
+    const efkBefore = readFileSync(join(ctx.root, ".factory/efk.yaml"), "utf8");
+    const eventsBefore = readFileSync(join(ctx.root, ".factory/events.jsonl"), "utf8");
+    const boardBefore = readFileSync(join(ctx.root, ".factory/board.json"), "utf8");
+    const factoryMdBefore = readFileSync(join(ctx.root, "FACTORY.md"), "utf8");
+    const agentsMdBefore = readFileSync(join(ctx.root, "AGENTS.md"), "utf8");
 
     const draftPath2 = makeDraftWithRoles(ctx, (d) => {
       d.approval = "chat";
@@ -122,6 +128,15 @@ describe("efk apply", () => {
       from: [{ match: { role: "engineer" }, min_tier: "AUTO" }],
       to: [{ match: { role: "engineer" }, min_tier: "HUMAN" }],
     });
+
+    // Preview writes nothing
+    expect(readFileSync(join(ctx.root, ".factory/efk.yaml"), "utf8")).toBe(efkBefore);
+    expect(readFileSync(join(ctx.root, ".factory/events.jsonl"), "utf8")).toBe(eventsBefore);
+    expect(readFileSync(join(ctx.root, ".factory/board.json"), "utf8")).toBe(boardBefore);
+    expect(readFileSync(join(ctx.root, "FACTORY.md"), "utf8")).toBe(factoryMdBefore);
+    expect(readFileSync(join(ctx.root, "AGENTS.md"), "utf8")).toBe(agentsMdBefore);
+    expect(existsSync(join(ctx.root, ".factory/roles/to_add_role.md"))).toBe(false);
+    expect(existsSync(join(ctx.root, ".factory/checks/check_to_add"))).toBe(false);
   });
 
   test("confirm token equals first 8 hex of sha256(draft bytes + every referenced check file's bytes)", () => {
@@ -132,7 +147,7 @@ describe("efk apply", () => {
     expect(fullSha.startsWith(token)).toBe(true);
   });
 
-  test("apply by chat with valid confirm applies changes, emits config_applied and updates files", async () => {
+  test("AC-1: Apply keeps state: after apply with a changed budget and a new check, events.jsonl has all prior lines plus config_applied, and plans/tasks on the board are unchanged", async () => {
     const ctx = mkCtx();
     const draftPath1 = makeDraftWithRoles(ctx);
     expect((await cli(ctx, "init", "--from", draftPath1)).code).toBe(0);
@@ -147,9 +162,14 @@ describe("efk apply", () => {
     };
     expect(boardBefore.plans.p1).toBeDefined();
 
+    // Create a referenced check file for the new check in the draft directory
+    writeFileSync(join(ctx.root, "draft", "my-new-check.sh"), "#!/bin/sh\nexit 0\n");
+
+    // Draft with a changed budget and a new check (as specified by AC-1)
     const draftPath2 = makeDraftWithRoles(ctx, (d) => {
-      (d.roles as Array<{ id: string; stage: string }>).push({ id: "designer", stage: "PRODUCE" });
       d.budgets = { claim_ttl_sec: 1800, wall_sec: 600, max_active_runs: 2 };
+      const checks = (d.checks as Array<{ id: string; kind: string; file?: string; command: string; timeout_sec: number }>);
+      checks.push({ id: "check_new_ac1", kind: "script", command: "sh .factory/checks/my-new-check.sh", file: "my-new-check.sh", timeout_sec: 15 });
     });
 
     const { token, fullSha } = computeDraftHash(draftPath2);
@@ -159,12 +179,14 @@ describe("efk apply", () => {
 
     // Verify config updated
     const cfg = loadConfig(ctx);
-    expect(cfg.roles.some((role) => role.id === "designer")).toBe(true);
     expect(cfg.budgets.wall_sec).toBe(600);
+    expect(cfg.checks.some((c) => c.id === "check_new_ac1")).toBe(true);
 
     // Prior event lines remain unchanged and one new event line appended
     const rawEventsAfter = readFileSync(join(ctx.root, ".factory/events.jsonl"), "utf8");
     expect(rawEventsAfter.startsWith(eventsBefore)).toBe(true);
+    const appendedLines = rawEventsAfter.slice(eventsBefore.length).trim().split("\n");
+    expect(appendedLines.length).toBe(1);
 
     // Board plans and tasks remain completely unchanged
     const boardAfter = JSON.parse(readFileSync(join(ctx.root, ".factory/board.json"), "utf8")) as {
@@ -183,11 +205,11 @@ describe("efk apply", () => {
     expect(lastEvent?.quote).toBe("approved change");
     expect(lastEvent?.quote_sha256).toBe(sha256("approved change"));
 
-    // Verify role file created
-    expect(existsSync(join(ctx.root, ".factory/roles/designer.md"))).toBe(true);
+    // Verify check file created
+    expect(existsSync(join(ctx.root, ".factory/checks/my-new-check.sh"))).toBe(true);
   });
 
-  test("apply in TTY mode with confirm and challenge completes", async () => {
+  test("AC-7: TTY apply with the typed challenge succeeds", async () => {
     const ctx = mkCtx({
       prompter: fakePrompter((p) => {
         const m = /phrase to confirm: (.*)\n/.exec(p);
@@ -213,7 +235,7 @@ describe("efk apply", () => {
     expect(ev?.approved_via).toBe("tty");
   });
 
-  test("APPLY_BUSY when a task is claimed or submitted (and nothing is written)", async () => {
+  test("AC-2: Busy: a claimed or submitted task, or a queued task whose role the draft removes, gives APPLY_BUSY and nothing is written", async () => {
     const ctx = mkCtx();
     const draftPath = makeDraftWithRoles(ctx);
     expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
@@ -271,7 +293,7 @@ describe("efk apply", () => {
     expect(readFileSync(join(ctx.root, ".factory/efk.yaml"), "utf8")).toBe(efkSnapshot2);
   });
 
-  test("APPLY_BUSY when draft removes role used by a queued task (and nothing is written)", async () => {
+  test("AC-2: Busy: queued task whose role the draft removes gives APPLY_BUSY and nothing is written", async () => {
     const ctx = mkCtx();
     const draftPath = makeDraftWithRoles(ctx);
     expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
@@ -304,7 +326,7 @@ describe("efk apply", () => {
     expect(existsSync(join(ctx.root, ".factory/roles/builder2.md"))).toBe(false);
   });
 
-  test("APPLY_BUSY when draft removes a check used by a queued task's plan", async () => {
+  test("AC-7: queued task whose plan uses a check the draft removes gives APPLY_BUSY", async () => {
     const ctx = mkCtx();
     const draftPath = makeDraftWithRoles(ctx);
     expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
@@ -327,7 +349,7 @@ describe("efk apply", () => {
     expect(r.err).toContain("uses check 'tests-pass' which is removed in the draft");
   });
 
-  test("changed role body under approval gate becomes unapproved and shows in pending", async () => {
+  test("AC-4: Role change: an approved role whose body changes becomes unapproved and appears in efk pending", async () => {
     const ctx = mkCtx();
     const draftPath1 = makeDraftWithRoles(ctx);
     expect((await cli(ctx, "init", "--from", draftPath1)).code).toBe(0);
@@ -357,7 +379,7 @@ describe("efk apply", () => {
     expect(roleItem?.summary).toContain("changed since approval");
   });
 
-  test("removed role files are deleted and AGENTS.md updated if generated marker is present", async () => {
+  test("AC-7: removed role files are deleted and AGENTS.md updated if generated marker is present", async () => {
     const ctx = mkCtx();
     const draftPath1 = makeDraftWithRoles(ctx, (d) => {
       (d.roles as Array<{ id: string; stage: string }>).push({ id: "temporary", stage: "PRODUCE" });
@@ -376,7 +398,7 @@ describe("efk apply", () => {
     expect(agentsText.startsWith(AGENTS_MARKER)).toBe(true);
   });
 
-  test("hand-written AGENTS.md without marker is untouched by apply", async () => {
+  test("AC-7: hand-written AGENTS.md without marker is untouched by apply", async () => {
     const ctx = mkCtx();
     const draftPath1 = makeDraftWithRoles(ctx);
     expect((await cli(ctx, "init", "--from", draftPath1)).code).toBe(0);
@@ -392,6 +414,33 @@ describe("efk apply", () => {
 
     // Hand-written AGENTS.md should still have original content
     expect(readFileSync(join(ctx.root, "AGENTS.md"), "utf8")).toBe("# Custom Hand-written Agent Instructions\n");
+  });
+
+  test("AC-3: Human gate: preview without approval writes nothing", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+    const draftPath1 = makeDraftWithRoles(ctx, (d) => {
+      d.approval = "chat";
+    });
+    expect((await cli(ctx, "init", "--from", draftPath1)).code).toBe(0);
+
+    const efkBefore = readFileSync(join(ctx.root, ".factory/efk.yaml"), "utf8");
+    const eventsBefore = readFileSync(join(ctx.root, ".factory/events.jsonl"), "utf8");
+    const boardBefore = readFileSync(join(ctx.root, ".factory/board.json"), "utf8");
+
+    const draftPath2 = makeDraftWithRoles(ctx, (d) => {
+      (d.roles as Array<{ id: string; stage: string }>).push({ id: "extra_role", stage: "PRODUCE" });
+    });
+
+    const r = await cli(ctx, "apply", draftPath2);
+    expect(r.code).toBe(0);
+    const parsed = JSON.parse(r.out) as { changes: any; confirm: string };
+    expect(parsed.changes.roles.added).toEqual(["extra_role"]);
+
+    // Assert preview without approval writes nothing
+    expect(readFileSync(join(ctx.root, ".factory/efk.yaml"), "utf8")).toBe(efkBefore);
+    expect(readFileSync(join(ctx.root, ".factory/events.jsonl"), "utf8")).toBe(eventsBefore);
+    expect(readFileSync(join(ctx.root, ".factory/board.json"), "utf8")).toBe(boardBefore);
+    expect(existsSync(join(ctx.root, ".factory/roles/extra_role.md"))).toBe(false);
   });
 
   test("AC-3 apply fails with APPROVAL_QUOTE_REQUIRED when quote is missing in chat approval", async () => {
