@@ -19,7 +19,7 @@ const sampleWorkflow = [
 ].join("\n");
 
 describe("self-46: workflow intent in capsules", () => {
-  test("plan parsing: accepts valid workflow and rejects invalid format", async () => {
+  test("AC-1: plan parsing and plan add: accepts valid workflow, rejects invalid workflow id, rejects unknown workflow file, and leaves plans without workflow unchanged", async () => {
     const ctx = mkCtx();
     await cli(ctx, "init", "--from", draft(ctx));
     const cfg = loadConfig(ctx);
@@ -35,6 +35,21 @@ tasks:
     const plan = parsePlan(validYaml, cfg);
     expect(plan.tasks[0]?.workflow).toBe("monthly-sale");
 
+    // Plans without workflow parse identically and unchanged
+    const noWfYaml = `
+id: plan-no-wf
+tasks:
+  - id: t1
+    role: engineer
+    description: Do task 1
+`;
+    const noWfPlan = parsePlan(noWfYaml, cfg);
+    expect(noWfPlan.tasks[0]?.workflow).toBeUndefined();
+    expect(noWfPlan.tasks[0]?.id).toBe("t1");
+    expect(noWfPlan.tasks[0]?.role).toBe("engineer");
+    expect(noWfPlan.tasks[0]?.description).toBe("Do task 1");
+
+    // Invalid workflow id regex rejected at parsePlan
     const invalidYaml = `
 id: plan-wf-bad
 tasks:
@@ -44,25 +59,33 @@ tasks:
     workflow: Monthly_Sale!
 `;
     expect(() => parsePlan(invalidYaml, cfg)).toThrow("invalid workflow name");
-  });
 
-  test("efk plan add: rejects unknown workflow with PLAN_INVALID and remediation", async () => {
-    const ctx = mkCtx();
-    await cli(ctx, "init", "--from", draft(ctx));
+    // Invalid workflow id rejected at efk plan add
+    const planBadPath = join(ctx.root, "plan-bad.yaml");
+    writeFileSync(planBadPath, invalidYaml);
+    const rBad = await cli(ctx, "plan", "add", planBadPath);
+    expect(errCode(rBad)).toBe("PLAN_INVALID");
+    expect(rBad.err).toContain("invalid workflow name");
 
-    const planPath = join(ctx.root, "plan.yaml");
+    // Unknown workflow file rejected at efk plan add with remediation
+    const planUnknownPath = join(ctx.root, "plan-unknown.yaml");
     writeFileSync(
-      planPath,
-      `id: plan-wf\ntasks:\n  - id: t1\n    role: engineer\n    description: Test task\n    workflow: monthly-sale\n`,
+      planUnknownPath,
+      `id: plan-wf-unknown\ntasks:\n  - id: t1\n    role: engineer\n    description: Test task\n    workflow: monthly-sale\n`,
     );
+    const rUnknown = await cli(ctx, "plan", "add", planUnknownPath);
+    expect(errCode(rUnknown)).toBe("PLAN_INVALID");
+    expect(rUnknown.err).toContain("task t1: unknown workflow monthly-sale");
+    expect(rUnknown.err).toContain("Run `efk import-workflows` first.");
 
-    const r = await cli(ctx, "plan", "add", planPath);
-    expect(errCode(r)).toBe("PLAN_INVALID");
-    expect(r.err).toContain("task t1: unknown workflow monthly-sale");
-    expect(r.err).toContain("Run `efk import-workflows` first.");
+    // Plan without workflow succeeds at efk plan add
+    const planNoWfPath = join(ctx.root, "plan-no-wf.yaml");
+    writeFileSync(planNoWfPath, noWfYaml);
+    const rNoWf = await cli(ctx, "plan", "add", planNoWfPath);
+    expect(rNoWf.code).toBe(0);
   });
 
-  test("producer next: copies workflow to intent.md and inserts Intent section into capsule", async () => {
+  test("AC-2: producer capsule: claiming a task with workflow: writes runs/<run>/intent.md equal to the workflow file and the capsule contains the Intent section after the description", async () => {
     const ctx = mkCtx();
     await cli(ctx, "init", "--from", draft(ctx));
 
@@ -105,7 +128,7 @@ tasks:
     expect(intentIdx).toBeLessThan(roleIdx);
   });
 
-  test("producer next: missing workflow at claim time throws PLAN_INVALID", async () => {
+  test("AC-5: missing workflow file at claim time -> PLAN_INVALID and no claimed event", async () => {
     const ctx = mkCtx();
     await cli(ctx, "init", "--from", draft(ctx));
 
@@ -127,9 +150,19 @@ tasks:
     const nextRes = await cli(ctx, "next", "--role", "engineer", "--json");
     expect(errCode(nextRes)).toBe("PLAN_INVALID");
     expect(nextRes.err).toContain("missing workflow monthly-sale");
+
+    // Assert that no claimed event was emitted in events.jsonl
+    const eventsPath = join(ctx.root, ".factory/events.jsonl");
+    const eventsContent = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : "";
+    const events = eventsContent
+      .trim()
+      .split("\n")
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as { event: string });
+    expect(events.some((e) => e.event === "claimed")).toBe(false);
   });
 
-  test("tamper detection: editing intent.md causes TAMPER_DETECTED on submit", async () => {
+  test("AC-3: tamper: editing runs/<run>/intent.md after claim makes submit fail with TAMPER_DETECTED", async () => {
     const ctx = mkCtx();
     await cli(ctx, "init", "--from", draft(ctx));
 
@@ -167,7 +200,7 @@ tasks:
     expect(errCode(submitRes)).toBe("TAMPER_DETECTED");
   });
 
-  test("verifier capsule: includes ## Intent before ## rubric.json when intent.md exists", async () => {
+  test("AC-4: verifier capsule contains the Intent section when intent.md exists and never contains progress.md text", async () => {
     const ctx = mkCtx();
     await cli(ctx, "init", "--from", draft(ctx));
 
