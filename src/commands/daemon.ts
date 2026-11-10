@@ -185,7 +185,10 @@ export async function runDaemonTick(ctx: Ctx): Promise<DaemonHeartbeat["last_tic
 }
 
 export async function daemon(ctx: Ctx, opts: { once?: boolean; interval?: number }): Promise<void> {
-  const intervalSec = Math.max(5, opts.interval ?? 30);
+  if (opts.interval !== undefined && (!Number.isInteger(opts.interval) || opts.interval < 5)) {
+    throw new EfkError("USAGE", "invalid --interval", "Pass an integer number of seconds (minimum 5).");
+  }
+  const intervalSec = opts.interval ?? 30;
 
   // Single instance check
   const pidPath = fpath(ctx, "daemon.pid");
