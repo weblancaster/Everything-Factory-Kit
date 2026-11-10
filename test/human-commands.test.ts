@@ -33,6 +33,10 @@ async function approvePlan(ctx: ReturnType<typeof mkCtx>): Promise<void> {
   expect((await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes", "--confirm", await confirmFor(ctx, "plan", "p1"))).code).toBe(0);
 }
 
+async function approvePlanTty(ctx: ReturnType<typeof mkCtx>): Promise<void> {
+  expect((await cli(ctx, "approve", "p1")).code).toBe(0);
+}
+
 async function submitAttempt(ctx: ReturnType<typeof mkCtx>, pass: boolean): Promise<{ run: string; taskId: string }> {
   const next = await cli(ctx, "next", "--role", "engineer", "--json");
   expect(next.code).toBe(0);
@@ -90,7 +94,7 @@ describe("self-40 unblock + pending blocked", () => {
     expect(errCode(await cli(ctx, "unblock", taskId, "--by-chat", "--quote", "retry", "--confirm", "deadbeef"))).toBe("APPROVAL_STALE");
   });
 
-  test("blocked_founder unblock resets attempt_base (fresh budget)", async () => {
+  test("blocked_founder unblock resets attempt_base (fresh budget) and reclaims the same task", async () => {
     const ctx = await factory("chat");
     await approvePlan(ctx);
     const a1 = await submitAttempt(ctx, false);
@@ -104,8 +108,44 @@ describe("self-40 unblock + pending blocked", () => {
     expect(afterUnblock.status).toBe("queued");
     expect(afterUnblock.attempt_base).toBe(afterUnblock.attempt);
 
-    await submitAttempt(ctx, false);
-    expect(replay(readEvents(ctx)).tasks[a1.taskId]?.status).toBe("queued");
+    const next = await cli(ctx, "next", "--role", "engineer", "--json");
+    expect(next.code).toBe(0);
+    expect((JSON.parse(next.out) as { task: string }).task).toBe(a1.taskId);
+  });
+
+  test("unblock can return blocked release tasks to verified_pass, then release succeeds", async () => {
+    const ctx = await factory("chat", "bun -e \"const fs=require('fs'); const p='.factory/release-ok'; if (fs.existsSync(p)) process.exit(0); fs.writeFileSync(p,'1'); process.exit(23);\"");
+    await approvePlan(ctx);
+    const { run, taskId } = await submitAttempt(ctx, true);
+
+    expect(errCode(await cli(ctx, "release", run, "--by-chat", "--quote", "yes", "--confirm", await confirmFor(ctx, "release", run)))).toBe("RELEASE_HOOK_FAILED");
+    expect((await cli(ctx, "unblock", taskId, "--by-chat", "--quote", "retry release", "--confirm", await confirmFor(ctx, "blocked", taskId))).code).toBe(0);
+    expect(replay(readEvents(ctx)).tasks[taskId]?.status).toBe("verified_pass");
+
+    expect((await cli(ctx, "release", run, "--by-chat", "--quote", "yes ship", "--confirm", await confirmFor(ctx, "release", run))).code).toBe(0);
+    expect(replay(readEvents(ctx)).tasks[taskId]?.status).toBe("released");
+  });
+
+  test("unblock is INVALID_STATE for tasks that exist but are not blocked", async () => {
+    const ctx = await factory("chat");
+    await approvePlan(ctx);
+    const next = await cli(ctx, "next", "--role", "engineer", "--json");
+    expect(next.code).toBe(0);
+    const taskId = (JSON.parse(next.out) as { task: string }).task;
+    expect(errCode(await cli(ctx, "unblock", taskId, "--by-chat", "--quote", "yes", "--confirm", "abcd1234"))).toBe("INVALID_STATE");
+  });
+
+  test("unblock tty path records a challenge hash", async () => {
+    const ctx = await factory("tty", "bun -e \"process.exit(23)\"");
+    await approvePlanTty(ctx);
+    const { run, taskId } = await submitAttempt(ctx, true);
+    expect(errCode(await cli(ctx, "release", run))).toBe("RELEASE_HOOK_FAILED");
+
+    expect((await cli(ctx, "unblock", taskId, "--confirm", await confirmFor(ctx, "blocked", taskId))).code).toBe(0);
+    const ev = readEvents(ctx).filter((e) => e.event === "unblocked").at(-1)!;
+    expect(ev.approved_via).toBe("tty");
+    expect(ev.challenge_sha256).toBeString();
+    expect(ev.quote).toBe("typed terminal challenge");
   });
 
   test("unblock is refused from worker/check environments", async () => {

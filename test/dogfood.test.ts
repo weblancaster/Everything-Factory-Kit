@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli, mkCtx, readJson } from "./helpers";
+import { HUMAN_VERBS } from "../src/commands/registry";
 
 const REPO = join(import.meta.dir, "..");
 const DRAFT = join(REPO, "factory", "draft.yaml");
@@ -231,6 +232,21 @@ describe("scripts", () => {
     return { ctx, draft };
   }
   const SYNC = join(REPO, "scripts", "factory-sync.sh");
+
+  test("factory draft index byte-equals FACTORY.md and AGENTS.md renders Human proxy verbs from registry", async () => {
+    const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as { index: string };
+    expect(draft.index).toBe(readFileSync(join(REPO, "FACTORY.md"), "utf8"));
+
+    const ctx = mkCtx();
+    cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
+    expect((await cli(ctx, "init", "--from", join(ctx.root, "factory", "draft.yaml"))).code).toBe(0);
+    const agents = readFileSync(join(ctx.root, "AGENTS.md"), "utf8");
+    expect(agents).toContain(`Human-decision verbs: ${HUMAN_VERBS.map((v) => `\`${v}\``).join(", ")}.`);
+  });
+
+  test("factory-sync script is executable", () => {
+    expect((statSync(SYNC).mode & 0o111) !== 0).toBe(true);
+  });
 
   test("AC-10 factory-sync refuses with a submitted task and leaves .factory unchanged", async () => {
     const { ctx, draft } = await factoryWith(true);
