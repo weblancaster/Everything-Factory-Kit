@@ -281,6 +281,15 @@ This repo runs an efk factory. Read \`FACTORY.md\` (below), then work only throu
     expect(md.endsWith("---\n\n# F\n")).toBe(true);
   });
 
+  test("AC-7: chat plan-review-required wording appears only when required=true", () => {
+    const required = renderAgentsMd("# F\n", "chat", true);
+    const optional = renderAgentsMd("# F\n", "chat", false);
+    expect(required).toContain("Plans appear only after independent review passes");
+    expect(required).toContain("summary` (including review notes)");
+    expect(optional).not.toContain("independent review passes");
+    expect(optional).not.toContain("including review notes");
+  });
+
   test("AC-7: init and render pick the section from the factory's approval mode", async () => {
     const chat = await factory("chat");
     const tty = await factory("tty");

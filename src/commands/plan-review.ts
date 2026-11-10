@@ -8,6 +8,7 @@ import { replay } from "../replay";
 import { filterEnv, interpolate, runWorker } from "../spawn";
 import { modelFamily } from "./doctor";
 import { mutate } from "../state";
+import { planReviewEnvRole } from "../plan-review-role";
 
 const PLAN_REVIEW_RUBRIC = [
   { id: "PR-1", criterion: "scope is stated with IN and OUT" },
@@ -96,7 +97,7 @@ export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownA
   const capsulePath = join(reviewDir, "capsule.md");
   const factoryMd = existsSync(join(ctx.root, "FACTORY.md")) ? readFileSync(join(ctx.root, "FACTORY.md"), "utf8") : "";
   const planRole = cfg.roles.find((r) => r.stage === "PLAN");
-  const adapterRole = cfg.roles.find((r) => r.adapter === gate.adapter) ?? planRole;
+  const adapterRole = planReviewEnvRole(cfg);
   const roleBody = planRole ? (existsSync(fpath(ctx, "roles", `${planRole.id}.md`)) ? readFileSync(fpath(ctx, "roles", `${planRole.id}.md`), "utf8") : "") : "";
   const rubricText = PLAN_REVIEW_RUBRIC.map((r) => `- ${r.id}: ${r.criterion}`).join("\n");
   writeFileSync(capsulePath, `# Plan review: ${planId} @ ${sha8}\n\nReview this plan against the fixed rubric.\n\nWrite ${reviewPath} as:\n{\"criteria\":[{\"id\",\"score\":0|1,\"citation\"}],\"findings\":[{\"severity\":\"blocker\"|\"note\",\"text\"}]}\n\n## Plan body\n\n${plan.plan_body}\n\n## Fixed plan rubric\n\n${rubricText}\n\n## PLAN role body\n\n${roleBody}\n\n## FACTORY.md\n\n${factoryMd}\n`);

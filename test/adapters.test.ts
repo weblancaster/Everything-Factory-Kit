@@ -149,6 +149,16 @@ describe("doctor (AC-4, AC-5)", () => {
     expect(r.out).toContain(`adapter stub: ${w}`);
   });
 
+  test("AC-1: doctor resolves binary after leading cd and env assignments", async () => {
+    const ctx = await socialFactory("cd {root} && FOO=bar /bin/sh -c true", (d) => {
+      d.adapters = { stub: { mode: "run", worker_cmd: "cd {root} && FOO=bar /bin/sh -c true", model: "m-1" } };
+      writer(d).adapter = "stub";
+    }, mkCtx());
+    const r = await cli(ctx, "doctor");
+    expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter stub: /bin/sh");
+    expect(r.out).not.toContain("adapter stub: cd");
+  });
+
   test("AC-2: no w.sh -> ADAPTER_BIN_MISSING", async () => {
     const ctx = await socialFactory("{root}/w.sh {capsule_path}", () => {}, mkCtx());
     const r = await cli(ctx, "doctor");

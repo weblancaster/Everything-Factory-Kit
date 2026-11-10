@@ -40,6 +40,7 @@ index: |
 roles:
   - id: tech-lead
     stage: PLAN
+    env_allow: [PATH, HOME, USER]
     body: |
       # tech-lead
       Turn the approved intent into a plan file for `efk plan add`.
@@ -98,7 +99,7 @@ adapters:
     mode: run
     model: github-copilot/gpt-5.3-codex
     usage_log: pi-json
-    worker_cmd: 'cd {root} && EFK_PLAN_REVIEW_DIR={run_dir} pi -p --mode json --no-session --model {model} --tools read,glob,grep,ls @{capsule_path} "Follow the capsule. Write plan-review.json at the absolute path it gives, then stop."'
+    worker_cmd: 'cd {root} && EFK_PLAN_REVIEW_DIR={run_dir} pi -p --mode json --no-session --model {model} --tools read,glob,grep,ls,write @{capsule_path} "Follow the capsule. Write plan-review.json at the absolute path it gives, then stop."'
 checks:
   - id: pr-gates
     kind: script

@@ -5,7 +5,7 @@ This repo runs an efk factory. Read `FACTORY.md` (below), then work only through
 
 - `efk next --role <role> --json` claims a task and returns the capsule path. Read only that capsule.
 - Write artifacts and `result.json` where the capsule says, then `efk submit <run_id>`.
-- Never edit `.factory/` files by hand. Plan approval and HUMAN releases come from the human, relayed by you in chat (below). Plans should only reach the human after independent plan review passes, and review notes should be shown in the pending summary.
+- Never edit `.factory/` files by hand. Plan approval and HUMAN releases come from the human, relayed by you in chat (below).
 
 ## Human proxy (approval: chat)
 
