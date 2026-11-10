@@ -10,8 +10,8 @@ export const STAGES = ["PLAN", "PRODUCE", "VERIFY", "RELEASE"] as const;
 export type Stage = (typeof STAGES)[number];
 
 export const EVENT_NAMES = [
-  "plan_added", "plan_revised", "plan_approved", "task_queued", "task_cancelled", "claimed", "submitted", "verified_pass",
-  "verified_fail", "requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "unblocked", "released", "scored",
+  "plan_added", "plan_revised", "plan_approved", "plan_rejected", "task_queued", "task_cancelled", "claimed", "submitted", "verified_pass",
+  "verified_fail", "requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "unblocked", "released", "release_rejected", "scored",
   "review_failed", "review_claimed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
   "skill_proposed", "skill_approved", "skill_removed",
   "skill_referenced", "skill_unreferenced", "skill_audited", "role_prompt_approved", "plan_reviewed",
@@ -29,7 +29,7 @@ export const STRING_FIELDS = [
   "harness", "model", "gate_status", "error_code", "missing_capability", "artifacts_sha256",
 ] as const;
 export const OPTIONAL_STRING_FIELDS = [
-  "approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id",
+  "approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id", "reason",
   "workflow_title", "workflow_source", "workflow_sha256",
   "skill_name", "skill_source", "skill_sha", "skill_dir_sha256", "skill_url", "skill_note", "skill_tier", "skill_audit_verdict",
   "prompt_sha256", "prompt_body", "usage_source", "scorer_id", "citation_sha256", "lease_expires_at",
@@ -75,7 +75,7 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     plan_id: null, task_id: null, run_id: null, lineage_id: null, role: null, stage: null, tier: null,
     status: null, contract_sha256: null, harness: null, model: null, gate_status: null,
     error_code: null, missing_capability: null, artifacts_sha256: null,
-    approved_via: null, quote_sha256: null, plan_body: null, plan_sha256: null, challenge_sha256: null, quote: null,
+    approved_via: null, quote_sha256: null, plan_body: null, plan_sha256: null, challenge_sha256: null, quote: null, reason: null,
     workflow_title: null, workflow_source: null, workflow_sha256: null,
     skill_name: null, skill_source: null, skill_sha: null, skill_dir_sha256: null, skill_files: null,
     skill_url: null, skill_note: null, skill_tier: null, skill_audit_verdict: null,
@@ -166,6 +166,7 @@ export function upcastV1Event(e: Record<string, unknown>, opId: string): Envelop
     citation_sha256: null,
     lease_expires_at: null,
     flagged: null,
+    reason: null,
   } as Envelope;
   return out;
 }

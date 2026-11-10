@@ -189,6 +189,7 @@ describe("self-40 human command registry", () => {
     const human = COMMANDS.filter((c) => c.human).map((c) => `${c.verb} ${c.args}`.trim()).sort();
     expect(human).toEqual([
       "approve <plan>",
+      "reject <plan_id|run_id>",
       "release <run>",
       "roles approve <id>",
       "unblock <task_id>",
