@@ -13,6 +13,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "init", args: "(--from <draft> | --example <name>)", flags: [], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N}", supportsOpId: true },
   { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
+  { verb: "plan", args: "review <plan_id>", flags: ["--allow-unknown-author"], json: "{plan_id,plan_sha256,verdict,reviewer_model,blockers,notes,review_path,capsule}", supportsOpId: true },
   { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "pending", args: "", flags: ["--json"], json: "{items:[{kind,id,summary,confirm,command}]} (read-only)", supportsOpId: false, help: "pending [--json]        decisions waiting on a human, with confirm tokens (read-only)" },
   { verb: "skills", args: "suggest [--role <id>] [--query <text>] [--candidate skills.sh:o/r/name ...] [--wide]", flags: ["--json"], json: "text list or {suggestions:[{for,skills:[...]}]}", supportsOpId: false },

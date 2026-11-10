@@ -12,7 +12,7 @@ export const HUMAN_PROXY_SECTION = `
 
 The human talks to you; you run efk for them. Approvals still belong to the human.
 
-- Run \`efk pending --json\` to see what waits on the human. Show each item's \`id\` and \`summary\` and ask about that one item.
+- Run \`efk pending --json\` to see what waits on the human. Plans appear only after independent review passes; show each item's \`id\` and \`summary\` (including review notes) and ask about that one item.
 - Only a clear yes about that specific item is an approval. Silence, "maybe", "looks fine?", or a yes to something else is a no.
 - Run the item's \`command\` with \`--quote\` set to the human's own words, copied exactly. Never paraphrase or invent a quote.
 - Always pass the item's \`--confirm <token>\`. \`APPROVAL_STALE\` means it changed after you showed it: re-run \`efk pending\`, show the new summary, ask again.

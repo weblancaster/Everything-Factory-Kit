@@ -12,6 +12,16 @@ const sh = (cmd: string[], cwd: string, env: Record<string, string> = {}) =>
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 
+function draftWithOptionalPlanReview(dir: string): string {
+  const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as Record<string, unknown>;
+  draft.plan_review = { adapter: "pi-plan-review", required: false };
+  mkdirSync(join(dir, "checks"), { recursive: true });
+  writeFileSync(join(dir, "checks", "pr-gates.ts"), readFileSync(join(REPO, "factory", "checks", "pr-gates.ts"), "utf8"));
+  const p = join(dir, "draft.yaml");
+  writeFileSync(p, Bun.YAML.stringify(draft));
+  return p;
+}
+
 /** A `gh` shim: logs every call, answers `pr view` from GH_* env vars, and flips to MERGED after `pr merge`. */
 function ghShim(): { dir: string; log: string; env: (o: Record<string, string>) => Record<string, string> } {
   const dir = tmp("efk-ghshim-");
@@ -66,7 +76,7 @@ describe("dogfood factory", () => {
 
   test("AC-4 engineer task is tier FOUNDER", async () => {
     const ctx = mkCtx();
-    expect((await cli(ctx, "init", "--from", DRAFT)).code).toBe(0);
+    expect((await cli(ctx, "init", "--from", draftWithOptionalPlanReview(ctx.root))).code).toBe(0);
     const plan = join(ctx.root, "plan.yaml");
     writeFileSync(plan, "id: p1\ntier: AUTO\ntasks:\n  - id: t\n    role: engineer\n    description: x\n    checks: [pr-gates]\n    rubric:\n      - { id: R1, criterion: c }\n");
     expect((await cli(ctx, "plan", "add", plan)).code).toBe(0);
@@ -202,7 +212,7 @@ describe("release.ts", () => {
 describe("scripts", () => {
   test("AC-9 efk-tty.py passes approve under a pty", async () => {
     const ctx = mkCtx();
-    expect((await cli(ctx, "init", "--from", DRAFT)).code).toBe(0);
+    expect((await cli(ctx, "init", "--from", draftWithOptionalPlanReview(ctx.root))).code).toBe(0);
     const plan = join(ctx.root, "plan.yaml");
     writeFileSync(plan, "id: p1\ntier: AUTO\ntasks:\n  - id: t\n    role: engineer\n    description: x\n    checks: [pr-gates]\n    rubric:\n      - { id: R1, criterion: c }\n");
     expect((await cli(ctx, "plan", "add", plan)).code).toBe(0);
@@ -215,7 +225,7 @@ describe("scripts", () => {
   async function factoryWith(submitted: boolean) {
     const ctx = mkCtx();
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
-    const draft = join(ctx.root, "factory", "draft.yaml");
+    const draft = draftWithOptionalPlanReview(ctx.root);
     expect((await cli(ctx, "init", "--from", draft)).code).toBe(0);
     if (submitted) {
       const plan = join(ctx.root, "plan.yaml");

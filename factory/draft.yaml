@@ -39,7 +39,8 @@ roles:
       - One task per sequenced task. Each names `role: engineer` and `checks: [pr-gates]`.
       - One rubric criterion per acceptance criterion, worded so it can be checked from a diff or a test name.
       - State the PR base: `main`, or the parent branch for a stacked task.
-      - Do not write code. Do not approve your own plan.
+      - After `efk plan add`, run `efk plan review <id>`. If it fails, fix blockers and re-add/re-review until it passes.
+      - Never show the human an unreviewed plan. Do not write code. Do not approve your own plan.
   - id: engineer
     stage: PRODUCE
     adapter: pi-build
@@ -86,6 +87,11 @@ adapters:
     model: github-copilot/claude-sonnet-5.5
     usage_log: pi-json
     worker_cmd: '{root}/factory/workers/worktree.sh review {root} {run_dir} {artifacts_dir} -- pi -p --mode json --no-session --model {model} @{capsule_path} "Follow the capsule. Write review.json at the absolute path it gives, then stop."'
+  pi-plan-review:
+    mode: run
+    model: github-copilot/gpt-5.3-codex
+    usage_log: pi-json
+    worker_cmd: 'cd {root} && EFK_PLAN_REVIEW_DIR={run_dir} pi -p --mode json --no-session --model {model} --tools read,glob,grep,ls @{capsule_path} "Follow the capsule. Write plan-review.json at the absolute path it gives, then stop."'
 checks:
   - id: pr-gates
     kind: script
@@ -93,6 +99,7 @@ checks:
     timeout_sec: 900
     file: checks/pr-gates.ts
 budgets: { claim_ttl_sec: 7200, wall_sec: 2700 }
+plan_review: { adapter: pi-plan-review, required: true }
 tiers:
   rules:
     - { match: { role: engineer }, min_tier: FOUNDER }

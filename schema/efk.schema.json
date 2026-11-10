@@ -116,6 +116,24 @@
         }
       }
     },
+    "plan_review": {
+      "type": "object",
+      "properties": {
+        "adapter": {
+          "type": "string",
+          "description": "Run-mode adapter used for independent plan review."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "When true, plans cannot be approved or shown in pending until review passes."
+        }
+      },
+      "required": [
+        "adapter",
+        "required"
+      ],
+      "additionalProperties": false
+    },
     "tiers": {
       "type": "object",
       "properties": {

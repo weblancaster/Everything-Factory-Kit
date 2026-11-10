@@ -5,6 +5,7 @@ import { loadConfig } from "../config";
 import { readEvents } from "../events";
 import { sha256 } from "../hash";
 import { replay, type Board } from "../replay";
+import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
 
 export type PendingItem = {
   kind: "plan" | "release" | "role";
@@ -27,9 +28,9 @@ function readJson(p: string): unknown {
 
 const readText = (p: string): string => (existsSync(p) ? readFileSync(p, "utf8") : "");
 
-/** Token for a plan: its exact body as recorded by `efk plan add`. */
-export function planConfirm(board: Board, planId: string): string {
-  return confirmToken(board.plans[planId]?.plan_body ?? "");
+/** Token for a plan: its exact body plus plan review bytes (when present). */
+export function planConfirm(board: Board, planId: string, reviewBytes = ""): string {
+  return confirmToken(`${board.plans[planId]?.plan_body ?? ""}\n${reviewBytes}`);
 }
 
 /** Token for a release: the PR head the engineer recorded plus the verifier's verdict bytes. */
@@ -44,7 +45,7 @@ export function roleConfirm(ctx: Ctx, roleId: string): string {
   return confirmToken(readText(fpath(ctx, "roles", `${roleId}.md`)));
 }
 
-function planSummary(body: string): string {
+function planSummary(body: string, review: { required: boolean; passed: boolean; reviewer: string | null; notes: number }): string {
   let plan: PlanShape | null = null;
   try {
     plan = Bun.YAML.parse(body) as PlanShape;
@@ -55,7 +56,10 @@ function planSummary(body: string): string {
   const ids = tasks.map((t) => String(t.id ?? "?")).join(", ");
   const rubric = tasks.reduce((n, t) => n + (Array.isArray(t.rubric) ? t.rubric.length : 0), 0);
   const tier = typeof plan?.tier === "string" ? plan.tier : "?";
-  return `tier ${tier}; tasks: ${ids || "(none)"}; ${rubric} rubric criteria`;
+  const reviewPart = review.required
+    ? (review.passed ? `reviewed by ${review.reviewer ?? "(unknown)"}; ${review.notes} notes` : "review pending")
+    : "review not required";
+  return `tier ${tier}; tasks: ${ids || "(none)"}; ${rubric} rubric criteria; ${reviewPart}`;
 }
 
 function releaseSummary(ctx: Ctx, run: string, tier: string): string {
@@ -78,8 +82,18 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
 
   for (const [id, p] of Object.entries(board.plans).sort(([a], [b]) => a.localeCompare(b))) {
     if (!p.plan_body || (p.approved_sha256 !== null && p.approved_sha256 === p.latest_sha256)) continue;
-    const confirm = planConfirm(board, id);
-    items.push({ kind: "plan", id, summary: planSummary(p.plan_body), confirm, command: `efk approve ${id}${tail(confirm)}` });
+    const reviewRequired = cfg.plan_review?.required === true;
+    const reviewPassed = hasPassingPlanReview(board, id);
+    if (reviewRequired && !reviewPassed) continue;
+    const reviewBytes = readPlanReviewBytes(ctx, id, p.latest_sha256);
+    const confirm = planConfirm(board, id, reviewBytes);
+    items.push({
+      kind: "plan",
+      id,
+      summary: planSummary(p.plan_body, { required: reviewRequired, passed: reviewPassed, reviewer: p.reviewer_model, notes: p.review_note_count }),
+      confirm,
+      command: `efk approve ${id}${tail(confirm)}`,
+    });
   }
 
   for (const t of Object.values(board.tasks).sort((a, b) => a.task_id.localeCompare(b.task_id))) {

@@ -9,6 +9,9 @@ import { readEvents } from "../events";
 import { replay } from "../replay";
 import { sha256 } from "../hash";
 import { commandLookupCmd, runShell } from "../shell";
+import { modelFamily as modelFamilyOf } from "../model-family";
+
+export const modelFamily = modelFamilyOf;
 
 export type Finding = { level: "OK" | "WARN" | "ERROR"; code: string; message: string };
 export type SkillsAuditStatus = "configured" | "not configured";
@@ -25,11 +28,6 @@ const isExecutableFile = (p: string, platform: NodeJS.Platform = process.platfor
     return false;
   }
 };
-
-export function modelFamily(model: string): string {
-  const tail = (model.split("/").pop() ?? model).toLowerCase();
-  return /^[^-.]+/.exec(tail)?.[0] ?? tail;
-}
 
 export function skillsAuditStatus(ctx: Ctx): SkillsAuditStatus {
   return loadConfig(ctx).skills.audit_cmd ? "configured" : "not configured";
