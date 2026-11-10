@@ -4,6 +4,7 @@ export type CommandSpec = {
   flags: string[];
   json: string;
   supportsOpId: boolean;
+  human?: boolean;
   help?: string;
 };
 
@@ -13,7 +14,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "init", args: "(--from <draft> | --example <name>)", flags: [], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N}", supportsOpId: true },
   { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
-  { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true },
+  { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
   { verb: "pending", args: "", flags: ["--json"], json: "{items:[{kind,id,summary,confirm,command}]} (read-only)", supportsOpId: false, help: "pending [--json]        decisions waiting on a human, with confirm tokens (read-only)" },
   { verb: "skills", args: "suggest [--role <id>] [--query <text>] [--candidate skills.sh:o/r/name ...] [--wide]", flags: ["--json"], json: "text list or {suggestions:[{for,skills:[...]}]}", supportsOpId: false },
   { verb: "skills", args: "audit <source>", flags: [], json: "{ok,source,sha,skill_dir_sha256,verdict,reasons}", supportsOpId: true },
@@ -22,11 +23,11 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "skills", args: "unref <source> --role <id>", flags: [], json: "{ok:true}", supportsOpId: true },
   { verb: "skills", args: "list", flags: [], json: "{roles:{approved_sha256,references[{source,sha,tier,audit_verdict,...}]}}", supportsOpId: false },
   { verb: "roles", args: "diff <id>", flags: [], json: "unified diff text", supportsOpId: false },
-  { verb: "roles", args: "approve <id>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{ok:true}", supportsOpId: true },
+  { verb: "roles", args: "approve <id>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{ok:true}", supportsOpId: true, human: true },
   { verb: "next", args: "--role <role>", flags: ["--json"], json: "{task,run_id,...}", supportsOpId: true },
   { verb: "submit", args: "<run>", flags: [], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "verify", args: "<run> --verdict <file>", flags: [], json: "{\"pass\":true|false}", supportsOpId: true },
-  { verb: "release", args: "<run>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true },
+  { verb: "release", args: "<run>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
   { verb: "board", args: "", flags: [], json: "{state_version,plans,tasks}", supportsOpId: true },
   { verb: "resume", args: "", flags: [], json: "{state_version,plans,tasks}", supportsOpId: false },
   { verb: "stats", args: "", flags: ["--history"], json: "stats JSON", supportsOpId: false },
@@ -35,10 +36,14 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "introspect", args: "", flags: ["--since <ISO>", "--all"], json: "metrics JSON (read-only)", supportsOpId: false, help: "introspect [--since ISO] [--all]  per-run metrics and failure clusters (read-only; --all keeps stale clusters)" },
   { verb: "improve", args: "", flags: ["--since <ISO>", "--all"], json: "draft plan path in .factory/proposals/ (never approves)", supportsOpId: false, help: "improve [--since ISO] [--all]     write a draft improvement plan to .factory/proposals/ (never approves)" },
   { verb: "migrate", args: "", flags: [], json: "{ok:true,...}", supportsOpId: true },
-  { verb: "unlock", args: "--force", flags: [], json: "{\"ok\":true,...}", supportsOpId: true },
+  { verb: "unblock", args: "<task_id>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
+  { verb: "unlock", args: "--force", flags: ["--by-chat", "--quote <text>"], json: "{\"ok\":true,...}", supportsOpId: true, human: true },
   { verb: "watch", args: "", flags: ["--port <n>", "--once"], json: "view text with --once", supportsOpId: false },
   { verb: "run-loop", args: "--role <role>", flags: ["--once"], json: "{\"runs\":[...]}", supportsOpId: false },
   { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>", "--json"], json: "text or {skills_audit,findings[,canary,adapter,nonce]}", supportsOpId: false },
   { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
   { verb: "render", args: "", flags: [], json: "{\"ok\":true}", supportsOpId: true },
 ] as const;
+
+export const HUMAN_COMMAND_SPECS = COMMANDS.filter((c) => c.human);
+export const HUMAN_VERBS = HUMAN_COMMAND_SPECS.map((c) => [c.verb, c.args].filter(Boolean).join(" "));

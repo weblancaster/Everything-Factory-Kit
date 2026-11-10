@@ -11,7 +11,7 @@ export type Stage = (typeof STAGES)[number];
 
 export const EVENT_NAMES = [
   "plan_added", "plan_revised", "plan_approved", "task_queued", "task_cancelled", "claimed", "submitted", "verified_pass",
-  "verified_fail", "requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "released", "scored",
+  "verified_fail", "requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "unblocked", "released", "scored",
   "review_failed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
   "skill_proposed", "skill_approved", "skill_removed",
   "skill_referenced", "skill_unreferenced", "skill_audited", "role_prompt_approved",

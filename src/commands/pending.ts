@@ -4,10 +4,10 @@ import { confirmToken } from "../challenge";
 import { loadConfig } from "../config";
 import { readEvents } from "../events";
 import { sha256 } from "../hash";
-import { replay, type Board } from "../replay";
+import { replay, type Board, type TaskState } from "../replay";
 
 export type PendingItem = {
-  kind: "plan" | "release" | "role";
+  kind: "plan" | "release" | "role" | "blocked";
   id: string;
   summary: string;
   confirm: string;
@@ -42,6 +42,11 @@ export function releaseConfirm(ctx: Ctx, run: string): string {
 /** Token for a role prompt: the current prompt file bytes. */
 export function roleConfirm(ctx: Ctx, roleId: string): string {
   return confirmToken(readText(fpath(ctx, "roles", `${roleId}.md`)));
+}
+
+/** Token for an unblock decision: task id + current blocked status + attempt + last error. */
+export function blockedConfirm(task: TaskState): string {
+  return sha256(`${task.task_id}\n${task.status}\n${task.attempt}\n${task.last_error ?? ""}`).slice(0, 8);
 }
 
 function planSummary(body: string): string {
@@ -86,6 +91,18 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
     if (t.status !== "verified_pass" || !t.run_id || (t.tier !== "HUMAN" && t.tier !== "FOUNDER")) continue;
     const confirm = releaseConfirm(ctx, t.run_id);
     items.push({ kind: "release", id: t.run_id, summary: releaseSummary(ctx, t.run_id, t.tier), confirm, command: `efk release ${t.run_id}${tail(confirm)}` });
+  }
+
+  for (const t of Object.values(board.tasks).sort((a, b) => a.task_id.localeCompare(b.task_id))) {
+    if (t.status !== "blocked" && t.status !== "blocked_founder" && t.status !== "blocked_human") continue;
+    const confirm = blockedConfirm(t);
+    items.push({
+      kind: "blocked",
+      id: t.task_id,
+      summary: `status ${t.status}; attempts ${t.attempt}; last_error ${t.last_error ?? "(none)"}`,
+      confirm,
+      command: `efk unblock ${t.task_id}${tail(confirm)}`,
+    });
   }
 
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE")) {

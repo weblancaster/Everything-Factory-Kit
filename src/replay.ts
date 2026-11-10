@@ -132,6 +132,7 @@ export function replay(events: readonly Envelope[]): Board {
     }
     const t = board.tasks[e.task_id];
     if (!t) continue;
+    const prevStatus = t.status;
     if (e.tier) t.tier = e.tier;
     if (e.role) t.role = e.role;
     if (e.attempt !== null) t.attempt = e.attempt;
@@ -146,6 +147,10 @@ export function replay(events: readonly Envelope[]): Board {
     if (e.event === "submitted") t.artifacts_sha256 = e.artifacts_sha256;
     if (e.status === "queued") t.queued_seq = e.seq;
     if (e.plan_sha256) t.queued_plan_sha256 = e.plan_sha256;
+    if (e.event === "unblocked" && (prevStatus === "blocked_founder" || prevStatus === "blocked_human") && t.status === "queued") {
+      t.attempt_base = t.attempt;
+      t.last_error = null;
+    }
     if (e.event === "task_cancelled") t.status = "cancelled";
   }
   for (const [roleId, entry] of Object.entries(board.roles)) {

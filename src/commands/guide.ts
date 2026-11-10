@@ -1,5 +1,5 @@
 import { embeddedCheckTemplate, embeddedDraftTemplate, embeddedGuide, embeddedPlanTemplate } from "../embedded";
-import { COMMANDS } from "./registry";
+import { COMMANDS, HUMAN_VERBS } from "./registry";
 import { ERROR_CODES } from "../errors";
 
 export function renderReference(): string {
@@ -18,6 +18,8 @@ export function renderReference(): string {
     .map(([code, remediation]) => `- \`${code}\`: ${remediation}`)
     .join("\n");
 
+  const humanVerbs = HUMAN_VERBS.map((v) => `\`${v}\``).join(", ");
+
   return [
     "## CLI reference",
     "",
@@ -31,9 +33,10 @@ export function renderReference(): string {
     "",
     "### Approval rules",
     "- Approval words must come from the user.",
-    "- `--by-chat` is only for factories set to chat approval (`approve`, `release`, `roles approve`).",
+    `- Human-decision verbs: ${humanVerbs}.`,
+    "- `--by-chat` is only for factories set to chat approval.",
     "- In chat mode, run `efk pending --json`, show the human each item's summary, then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).",
-    "- Workers never approve plans or releases.",
+    "- Workers never perform chat approvals.",
   ].join("\n");
 }
 

@@ -30,6 +30,7 @@ import { COMMANDS } from "./commands/registry";
 import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
 import { unlockForce } from "./commands/unlock";
+import { unblock } from "./commands/unblock";
 import { auditFactory } from "./audit";
 import { skills } from "./commands/skills";
 import { roles } from "./commands/roles";
@@ -156,7 +157,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     const interactive =
       (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "roles" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
-      (positionals[0] === "unlock");
+      (positionals[0] === "unblock" && !(values["by-chat"] ?? false)) ||
+      (positionals[0] === "unlock" && !(values["by-chat"] ?? false));
     const c: Ctx = {
       ...ctx,
       expectVersion: values["expect-version"] !== undefined ? Number(values["expect-version"]) : ctx.expectVersion,
@@ -287,9 +289,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "migrate": out(migrate(c)); break;
+      case "unblock": {
+        out(await unblock(c, need(a, "task id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm }));
+        break;
+      }
       case "unlock": {
         if (!values.force) throw new EfkError("USAGE", "usage: efk unlock --force", "Pass `--force` to unlock.");
-        out(unlockForce(c));
+        out(await unlockForce(c, { byChat: values["by-chat"] ?? false, quote: values.quote }));
         break;
       }
       case "watch": {

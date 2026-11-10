@@ -30,9 +30,9 @@ export async function humanChallenge(ctx: Ctx, what: string): Promise<string> {
 
 export function assertRolePromptApprovalAllowed(): void {
   if ((process.env.EFK_ACTOR ?? "").startsWith("agent:"))
-    throw new EfkError("APPROVAL_REFUSED", "Role prompt approval is refused for agent actors.", "Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.");
+    throw new EfkError("APPROVAL_REFUSED", "Role prompt approval is refused for agent actors.", "Use chat approval (`--by-chat --quote ...`) when enabled, or run in your own terminal with `EFK_ACTOR=human:<you>`.");
   if (process.env.EFK_RUN_ID || process.env.EFK_CAPSULE_PATH)
-    throw new EfkError("APPROVAL_REFUSED", "Role prompt approval is refused from worker/check environments.", "Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.");
+    throw new EfkError("APPROVAL_REFUSED", "Role prompt approval is refused from worker/check environments.", "Run from a human session (chat or terminal), never from a worker/check run.");
 }
 
 export async function humanApprovalProof(
