@@ -34,4 +34,5 @@ The founder answers yes/no ("start this?", "ship this?"). Approval is TTY by def
 
 ## Changing the factory
 
-Edit `factory/draft.yaml`, merge it, then in the main checkout run `scripts/factory-sync.sh`. It refuses while any task is `claimed` or `submitted`. Otherwise it moves `.factory` to `.factory.bak-<ts>`, runs `efk init`, and appends a line to `factory/history/index.txt`. The new board starts empty; history stays in the backup.
+Edit `factory/draft.yaml`, merge it, then in the main checkout run `scripts/factory-sync.sh`. It refuses while any task is `claimed` or `submitted`. It runs `efk apply` to update `.factory/efk.yaml`, role prompts, check files, and generated docs without resetting the board or wiping history.
+

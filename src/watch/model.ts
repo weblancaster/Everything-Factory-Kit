@@ -157,6 +157,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   skill_unreferenced: (e) => `Skill unreferenced: ${e.skill_source ?? "(source)"} for ${e.role ?? "(role)"}`,
   skill_audited: (e) => `Skill audited: ${e.skill_source ?? "(source)"} ${e.skill_audit_verdict ?? "fail"}`,
   role_prompt_approved: (e) => `Role prompt approved: ${e.role ?? "(role)"}`,
+  config_applied: (e) => `Config applied${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
 };
 
 const median = (vals: number[]): number | null => {
