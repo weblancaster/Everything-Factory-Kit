@@ -67,6 +67,7 @@ describe("dogfood factory", () => {
     expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter pi-review:");
     expect(r.out).toContain("factory/workers/worktree.sh");
     expect(r.out).toContain("OK MODEL_FAMILY_SPLIT role engineer (gpt) vs role reviewer (claude)");
+    expect(r.out).not.toContain("WARN PLAN_REVIEW_ENV_NO_PATH");
   });
 
   test("AC-3 runtime state is ignored, factory source is not", () => {
