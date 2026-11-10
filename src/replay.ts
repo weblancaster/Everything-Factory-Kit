@@ -6,7 +6,7 @@ export type TaskStatus =
 export type TaskState = {
   task_id: string; plan_id: string; role: string; lineage_id: string; status: TaskStatus; tier: string;
   attempt: number; attempt_base: number; run_id: string | null; contract_sha256: string | null; artifacts_sha256: string | null;
-  claimed_at: string | null; queued_seq: number; queued_plan_sha256: string | null; last_error: string | null;
+  claimed_at: string | null; review_lease_expires_at: string | null; queued_seq: number; queued_plan_sha256: string | null; last_error: string | null;
 };
 
 export type PlanState = {
@@ -164,7 +164,12 @@ export function replay(events: readonly Envelope[]): Board {
         task_id: e.task_id, plan_id: e.plan_id ?? prev?.plan_id ?? "", role: e.role ?? prev?.role ?? "", lineage_id: e.lineage_id ?? prev?.lineage_id ?? e.task_id,
         status: "queued", tier: e.tier ?? prev?.tier ?? "AUTO", attempt: prev?.attempt ?? 0, attempt_base: requeuedFromBlockedHuman ? (prev?.attempt ?? 0) : (prev?.attempt_base ?? 0), run_id: prev?.run_id ?? null,
         contract_sha256: prev?.contract_sha256 ?? null,
-        artifacts_sha256: prev?.artifacts_sha256 ?? null, claimed_at: null, queued_seq: e.seq, queued_plan_sha256: e.plan_sha256 ?? prev?.queued_plan_sha256 ?? null, last_error: null,
+        artifacts_sha256: prev?.artifacts_sha256 ?? null,
+        claimed_at: null,
+        review_lease_expires_at: null,
+        queued_seq: e.seq,
+        queued_plan_sha256: e.plan_sha256 ?? prev?.queued_plan_sha256 ?? null,
+        last_error: null,
       };
       continue;
     }
@@ -183,8 +188,12 @@ export function replay(events: readonly Envelope[]): Board {
       t.last_error = null;
     }
     if (e.event === "submitted") t.artifacts_sha256 = e.artifacts_sha256;
+    if (e.event === "review_claimed") t.review_lease_expires_at = e.lease_expires_at ?? null;
     if (e.status === "queued") t.queued_seq = e.seq;
     if (e.plan_sha256) t.queued_plan_sha256 = e.plan_sha256;
+    if (["verified_pass", "verified_fail", "review_failed", "requeued", "blocked", "blocked_human", "blocked_founder", "reverify"].includes(e.event)) {
+      t.review_lease_expires_at = null;
+    }
     if (e.event === "unblocked" && (prevStatus === "blocked_founder" || prevStatus === "blocked_human") && t.status === "queued") {
       t.attempt_base = t.attempt;
       t.last_error = null;

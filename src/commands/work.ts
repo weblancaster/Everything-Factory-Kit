@@ -191,17 +191,25 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     };
   }, {
     onDuplicate: (events, b) => {
-      const claimed = [...events].reverse().find((e) => e.op_id === ctx.opId && e.event === "claimed");
-      if (!claimed?.run_id || !claimed.task_id || claimed.attempt === null)
-        return { task: null, state_version: b.state_version };
+      const hit = [...events].reverse().find((e) => e.op_id === ctx.opId && (e.event === "claimed" || e.event === "review_claimed"));
+      if (!hit?.run_id || !hit.task_id) return { task: null, state_version: b.state_version };
+      if (hit.event === "claimed") {
+        if (hit.attempt === null) return { task: null, state_version: b.state_version };
+        return {
+          task: hit.task_id,
+          run_id: hit.run_id,
+          attempt: hit.attempt,
+          state_version: b.state_version,
+          capsule: `.factory/runs/${hit.run_id}/capsule.md`,
+          rubric: `.factory/runs/${hit.run_id}/rubric.json`,
+          artifacts_dir: `.factory/artifacts/${hit.run_id}`,
+        };
+      }
       return {
-        task: claimed.task_id,
-        run_id: claimed.run_id,
-        attempt: claimed.attempt,
+        task: hit.task_id,
+        run_id: hit.run_id,
+        capsule: `.factory/runs/${hit.run_id}/verifier-capsule.md`,
         state_version: b.state_version,
-        capsule: `.factory/runs/${claimed.run_id}/capsule.md`,
-        rubric: `.factory/runs/${claimed.run_id}/rubric.json`,
-        artifacts_dir: `.factory/artifacts/${claimed.run_id}`,
       };
     },
   });
@@ -209,10 +217,19 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
 
 /** Verifier capsule = rubric + result + artifact paths. progress.md and the producer capsule are never read. */
 function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
-  const t = Object.values(tx.board().tasks).filter((x) => x.status === "submitted").sort((a, b) => a.queued_seq - b.queued_seq)[0];
+  const nowMs = ctx.now().getTime();
+  const t = Object.values(tx.board().tasks)
+    .filter((x) => x.status === "submitted")
+    .filter((x) => {
+      if (!x.review_lease_expires_at) return true;
+      const leaseUntil = Date.parse(x.review_lease_expires_at);
+      return Number.isNaN(leaseUntil) || leaseUntil <= nowMs;
+    })
+    .sort((a, b) => a.queued_seq - b.queued_seq)[0];
   if (!t?.run_id) return { task: null, state_version: tx.board().state_version };
   assertPlanIntact(ctx, t.plan_id);
   const run = t.run_id;
+  const leaseExpiresAt = new Date(nowMs + tx.cfg.budgets.wall_sec * 1000).toISOString();
   const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
   const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
@@ -220,6 +237,7 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
     path,
     `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
   );
+  tx.emit({ event: "review_claimed", ...base(t), status: "submitted", lease_expires_at: leaseExpiresAt });
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
 }
 

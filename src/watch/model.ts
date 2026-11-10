@@ -140,6 +140,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   released: (e) => `${e.task_id ?? "(task)"} released${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
   scored: (e) => `Scored ${e.run_id ?? "(run)"} with ${e.scorer_id ?? "(scorer)"}${e.flagged === true ? " (flagged)" : ""}`,
   review_failed: (e) => `Review failed for ${e.task_id ?? "(task)"}${e.error_code ? ` (${e.error_code})` : ""}`,
+  review_claimed: (e) => `${e.task_id ?? "(task)"} reviewer lease claimed${e.lease_expires_at ? ` until ${e.lease_expires_at}` : ""}`,
   TAMPER_DETECTED: (e) => `${e.task_id ?? "(task)"} tamper detected`,
   RESULT_INVALID: (e) => `${e.task_id ?? "(task)"} invalid result`,
   CLAIM_EXPIRED: (e) => `${e.task_id ?? "(task)"} claim expired`,
