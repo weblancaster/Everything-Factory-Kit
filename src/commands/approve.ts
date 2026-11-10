@@ -1,14 +1,15 @@
 import { EfkError } from "../errors";
 import type { Ctx } from "../ctx";
-import { humanApprovalProof, humanChallenge, type ApprovalProof } from "../challenge";
+import { assertConfirm, humanApprovalProof, humanChallenge, type ApprovalProof } from "../challenge";
 import { loadPlan } from "../plan";
 import { mutate, effectiveTier, needsMigrate } from "../state";
 import { loadConfig } from "../config";
 import { replay } from "../replay";
 import { readEvents } from "../events";
 import { sha256 } from "../hash";
+import { planConfirm } from "./pending";
 
-export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
+export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string; confirm?: string } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
   // Preflight before founder challenge.
   if (needsMigrate(ctx)) throw new EfkError("LOG_NEEDS_MIGRATE", "This log is v1.", "Run `efk migrate` before mutating commands.");
   const cfg = loadConfig(ctx);
@@ -22,14 +23,18 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
     throw new EfkError("STATE_VERSION_CONFLICT", `Board is at state_version ${current}, caller had ${ctx.expectVersion}.`, "Re-read the board and retry.");
 
   let proof: ApprovalProof;
+  const what = `Plan ${planId}`;
   if (opts.byChat) {
     proof = await humanApprovalProof(ctx, cfg, `Approve plan ${planId}?`, opts);
+    assertConfirm(opts, planConfirm(board, planId), what);
   } else {
+    assertConfirm(opts, planConfirm(board, planId), what);
     const challenge_sha256 = await humanChallenge(ctx, `Approve plan ${planId}?`);
     proof = { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
   }
 
   return mutate(ctx, (tx) => {
+    assertConfirm(opts, planConfirm(tx.board(), planId), what);
     const plan = loadPlan(ctx, tx.cfg, planId);
     const body = tx.board().plans[planId]?.plan_body ?? "";
     const plan_sha256 = sha256(body);

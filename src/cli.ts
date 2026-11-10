@@ -11,6 +11,7 @@ import { validateDraft } from "./commands/validate";
 import { init, initExample } from "./commands/init";
 import { planAdd } from "./commands/plan";
 import { approve } from "./commands/approve";
+import { formatPending, pending } from "./commands/pending";
 import { runLoop } from "./commands/run-loop";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { renderAgents } from "./render";
@@ -134,7 +135,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
-          "by-chat": { type: "boolean" }, quote: { type: "string" },
+          "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -154,7 +155,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
 
     const interactive =
       (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
-      (positionals[0] === "roles" && positionals[1] === "approve") ||
+      (positionals[0] === "roles" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "unlock");
     const c: Ctx = {
       ...ctx,
@@ -189,11 +190,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (a !== "add") throw new EfkError("USAGE", "usage: efk plan add <file>", "Use `efk plan add <file>`." );
         out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
         break;
-      case "approve": out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote })); break;
+      case "approve": out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm })); break;
+      case "pending": {
+        const r = pending(c);
+        out(values.json ? r : formatPending(r));
+        break;
+      }
       case "next": out(next(c, need(values.role, "--role <role>"))); break;
       case "submit": submit(c, need(a, "run id")); out({ ok: true }); break;
       case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
-      case "release": await release(c, need(a, "run id"), { byChat: values["by-chat"] ?? false, quote: values.quote }); out({ ok: true }); break;
+      case "release": await release(c, need(a, "run id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm }); out({ ok: true }); break;
       case "run-loop": {
         const runs = await runLoop(c, need(values.role, "--role <role>"), { once: values.once });
         out({ runs });
@@ -208,7 +214,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         wide: values.wide,
         candidate: values.candidate,
       })); break;
-      case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"] })); break;
+      case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"], quote: values.quote, confirm: values.confirm })); break;
       case "doctor": {
         const findings = doctor(c);
         const skills_audit = skillsAuditStatus(c);

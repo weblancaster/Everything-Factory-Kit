@@ -10,7 +10,8 @@ import { sha256 } from "../hash";
 import { replay } from "../replay";
 import { hasSecretPattern } from "../scrub";
 import { mutate } from "../state";
-import { assertRolePromptApprovalAllowed, humanChallenge } from "../challenge";
+import { assertConfirm, assertRolePromptApprovalAllowed, humanApprovalProof, humanChallenge, type ApprovalProof } from "../challenge";
+import { roleConfirm } from "./pending";
 import { loadConfig } from "../config";
 import { assertRoleReferencesAudited, referencesFingerprint } from "../skills";
 
@@ -88,9 +89,19 @@ export function rolesDiff(ctx: Ctx, roleId: string): string {
   return `${prefix}${unifiedDiff(roleId, approved, current)}`;
 }
 
-export async function rolesApprove(ctx: Ctx, roleId: string): Promise<{ ok: true }> {
-  assertRolePromptApprovalAllowed();
+export type RoleApproveOpts = { byChat?: boolean; quote?: string; confirm?: string };
+
+export async function rolesApprove(ctx: Ctx, roleId: string, opts: RoleApproveOpts = {}): Promise<{ ok: true }> {
+  const byChat = opts.byChat ?? false;
+  const cfg = loadConfig(ctx);
+  // Chat path: humanApprovalProof enforces approval: chat, the worker-env refusal and a non-empty quote.
+  if (byChat) {
+    if (cfg.approval !== "chat")
+      throw new EfkError("APPROVAL_CHAT_DISABLED", "This factory uses terminal-only approvals.", "Use terminal approval, or set `approval: chat` in efk.yaml.");
+  } else assertRolePromptApprovalAllowed();
   ensureProduceRole(ctx, roleId);
+  const what = `Role prompt ${roleId}`;
+  const confirmOpts = { byChat, confirm: opts.confirm };
 
   const body = readPromptBody(ctx, roleId);
   scanPrompt(body);
@@ -101,7 +112,16 @@ export async function rolesApprove(ctx: Ctx, roleId: string): Promise<{ ok: true
     ? "Referenced skills: (none)"
     : `Referenced skills:\n${preStatuses.map((s) => `- ${s.source}@${s.sha.slice(0, 7)} [${s.tier}] ${s.verdict}`).join("\n")}`;
 
-  const challenge_sha256 = await humanChallenge(ctx, `Approve role prompt ${roleId}?\n${refsSummary}`);
+  const question = `Approve role prompt ${roleId}?\n${refsSummary}`;
+  let proof: ApprovalProof;
+  if (byChat) {
+    proof = await humanApprovalProof(ctx, cfg, question, { byChat: true, quote: opts.quote });
+    assertConfirm(confirmOpts, roleConfirm(ctx, roleId), what);
+  } else {
+    assertConfirm(confirmOpts, roleConfirm(ctx, roleId), what);
+    const challenge_sha256 = await humanChallenge(ctx, question);
+    proof = { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
+  }
 
   return mutate(ctx, (tx) => {
     const role = tx.cfg.roles.find((r) => r.id === roleId);
@@ -112,6 +132,7 @@ export async function rolesApprove(ctx: Ctx, roleId: string): Promise<{ ok: true
     if (referencesFingerprint(inLockStatuses) !== preFingerprint)
       throw new EfkError("STATE_VERSION_CONFLICT", "Referenced skills changed while waiting for approval.", "Re-run `efk roles approve <id>`.");
 
+    assertConfirm(confirmOpts, roleConfirm(ctx, roleId), what);
     const prompt = readPromptBody(ctx, roleId);
     const refs = tx.board().roles[roleId]?.references ?? {};
     tx.emit({
@@ -120,22 +141,21 @@ export async function rolesApprove(ctx: Ctx, roleId: string): Promise<{ ok: true
       prompt_sha256: sha256(prompt),
       prompt_body: prompt,
       references: Object.entries(refs).sort(([a], [b]) => a.localeCompare(b)).map(([source, ref]) => `${source}@${ref.sha}`),
-      approved_via: "tty",
-      quote: "typed terminal challenge",
-      quote_sha256: challenge_sha256,
-      challenge_sha256,
+      approved_via: proof.approved_via,
+      quote: proof.quote,
+      quote_sha256: proof.quote_sha256,
+      challenge_sha256: proof.challenge_sha256,
     });
     return { ok: true as const };
   });
 }
 
-export async function roles(ctx: Ctx, args: string[], flags: { byChat?: boolean }): Promise<unknown> {
+export async function roles(ctx: Ctx, args: string[], flags: RoleApproveOpts): Promise<unknown> {
   const [sub, roleId] = args;
   switch (sub) {
     case "approve":
       if (!roleId) throw new EfkError("USAGE", "usage: efk roles approve <id>", "Run `efk --help`.");
-      if (flags.byChat) throw new EfkError("USAGE", "roles approve does not support --by-chat", "Run this command in your own terminal.");
-      return rolesApprove(ctx, roleId);
+      return rolesApprove(ctx, roleId, flags);
     case "diff":
       if (!roleId) throw new EfkError("USAGE", "usage: efk roles diff <id>", "Run `efk --help`.");
       return rolesDiff(ctx, roleId);

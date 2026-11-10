@@ -56,6 +56,26 @@ export async function humanApprovalProof(
   return { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
 }
 
+/** Short fingerprint of the exact content a human is asked to approve (first 8 hex of sha256). */
+export function confirmToken(content: string | Buffer): string {
+  return sha256(content).slice(0, 8);
+}
+
+/**
+ * Binds an approval to the version the human saw. Chat approvals must carry the token;
+ * terminal approvals may. A token that no longer matches the current content is stale.
+ */
+export function assertConfirm(opts: { byChat: boolean; confirm?: string }, expected: string, what: string): void {
+  const given = opts.confirm?.trim() ?? "";
+  if (given === "") {
+    if (opts.byChat)
+      throw new EfkError("APPROVAL_CONFIRM_REQUIRED", `Chat approval of ${what} needs --confirm <token>.`, "Run `efk pending --json` and pass the item's `--confirm <token>`.");
+    return;
+  }
+  if (given.toLowerCase() !== expected)
+    throw new EfkError("APPROVAL_STALE", `${what} changed since it was shown (confirm ${given} != current ${expected}).`, "Re-run `efk pending --json`, show the human the new summary, and ask again.");
+}
+
 // Backward-compatible aliases
 export const founderChallenge = humanChallenge;
 export const founderApprovalProof = humanApprovalProof;
