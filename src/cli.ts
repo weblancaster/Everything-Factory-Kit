@@ -356,7 +356,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           actor: rawActor ? parseActor(rawActor) : { kind: "agent", id: "daemon", session: PROCESS_SESSION },
         };
         const intervalNum = values.interval !== undefined ? Number.parseInt(values.interval, 10) : undefined;
-        if (values.interval !== undefined && (!Number.isInteger(intervalNum) || intervalNum! <= 0)) {
+        if (values.interval !== undefined && (!Number.isInteger(intervalNum) || intervalNum! < 5)) {
           throw new EfkError("USAGE", "invalid --interval", "Pass an integer number of seconds (minimum 5).");
         }
         await daemon(daemonCtx, { once: values.once, interval: intervalNum });
