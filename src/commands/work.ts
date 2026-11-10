@@ -163,6 +163,9 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     if (role.stage === "VERIFY") return nextForVerifier(ctx, tx);
     if (role.stage !== "PRODUCE") throw new EfkError("ROLE_NOT_PULLABLE", `${roleId} is a ${role.stage} role.`, "Only PRODUCE and VERIFY roles use `efk next`.");
     assertRolePromptApproved(ctx, tx, roleId);
+    const claimed = Object.values(tx.board().tasks).filter((x) => x.status === "claimed").length;
+    if (claimed >= tx.cfg.budgets.max_active_runs)
+      throw new EfkError("MAX_ACTIVE_RUNS", `${claimed} runs already claimed (max_active_runs ${tx.cfg.budgets.max_active_runs}).`, "Submit or let those claims expire first.");
     const t = Object.values(tx.board().tasks).filter((x) => x.status === "queued" && x.role === roleId).sort((a, b) => a.queued_seq - b.queued_seq)[0];
     if (!t) return { task: null, state_version: tx.board().state_version };
     assertPlanIntact(ctx, t.plan_id);
