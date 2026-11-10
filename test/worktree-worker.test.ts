@@ -155,8 +155,36 @@ describe("worktree worker", () => {
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
   });
 
-  test("git setup lock is released before worker command runs", () => {
+  test("concurrent workers with different run ids both succeed", async () => {
     const f = fixture();
+    const slowStub = join(f.base, "slow_stub.sh");
+    writeFileSync(slowStub, "#!/bin/sh\nsleep 1\n");
+    chmodSync(slowStub, 0o755);
+
+    const spawnWorker = (runId: string) =>
+      Bun.spawn([SCRIPT, "build", f.root, f.runDir, f.artifacts, "--", slowStub], {
+        cwd: f.root,
+        env: { ...process.env, EFK_RUN_ID: runId },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+
+    const p1 = spawnWorker("r1");
+    const p2 = spawnWorker("r2");
+    const [code1, code2] = await Promise.all([p1.exited, p2.exited]);
+
+    expect(code1).toBe(0);
+    expect(code2).toBe(0);
+
+    const err = `${await new Response(p1.stderr).text()}\n${await new Response(p2.stderr).text()}`;
+    expect(err).not.toContain("cannot lock ref");
+    expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
+    expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r2");
+  });
+
+  test("git setup lock is released before worker command runs and after exit", () => {
+    const f = fixture();
+    const lockDir = join(f.root, ".worktrees", ".git.lock");
     const lockCheckStub = join(f.base, "lock_check_stub.sh");
     writeFileSync(
       lockCheckStub,
@@ -169,8 +197,9 @@ fi
     );
     chmodSync(lockCheckStub, 0o755);
 
-    const r = run(f, "build", { stub: lockCheckStub, env: { LOCK_DIR: join(f.root, ".worktrees", ".git.lock") } });
+    const r = run(f, "build", { stub: lockCheckStub, env: { LOCK_DIR: lockDir } });
     expect(r.code).toBe(0);
+    expect(existsSync(lockDir)).toBe(false);
   });
 });
 

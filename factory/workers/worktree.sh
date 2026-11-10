@@ -53,7 +53,7 @@ acquire_lock() {
     if [ -f "$lock_pid_file" ]; then
       holder="$(tr -cd '0-9' < "$lock_pid_file" 2>/dev/null || true)"
     fi
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+    if [ -z "$holder" ] || ! kill -0 "$holder" 2>/dev/null; then
       rm -f "$lock_pid_file" >/dev/null 2>&1 || true
       rmdir "$lock_dir" >/dev/null 2>&1 || true
       continue
