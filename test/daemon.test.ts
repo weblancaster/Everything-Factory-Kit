@@ -76,6 +76,8 @@ fi
     cfg.adapters["pi-review"].worker_cmd = workerScript;
     writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
+    const eventsBeforeDaemon = readEvents(ctx).length;
+
     // Run daemon with --once
     const res = await cli(ctx, "daemon", "--once");
     expect(res.code).toBe(0);
@@ -92,8 +94,12 @@ fi
     const board = replay(readEvents(ctx));
     expect(board.tasks[`${planId}.build`]?.status).toBe("released");
 
-    // Daemon pid file was removed after exit
-    expect(readDaemonPid(ctx)).toBeNull();
+    // Check emitted events during the daemon run: daemon emitted task advancement events, never human verbs (approve, unblock, unlock)
+    const daemonEvents = readEvents(ctx).slice(eventsBeforeDaemon);
+    const forbiddenHumanEvents = new Set(["plan_approved", "unblocked", "lock_forced", "role_prompt_approved"]);
+    for (const ev of daemonEvents) {
+      expect(forbiddenHumanEvents.has(ev.event)).toBe(false);
+    }
   });
 
   test("daemon refuses human actor via EFK_ACTOR", async () => {
@@ -147,11 +153,21 @@ fi
     });
     await cli(ctx, "init", "--from", draftPath);
 
-    // Explicitly set tier to FOUNDER
-    const planFile = writePlan(ctx, "plan.yaml", (s) => s.replace("tier: AUTO", "tier: FOUNDER"));
-    const planRes = await cli(ctx, "plan", "add", planFile);
-    const planId = (JSON.parse(planRes.out) as { plan_id: string }).plan_id;
-    await cli(ctx, "approve", planId);
+    // Plan 1: HUMAN tier
+    const planFile1 = writePlan(ctx, "plan1.yaml", (s) =>
+      s.replace("id: p1", "id: p1").replace("tier: AUTO", "tier: HUMAN"),
+    );
+    const planRes1 = await cli(ctx, "plan", "add", planFile1);
+    const planId1 = (JSON.parse(planRes1.out) as { plan_id: string }).plan_id;
+    await cli(ctx, "approve", planId1);
+
+    // Plan 2: FOUNDER tier
+    const planFile2 = writePlan(ctx, "plan2.yaml", (s) =>
+      s.replace("id: p1", "id: p2").replace("tier: AUTO", "tier: FOUNDER"),
+    );
+    const planRes2 = await cli(ctx, "plan", "add", planFile2);
+    const planId2 = (JSON.parse(planRes2.out) as { plan_id: string }).plan_id;
+    await cli(ctx, "approve", planId2);
 
     // Wire worker
     const cfgPath = join(ctx.root, ".factory", "efk.yaml");
@@ -186,16 +202,34 @@ fi
     cfg.adapters["pi-review"].worker_cmd = workerScript;
     writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
-    const res = await cli(ctx, "daemon", "--once");
-    expect(res.code).toBe(0);
+    // Tick 1 processes first task (p1.build)
+    const res1 = await cli(ctx, "daemon", "--once");
+    expect(res1.code).toBe(0);
+
+    // Tick 2 processes second task (p2.build)
+    const res2 = await cli(ctx, "daemon", "--once");
+    expect(res2.code).toBe(0);
 
     const board = replay(readEvents(ctx));
-    // Must be verified_pass, but NOT released
-    expect(board.tasks[`${planId}.build`]?.status).toBe("verified_pass");
-    expect(board.tasks[`${planId}.build`]?.tier).toBe("FOUNDER");
+    // Both must be verified_pass, but NOT released
+    expect(board.tasks[`${planId1}.build`]?.status).toBe("verified_pass");
+    expect(board.tasks[`${planId1}.build`]?.tier).toBe("HUMAN");
+    expect(board.tasks[`${planId2}.build`]?.status).toBe("verified_pass");
+    expect(board.tasks[`${planId2}.build`]?.tier).toBe("FOUNDER");
 
     const hb = readDaemonHeartbeat(ctx);
     expect(hb?.last_tick.releases).toBe(0);
+
+    // Both tasks appear in efk pending waiting for human release (item id is the run_id, item kind is "release")
+    const pending = JSON.parse((await cli(ctx, "pending", "--json")).out) as {
+      items: { kind: string; id: string; command: string }[];
+    };
+    const humanPending = pending.items.find((i) => i.kind === "release" && i.id.startsWith(`${planId1}.`));
+    const founderPending = pending.items.find((i) => i.kind === "release" && i.id.startsWith(`${planId2}.`));
+    expect(humanPending).toBeDefined();
+    expect(founderPending).toBeDefined();
+    expect(humanPending?.command).toContain(`release ${planId1}.build-a1`);
+    expect(founderPending?.command).toContain(`release ${planId2}.build-a1`);
   });
 
   test("efk daemon status returns json status and running boolean", async () => {
@@ -214,6 +248,14 @@ fi
     expect(st2.running).toBe(false);
     expect(st2.ticks).toBe(1);
     expect(st2.started_at).not.toBe("");
+
+    // When daemon pid is alive
+    const pidPath = join(ctx.root, ".factory", "daemon.pid");
+    writeFileSync(pidPath, `${process.pid}\n`);
+    const st3 = JSON.parse((await cli(ctx, "daemon", "status")).out) as ReturnType<typeof daemonStatus>;
+    expect(st3.running).toBe(true);
+    expect(st3.pid).toBe(process.pid);
+    if (existsSync(pidPath)) writeFileSync(pidPath, "");
   });
 
   test("watch model includes daemon block and view reflects heartbeat", async () => {
@@ -273,6 +315,107 @@ fi
     expect(hb?.last_tick.errors.length).toBeGreaterThan(0);
     expect(hb?.last_tick.errors[0]?.step).toBe("workers_produce");
     expect(hb?.last_tick.errors[0]?.code).toBe("PLAN_CHANGED_SINCE_APPROVAL");
+  });
+
+  test("plan review step advances unreviewed plan and emits plan_reviewed event", async () => {
+    const ctx = mkCtx();
+    const draftPath = draft(ctx, (d) => {
+      d.adapters = {
+        "plan-agent": {
+          mode: "run",
+          model: "copilot/claude-3.5-sonnet",
+          worker_cmd: `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"}],"findings":[]}\nJSON`,
+        },
+      };
+      d.plan_review = { adapter: "plan-agent", required: true };
+    });
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+
+    // Plan added with distinct model family
+    const planFile = writePlan(ctx, "plan.yaml");
+    const prevEfkModel = process.env.EFK_MODEL;
+    let planId = "";
+    try {
+      process.env.EFK_MODEL = "copilot/gpt-4o";
+      const planRes = await cli(ctx, "plan", "add", planFile);
+      expect(planRes.code).toBe(0);
+      planId = (JSON.parse(planRes.out) as { plan_id: string }).plan_id;
+    } finally {
+      if (prevEfkModel !== undefined) process.env.EFK_MODEL = prevEfkModel;
+      else delete process.env.EFK_MODEL;
+    }
+
+    const boardBefore = replay(readEvents(ctx));
+    expect(boardBefore.plans[planId]?.review_verdict).toBeNull();
+
+    // Daemon tick reviews the plan
+    const res = await cli(ctx, "daemon", "--once");
+    expect(res.code).toBe(0);
+
+    const boardAfter = replay(readEvents(ctx));
+    expect(boardAfter.plans[planId]?.review_verdict).toBe("pass");
+    const reviewEvent = readEvents(ctx).find((e) => e.event === "plan_reviewed" && e.plan_id === planId);
+    expect(reviewEvent).toBeDefined();
+    expect(reviewEvent?.reviewer_model).toBe("copilot/claude-3.5-sonnet");
+
+    const hb = readDaemonHeartbeat(ctx);
+    expect(hb?.last_tick.plan_reviews).toBe(1);
+  });
+
+  test("interval validation enforces minimum 5 seconds", async () => {
+    const ctx = mkCtx();
+    const draftPath = draft(ctx);
+    await cli(ctx, "init", "--from", draftPath);
+
+    const res1 = await cli(ctx, "daemon", "--interval", "4");
+    expect(res1.code).toBe(1);
+    expect(res1.err).toContain("invalid --interval");
+
+    const res2 = await cli(ctx, "daemon", "--interval", "0");
+    expect(res2.code).toBe(1);
+    expect(res2.err).toContain("invalid --interval");
+
+    const res3 = await cli(ctx, "daemon", "--interval=-1");
+    expect(res3.code).toBe(1);
+    expect(res3.err).toContain("invalid --interval");
+
+    const res4 = await cli(ctx, "daemon", "--interval", "notanumber");
+    expect(res4.code).toBe(1);
+    expect(res4.err).toContain("invalid --interval");
+
+    // Interval >= 5 accepted
+    const res5 = await cli(ctx, "daemon", "--once", "--interval", "5");
+    expect(res5.code).toBe(0);
+  });
+
+  test("SIGTERM finishes active tick, removes pid file and exits 0", async () => {
+    const ctx = mkCtx();
+    const draftPath = draft(ctx);
+    await cli(ctx, "init", "--from", draftPath);
+
+    // Spawn a daemon process in the background with long interval
+    const proc = Bun.spawn(["bun", join(import.meta.dir, "../src/cli.ts"), "daemon", "--interval", "30"], {
+      cwd: ctx.root,
+      env: { ...process.env, TMPDIR: ctx.root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    // Wait until daemon starts and writes daemon.pid
+    const pidPath = join(ctx.root, ".factory", "daemon.pid");
+    for (let i = 0; i < 50; i++) {
+      if (existsSync(pidPath) && readFileSync(pidPath, "utf8").trim() !== "") break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(existsSync(pidPath)).toBe(true);
+
+    // Send SIGTERM
+    proc.kill("SIGTERM");
+    const exitCode = await proc.exited;
+    expect(exitCode).toBe(0);
+
+    // daemon.pid must be cleaned up
+    expect(existsSync(pidPath)).toBe(false);
   });
 
 });
