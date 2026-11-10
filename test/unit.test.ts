@@ -624,6 +624,13 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
     await cli(ctx, "approve", "p1");
     expect(task(ctx).tier).toBe("HUMAN");
   });
+  test("plan tier HUMAN parses and queues at HUMAN", async () => {
+    const ctx = mkCtx();
+    await cli(ctx, "init", "--from", draft(ctx));
+    await cli(ctx, "plan", "add", writePlan(ctx, "p.yaml", (s) => s.replace("tier: AUTO", "tier: HUMAN")));
+    await cli(ctx, "approve", "p1");
+    expect(task(ctx).tier).toBe("HUMAN");
+  });
   test("tier floor never lowers a plan tier", async () => {
     const ctx = mkCtx();
     await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "REVIEWED" }] })));
