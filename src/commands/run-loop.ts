@@ -37,8 +37,6 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
 
   const results: LoopRun[] = [];
   for (;;) {
-    const claimed = Object.values(replay(readEvents(ctx)).tasks).filter((t) => t.status === "claimed").length;
-    if (claimed >= cfg.budgets.max_active_runs) throw new EfkError("MAX_ACTIVE_RUNS", `${claimed} runs already claimed (max_active_runs ${cfg.budgets.max_active_runs}).`, "Submit or let those claims expire first.");
     const queued = Object.values(replay(readEvents(ctx)).tasks)
       .filter((t) => t.status === "queued" && t.role === roleId)
       .sort((a, b) => a.queued_seq - b.queued_seq)[0];
