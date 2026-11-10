@@ -134,7 +134,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         args: argv, allowPositionals: true,
         options: {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" }, "plan-template": { type: "boolean" },
-          "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
+          "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, parallel: { type: "string" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" },
@@ -211,7 +211,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
       case "release": await release(c, need(a, "run id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm }); out({ ok: true }); break;
       case "run-loop": {
-        const runs = await runLoop(c, need(values.role, "--role <role>"), { once: values.once });
+        const raw = values.parallel;
+        const parallel = raw === undefined ? 1 : Number(raw);
+        if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8)
+          throw new EfkError("USAGE", "--parallel must be an integer from 1 to 8.", "Run `efk --help`.");
+        const runs = await runLoop(c, need(values.role, "--role <role>"), { once: values.once, parallel });
         out({ runs });
         break;
       }

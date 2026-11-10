@@ -305,7 +305,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### run-loop
 - Usage: `efk run-loop --role <role>`
-- Flags: --once
+- Flags: --once, --parallel <n>
 - JSON output: {"runs":[...]}
 - Supports --op-id: no
 

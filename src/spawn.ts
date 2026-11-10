@@ -1,7 +1,7 @@
 import { closeSync, openSync } from "node:fs";
 import { killProcessTree, spawnShell } from "./shell";
 
-export type WorkerResult = { code: number | null; timedOut: boolean };
+export type WorkerResult = { code: number | null; timedOut: boolean; aborted: boolean };
 
 /** Single-quotes a value for safe interpolation into a `sh -c` command. */
 export const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -32,7 +32,7 @@ export function filterEnv(parent: NodeJS.ProcessEnv, allow: readonly string[], e
  * Runs one platform shell command in its own process group with stdin = /dev/null and a hard wall clock.
  * On timeout: terminate the process tree; on POSIX SIGTERM then SIGKILL after graceMs.
  */
-export function runWorker(o: { cmd: string; cwd: string; env: Record<string, string>; timeoutMs: number; graceMs?: number; logPath?: string; platform?: NodeJS.Platform }): Promise<WorkerResult> {
+export function runWorker(o: { cmd: string; cwd: string; env: Record<string, string>; timeoutMs: number; graceMs?: number; logPath?: string; platform?: NodeJS.Platform; signal?: AbortSignal }): Promise<WorkerResult> {
   const out = o.logPath ? openSync(o.logPath, "a") : "ignore";
   return new Promise((done) => {
     const platform = o.platform ?? process.platform;
@@ -46,18 +46,25 @@ export function runWorker(o: { cmd: string; cwd: string; env: Record<string, str
       }
     };
     let timedOut = false;
+    let aborted = false;
     let hard: ReturnType<typeof setTimeout> | undefined;
-    const soft = setTimeout(() => {
-      timedOut = true;
+    const terminate = (why: "timeout" | "abort") => {
+      if (why === "timeout") timedOut = true;
+      if (why === "abort") aborted = true;
       killGroup("SIGTERM");
-      hard = setTimeout(() => killGroup("SIGKILL"), o.graceMs ?? 5000);
-    }, o.timeoutMs);
+      if (!hard) hard = setTimeout(() => killGroup("SIGKILL"), o.graceMs ?? 5000);
+    };
+    const soft = setTimeout(() => terminate("timeout"), o.timeoutMs);
+    const onAbort = () => terminate("abort");
+    if (o.signal?.aborted) onAbort();
+    else o.signal?.addEventListener("abort", onAbort, { once: true });
     const finish = (code: number | null) => {
       clearTimeout(soft);
       if (hard) clearTimeout(hard);
+      if (o.signal) o.signal.removeEventListener("abort", onAbort);
       killGroup("SIGKILL"); // stragglers that outlived the shell
       if (typeof out === "number") closeSync(out);
-      done({ code, timedOut });
+      done({ code, timedOut, aborted });
     };
     child.on("error", () => finish(127));
     child.on("close", (code) => finish(code));
