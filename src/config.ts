@@ -166,7 +166,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
   const rules: TierRule[] = [];
   for (const r of isObj(raw.tiers) && Array.isArray(raw.tiers.rules) ? raw.tiers.rules : []) {
     if (!isObj(r) || !isObj(r.match) || !(TIERS as readonly string[]).includes(String(r.min_tier))) {
-      bad("TIER_RULE_INVALID", "tiers.rules[] needs match {role|artifact|check} and min_tier AUTO|REVIEWED|FOUNDER");
+      bad("TIER_RULE_INVALID", "tiers.rules[] needs match {role|artifact|check} and min_tier AUTO|REVIEWED|HUMAN|FOUNDER");
       continue;
     }
     const m = r.match;
@@ -216,4 +216,10 @@ export function loadConfig(ctx: Ctx): Config {
   return config;
 }
 
-export const tierMax = (a: Tier, b: Tier): Tier => (TIERS.indexOf(a) >= TIERS.indexOf(b) ? a : b);
+const tierRank = (t: Tier): number => {
+  if (t === "AUTO") return 0;
+  if (t === "REVIEWED") return 1;
+  return 2; // HUMAN and legacy FOUNDER are equivalent
+};
+
+export const tierMax = (a: Tier, b: Tier): Tier => (tierRank(a) >= tierRank(b) ? a : b);

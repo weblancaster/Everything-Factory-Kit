@@ -17,8 +17,8 @@ export type ApprovalProof = {
   challenge_sha256: string | null;
 };
 
-/** Founder gate: TTY required, then a random 6-word phrase must be typed back. Returns sha256 of the phrase. */
-export async function founderChallenge(ctx: Ctx, what: string): Promise<string> {
+/** Human gate: TTY required, then a random 6-word phrase must be typed back. Returns sha256 of the phrase. */
+export async function humanChallenge(ctx: Ctx, what: string): Promise<string> {
   if (!ctx.prompter.isInteractive())
     throw new EfkError("APPROVAL_REQUIRES_TTY", `${what} needs a human at a terminal (stdin and stdout must be TTYs).`, "Run this command yourself in an interactive terminal.");
   const phrase = Array.from({ length: 6 }, () => WORDS[randomInt(WORDS.length)]).join(" ");
@@ -35,7 +35,7 @@ export function assertRolePromptApprovalAllowed(): void {
     throw new EfkError("APPROVAL_REFUSED", "Role prompt approval is refused from worker/check environments.", "Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.");
 }
 
-export async function founderApprovalProof(
+export async function humanApprovalProof(
   ctx: Ctx,
   cfg: Config,
   what: string,
@@ -48,10 +48,14 @@ export async function founderApprovalProof(
       throw new EfkError("APPROVAL_FROM_WORKER", "Chat approval is refused from worker/check environments.", "Run this command from a human terminal session.");
     const quote = opts.quote?.trim() ?? "";
     if (quote === "")
-      throw new EfkError("APPROVAL_QUOTE_REQUIRED", "Chat approval needs a non-empty founder quote.", "Pass `--quote \"<founder words>\"`.");
+      throw new EfkError("APPROVAL_QUOTE_REQUIRED", "Chat approval needs a non-empty human quote.", "Pass `--quote \"<human words>\"`.");
     return { approved_via: "chat", quote, quote_sha256: sha256(quote), challenge_sha256: null };
   }
 
-  const challenge_sha256 = await founderChallenge(ctx, what);
+  const challenge_sha256 = await humanChallenge(ctx, what);
   return { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
 }
+
+// Backward-compatible aliases
+export const founderChallenge = humanChallenge;
+export const founderApprovalProof = humanApprovalProof;

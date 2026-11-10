@@ -64,7 +64,7 @@ export type Tx = {
   cfg: Config;
   emit: (p: EmitInput) => Envelope;
   board: () => Board;
-  /** Ends the current attempt: back to queued, or blocked_founder once the lineage has used 2 attempts. */
+  /** Ends the current attempt: back to queued, or blocked_human/blocked_founder once the lineage has used 2 attempts. */
   endAttempt: (t: TaskState, code: "TAMPER_DETECTED" | "RESULT_INVALID" | "CLAIM_EXPIRED", durationMs?: number, usage?: Usage | null) => void;
 };
 
@@ -137,7 +137,7 @@ export function mutate<T>(ctx: Ctx, fn: (tx: Tx) => T, opts: MutateOptions<T> = 
         emit({
           event: code, task_id: t.task_id, plan_id: t.plan_id, run_id: t.run_id, lineage_id: t.lineage_id, role: t.role,
           tier: t.tier, attempt: t.attempt, error_code: code,
-          status: t.attempt - t.attempt_base >= MAX_ATTEMPTS ? "blocked_founder" : "queued",
+          status: t.attempt - t.attempt_base >= MAX_ATTEMPTS ? (t.tier === "HUMAN" ? "blocked_human" : "blocked_founder") : "queued",
           duration_ms: durationMs ?? null,
           ...(usage ? {
             input_tokens: usage.input_tokens,

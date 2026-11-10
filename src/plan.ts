@@ -16,7 +16,7 @@ export function parsePlan(text: string, cfg: Config): Plan {
   const raw = parseYaml(text, "plan");
   if (!isObj(raw) || typeof raw.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(raw.id)) throw bad("plan needs an id of letters, digits, - or _");
   const tier = raw.tier ?? "AUTO";
-  if (!(TIERS as readonly string[]).includes(String(tier))) throw bad("tier must be AUTO, REVIEWED or FOUNDER");
+  if (!(TIERS as readonly string[]).includes(String(tier))) throw bad("tier must be AUTO, REVIEWED, HUMAN or FOUNDER");
   if (!Array.isArray(raw.tasks) || raw.tasks.length === 0) throw bad("plan needs at least one task");
   const tasks: PlanTask[] = [];
   for (const t of raw.tasks) {

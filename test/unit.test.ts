@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cli, draft, errCode, fakePrompter, mkCtx, writePlan, echoPhrase } from "./helpers";
+import { cli, draft, errCode, fakePrompter, mkCtx, writePlan, echoPhrase, env } from "./helpers";
 import { scrubString } from "../src/scrub";
 import pkg from "../package.json";
 import { buildEvent, readEvents, readEventsAt, validateEvent } from "../src/events";
@@ -212,6 +212,19 @@ test("old event logs without approval metadata still replay", async () => {
   const boardJson = (await cli(ctx, "board")).out;
   const resumed = (await cli(ctx, "resume")).out;
   expect(resumed).toBe(boardJson);
+});
+
+test("replay handles blocked_human and revised-plan requeue", () => {
+  const run = "p1.build-a1";
+  const rows = [
+    env(1, "task_queued", { plan_id: "p1", task_id: "p1.build", lineage_id: "p1.build", role: "engineer", tier: "HUMAN", status: "queued", plan_sha256: "a" }),
+    env(2, "claimed", { plan_id: "p1", task_id: "p1.build", lineage_id: "p1.build", role: "engineer", tier: "HUMAN", status: "claimed", attempt: 1, run_id: run }),
+    env(3, "blocked_human", { plan_id: "p1", task_id: "p1.build", lineage_id: "p1.build", role: "engineer", tier: "HUMAN", status: "blocked_human", attempt: 1, run_id: run }),
+    env(4, "task_queued", { plan_id: "p1", task_id: "p1.build", lineage_id: "p1.build", role: "engineer", tier: "HUMAN", status: "queued", plan_sha256: "b" }),
+  ];
+  const t = replay(rows).tasks["p1.build"];
+  expect(t?.status).toBe("queued");
+  expect(t?.attempt_base).toBe(1);
 });
 
 describe("plan integrity (AC-7)", () => {
@@ -604,6 +617,13 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
     await cli(ctx, "approve", "p1");
     expect(task(ctx).tier).toBe("FOUNDER");
   });
+  test("tier floor: plan AUTO + role rule HUMAN -> board tier HUMAN", async () => {
+    const ctx = mkCtx();
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "HUMAN" }] })));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    await cli(ctx, "approve", "p1");
+    expect(task(ctx).tier).toBe("HUMAN");
+  });
   test("tier floor never lowers a plan tier", async () => {
     const ctx = mkCtx();
     await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "REVIEWED" }] })));
@@ -614,6 +634,22 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
   test("FOUNDER release needs the challenge", async () => {
     const ctx = mkCtx({ prompter: fakePrompter(() => "wrong") });
     await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "FOUNDER" }] })));
+    await cli(ctx, "plan", "add", writePlan(ctx));
+    const ok = { ...ctx, prompter: fakePrompter(echoPhrase) };
+    await cli(ok, "approve", "p1");
+    const { run_id } = await pull(ok);
+    produce(ok, run_id, PASS);
+    await cli(ok, "submit", run_id);
+    await cli(ok, "verify", run_id, "--verdict", verdictFile(ok, 1, "ok"));
+    expect(errCode(await cli(ctx, "release", run_id))).toBe("APPROVAL_CHALLENGE_FAILED");
+    expect(task(ok).status).toBe("verified_pass");
+    expect((await cli(ok, "release", run_id)).code).toBe(0);
+    expect(task(ok).status).toBe("released");
+  });
+
+  test("HUMAN release needs the challenge", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "wrong") });
+    await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "HUMAN" }] })));
     await cli(ctx, "plan", "add", writePlan(ctx));
     const ok = { ...ctx, prompter: fakePrompter(echoPhrase) };
     await cli(ok, "approve", "p1");

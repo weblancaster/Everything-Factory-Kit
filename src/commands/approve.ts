@@ -1,6 +1,6 @@
 import { EfkError } from "../errors";
 import type { Ctx } from "../ctx";
-import { founderApprovalProof, founderChallenge, type ApprovalProof } from "../challenge";
+import { humanApprovalProof, humanChallenge, type ApprovalProof } from "../challenge";
 import { loadPlan } from "../plan";
 import { mutate, effectiveTier, needsMigrate } from "../state";
 import { loadConfig } from "../config";
@@ -23,9 +23,9 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
 
   let proof: ApprovalProof;
   if (opts.byChat) {
-    proof = await founderApprovalProof(ctx, cfg, `Approve plan ${planId}?`, opts);
+    proof = await humanApprovalProof(ctx, cfg, `Approve plan ${planId}?`, opts);
   } else {
-    const challenge_sha256 = await founderChallenge(ctx, `Approve plan ${planId}?`);
+    const challenge_sha256 = await humanChallenge(ctx, `Approve plan ${planId}?`);
     proof = { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
   }
 
@@ -52,7 +52,7 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
       const existing = tx.board().tasks[task_id];
       const shouldQueue =
         !existing ||
-        (existing.status === "blocked_founder" && existing.queued_plan_sha256 !== plan_sha256);
+        ((existing.status === "blocked_founder" || existing.status === "blocked_human") && existing.queued_plan_sha256 !== plan_sha256);
       if (!shouldQueue) continue;
       tx.emit({
         event: "task_queued", plan_id: planId, task_id, lineage_id: task_id, role: t.role, status: "queued",

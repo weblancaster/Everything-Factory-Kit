@@ -9,6 +9,7 @@ export const STATUS_LABELS = {
   submitted: "checking",
   verified_pass: "passed checks",
   verified_fail: "failed checks",
+  blocked_human: "needs you",
   blocked_founder: "needs you",
   blocked: "needs you",
   released: "shipped",
@@ -518,9 +519,9 @@ export const PAGE = String.raw`<!doctype html>
     var rows = (view.timeline || []).slice();
     rows = rows.filter(function (r) {
       if (state.filter === "all") return true;
-      if (state.filter === "fail") return r.event === "verified_fail" || r.event === "blocked" || r.event === "blocked_founder";
+      if (state.filter === "fail") return r.event === "verified_fail" || r.event === "blocked" || r.event === "blocked_founder" || r.event === "blocked_human";
       if (state.filter === "release") return r.event === "released";
-      if (state.filter === "approval") return r.event === "plan_approved" || r.event === "blocked_founder";
+      if (state.filter === "approval") return r.event === "plan_approved" || r.event === "blocked_founder" || r.event === "blocked_human";
       return true;
     });
 
