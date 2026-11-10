@@ -110,10 +110,21 @@ function readVerifiedHeadSha(ctx: Ctx, run: string): string | null {
   }
 }
 
+function prevAttemptRejection(ctx: Ctx, run: string): string | null {
+  const ev = readEvents(ctx)
+    .filter((e) => e.run_id === run && e.event === "release_rejected" && typeof e.reason === "string" && e.reason.trim() !== "")
+    .at(-1);
+  return ev?.reason ? scrubString(ev.reason) : null;
+}
+
 function previousAttemptSection(ctx: Ctx, run: string): string {
   const head = `## Previous attempt (${run})\n`;
+  const rejectionReason = prevAttemptRejection(ctx, run);
   const verdictPath = fpath(ctx, "runs", run, "verdict.json");
-  if (!existsSync(verdictPath)) return `${head}\n- ended without a verdict: ${prevAttemptErrorCode(ctx, run)}\n`;
+  if (!existsSync(verdictPath)) {
+    if (rejectionReason) return `${head}\n- human rejected: ${rejectionReason}\n`;
+    return `${head}\n- ended without a verdict: ${prevAttemptErrorCode(ctx, run)}\n`;
+  }
 
   type Verdict = { l1?: { id?: unknown; code?: unknown }[]; l2?: { id?: unknown; score?: unknown; citation?: unknown }[] };
   let verdict: Verdict = {};
@@ -124,6 +135,7 @@ function previousAttemptSection(ctx: Ctx, run: string): string {
   }
 
   const lines: string[] = [];
+  if (rejectionReason) lines.push(`- human rejected: ${rejectionReason}`);
   const prevPr = fpath(ctx, "artifacts", run, "pr.json");
   if (existsSync(prevPr)) {
     try {

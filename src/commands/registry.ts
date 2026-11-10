@@ -16,6 +16,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
   { verb: "plan", args: "review <plan_id>", flags: ["--allow-unknown-author"], json: "{plan_id,plan_sha256,verdict,reviewer_model,blockers,notes,review_path,capsule}", supportsOpId: true },
   { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
+  { verb: "reject", args: "<plan_id|run_id>", flags: ["--reason <text>", "--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
   { verb: "pending", args: "", flags: ["--json"], json: "{items:[{kind,id,summary,confirm,command}]} (read-only)", supportsOpId: false, help: "pending [--json]        decisions waiting on a human, with confirm tokens (read-only)" },
   { verb: "skills", args: "suggest [--role <id>] [--query <text>] [--candidate skills.sh:o/r/name ...] [--wide]", flags: ["--json"], json: "text list or {suggestions:[{for,skills:[...]}]}", supportsOpId: false },
   { verb: "skills", args: "audit <source>", flags: [], json: "{ok,source,sha,skill_dir_sha256,verdict,reasons}", supportsOpId: true },

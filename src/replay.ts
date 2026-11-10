@@ -14,6 +14,7 @@ export type PlanState = {
   approved_via: "chat" | "tty" | null;
   latest_sha256: string | null;
   approved_sha256: string | null;
+  rejected_sha256: string | null;
   plan_body: string | null;
   challenge_sha256: string | null;
   quote: string | null;
@@ -51,22 +52,24 @@ export function replay(events: readonly Envelope[]): Board {
     board.roles[roleId] = created;
     return created;
   };
+  const defaultPlanState = (): PlanState => ({
+    approved_at: null,
+    approved_via: null,
+    latest_sha256: null,
+    approved_sha256: null,
+    rejected_sha256: null,
+    plan_body: null,
+    challenge_sha256: null,
+    quote: null,
+    review_verdict: null,
+    reviewed_sha256: null,
+    reviewer_model: null,
+    review_note_count: 0,
+  });
   for (const e of events) {
     board.state_version = e.state_version;
     if ((e.event === "plan_added" || e.event === "plan_revised") && e.plan_id) {
-      const prev = board.plans[e.plan_id] ?? {
-        approved_at: null,
-        approved_via: null,
-        latest_sha256: null,
-        approved_sha256: null,
-        plan_body: null,
-        challenge_sha256: null,
-        quote: null,
-        review_verdict: null,
-        reviewed_sha256: null,
-        reviewer_model: null,
-        review_note_count: 0,
-      };
+      const prev = board.plans[e.plan_id] ?? defaultPlanState();
       board.plans[e.plan_id] = {
         ...prev,
         latest_sha256: e.plan_sha256 ?? prev.latest_sha256,
@@ -79,19 +82,7 @@ export function replay(events: readonly Envelope[]): Board {
     }
     if (e.event === "plan_approved" && e.plan_id) {
       const via = e.approved_via === "chat" || e.approved_via === "tty" ? e.approved_via : null;
-      const prev = board.plans[e.plan_id] ?? {
-        approved_at: null,
-        approved_via: null,
-        latest_sha256: null,
-        approved_sha256: null,
-        plan_body: null,
-        challenge_sha256: null,
-        quote: null,
-        review_verdict: null,
-        reviewed_sha256: null,
-        reviewer_model: null,
-        review_note_count: 0,
-      };
+      const prev = board.plans[e.plan_id] ?? defaultPlanState();
       board.plans[e.plan_id] = {
         ...prev,
         approved_at: e.ts,
@@ -101,20 +92,15 @@ export function replay(events: readonly Envelope[]): Board {
         quote: e.quote ?? null,
       };
     }
-    if (e.event === "plan_reviewed" && e.plan_id) {
-      const prev = board.plans[e.plan_id] ?? {
-        approved_at: null,
-        approved_via: null,
-        latest_sha256: null,
-        approved_sha256: null,
-        plan_body: null,
-        challenge_sha256: null,
-        quote: null,
-        review_verdict: null,
-        reviewed_sha256: null,
-        reviewer_model: null,
-        review_note_count: 0,
+    if (e.event === "plan_rejected" && e.plan_id) {
+      const prev = board.plans[e.plan_id] ?? defaultPlanState();
+      board.plans[e.plan_id] = {
+        ...prev,
+        rejected_sha256: e.plan_sha256 ?? prev.latest_sha256,
       };
+    }
+    if (e.event === "plan_reviewed" && e.plan_id) {
+      const prev = board.plans[e.plan_id] ?? defaultPlanState();
       board.plans[e.plan_id] = {
         ...prev,
         review_verdict: e.review_verdict === "pass" || e.review_verdict === "fail" ? e.review_verdict : prev.review_verdict,

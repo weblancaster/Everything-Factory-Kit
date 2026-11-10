@@ -13,6 +13,7 @@ export type PendingItem = {
   summary: string;
   confirm: string;
   command: string;
+  reject_command?: string;
 };
 
 type PlanShape = { tier?: unknown; tasks?: { id?: unknown; rubric?: unknown[] }[] };
@@ -87,6 +88,7 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
 
   for (const [id, p] of Object.entries(board.plans).sort(([a], [b]) => a.localeCompare(b))) {
     if (!p.plan_body || (p.approved_sha256 !== null && p.approved_sha256 === p.latest_sha256)) continue;
+    if (p.rejected_sha256 !== null && p.rejected_sha256 === p.latest_sha256) continue;
     const reviewRequired = cfg.plan_review?.required === true;
     const reviewPassed = hasPassingPlanReview(board, id);
     if (reviewRequired && !reviewPassed) continue;
@@ -98,13 +100,21 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
       summary: planSummary(p.plan_body, { required: reviewRequired, passed: reviewPassed, reviewer: p.reviewer_model, notes: p.review_note_count }),
       confirm,
       command: `efk approve ${id}${tail(confirm)}`,
+      reject_command: `efk reject ${id}${tail(confirm)}`,
     });
   }
 
   for (const t of Object.values(board.tasks).sort((a, b) => a.task_id.localeCompare(b.task_id))) {
     if (t.status !== "verified_pass" || !t.run_id || (t.tier !== "HUMAN" && t.tier !== "FOUNDER")) continue;
     const confirm = releaseConfirm(ctx, t.run_id);
-    items.push({ kind: "release", id: t.run_id, summary: releaseSummary(ctx, t.run_id, t.tier), confirm, command: `efk release ${t.run_id}${tail(confirm)}` });
+    items.push({
+      kind: "release",
+      id: t.run_id,
+      summary: releaseSummary(ctx, t.run_id, t.tier),
+      confirm,
+      command: `efk release ${t.run_id}${tail(confirm)}`,
+      reject_command: `efk reject ${t.run_id}${tail(confirm)}`,
+    });
   }
 
   for (const t of Object.values(board.tasks).sort((a, b) => a.task_id.localeCompare(b.task_id))) {
@@ -139,5 +149,8 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
 
 export function formatPending(r: { items: PendingItem[] }): string {
   if (r.items.length === 0) return "Nothing is waiting on a human.\n";
-  return `${r.items.map((i) => `[${i.kind}] ${i.id} (confirm ${i.confirm})\n  ${i.summary}\n  $ ${i.command}`).join("\n")}\n`;
+  return `${r.items.map((i) => {
+    const reject = i.reject_command ? `\n  $ ${i.reject_command}` : "";
+    return `[${i.kind}] ${i.id} (confirm ${i.confirm})\n  ${i.summary}\n  $ ${i.command}${reject}`;
+  }).join("\n")}\n`;
 }
