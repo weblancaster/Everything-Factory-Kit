@@ -113,7 +113,7 @@ describe("role prompt approvals", () => {
     process.env.EFK_CAPSULE_PATH = "/tmp/cap";
     expect(errCode(await cli(ctx, "roles", "approve", "writer"))).toBe("APPROVAL_REFUSED");
     delete process.env.EFK_CAPSULE_PATH;
-    expect(errCode(await cli(ctx, "roles", "approve", "writer", "--by-chat"))).toBe("USAGE");
+    expect(errCode(await cli(ctx, "roles", "approve", "writer", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_CHAT_DISABLED");
     expect(errCode(await cli(ctx, "roles", "approve", "reviewer"))).toBe("ROLE_STAGE_INVALID");
   });
 

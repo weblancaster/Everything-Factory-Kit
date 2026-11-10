@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cli, draft, errCode, fakePrompter, mkCtx, writePlan, echoPhrase, env } from "./helpers";
+import { cli, confirmFor, draft, errCode, fakePrompter, mkCtx, writePlan, echoPhrase, env } from "./helpers";
 import { scrubString } from "../src/scrub";
 import pkg from "../package.json";
 import { buildEvent, readEvents, readEventsAt, validateEvent } from "../src/events";
@@ -86,7 +86,7 @@ describe("approval (TTY + chat)", () => {
   test("chat approve records quote and event hashes", async () => {
     await withUnsetWorkerEnv(async () => {
       const ctx = await setup(fakePrompter(() => "", false), (d) => { d.approval = "chat"; });
-      expect((await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes go")).code).toBe(0);
+      expect((await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes go", "--confirm", await confirmFor(ctx, "plan", "p1"))).code).toBe(0);
       const approvals = JSON.parse(readFileSync(join(ctx.root, ".factory/approvals.json"), "utf8")) as Array<Record<string, string | null>>;
       expect(approvals[0]?.quote).toBe("yes go");
       expect(approvals[0]?.approved_via).toBe("chat");
@@ -149,7 +149,7 @@ const verdictFile = (ctx: Ctx, score: number, citation: string) => {
 const events = (ctx: Ctx) => readEvents(ctx);
 const task = (ctx: Ctx) => replay(events(ctx)).tasks["p1.build"]!;
 
-const VERBS = ["guide", "validate", "init", "import-workflows", "plan", "approve", "next", "submit", "verify", "release", "run-loop", "doctor", "exec", "render", "board", "resume", "stats", "score", "history", "migrate", "unlock", "watch"];
+const VERBS = ["guide", "validate", "init", "import-workflows", "plan", "approve", "next", "submit", "verify", "release", "run-loop", "doctor", "exec", "render", "board", "resume", "stats", "score", "history", "migrate", "unlock", "watch", "pending"];
 for (const flag of ["--version", "-v"]) test(`${flag} prints package version`, async () => {
   const r = await cli(mkCtx(), flag);
   expect(r.code).toBe(0);
@@ -678,14 +678,14 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
         d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "FOUNDER" }] };
       }));
       await cli(ctx, "plan", "add", writePlan(ctx));
-      await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes ship");
+      await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes ship", "--confirm", await confirmFor(ctx, "plan", "p1"));
       const { run_id } = await pull(ctx);
       produce(ctx, run_id, PASS);
       await cli(ctx, "submit", run_id);
       await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"));
 
       expect(errCode(await cli(ctx, "release", run_id))).toBe("APPROVAL_REQUIRES_TTY");
-      expect((await cli(ctx, "release", run_id, "--by-chat", "--quote", "founder says yes")).code).toBe(0);
+      expect((await cli(ctx, "release", run_id, "--by-chat", "--quote", "founder says yes", "--confirm", await confirmFor(ctx, "release", run_id))).code).toBe(0);
       const released = readEvents(ctx).filter((e) => e.event === "released").at(-1);
       expect(released?.approved_via).toBe("chat");
       expect(task(ctx).status).toBe("released");

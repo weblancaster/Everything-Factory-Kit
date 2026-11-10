@@ -149,9 +149,15 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### approve
 - Usage: `efk approve <plan>`
-- Flags: --by-chat, --quote <text>
+- Flags: --by-chat, --quote <text>, --confirm <token>
 - JSON output: {"ok":true}
 - Supports --op-id: yes
+
+### pending
+- Usage: `efk pending`
+- Flags: --json
+- JSON output: {items:[{kind,id,summary,confirm,command}]} (read-only)
+- Supports --op-id: no
 
 ### skills
 - Usage: `efk skills suggest [--role <id>] [--query <text>] [--candidate skills.sh:o/r/name ...] [--wide]`
@@ -197,7 +203,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### roles
 - Usage: `efk roles approve <id>`
-- Flags: (none)
+- Flags: --by-chat, --quote <text>, --confirm <token>
 - JSON output: {ok:true}
 - Supports --op-id: yes
 
@@ -221,7 +227,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### release
 - Usage: `efk release <run>`
-- Flags: --by-chat, --quote <text>
+- Flags: --by-chat, --quote <text>, --confirm <token>
 - JSON output: {"ok":true}
 - Supports --op-id: yes
 
@@ -317,11 +323,13 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `ALREADY_INITIALIZED`: Delete `.factory/` deliberately if you want to start over.
 - `APPROVAL_CHALLENGE_FAILED`: Ask for approval again and type the exact challenge phrase.
 - `APPROVAL_CHAT_DISABLED`: This factory uses terminal approval. Remove `--by-chat`.
+- `APPROVAL_CONFIRM_REQUIRED`: Run `efk pending --json` and pass the item's `--confirm <token>`.
 - `APPROVAL_FROM_WORKER`: Run approval from a user terminal/chat, not from a worker run.
 - `APPROVAL_INVALID`: Set `approval` to `tty` or `chat`.
 - `APPROVAL_QUOTE_REQUIRED`: Pass `--quote "<user words>"` when using `--by-chat`.
 - `APPROVAL_REFUSED`: Run this in your own terminal. In an IDE terminal set EFK_ACTOR=human:<you>.
 - `APPROVAL_REQUIRES_TTY`: Run the command in a real terminal session.
+- `APPROVAL_STALE`: The item changed since it was shown. Re-run `efk pending --json`, show the human the new summary, and ask again.
 - `BASE_NOT_MAIN`: Retarget the PR to main and retry release.
 - `BOARD_LOCKED`: Wait and retry, or run `efk unlock --force` if you are sure no worker is active.
 - `CANARY_FAILED`: Fix adapter credentials/config and rerun `efk doctor --canary`.
@@ -394,6 +402,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### Approval rules
 - Approval words must come from the user.
-- `--by-chat` is only for factories set to chat approval.
+- `--by-chat` is only for factories set to chat approval (`approve`, `release`, `roles approve`).
+- In chat mode, run `efk pending --json`, show the human each item's summary, then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).
 - Workers never approve plans or releases.
 <!-- END GENERATED REFERENCE -->

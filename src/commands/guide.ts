@@ -31,7 +31,8 @@ export function renderReference(): string {
     "",
     "### Approval rules",
     "- Approval words must come from the user.",
-    "- `--by-chat` is only for factories set to chat approval.",
+    "- `--by-chat` is only for factories set to chat approval (`approve`, `release`, `roles approve`).",
+    "- In chat mode, run `efk pending --json`, show the human each item's summary, then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).",
     "- Workers never approve plans or releases.",
   ].join("\n");
 }

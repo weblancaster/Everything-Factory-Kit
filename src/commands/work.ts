@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
-import { humanApprovalProof, type ApprovalProof } from "../challenge";
+import { assertConfirm, humanApprovalProof, type ApprovalProof } from "../challenge";
+import { releaseConfirm } from "./pending";
 import { runCheck } from "../checks";
 import { sha256, sha256Files } from "../hash";
 import { loadPlan } from "../plan";
@@ -402,7 +403,7 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
   });
 }
 
-export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; quote?: string } = { byChat: false }): Promise<void> {
+export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; quote?: string; confirm?: string } = { byChat: false }): Promise<void> {
   const pre = mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "verified_pass");
@@ -411,12 +412,23 @@ export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; qu
   });
 
   let proof: ApprovalProof | null = null;
-  if (pre.tier === "FOUNDER" || pre.tier === "HUMAN") proof = await humanApprovalProof(ctx, pre.cfg, `Release ${run} (tier ${pre.tier})?`, opts);
+  const humanTier = pre.tier === "FOUNDER" || pre.tier === "HUMAN";
+  const what = `Release ${run}`;
+  if (humanTier) {
+    if (opts.byChat) {
+      proof = await humanApprovalProof(ctx, pre.cfg, `Release ${run} (tier ${pre.tier})?`, opts);
+      assertConfirm(opts, releaseConfirm(ctx, run), what);
+    } else {
+      assertConfirm(opts, releaseConfirm(ctx, run), what);
+      proof = await humanApprovalProof(ctx, pre.cfg, `Release ${run} (tier ${pre.tier})?`, opts);
+    }
+  }
 
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "verified_pass");
     assertPlanIntact(ctx, t.plan_id);
+    if (humanTier) assertConfirm(opts, releaseConfirm(ctx, run), what);
     const cmd = tx.cfg.release.command;
     // Reserved for every release.command: 10 = already merged externally, 11 = head moved (needs reverify).
     const code = cmd
