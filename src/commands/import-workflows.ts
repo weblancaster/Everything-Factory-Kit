@@ -17,11 +17,29 @@ type Workflow = {
   neverWithoutMe?: string;
   source: string;
   sectionText: string;
+  inputs?: string[];
+  tools?: string;
+  rules?: string[];
+  exceptions?: string[];
+  qualityBar?: string;
+  goodExample?: string;
+  badExample?: string;
+  approvalPoints?: string;
+  cadence?: string;
+  role?: string;
+};
+
+export type IncompleteWorkflow = {
+  id: string;
+  missing: string[];
 };
 
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
 const PHONE_RE = /\+?\d[\d\s().-]{7,}\d/;
 const ADDRESS_RE = /\b\d{1,6}\s+[A-Za-z0-9.'-]+\s+(Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Way)\b/i;
+
+const INPUT_RE = /^[a-z][a-z0-9_]*$/;
+const ROLE_RE = /^[a-z][a-z0-9-]*$/;
 
 const reqLine = (lines: string[], prefix: string, title: string): string => {
   const line = lines.find((l) => l.startsWith(prefix));
@@ -29,6 +47,36 @@ const reqLine = (lines: string[], prefix: string, title: string): string => {
   const value = line.slice(prefix.length).trim();
   if (!value) throw new EfkError("WORKFLOW_INVALID", `${title}: empty ${prefix}`, "Use the required workflows.md format and retry.");
   return value;
+};
+
+const optLine = (lines: string[], prefix: string, title: string): string | undefined => {
+  const line = lines.find((l) => l.startsWith(prefix));
+  if (!line) return undefined;
+  const value = line.slice(prefix.length).trim();
+  if (!value) throw new EfkError("WORKFLOW_INVALID", `${title}: empty ${prefix}`, "Use the required workflows.md format and retry.");
+  return value;
+};
+
+const optBullets = (lines: string[], header: string, title: string): string[] | undefined => {
+  const headerIdx = lines.findIndex((l) => l.startsWith(`${header}:`));
+  if (headerIdx < 0) return undefined;
+  const headerLine = lines[headerIdx]!.trim();
+  const inline = headerLine.slice(`${header}:`.length).trim();
+  if (inline) {
+    throw new EfkError("WORKFLOW_INVALID", `${title}: ${header}: must be a bullet list.`, "Use the required workflows.md format and retry.");
+  }
+  const items: string[] = [];
+  for (let i = headerIdx + 1; i < lines.length; i++) {
+    const l = lines[i]!.trim();
+    if (!l) continue;
+    if (/^[A-Za-z].*:\s*/.test(l)) break;
+    const m = /^-\s+(.+)$/.exec(l);
+    if (m) items.push(m[1]!);
+  }
+  if (!items.length) {
+    throw new EfkError("WORKFLOW_INVALID", `${title}: ${header}: must have at least one bullet.`, "Use the required workflows.md format and retry.");
+  }
+  return items;
 };
 
 function parseWorkflows(body: string): Workflow[] {
@@ -59,6 +107,37 @@ function parseWorkflows(body: string): Workflow[] {
     }
     if (!steps.length) throw new EfkError("WORKFLOW_INVALID", `${title}: Steps must be a numbered list.`, "Use the required workflows.md format and retry.");
 
+    // Optional single-line fields
+    const rawInputs = optLine(lines, "Inputs:", title);
+    let inputs: string[] | undefined;
+    if (rawInputs !== undefined) {
+      const parts = rawInputs.split(",").map((s) => s.trim());
+      if (parts.length === 0 || parts.some((p) => !p)) {
+        throw new EfkError("WORKFLOW_INVALID", `${title}: bad input name \`\``, "Input names must match ^[a-z][a-z0-9_]*$.");
+      }
+      for (const item of parts) {
+        if (!INPUT_RE.test(item)) {
+          throw new EfkError("WORKFLOW_INVALID", `${title}: bad input name \`${item}\``, "Input names must match ^[a-z][a-z0-9_]*$.");
+        }
+      }
+      inputs = parts;
+    }
+
+    const tools = optLine(lines, "Tools:", title);
+    const qualityBar = optLine(lines, "Quality bar:", title);
+    const goodExample = optLine(lines, "Good example:", title);
+    const badExample = optLine(lines, "Bad example:", title);
+    const approvalPoints = optLine(lines, "Approval points:", title);
+    const cadence = optLine(lines, "Cadence:", title);
+    const role = optLine(lines, "Role:", title);
+    if (role !== undefined && !ROLE_RE.test(role)) {
+      throw new EfkError("WORKFLOW_INVALID", `${title}: bad role name \`${role}\``, "Role names must match ^[a-z][a-z0-9-]*$.");
+    }
+
+    // Optional list fields
+    const rules = optBullets(lines, "Rules", title);
+    const exceptions = optBullets(lines, "Exceptions", title);
+
     out.push({
       title,
       trigger,
@@ -69,6 +148,16 @@ function parseWorkflows(body: string): Workflow[] {
       neverWithoutMe: never ? never.slice("Never without me:".length).trim() : undefined,
       source,
       sectionText: `## ${title}\n${rest.join("\n").trim()}\n`,
+      inputs,
+      tools,
+      rules,
+      exceptions,
+      qualityBar,
+      goodExample,
+      badExample,
+      approvalPoints,
+      cadence,
+      role,
     });
   }
 
@@ -99,7 +188,7 @@ function assertNoPii(body: string): void {
   }
 }
 
-export function importWorkflows(ctx: Ctx, path: string): { ok: true; imported: number; duplicate: number } {
+export function importWorkflows(ctx: Ctx, path: string): { ok: true; imported: number; duplicate: number; incomplete: IncompleteWorkflow[] } {
   loadConfig(ctx); // enforces initialized factory
   const body = readFileSync(path, "utf8");
   assertNoPii(body);
@@ -111,8 +200,23 @@ export function importWorkflows(ctx: Ctx, path: string): { ok: true; imported: n
   let duplicate = 0;
   let prev = readEvents(ctx).at(-1);
 
+  const incomplete: IncompleteWorkflow[] = [];
+
   for (const wf of workflows) {
     const id = slug(wf.title);
+
+    const missing: string[] = [];
+    if (wf.inputs === undefined) missing.push("Inputs");
+    if (wf.tools === undefined) missing.push("Tools");
+    if (wf.rules === undefined) missing.push("Rules");
+    if (wf.exceptions === undefined) missing.push("Exceptions");
+    if (wf.qualityBar === undefined) missing.push("Quality bar");
+    if (wf.goodExample === undefined) missing.push("Good example");
+    if (wf.badExample === undefined) missing.push("Bad example");
+    if (missing.length > 0) {
+      incomplete.push({ id, missing });
+    }
+
     const target = join(dir, `${id}.md`);
     const content = wf.sectionText;
     const hash = sha256(content);
@@ -134,5 +238,5 @@ export function importWorkflows(ctx: Ctx, path: string): { ok: true; imported: n
     imported++;
   }
 
-  return { ok: true, imported, duplicate };
+  return { ok: true, imported, duplicate, incomplete };
 }

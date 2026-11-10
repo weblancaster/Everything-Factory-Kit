@@ -44,6 +44,14 @@ Ask one question at a time:
 1. What do you do?
 2. What recurring work do you do?
 3. For each workflow: trigger, steps, who/what checks it, what done means, where it ships.
+   - What inputs does this workflow need?
+   - What tools do you use?
+   - What decision rules do you follow ("if X, I do Y")?
+   - What exceptions come up and how do you handle them?
+   - What does good look like (the quality bar)?
+   - Can you describe one good and one bad example (described, no private data)?
+   - What approval points exist before shipping?
+   - What is the cadence (daily, weekly, per event)?
 4. What must never happen without you?
 
 Then reflect back a numbered workflow list and ask for confirmation.
@@ -66,12 +74,26 @@ Trigger: <text>
 Steps:
 1. <step>
 2. <step>
+Inputs: <comma-separated_names>   # optional
+Tools: <text>                     # optional
+Rules:                            # optional
+- <rule>
+Exceptions:                       # optional
+- <exception>
+Quality bar: <text>               # optional
+Good example: <text>              # optional
+Bad example: <text>               # optional
+Approval points: <text>           # optional
+Cadence: <text>                   # optional
+Role: <name>                      # optional
 Checked by: <text>
 Done when: <text>
 Ships to: <text>
-Never without me: <text>   # optional
+Never without me: <text>          # optional
 Source: <text>
 ```
+
+After import, ask about each field listed in `incomplete` (one question at a time), update workflows.md, and re-import.
 
 ## 5) Build
 
@@ -138,7 +160,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 ### import-workflows
 - Usage: `efk import-workflows <workflows.md>`
 - Flags: (none)
-- JSON output: {"ok":true,"imported":N,"duplicate":N}
+- JSON output: {"ok":true,"imported":N,"duplicate":N,"incomplete":[{id,missing}]}
 - Supports --op-id: yes
 
 ### plan
