@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli, mkCtx, readJson } from "./helpers";
 import { HUMAN_VERBS } from "../src/commands/registry";
+import { renderAgentsMd } from "../src/render";
 
 const REPO = join(import.meta.dir, "..");
 const DRAFT = join(REPO, "factory", "draft.yaml");
@@ -244,8 +245,13 @@ describe("scripts", () => {
   const SYNC = join(REPO, "scripts", "factory-sync.sh");
 
   test("factory draft index byte-equals FACTORY.md and AGENTS.md renders Human proxy verbs from registry", async () => {
-    const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as { index: string };
+    const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as { index: string; approval?: "chat" | "tty"; plan_review?: { required?: boolean } };
     expect(draft.index).toBe(readFileSync(join(REPO, "FACTORY.md"), "utf8"));
+    expect(readFileSync(join(REPO, "AGENTS.md"), "utf8")).toBe(renderAgentsMd(
+      draft.index,
+      draft.approval ?? "tty",
+      draft.plan_review?.required === true,
+    ));
 
     const ctx = mkCtx();
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });

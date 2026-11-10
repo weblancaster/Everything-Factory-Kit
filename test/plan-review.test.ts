@@ -13,14 +13,15 @@ type Obj = Record<string, unknown>;
 function writeDraft(
   ctxRoot: string,
   workerCmd: string,
-  opts: { model?: string; approval?: "chat" | "tty"; required?: boolean } = {},
+  opts: { model?: string; approval?: "chat" | "tty"; required?: boolean; planEnvAllow?: string[]; adapterRoleEnvAllow?: string[]; bindAdapterToPlanRole?: boolean } = {},
 ): string {
   const draft: Obj = {
     name: "review-factory",
     approval: opts.approval ?? "chat",
     index: "# R",
     roles: [
-      { id: "planner", stage: "PLAN", adapter: "plan-agent", env_allow: ["PATH"] },
+      { id: "planner", stage: "PLAN", ...(opts.bindAdapterToPlanRole === false ? {} : { adapter: "plan-agent" }), env_allow: opts.planEnvAllow ?? ["PATH"] },
+      ...(opts.bindAdapterToPlanRole === false ? [{ id: "plan-runner", stage: "VERIFY", adapter: "plan-agent", env_allow: opts.adapterRoleEnvAllow ?? ["PATH"] }] : []),
       { id: "engineer", stage: "PRODUCE" },
       { id: "reviewer", stage: "VERIFY" },
       { id: "releaser", stage: "RELEASE" },
@@ -188,6 +189,31 @@ describe("plan review", () => {
       release: { command: "true" },
     }));
     expect(errCode(await cli(ctx, "validate", bad2))).toBe("CONFIG_INVALID");
+  });
+
+  test("doctor warns when plan-review env_allow omits PATH (adapter-bound role or PLAN fallback)", async () => {
+    const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`;
+
+    const missingOnPlan = mkCtx();
+    expect((await cli(missingOnPlan, "init", "--from", writeDraft(missingOnPlan.root, cmd, { planEnvAllow: ["HOME"] }))).code).toBe(0);
+    const d1 = await cli(missingOnPlan, "doctor");
+    expect(d1.out).toContain("WARN PLAN_REVIEW_ENV_NO_PATH");
+    expect(d1.out).toContain("role planner");
+
+    const missingOnAdapterRole = mkCtx();
+    expect((await cli(
+      missingOnAdapterRole,
+      "init",
+      "--from",
+      writeDraft(missingOnAdapterRole.root, cmd, { bindAdapterToPlanRole: false, planEnvAllow: ["PATH"], adapterRoleEnvAllow: ["HOME"] }),
+    )).code).toBe(0);
+    const d2 = await cli(missingOnAdapterRole, "doctor");
+    expect(d2.out).toContain("WARN PLAN_REVIEW_ENV_NO_PATH");
+    expect(d2.out).toContain("role plan-runner");
+
+    const hasPath = mkCtx();
+    expect((await cli(hasPath, "init", "--from", writeDraft(hasPath.root, cmd, { bindAdapterToPlanRole: false, adapterRoleEnvAllow: ["PATH", "HOME"] }))).code).toBe(0);
+    expect((await cli(hasPath, "doctor")).out).not.toContain("PLAN_REVIEW_ENV_NO_PATH");
   });
 
   test("when plan_review is absent, approve and pending behave like today", async () => {

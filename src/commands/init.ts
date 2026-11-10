@@ -28,7 +28,8 @@ export function init(ctx: Ctx, draftPath: string): void {
   writeFileSync(fpath(ctx, "efk.yaml"), `${JSON.stringify({ ...rest, roles, checks }, null, 2)}\n`); // JSON is valid YAML
   const factoryMd = typeof index === "string" ? index : `# ${cfg.name}\n`;
   writeFileSync(join(ctx.root, "FACTORY.md"), factoryMd);
-  if (!existsSync(join(ctx.root, "AGENTS.md"))) writeFileSync(join(ctx.root, "AGENTS.md"), renderAgentsMd(factoryMd, cfg.approval)); // never clobbers a hand-written AGENTS.md
+  if (!existsSync(join(ctx.root, "AGENTS.md")))
+    writeFileSync(join(ctx.root, "AGENTS.md"), renderAgentsMd(factoryMd, cfg.approval, cfg.plan_review?.required === true)); // never clobbers a hand-written AGENTS.md
   writeFileSync(fpath(ctx, "events.jsonl"), "");
   writeFileSync(fpath(ctx, "format"), "3\n");
   writeFileSync(fpath(ctx, "lessons.jsonl"), "");
