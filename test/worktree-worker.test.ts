@@ -44,8 +44,16 @@ function fixture() {
   chmodSync(stub, 0o755);
   return { base, root, artifacts, runDir, log, stub };
 }
-const run = (f: ReturnType<typeof fixture>, mode: string, stubExit = 0) =>
-  sh([SCRIPT, mode, f.root, f.runDir, f.artifacts, "--", f.stub], f.root, { EFK_RUN_ID: "r1", STUB_EXIT: String(stubExit) });
+const run = (
+  f: ReturnType<typeof fixture>,
+  mode: string,
+  options: { stubExit?: number; runId?: string; stub?: string; env?: Record<string, string> } = {},
+) =>
+  sh([SCRIPT, mode, f.root, f.runDir, f.artifacts, "--", options.stub ?? f.stub], f.root, {
+    EFK_RUN_ID: options.runId ?? "r1",
+    STUB_EXIT: String(options.stubExit ?? 0),
+    ...(options.env ?? {}),
+  });
 
 describe("worktree worker", () => {
   test("AC-1 build: cwd is .worktrees/<run> on branch efk/run-<run>", () => {
@@ -131,9 +139,38 @@ describe("worktree worker", () => {
   test("AC-3 cleanup and AC-4 exit code, for exit 0, 1 and 7", () => {
     for (const code of [0, 1, 7]) {
       const f = fixture();
-      expect(run(f, "build", code).code).toBe(code);
+      expect(run(f, "build", { stubExit: code }).code).toBe(code);
       expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
     }
+  });
+
+  test("stale git setup lock is reclaimed", () => {
+    const f = fixture();
+    const lockDir = join(f.root, ".worktrees", ".git.lock");
+    mkdirSync(lockDir, { recursive: true });
+    writeFileSync(join(lockDir, "pid"), "999999\n");
+
+    const r = run(f, "build");
+    expect(r.code).toBe(0);
+    expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
+  });
+
+  test("git setup lock is released before worker command runs", () => {
+    const f = fixture();
+    const lockCheckStub = join(f.base, "lock_check_stub.sh");
+    writeFileSync(
+      lockCheckStub,
+      `#!/bin/sh
+if [ -d "$LOCK_DIR" ]; then
+  exit 9
+fi
+{ pwd; git rev-parse --abbrev-ref HEAD; git rev-parse HEAD; } > "${f.log}"
+`,
+    );
+    chmodSync(lockCheckStub, 0o755);
+
+    const r = run(f, "build", { stub: lockCheckStub, env: { LOCK_DIR: join(f.root, ".worktrees", ".git.lock") } });
+    expect(r.code).toBe(0);
   });
 });
 
