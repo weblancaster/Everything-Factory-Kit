@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli, confirmFor, draft, errCode, fakePrompter, mkCtx, writePlan, echoPhrase, env } from "./helpers";
+import { EfkError, ERROR_CODES } from "../src/errors";
 import { scrubString } from "../src/scrub";
 import pkg from "../package.json";
 import { buildEvent, readEvents, readEventsAt, validateEvent } from "../src/events";
@@ -37,7 +38,48 @@ async function withUnsetWorkerEnv<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 describe("topology (AC-3, AC-4, AC-15)", () => {
-  test("4 PRODUCE", () => fail((d) => ((d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE"), role("c", "PRODUCE")), undefined), "PRODUCERS_GT_3"));
+  test("4 PRODUCE default limit -> PRODUCERS_GT_3", () => fail((d) => ((d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE"), role("c", "PRODUCE")), undefined), "PRODUCERS_GT_3"));
+  test("4 PRODUCE with limits.max_producers: 4 passes init and records limits in efk.yaml", async () => {
+    const ctx = mkCtx();
+    const p = draft(ctx, (d) => {
+      d.limits = { max_producers: 4 };
+      (d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE"), role("c", "PRODUCE"));
+    });
+    const r = await cli(ctx, "init", "--from", p);
+    expect(r.code).toBe(0);
+    const saved = JSON.parse(readFileSync(join(ctx.root, ".factory/efk.yaml"), "utf8")) as Record<string, unknown>;
+    expect(saved.limits).toEqual({ max_producers: 4 });
+  });
+  test("PRODUCE count exceeding custom max_producers -> PRODUCERS_GT_3", () =>
+    fail((d) => {
+      d.limits = { max_producers: 2 };
+      (d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE")); // 3 PRODUCE roles total
+    }, "PRODUCERS_GT_3"));
+  test("limits.max_producers invalid values -> CONFIG_INVALID", async () => {
+    await fail((d) => { d.limits = { max_producers: 0 }; }, "CONFIG_INVALID");
+    await fail((d) => { d.limits = { max_producers: 13 }; }, "CONFIG_INVALID");
+    await fail((d) => { d.limits = { max_producers: 3.5 }; }, "CONFIG_INVALID");
+    await fail((d) => { d.limits = { max_producers: "3" as unknown as number }; }, "CONFIG_INVALID");
+    await fail((d) => { d.limits = "not-an-object" as unknown as Record<string, unknown>; }, "CONFIG_INVALID");
+  });
+  test("PRODUCERS_GT_3 message and remediation format", async () => {
+    expect(ERROR_CODES.PRODUCERS_GT_3).toBe("Merge roles, or raise limits.max_producers (max 12).");
+    const err = new EfkError("PRODUCERS_GT_3", "at most 4 PRODUCE roles (limits.max_producers), found 5");
+    expect(err.code).toBe("PRODUCERS_GT_3");
+    expect(err.message).toBe("at most 4 PRODUCE roles (limits.max_producers), found 5");
+    expect(err.remediation).toBe("Merge roles, or raise limits.max_producers (max 12).");
+
+    const ctx = mkCtx();
+    const p = draft(ctx, (d) => {
+      d.limits = { max_producers: 4 };
+      (d.roles as unknown[]).push(role("a", "PRODUCE"), role("b", "PRODUCE"), role("c", "PRODUCE"), role("d", "PRODUCE")); // 5 PRODUCE roles
+    });
+    const r = await cli(ctx, "init", "--from", p);
+    expect(r.code).toBe(1);
+    const parsed = JSON.parse(r.err) as { error_code: string; message: string; remediation: string };
+    expect(parsed.error_code).toBe("PRODUCERS_GT_3");
+    expect(parsed.message).toContain("at most 4 PRODUCE roles (limits.max_producers), found 5");
+  });
   test("0 VERIFY", () => fail((d) => (d.roles = (d.roles as { stage: string }[]).filter((r) => r.stage !== "VERIFY")), "NO_VERIFIER"));
   test("2 PLAN", () => fail((d) => (d.roles as unknown[]).push(role("pm2", "PLAN")), "PLAN_ROLE_COUNT"));
   test("0 script checks", () => fail((d) => (d.checks = []), "NO_DETERMINISTIC_CHECK"));

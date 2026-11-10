@@ -100,7 +100,7 @@ Mapping rules:
 | Pull mode | use pull mode workers |
 | Budgets | `wall_sec: 1800`, `claim_ttl_sec: 3600`, `max_active_runs: 2` |
 | Check | save `efk guide --check-template` output to `checks/check-nonempty.ts` unchanged, and set checks to exactly `{ id: artifact-nonempty, kind: script, command: "bun .factory/checks/check-nonempty.ts", timeout_sec: 20, file: checks/check-nonempty.ts }` |
-| More than 3 workflows | group similar workflows into at most 3 producer roles; ask only if grouping is unclear |
+| More than 3 workflows | group similar workflows into at most 3 producer roles (or raise `limits.max_producers` up to 12); ask only if grouping is unclear |
 | Chat-only app | list skill links in workflows.md (the user approves role prompts later in their own terminal) |
 
 ## 6) Files path
@@ -381,7 +381,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `PLAN_REVIEW_NOT_INDEPENDENT`: Use a reviewer adapter with a different known model family than the plan author (or pass --allow-unknown-author when allowed).
 - `PLAN_ROLE_COUNT`: Define exactly one PLAN role.
 - `PORT_IN_USE`: Pick another port with `--port`.
-- `PRODUCERS_GT_3`: Use at most three PRODUCE roles.
+- `PRODUCERS_GT_3`: Merge roles, or raise limits.max_producers (max 12).
 - `PROPOSAL_EXISTS`: Wait a minute or delete the old proposal in .factory/proposals/.
 - `RELEASE_HOOK_FAILED`: Fix the release hook, then run `efk pending --json` and `efk unblock <task_id>` with its `--confirm` token.
 - `RESULT_INVALID`: Write `.factory/runs/<run>/result.json` with valid shape and paths.
