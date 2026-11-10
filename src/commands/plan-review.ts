@@ -17,6 +17,11 @@ const PLAN_REVIEW_RUBRIC = [
   { id: "PR-4", criterion: "one task per sequenced task, and the PR base and prerequisites are stated" },
   { id: "PR-5", criterion: "the plan matches the current code (cites paths that exist, does not duplicate shipped behaviour)" },
   { id: "PR-6", criterion: "no secrets or out-of-scope work" },
+  {
+    id: "PR-7",
+    criterion:
+      "each acceptance criterion names one checkable behaviour or lists its sub-cases explicitly, and none requires evidence that only exists after the verifier runs (for example efk's own L1 check output)",
+  },
 ] as const;
 
 type ReviewCriterion = { id: string; score: 0 | 1; citation: string };
