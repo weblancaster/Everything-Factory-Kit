@@ -45,3 +45,23 @@ With `approval: chat`, the human talks to an AI session and the AI runs every ef
 `confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; and for `role`, the role prompt file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.
 
 Reviewer lease: `next --role <verify-role>` emits `review_claimed` for the selected `submitted` task and sets `lease_expires_at` to `now + budgets.wall_sec`; task status stays `submitted`. While that lease is still live, other verifier pulls skip the task; if all submitted tasks are leased, `next` returns `{"task":null}`. Lease state is derived in replay (`review_lease_expires_at`) and is cleared by later `verified_pass`, `verified_fail`, `review_failed`, `requeued`, `blocked*`, or `reverify` events for that task.
+
+## Running in the background
+
+`efk daemon [--once] [--interval <sec>]` (default interval 30s, minimum 5s) runs one supervised loop that keeps the factory moving.
+
+Each tick runs in this sequence:
+1. **Plan review**: for each plan with `plan_review` configured where the latest sha256 has no review verdict, runs `planReview(ctx, id)`. Errors are recorded in the tick log rather than thrown.
+2. **Workers**: runs in two sequential phases:
+   - Phase 1: concurrently invokes `runLoop(ctx, role, {once: true})` (`Promise.allSettled`) across all PRODUCE roles with a `mode: run` adapter.
+   - Phase 2: then does the same for all VERIFY roles with a `mode: run` adapter. Work submitted in phase 1 can thus be verified in the same tick. `MAX_ACTIVE_RUNS` is respected and not treated as an error; rejected promises are logged in `last_tick.errors`.
+3. **Release**: calls `release(ctx, run)` for each task in `verified_pass` with tier `AUTO` or `REVIEWED`. Tasks with `HUMAN` or `FOUNDER` tiers are never released automatically.
+
+Daemon properties and lifecycle:
+- **Agent actor**: daemon runs with actor `agent:daemon` (or the agent actor specified in `EFK_ACTOR`). Setting `EFK_ACTOR=human:...` is refused with USAGE "daemon runs as an agent".
+- **Safety**: never executes human verbs (`approve`, `roles approve`, `unblock`, `unlock`, or human-tier releases).
+- **Single instance**: writes `.factory/daemon.pid`; if a live pid is found, startup aborts with `DAEMON_RUNNING`. Stale pid files are automatically replaced.
+- **Heartbeat**: writes `.factory/daemon.json` after every tick via atomic rename (`{pid, started_at, last_tick_at, ticks, last_tick: {plan_reviews, runs, releases, errors: [{step, code}]}}`).
+- **Shutdown**: on `SIGINT` or `SIGTERM`, finishes the current tick, removes `daemon.pid`, and exits 0. `--once` runs a single tick and exits cleanly.
+- **Status & UI**: `efk daemon status` prints `daemon.json` plus `running: boolean`. `efk watch` includes daemon status in its view model and displays a status indicator in the header.
+
