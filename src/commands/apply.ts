@@ -214,7 +214,7 @@ export async function apply(
   // Pre-validate draft syntax & structure
   const draftCfg = validateDraft(draftPath);
   const currentCfg = loadConfig(ctx);
-  const { fullSha, token } = computeDraftHash(draftPath);
+  const { token } = computeDraftHash(draftPath);
   const changes = diffDraft(currentCfg, draftCfg);
 
   const hasApprovalFlags = opts.byChat || Boolean(opts.quote) || Boolean(opts.confirm);
@@ -250,17 +250,21 @@ export async function apply(
   }
 
   return mutate(ctx, (tx) => {
-    // Re-verify busy checks under the lock
-    assertApplyNotBusy(tx.board(), draftCfg);
-    assertConfirm(opts as { byChat: boolean; confirm?: string }, token, what);
+    // Re-hash draft under the lock to detect any modifications during approval
+    const freshHash = computeDraftHash(draftPath);
+    assertConfirm(opts as { byChat: boolean; confirm?: string }, freshHash.token, what);
+
+    // Re-verify busy checks under the lock with fresh draft config if needed
+    const freshDraftCfg = validateDraft(draftPath);
+    assertApplyNotBusy(tx.board(), freshDraftCfg);
 
     // Write new config files
-    writeFactoryConfig(ctx, draftPath, draftCfg, "apply");
+    writeFactoryConfig(ctx, draftPath, freshDraftCfg, "apply");
 
     // Emit config_applied event
     tx.emit({
       event: "config_applied",
-      config_sha256: fullSha,
+      config_sha256: freshHash.fullSha,
       approved_via: proof.approved_via,
       quote_sha256: proof.quote_sha256,
       challenge_sha256: proof.challenge_sha256,

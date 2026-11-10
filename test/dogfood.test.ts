@@ -285,9 +285,22 @@ describe("scripts", () => {
 
   test("factory-sync on a drained board applies the draft and preserves board", async () => {
     const { ctx, draft } = await factoryWith(false);
+    // Add a plan so the board has plan and task state to preserve
+    const plan = join(ctx.root, "plan.yaml");
+    writeFileSync(plan, "id: p1\ntier: AUTO\ntasks:\n  - id: t\n    role: engineer\n    description: x\n    checks: [pr-gates]\n    rubric:\n      - { id: R1, criterion: c }\n");
+    await cli(ctx, "plan", "add", plan);
+
+    const boardBefore = JSON.parse(readFileSync(join(ctx.root, ".factory", "board.json"), "utf8")) as { plans: Record<string, unknown>; tasks: Record<string, unknown> };
+    expect(boardBefore.plans.p1).toBeDefined();
+
     const r = sh(["bash", SYNC], REPO, { EFK_ROOT: ctx.root, EFK_DRAFT: draft });
     expect(r.exitCode).toBe(0);
     expect(existsSync(join(ctx.root, ".factory", "efk.yaml"))).toBe(true);
+
+    const boardAfter = JSON.parse(readFileSync(join(ctx.root, ".factory", "board.json"), "utf8")) as { plans: Record<string, unknown>; tasks: Record<string, unknown> };
+    expect(boardAfter.plans).toEqual(boardBefore.plans);
+    expect(boardAfter.tasks).toEqual(boardBefore.tasks);
+
     const events = readFileSync(join(ctx.root, ".factory", "events.jsonl"), "utf8");
     expect(events).toContain("config_applied");
   });
