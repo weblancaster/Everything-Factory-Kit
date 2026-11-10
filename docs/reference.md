@@ -2,9 +2,8 @@
 
 Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory/events.jsonl`; `board.json` is `replay(events)`.
 
-Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
-Additional verbs: `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]`.
-`pending [--json]` lists every decision waiting on a human (unapproved plans, HUMAN/FOUNDER releases, blocked tasks, gated role prompts) with a `confirm` token and the exact command; it is read-only.
+Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
+`pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, and `unblock` when `approval: chat` is enabled.
 Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved.
 
@@ -42,4 +41,4 @@ With `approval: chat`, the human talks to an AI session and the AI runs every ef
 2. The AI shows the human each item's `summary` and asks about that one item. Only a clear yes about that item counts; anything unclear is a no.
 3. The AI runs the item's `command` with `--quote` set to the human's exact words and `--confirm` set to the item's token.
 
-`confirm` is the first 8 hex characters of sha256 over the exact content being approved: the plan body for `plan`; `pr.json` head_sha + `\n` + `verdict.json` bytes for `release`; `task_id + \n + status + \n + attempt + \n + last_error` for `blocked`; and the role prompt file for `role`. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`).
+`confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; and for `role`, the role prompt file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.

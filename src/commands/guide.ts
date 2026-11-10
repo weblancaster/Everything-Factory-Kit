@@ -35,7 +35,7 @@ export function renderReference(): string {
     "- Approval words must come from the user.",
     `- Human-decision verbs: ${humanVerbs}.`,
     "- `--by-chat` is only for factories set to chat approval.",
-    "- In chat mode, run `efk pending --json`, show the human each item's summary, then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).",
+    "- In chat mode, run `efk pending --json`, show the human each item's summary (plan summaries include review notes after independent plan review passes), then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).",
     "- Workers never perform chat approvals.",
   ].join("\n");
 }

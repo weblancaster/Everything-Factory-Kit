@@ -91,7 +91,7 @@ describe("efk pending (self-39)", () => {
     expect(plan.summary).toContain("tasks: build");
     expect(plan.summary).toContain("1 rubric criteria");
     expect(plan.confirm).toMatch(/^[0-9a-f]{8}$/);
-    expect(plan.confirm).toBe(sha256(replay(readEvents(ctx)).plans.p1!.plan_body!).slice(0, 8));
+    expect(plan.confirm).toBe(sha256(`${replay(readEvents(ctx)).plans.p1!.plan_body!}\n`).slice(0, 8));
     expect(plan.command).toBe(`efk approve p1 --by-chat --quote "<human's exact words>" --confirm ${plan.confirm}`);
 
     await approvePlanByChat(ctx);

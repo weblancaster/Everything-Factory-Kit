@@ -17,6 +17,10 @@ export type PlanState = {
   plan_body: string | null;
   challenge_sha256: string | null;
   quote: string | null;
+  review_verdict: "pass" | "fail" | null;
+  reviewed_sha256: string | null;
+  reviewer_model: string | null;
+  review_note_count: number;
 };
 
 export type RoleReference = { sha: string; url: string; note: string | null; tier: "official" | "skills.sh" | "community" };
@@ -58,11 +62,19 @@ export function replay(events: readonly Envelope[]): Board {
         plan_body: null,
         challenge_sha256: null,
         quote: null,
+        review_verdict: null,
+        reviewed_sha256: null,
+        reviewer_model: null,
+        review_note_count: 0,
       };
       board.plans[e.plan_id] = {
         ...prev,
         latest_sha256: e.plan_sha256 ?? prev.latest_sha256,
         plan_body: e.plan_body ?? prev.plan_body,
+        review_verdict: null,
+        reviewed_sha256: null,
+        reviewer_model: null,
+        review_note_count: 0,
       };
     }
     if (e.event === "plan_approved" && e.plan_id) {
@@ -75,6 +87,10 @@ export function replay(events: readonly Envelope[]): Board {
         plan_body: null,
         challenge_sha256: null,
         quote: null,
+        review_verdict: null,
+        reviewed_sha256: null,
+        reviewer_model: null,
+        review_note_count: 0,
       };
       board.plans[e.plan_id] = {
         ...prev,
@@ -83,6 +99,28 @@ export function replay(events: readonly Envelope[]): Board {
         approved_sha256: e.plan_sha256 ?? prev.approved_sha256,
         challenge_sha256: e.challenge_sha256 ?? null,
         quote: e.quote ?? null,
+      };
+    }
+    if (e.event === "plan_reviewed" && e.plan_id) {
+      const prev = board.plans[e.plan_id] ?? {
+        approved_at: null,
+        approved_via: null,
+        latest_sha256: null,
+        approved_sha256: null,
+        plan_body: null,
+        challenge_sha256: null,
+        quote: null,
+        review_verdict: null,
+        reviewed_sha256: null,
+        reviewer_model: null,
+        review_note_count: 0,
+      };
+      board.plans[e.plan_id] = {
+        ...prev,
+        review_verdict: e.review_verdict === "pass" || e.review_verdict === "fail" ? e.review_verdict : prev.review_verdict,
+        reviewed_sha256: e.reviewed_sha256 ?? prev.reviewed_sha256,
+        reviewer_model: e.reviewer_model ?? e.model ?? prev.reviewer_model,
+        review_note_count: typeof e.note_count === "number" ? e.note_count : prev.review_note_count,
       };
     }
     if (e.event === "skill_referenced" && e.role && e.skill_source && e.skill_sha && e.skill_url) {

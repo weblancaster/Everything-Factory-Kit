@@ -125,6 +125,7 @@ const approvalLabel = (e: Envelope): string => {
 const LABELS: Record<EventName, (e: Envelope) => string> = {
   plan_added: (e) => `Plan ${e.plan_id ?? "(unknown)"} added`,
   plan_approved: (e) => `Plan ${e.plan_id ?? "(unknown)"} approved ${approvalLabel(e)}`,
+  plan_reviewed: (e) => `Plan ${e.plan_id ?? "(unknown)"} review ${e.review_verdict ?? "(unknown)"}`,
   task_queued: (e) => `${e.task_id ?? "(task)"} queued for ${e.role ?? "worker"}`,
   claimed: (e) => `${e.role ?? "worker"} picked up ${e.task_id ?? "(task)"} (attempt ${e.attempt ?? 0})`,
   submitted: (e) => `${e.task_id ?? "(task)"} submitted`,
@@ -282,7 +283,6 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const verifyRole = cfg.roles.find((r) => r.stage === "VERIFY")?.id ?? null;
 
   const planAdded = new Map<string, Envelope>();
-  const planApproved = new Set<string>();
   const taskMeta = new Map<string, TaskMeta>();
   const claimedAt = new Map<string, number>();
   const claimedAtByTask = new Map<string, number>();
@@ -304,8 +304,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const runVerdictCounts = new Map<string, { pass: boolean; l1: Array<{ id: string; code: number }>; l2: Array<{ id: string; score: number }> }>();
 
   for (const e of picked) {
-    if (e.event === "plan_added" && e.plan_id) planAdded.set(e.plan_id, e);
-    if (e.event === "plan_approved" && e.plan_id) planApproved.add(e.plan_id);
+    if ((e.event === "plan_added" || e.event === "plan_revised") && e.plan_id) planAdded.set(e.plan_id, e);
 
     if (e.task_id) {
       const list = taskEvents.get(e.task_id) ?? [];
@@ -366,13 +365,27 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   }
 
   const releaseTier = new Set(["HUMAN", "FOUNDER", "REVIEWED"]);
+  const planAwaitsApproval = (planId: string): boolean => {
+    const p = board.plans[planId];
+    if (!p) return false;
+    if (p.approved_at === null) return true;
+    return p.latest_sha256 !== p.approved_sha256;
+  };
+  const planReviewState = (planId: string): "in review" | "review failed" | "reviewed" => {
+    const p = board.plans[planId];
+    if (!cfg.plan_review?.required) return "reviewed";
+    if (!p || !p.latest_sha256) return "in review";
+    if (p.review_verdict === "pass" && p.reviewed_sha256 === p.latest_sha256) return "reviewed";
+    if (p.review_verdict === "fail" && p.reviewed_sha256 === p.latest_sha256) return "review failed";
+    return "in review";
+  };
   const runPathHelp = (runId: string, errorCode: string | null) =>
     `See .factory/runs/${runId}/ — re-plan or resume${errorCode ? ` (${errorCode})` : ""}`;
 
   const tokens: Token[] = [];
 
   for (const [planId, e] of planAdded.entries()) {
-    if (planApproved.has(planId)) continue;
+    if (!planAwaitsApproval(planId)) continue;
     tokens.push({
       task_id: `plan:${planId}`,
       plan_id: planId,
@@ -405,7 +418,12 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
 
   tokens.sort((a, b) => a.task_id.localeCompare(b.task_id));
 
-  const approveWaiting = [...planAdded.keys()].filter((id) => !planApproved.has(id));
+  const approveWaiting = [...planAdded.keys()].filter((id) => {
+    if (!planAwaitsApproval(id)) return false;
+    if (!cfg.plan_review?.required) return true;
+    const p = board.plans[id];
+    return Boolean(p && p.review_verdict === "pass" && p.reviewed_sha256 === p.latest_sha256);
+  });
 
   const nowMs = now.getTime();
 
@@ -543,13 +561,14 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   const pipeline: View["pipeline"] = { planning: [], producing: [], verifying: [], releasing: [], released: [] };
 
   for (const [planId, e] of planAdded.entries()) {
-    if (planApproved.has(planId)) continue;
+    if (!planAwaitsApproval(planId)) continue;
     const elapsed = Math.max(0, nowMs - Date.parse(e.ts));
+    const reviewState = planReviewState(planId);
     pipeline.planning.push({
       task_id: `plan:${planId}`,
       plan_id: planId,
       tier: e.tier ?? "AUTO",
-      state_label: "Waiting for you",
+      state_label: reviewState === "reviewed" ? "Waiting for you" : reviewState === "review failed" ? "Review failed" : "In review",
       role: "planner",
       model: null,
       attempt: 0,

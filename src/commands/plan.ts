@@ -6,6 +6,7 @@ import { mutate, effectiveTier } from "../state";
 import { parsePlan } from "../plan";
 import { loadConfig } from "../config";
 import { scrubString } from "../scrub";
+import { resolveCurrentModel } from "../model-family";
 
 export function planAdd(ctx: Ctx, file: string): string {
   const cfg = loadConfig(ctx);
@@ -17,7 +18,14 @@ export function planAdd(ctx: Ctx, file: string): string {
   const planSha = sha256(scrubbed);
   mutate(ctx, (tx) => {
     const existing = tx.board().plans[plan.id];
-    tx.emit({ event: existing ? "plan_revised" : "plan_added", plan_id: plan.id, tier: plan.tier, plan_body: scrubbed, plan_sha256: planSha });
+    tx.emit({
+      event: existing ? "plan_revised" : "plan_added",
+      plan_id: plan.id,
+      tier: plan.tier,
+      plan_body: scrubbed,
+      plan_sha256: planSha,
+      author_model: resolveCurrentModel(ctx.model),
+    });
 
     // After revision, re-approval should enqueue/cancel unstarted tasks based on the new plan.
     const b = tx.board();

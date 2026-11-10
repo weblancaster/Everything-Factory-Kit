@@ -80,7 +80,7 @@ Run this order:
 2. Run `efk validate draft.yaml` until it returns `{"ok":true}`.
 3. Run `efk init --from draft.yaml`.
 4. Run `efk import-workflows workflows.md`.
-5. Run `efk guide --plan-template`, fill one smoke task plan, save it as `plan.yaml`, then run `efk plan add plan.yaml && efk approve <plan-id>`.
+5. Run `efk guide --plan-template`, fill one smoke task plan, save it as `plan.yaml`, then run `efk plan add plan.yaml`, `efk plan review <plan-id>`, and only approve after it passes.
 6. Run the smoke task through to `released`.
 7. Before any skills command, set `skills.audit_cmd` (and `skills.audit_model`) in `.factory/efk.yaml` for the harness this setup AI is currently running in:
    - Pi: `pi -p --no-tools --no-session --model {model}` and set `skills.audit_model` to this AI's current model.
@@ -145,6 +145,12 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - Usage: `efk plan add <file>`
 - Flags: (none)
 - JSON output: {"plan_id":"p1"}
+- Supports --op-id: yes
+
+### plan
+- Usage: `efk plan review <plan_id>`
+- Flags: --allow-unknown-author
+- JSON output: {plan_id,plan_sha256,verdict,reviewer_model,blockers,notes,review_path,capsule}
 - Supports --op-id: yes
 
 ### approve
@@ -371,6 +377,8 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `PLAN_INVALID`: Fix plan YAML and rerun the command.
 - `PLAN_NOT_APPROVED`: Run `efk approve <plan_id>` first.
 - `PLAN_NOT_FOUND`: Use an existing plan id.
+- `PLAN_NOT_REVIEWED`: Run `efk plan review <plan_id>` and ensure it passes before approval.
+- `PLAN_REVIEW_NOT_INDEPENDENT`: Use a reviewer adapter with a different known model family than the plan author (or pass --allow-unknown-author when allowed).
 - `PLAN_ROLE_COUNT`: Define exactly one PLAN role.
 - `PORT_IN_USE`: Pick another port with `--port`.
 - `PRODUCERS_GT_3`: Use at most three PRODUCE roles.
@@ -410,6 +418,6 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - Approval words must come from the user.
 - Human-decision verbs: `approve <plan>`, `roles approve <id>`, `release <run>`, `unblock <task_id>`, `unlock --force`.
 - `--by-chat` is only for factories set to chat approval.
-- In chat mode, run `efk pending --json`, show the human each item's summary, then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).
+- In chat mode, run `efk pending --json`, show the human each item's summary (plan summaries include review notes after independent plan review passes), then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).
 - Workers never perform chat approvals.
 <!-- END GENERATED REFERENCE -->
