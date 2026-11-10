@@ -167,15 +167,62 @@ describe("efk reject", () => {
     expect(board.tasks["p1.build"]?.status).toBe("blocked_human");
   });
 
-  test("pending items gain reject_command and formatPending prints it", async () => {
+  test("pending items gain reject_command and formatPending prints it for plan and release", async () => {
     const ctx = await factory("chat");
-    const items = (JSON.parse((await cli(ctx, "pending", "--json")).out) as { items: any[] }).items;
-    expect(items).toHaveLength(1);
-    expect(items[0].reject_command).toBe(`efk reject p1 --by-chat --quote "<human's exact words>" --confirm ${items[0].confirm}`);
+    const planItems = (JSON.parse((await cli(ctx, "pending", "--json")).out) as { items: any[] }).items;
+    expect(planItems).toHaveLength(1);
+    expect(planItems[0].kind).toBe("plan");
+    expect(planItems[0].reject_command).toBe(`efk reject p1 --by-chat --quote "<human's exact words>" --confirm ${planItems[0].confirm}`);
 
-    const text = (await cli(ctx, "pending")).out;
-    expect(text).toContain(`$ efk approve p1 --by-chat --quote "<human's exact words>" --confirm ${items[0].confirm}`);
-    expect(text).toContain(`$ efk reject p1 --by-chat --quote "<human's exact words>" --confirm ${items[0].confirm}`);
+    const planText = (await cli(ctx, "pending")).out;
+    expect(planText).toContain(`$ efk approve p1 --by-chat --quote "<human's exact words>" --confirm ${planItems[0].confirm}`);
+    expect(planText).toContain(`$ efk reject p1 --by-chat --quote "<human's exact words>" --confirm ${planItems[0].confirm}`);
+
+    // Verify release pending item also gains reject_command and formatPending prints it
+    await approvePlanByChat(ctx);
+    const run = await verifiedRun(ctx);
+    const releaseItems = (JSON.parse((await cli(ctx, "pending", "--json")).out) as { items: any[] }).items;
+    const relItem = releaseItems.find((i) => i.kind === "release" && i.id === run);
+    expect(relItem).toBeDefined();
+    expect(relItem?.reject_command).toBe(`efk reject ${run} --by-chat --quote "<human's exact words>" --confirm ${relItem?.confirm}`);
+
+    const releaseText = (await cli(ctx, "pending")).out;
+    expect(releaseText).toContain(`$ efk release ${run} --by-chat --quote "<human's exact words>" --confirm ${relItem?.confirm}`);
+    expect(releaseText).toContain(`$ efk reject ${run} --by-chat --quote "<human's exact words>" --confirm ${relItem?.confirm}`);
+  });
+
+  test("reject enforces APPROVAL_CONFIRM_REQUIRED, APPROVAL_STALE, and refuses worker environments", async () => {
+    const ctx = await factory("chat");
+    // Missing --confirm fails with APPROVAL_CONFIRM_REQUIRED
+    const missingConfirm = await cli(ctx, "reject", "p1", "--reason", "not now", "--by-chat", "--quote", "no");
+    expect(errCode(missingConfirm)).toBe("APPROVAL_CONFIRM_REQUIRED");
+
+    // Stale confirm fails with APPROVAL_STALE
+    const staleConfirm = await cli(ctx, "reject", "p1", "--reason", "not now", "--by-chat", "--quote", "no", "--confirm", "badtoken");
+    expect(errCode(staleConfirm)).toBe("APPROVAL_STALE");
+
+    // Release target missing confirm and stale confirm
+    await approvePlanByChat(ctx);
+    const run = await verifiedRun(ctx);
+    const relConfirm = await confirmFor(ctx, "release", run);
+
+    const relMissingConfirm = await cli(ctx, "reject", run, "--reason", "not now", "--by-chat", "--quote", "no");
+    expect(errCode(relMissingConfirm)).toBe("APPROVAL_CONFIRM_REQUIRED");
+
+    const relStaleConfirm = await cli(ctx, "reject", run, "--reason", "not now", "--by-chat", "--quote", "no", "--confirm", "deadbeef");
+    expect(errCode(relStaleConfirm)).toBe("APPROVAL_STALE");
+
+    // Worker environment refusal: EFK_RUN_ID set
+    process.env.EFK_RUN_ID = run;
+    const workerRunRes = await cli(ctx, "reject", run, "--reason", "from worker", "--by-chat", "--quote", "no", "--confirm", relConfirm);
+    expect(errCode(workerRunRes)).toBe("APPROVAL_FROM_WORKER");
+    delete process.env.EFK_RUN_ID;
+
+    // Worker environment refusal: EFK_CAPSULE_PATH set
+    process.env.EFK_CAPSULE_PATH = "/tmp/fake-capsule.md";
+    const workerCapsuleRes = await cli(ctx, "reject", run, "--reason", "from worker", "--by-chat", "--quote", "no", "--confirm", relConfirm);
+    expect(errCode(workerCapsuleRes)).toBe("APPROVAL_FROM_WORKER");
+    delete process.env.EFK_CAPSULE_PATH;
   });
 
   test("efk improve with rejections only generates proposal with Human rejections and rubric", async () => {
