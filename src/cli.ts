@@ -10,6 +10,7 @@ import { fpath, type Ctx } from "./ctx";
 import { validateDraft } from "./commands/validate";
 import { init, initExample } from "./commands/init";
 import { planAdd } from "./commands/plan";
+import { planReview } from "./commands/plan-review";
 import { approve } from "./commands/approve";
 import { formatPending, pending } from "./commands/pending";
 import { runLoop } from "./commands/run-loop";
@@ -137,6 +138,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" },
+          "allow-unknown-author": { type: "boolean" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -189,9 +191,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "import-workflows": out(importWorkflows(c, resolve(need(a, "workflows.md path")))); break;
       case "plan":
-        if (a !== "add") throw new EfkError("USAGE", "usage: efk plan add <file>", "Use `efk plan add <file>`." );
-        out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
-        break;
+        if (a === "add") {
+          out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
+          break;
+        }
+        if (a === "review") {
+          out(await planReview(c, need(b, "plan id"), { allowUnknownAuthor: values["allow-unknown-author"] }));
+          break;
+        }
+        throw new EfkError("USAGE", "usage: efk plan add <file> | efk plan review <plan_id>", "Run `efk --help`.");
       case "approve": out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm })); break;
       case "pending": {
         const r = pending(c);

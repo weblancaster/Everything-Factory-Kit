@@ -8,6 +8,7 @@ import { replay } from "../replay";
 import { readEvents } from "../events";
 import { sha256 } from "../hash";
 import { planConfirm } from "./pending";
+import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
 
 export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string; confirm?: string } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
   // Preflight before founder challenge.
@@ -17,6 +18,8 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
   const board = replay(events);
   const planState = board.plans[planId];
   if (!planState?.plan_body) throw new EfkError("PLAN_NOT_FOUND", `No plan ${planId}.`, "Run `efk plan add <file>` first.");
+  if (cfg.plan_review?.required && !hasPassingPlanReview(board, planId))
+    throw new EfkError("PLAN_NOT_REVIEWED", `Plan ${planId} does not have a passing independent review for its current content.`, `Run \`efk plan review ${planId}\` and address review blockers first.`);
   if (ctx.opId && events.some((e) => e.event === "plan_approved" && e.op_id === ctx.opId)) return { ok: true, duplicate: true };
   const current = board.state_version;
   if (ctx.expectVersion !== null && current !== ctx.expectVersion)
@@ -24,18 +27,22 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
 
   let proof: ApprovalProof;
   const what = `Plan ${planId}`;
+  const reviewBytes = readPlanReviewBytes(ctx, planId, planState.latest_sha256);
   if (opts.byChat) {
     proof = await humanApprovalProof(ctx, cfg, `Approve plan ${planId}?`, opts);
-    assertConfirm(opts, planConfirm(board, planId), what);
+    assertConfirm(opts, planConfirm(board, planId, reviewBytes), what);
   } else {
-    assertConfirm(opts, planConfirm(board, planId), what);
+    assertConfirm(opts, planConfirm(board, planId, reviewBytes), what);
     const challenge_sha256 = await humanChallenge(ctx, `Approve plan ${planId}?`);
     proof = { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
   }
 
   return mutate(ctx, (tx) => {
-    assertConfirm(opts, planConfirm(tx.board(), planId), what);
+    const latest = tx.board().plans[planId]?.latest_sha256 ?? null;
+    assertConfirm(opts, planConfirm(tx.board(), planId, readPlanReviewBytes(ctx, planId, latest)), what);
     const plan = loadPlan(ctx, tx.cfg, planId);
+    if (tx.cfg.plan_review?.required && !hasPassingPlanReview(tx.board(), planId))
+      throw new EfkError("PLAN_NOT_REVIEWED", `Plan ${planId} does not have a passing independent review for its current content.`, `Run \`efk plan review ${planId}\` and address review blockers first.`);
     const body = tx.board().plans[planId]?.plan_body ?? "";
     const plan_sha256 = sha256(body);
     tx.emit({

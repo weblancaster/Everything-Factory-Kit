@@ -23,6 +23,7 @@ export type Config = {
   checks: Check[];
   budgets: { claim_ttl_sec: number; wall_sec: number; max_active_runs: number };
   adapters: Record<string, Adapter>;
+  plan_review?: { adapter: string; required: boolean };
   tiers: { rules: TierRule[] };
   release: { command: string };
   skills: SkillsConfig;
@@ -163,6 +164,19 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
     bad("SKILLS_CONFIG_INVALID", "skills.audit_model must be a non-empty string when set");
   if (audit_cmd?.includes("{model}") && !audit_model)
     bad("SKILLS_CONFIG_INVALID", "skills.audit_cmd uses {model} but skills.audit_model is not set");
+  let plan_review: { adapter: string; required: boolean } | undefined;
+  if (raw.plan_review !== undefined) {
+    if (!isObj(raw.plan_review) || typeof raw.plan_review.adapter !== "string" || raw.plan_review.adapter.trim() === "" || typeof raw.plan_review.required !== "boolean") {
+      bad("CONFIG_INVALID", "plan_review must be { adapter: <name>, required: <bool> }");
+    } else if (!adapters[raw.plan_review.adapter]) {
+      bad("CONFIG_INVALID", `plan_review.adapter ${raw.plan_review.adapter} is not defined under adapters`);
+    } else if (adapters[raw.plan_review.adapter]?.mode !== "run") {
+      bad("CONFIG_INVALID", `plan_review.adapter ${raw.plan_review.adapter} must use mode: run`);
+    } else {
+      plan_review = { adapter: raw.plan_review.adapter, required: raw.plan_review.required };
+    }
+  }
+
   const rules: TierRule[] = [];
   for (const r of isObj(raw.tiers) && Array.isArray(raw.tiers.rules) ? raw.tiers.rules : []) {
     if (!isObj(r) || !isObj(r.match) || !(TIERS as readonly string[]).includes(String(r.min_tier))) {
@@ -197,6 +211,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
         max_active_runs: typeof budgets.max_active_runs === "number" && budgets.max_active_runs >= 1 ? budgets.max_active_runs : 1,
       },
       adapters,
+      ...(plan_review ? { plan_review } : {}),
       tiers: { rules },
       release: { command: release },
       skills: {
