@@ -45,6 +45,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "run-loop", args: "--role <role>", flags: ["--once"], json: "{\"runs\":[...]}", supportsOpId: false },
   { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>", "--json"], json: "text or {skills_audit,findings[,canary,adapter,nonce]}", supportsOpId: false },
   { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
+  { verb: "daemon", args: "", flags: ["--once", "--interval <sec>"], json: "{ok:true}", supportsOpId: false, help: "daemon [--once] [--interval <sec>]   run supervised factory loop" },
+  { verb: "daemon", args: "status", flags: [], json: "{pid,running,started_at,last_tick_at,ticks,last_tick}", supportsOpId: false, help: "daemon status          show daemon status and heartbeat (read-only)" },
   { verb: "render", args: "", flags: [], json: "{\"ok\":true}", supportsOpId: true },
 ] as const;
 

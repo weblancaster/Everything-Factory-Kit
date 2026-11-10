@@ -58,3 +58,22 @@ When claiming a PRODUCE task with `workflow`, `efk next` copies the workflow fil
 
 When `.factory/runs/<run>/intent.md` exists, it is covered by the run contract hash, so modifying it after claim triggers `TAMPER_DETECTED` on submit or verify.
 
+## Running in the background
+
+`efk daemon [--once] [--interval <sec>]` (default interval 30s, minimum 5s) runs one supervised loop that keeps the factory moving.
+
+Each tick runs in this sequence:
+1. **Plan review**: for each plan with `plan_review` configured where the latest sha256 has no review verdict, runs `planReview(ctx, id)`. Errors are recorded in the tick log rather than thrown.
+2. **Workers**: runs in two sequential phases:
+   - Phase 1: concurrently invokes `runLoop(ctx, role, {once: true})` (`Promise.allSettled`) across all PRODUCE roles with a `mode: run` adapter.
+   - Phase 2: then does the same for all VERIFY roles with a `mode: run` adapter. Work submitted in phase 1 can thus be verified in the same tick. `MAX_ACTIVE_RUNS` is respected and not treated as an error; rejected promises are logged in `last_tick.errors`.
+3. **Release**: calls `release(ctx, run)` for each task in `verified_pass` with tier `AUTO` or `REVIEWED`. Tasks with `HUMAN` or `FOUNDER` tiers are never released automatically.
+
+Daemon properties and lifecycle:
+- **Agent actor**: daemon runs with actor `agent:daemon` (or the agent actor specified in `EFK_ACTOR`). Setting `EFK_ACTOR=human:...` is refused with USAGE "daemon runs as an agent".
+- **Safety**: never executes human verbs (`approve`, `roles approve`, `unblock`, `unlock`, or human-tier releases).
+- **Single instance**: writes `.factory/daemon.pid`; if a live pid is found, startup aborts with `DAEMON_RUNNING`. Stale pid files are automatically replaced.
+- **Heartbeat**: writes `.factory/daemon.json` after every tick via atomic rename (`{pid, started_at, last_tick_at, ticks, last_tick: {plan_reviews, runs, releases, errors: [{step, code}]}}`).
+- **Shutdown**: on `SIGINT` or `SIGTERM`, finishes the current tick, removes `daemon.pid`, and exits 0. `--once` runs a single tick and exits cleanly.
+- **Status & UI**: `efk daemon status` prints `daemon.json` plus `running: boolean`. `efk watch` includes daemon status in its view model and displays a status indicator in the header.
+
