@@ -5,6 +5,7 @@ import type { Envelope, EventName, Stage } from "../events";
 import { STAGES } from "../events";
 import { replay, type TaskStatus } from "../replay";
 import { parseActivityLine, readLastBytes, tailLines } from "./tail";
+import { pidAlive } from "../lock";
 
 export type GateId = "approve_plan" | "founder_release";
 export type TokenPos =
@@ -98,6 +99,10 @@ export type View = {
     first_pass_rate: number | null;
     median_ms: number | null;
   }[];
+  daemon?: {
+    running: boolean;
+    last_tick_at: string | null;
+  };
 };
 
 type TaskMeta = {
@@ -876,6 +881,27 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     }))
     .sort((a, b) => a.role.localeCompare(b.role) || (a.adapter ?? "").localeCompare(b.adapter ?? "") || (a.model ?? "").localeCompare(b.model ?? ""));
 
+  let daemonRunning = false;
+  let daemonLastTickAt: string | null = null;
+  const daemonJsonPath = options.root ? join(options.root, ".factory", "daemon.json") : join(".factory", "daemon.json");
+  const daemonPidPath = options.root ? join(options.root, ".factory", "daemon.pid") : join(".factory", "daemon.pid");
+  if (existsSync(daemonPidPath)) {
+    try {
+      const p = Number.parseInt(readFileSync(daemonPidPath, "utf8").trim(), 10);
+      daemonRunning = Number.isInteger(p) && p > 0 && pidAlive(p);
+    } catch {
+      daemonRunning = false;
+    }
+  }
+  if (existsSync(daemonJsonPath)) {
+    try {
+      const raw = JSON.parse(readFileSync(daemonJsonPath, "utf8")) as { last_tick_at?: string; pid?: number };
+      if (typeof raw.last_tick_at === "string") daemonLastTickAt = raw.last_tick_at;
+    } catch {
+      /* noop */
+    }
+  }
+
   return {
     factory: cfg.name,
     seq: picked[picked.length - 1]?.seq ?? 0,
@@ -920,5 +946,9 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
         .slice(0, 3),
     },
     models,
+    daemon: {
+      running: daemonRunning,
+      last_tick_at: daemonLastTickAt,
+    },
   };
 }

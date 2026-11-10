@@ -327,6 +327,18 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - JSON output: script stdout
 - Supports --op-id: no
 
+### daemon
+- Usage: `efk daemon`
+- Flags: --once, --interval <sec>
+- JSON output: {ok:true}
+- Supports --op-id: no
+
+### daemon
+- Usage: `efk daemon status`
+- Flags: (none)
+- JSON output: {pid,running,started_at,last_tick_at,ticks,last_tick}
+- Supports --op-id: no
+
 ### render
 - Usage: `efk render`
 - Flags: (none)
@@ -356,6 +368,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `CHECK_TIMEOUT`: Increase check timeout_sec or speed up check commands.
 - `CLAIM_EXPIRED`: Retry the run; the previous claim timed out.
 - `CONFIG_INVALID`: Fix `.factory/efk.yaml` and retry.
+- `DAEMON_RUNNING`: Wait for the active daemon to finish, or kill its pid and remove `.factory/daemon.pid`.
 - `DRAFT_INVALID`: Fix the draft file and rerun `efk validate`.
 - `ENV_ALLOW_INVALID`: List environment variable names only, never values.
 - `EVENT_LOG_CORRUPT`: Restore `.factory/events.jsonl` from history.
