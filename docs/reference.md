@@ -45,3 +45,12 @@ With `approval: chat`, the human talks to an AI session and the AI runs every ef
 `confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; and for `role`, the role prompt file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.
 
 Reviewer lease: `next --role <verify-role>` emits `review_claimed` for the selected `submitted` task and sets `lease_expires_at` to `now + budgets.wall_sec`; task status stays `submitted`. While that lease is still live, other verifier pulls skip the task; if all submitted tasks are leased, `next` returns `{"task":null}`. Lease state is derived in replay (`review_lease_expires_at`) and is cleared by later `verified_pass`, `verified_fail`, `review_failed`, `requeued`, `blocked*`, or `reverify` events for that task.
+
+## Workflow intent in capsules
+
+Plan tasks may include an optional `workflow: <id>` field (matching `^[a-z0-9-]+$`). When defined, `efk plan add` requires `.factory/workflows/<id>.md` to exist (imported via `efk import-workflows`).
+
+When claiming a PRODUCE task with `workflow`, `efk next` copies the workflow file into `.factory/runs/<run>/intent.md` and inserts a `## Intent (workflow <id>)` section into the producer capsule directly after the task description, followed by instructions to follow the intent and note any conflicts in `result.json`. When claiming a VERIFY task for a run with `intent.md`, `next` inserts a `## Intent` section before `## rubric.json`, instructing the reviewer to score 0 any criterion contradicting that intent.
+
+When `.factory/runs/<run>/intent.md` exists, it is covered by the run contract hash, so modifying it after claim triggers `TAMPER_DETECTED` on submit or verify.
+

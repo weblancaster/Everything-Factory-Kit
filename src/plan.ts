@@ -6,7 +6,14 @@ import type { Ctx } from "./ctx";
 import { planPath } from "./state";
 import { replay } from "./replay";
 
-export type PlanTask = { id: string; role: string; description: string; checks: string[]; rubric: { id: string; criterion: string }[] };
+export type PlanTask = {
+  id: string;
+  role: string;
+  description: string;
+  checks: string[];
+  rubric: { id: string; criterion: string }[];
+  workflow?: string;
+};
 export type Plan = { id: string; tier: Tier; tasks: PlanTask[] };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -28,7 +35,21 @@ export function parsePlan(text: string, cfg: Config): Plan {
     const rubric = (Array.isArray(t.rubric) ? t.rubric : []).flatMap((r) =>
       isObj(r) && typeof r.id === "string" && typeof r.criterion === "string" ? [{ id: r.id, criterion: r.criterion }] : [],
     );
-    tasks.push({ id: t.id, role: t.role, description: typeof t.description === "string" ? t.description : "", checks, rubric });
+    let workflow: string | undefined;
+    if ("workflow" in t && t.workflow !== undefined) {
+      if (typeof t.workflow !== "string" || !/^[a-z0-9-]+$/.test(t.workflow)) {
+        throw bad(`task ${t.id}: invalid workflow name; must match ^[a-z0-9-]+$`);
+      }
+      workflow = t.workflow;
+    }
+    tasks.push({
+      id: t.id,
+      role: t.role,
+      description: typeof t.description === "string" ? t.description : "",
+      checks,
+      rubric,
+      ...(workflow !== undefined ? { workflow } : {}),
+    });
   }
   return { id: raw.id, tier: tier as Tier, tasks };
 }

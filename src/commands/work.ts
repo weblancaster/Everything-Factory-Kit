@@ -19,7 +19,7 @@ const rd = (ctx: Ctx, run: string) => runDir(ctx, run);
 /** Absolute path under .factory/ so a worker with a different cwd cannot misplace its output. */
 const abs = (ctx: Ctx, ...parts: string[]) => resolve(join(fpath(ctx, ...parts)));
 
-/** Files the contract covers: capsule, rubric, continue metadata, optional skills snapshot, and every check file. */
+/** Files the contract covers: capsule, rubric, continue metadata, optional skills snapshot, optional intent, and every check file. */
 function contractFiles(ctx: Ctx, tx: Tx, run: string): string[] {
   const checkFiles = tx.cfg.checks.flatMap((c) => (c.file ? [fpath(ctx, "..", c.file)] : []));
   const skillsPath = fpath(ctx, "runs", run, "skills.json");
@@ -36,7 +36,9 @@ function contractFiles(ctx: Ctx, tx: Tx, run: string): string[] {
     })()
     : [];
   const maybeSkills = existsSync(skillsPath) ? [skillsPath] : [];
-  return [fpath(ctx, "runs", run, "capsule.md"), fpath(ctx, "runs", run, "rubric.json"), fpath(ctx, "runs", run, "continue.json"), ...maybeSkills, ...skillsFiles, ...checkFiles];
+  const intentPath = fpath(ctx, "runs", run, "intent.md");
+  const maybeIntent = existsSync(intentPath) ? [intentPath] : [];
+  return [fpath(ctx, "runs", run, "capsule.md"), fpath(ctx, "runs", run, "rubric.json"), fpath(ctx, "runs", run, "continue.json"), ...maybeSkills, ...skillsFiles, ...maybeIntent, ...checkFiles];
 }
 
 function findByRun(tx: Tx, run: string): TaskState {
@@ -172,15 +174,29 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
     if (!spec) throw new EfkError("PLAN_INVALID", `Task ${t.task_id} is not in its plan.`, "Re-add the plan.");
     const attempt = t.attempt + 1;
+    let intentContent: string | null = null;
+    if (spec.workflow) {
+      const wfPath = fpath(ctx, "workflows", `${spec.workflow}.md`);
+      if (!existsSync(wfPath)) {
+        throw new EfkError("PLAN_INVALID", `task ${t.task_id}: missing workflow ${spec.workflow}`, "Import workflows first.");
+      }
+      intentContent = readFileSync(wfPath, "utf8");
+    }
     const run_id = `${t.task_id}-a${attempt}`;
     mkdirSync(rd(ctx, run_id), { recursive: true });
     mkdirSync(artifactsDir(ctx, run_id), { recursive: true });
+    if (intentContent !== null) {
+      writeFileSync(fpath(ctx, "runs", run_id, "intent.md"), intentContent);
+    }
     const roleBody = existsSync(fpath(ctx, "roles", `${roleId}.md`)) ? readFileSync(fpath(ctx, "roles", `${roleId}.md`), "utf8") : "";
     const prevRunId = attempt > 1 ? `${t.task_id}-a${attempt - 1}` : null;
     const continueBranch = prevRunId ? readPrevBranch(ctx, prevRunId) : null;
     if (continueBranch) writeFileSync(fpath(ctx, "runs", run_id, "continue.json"), `${JSON.stringify({ branch: continueBranch })}\n`);
 
     let capsule = `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n`;
+    if (intentContent !== null) {
+      capsule += `\n## Intent (workflow ${spec.workflow})\n\n${intentContent}\nFollow this intent. If the task conflicts with it, say so in result.json summary; do not silently pick one.\n`;
+    }
     if (continueBranch) capsule += `\nContinue from branch ${continueBranch}; open a new PR; fix the listed failures first.\n`;
     if (prevRunId) capsule += `\n${previousAttemptSection(ctx, prevRunId)}`;
     capsule += `\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- If your tool shows token usage, add \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"} to the JSON; otherwise omit it.\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`;
@@ -235,10 +251,14 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const leaseExpiresAt = new Date(nowMs + tx.cfg.budgets.wall_sec * 1000).toISOString();
   const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
   const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
+  const intentPath = fpath(ctx, "runs", run, "intent.md");
+  const intentSection = existsSync(intentPath)
+    ? `## Intent\n\n${readFileSync(intentPath, "utf8")}\nScore 0 any criterion whose evidence contradicts this intent.\n\n`
+    : "";
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
     path,
-    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
   );
   tx.emit({ event: "review_claimed", ...base(t), status: "submitted", lease_expires_at: leaseExpiresAt });
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
