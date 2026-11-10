@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cli, errCode, mkCtx } from "./helpers";
-import { readEvents } from "../src/events";
+import { cli, env, errCode, mkCtx } from "./helpers";
+import { readEvents, type Envelope } from "../src/events";
 import { replay } from "../src/replay";
 import { sha256 } from "../src/hash";
+import { buildView } from "../src/watch/model";
+import { validateConfig } from "../src/config";
 
 type Obj = Record<string, unknown>;
 
@@ -146,5 +148,46 @@ describe("plan review", () => {
       release: { command: "true" },
     }));
     expect(errCode(await cli(ctx, "validate", bad2))).toBe("CONFIG_INVALID");
+  });
+
+  test("older plan_added events without author_model still replay", () => {
+    const oldEvent = env(1, "plan_added", {
+      plan_id: "p-old",
+      plan_sha256: "a".repeat(64),
+      plan_body: "id: p-old\n",
+    });
+    const board = replay([oldEvent]);
+    expect(board.plans["p-old"]?.latest_sha256).toBe("a".repeat(64));
+    expect(board.plans["p-old"]?.plan_body).toBe("id: p-old\n");
+  });
+
+  test("watch planning row shows in review/review failed/reviewed labels", () => {
+    const cfg = validateConfig({
+      name: "watch-review",
+      approval: "chat",
+      roles: [{ id: "planner", stage: "PLAN" }, { id: "engineer", stage: "PRODUCE" }, { id: "reviewer", stage: "VERIFY" }, { id: "releaser", stage: "RELEASE" }],
+      checks: [{ id: "ok", kind: "script", command: "true", timeout_sec: 5 }],
+      adapters: { "plan-agent": { mode: "run", worker_cmd: "true" } },
+      plan_review: { adapter: "plan-agent", required: true },
+      tiers: { rules: [] },
+      release: { command: "true" },
+    }).config!;
+
+    const reviewFailSha = "b".repeat(64);
+    const reviewPassSha = "c".repeat(64);
+    const events: Envelope[] = [
+      env(1, "plan_added", { plan_id: "p-in-review", plan_sha256: "a".repeat(64), plan_body: "id: p-in-review\n" }),
+      env(2, "plan_added", { plan_id: "p-review-fail", plan_sha256: reviewFailSha, plan_body: "id: p-review-fail\n" }),
+      env(3, "plan_reviewed", { plan_id: "p-review-fail", reviewed_sha256: reviewFailSha, review_verdict: "fail", reviewer_model: "model-y", blocker_count: 1, note_count: 0 }),
+      env(4, "plan_added", { plan_id: "p-reviewed", plan_sha256: reviewPassSha, plan_body: "id: p-reviewed\n" }),
+      env(5, "plan_reviewed", { plan_id: "p-reviewed", reviewed_sha256: reviewPassSha, review_verdict: "pass", reviewer_model: "model-z", blocker_count: 0, note_count: 1 }),
+    ];
+
+    const view = buildView(cfg, events);
+    const byPlan = new Map(view.pipeline.planning.map((row) => [row.plan_id, row.state_label]));
+    expect(byPlan.get("p-in-review")).toBe("In review");
+    expect(byPlan.get("p-review-fail")).toBe("Review failed");
+    expect(byPlan.get("p-reviewed")).toBe("Waiting for you");
+    expect(view.gates.find((g) => g.id === "approve_plan")?.waiting).toEqual(["p-reviewed"]);
   });
 });
