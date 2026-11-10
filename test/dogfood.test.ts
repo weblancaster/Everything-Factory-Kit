@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli, mkCtx, readJson } from "./helpers";
 import { HUMAN_VERBS } from "../src/commands/registry";
+import { renderAgentsMd } from "../src/render";
 
 const REPO = join(import.meta.dir, "..");
 const DRAFT = join(REPO, "factory", "draft.yaml");
@@ -66,6 +67,7 @@ describe("dogfood factory", () => {
     expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter pi-review:");
     expect(r.out).toContain("factory/workers/worktree.sh");
     expect(r.out).toContain("OK MODEL_FAMILY_SPLIT role engineer (gpt) vs role reviewer (claude)");
+    expect(r.out).not.toContain("WARN PLAN_REVIEW_ENV_NO_PATH");
   });
 
   test("AC-3 runtime state is ignored, factory source is not", () => {
@@ -244,8 +246,13 @@ describe("scripts", () => {
   const SYNC = join(REPO, "scripts", "factory-sync.sh");
 
   test("factory draft index byte-equals FACTORY.md and AGENTS.md renders Human proxy verbs from registry", async () => {
-    const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as { index: string };
+    const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as { index: string; approval?: "chat" | "tty"; plan_review?: { required?: boolean } };
     expect(draft.index).toBe(readFileSync(join(REPO, "FACTORY.md"), "utf8"));
+    expect(readFileSync(join(REPO, "AGENTS.md"), "utf8")).toBe(renderAgentsMd(
+      draft.index,
+      draft.approval ?? "tty",
+      draft.plan_review?.required === true,
+    ));
 
     const ctx = mkCtx();
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });

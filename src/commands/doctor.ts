@@ -10,13 +10,31 @@ import { replay } from "../replay";
 import { sha256 } from "../hash";
 import { commandLookupCmd, runShell } from "../shell";
 import { modelFamily as modelFamilyOf } from "../model-family";
+import { planReviewEnvRole } from "../plan-review-role";
 
 export const modelFamily = modelFamilyOf;
 
 export type Finding = { level: "OK" | "WARN" | "ERROR"; code: string; message: string };
 export type SkillsAuditStatus = "configured" | "not configured";
 
-const firstWord = (cmd: string) => cmd.trim().split(/\s+/)[0] ?? "";
+const stripLeadingSegments = (cmd: string): string => {
+  let rest = cmd.trim();
+  while (rest.length > 0) {
+    const env = rest.match(/^\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s*/);
+    if (env) {
+      rest = rest.slice(env[0].length);
+      continue;
+    }
+    const cd = rest.match(/^\s*cd\s+(?:"[^"]*"|'[^']*'|[^&|;]+?)\s*&&\s*/);
+    if (cd) {
+      rest = rest.slice(cd[0].length);
+      continue;
+    }
+    break;
+  }
+  return rest.trim();
+};
+const firstWord = (cmd: string) => stripLeadingSegments(cmd).split(/\s+/)[0] ?? "";
 const relativePath = (root: string, p: string) => relative(root, p) || p;
 const onPath = (bin: string, platform: NodeJS.Platform = process.platform) => runShell(commandLookupCmd(bin, platform), { stdio: "ignore", platform }).status === 0;
 const isExecutableFile = (p: string, platform: NodeJS.Platform = process.platform) => {
@@ -71,6 +89,17 @@ export function doctor(ctx: Ctx): Finding[] {
     }
   }
   const board = replay(readEvents(ctx));
+
+  if (cfg.plan_review) {
+    const envRole = planReviewEnvRole(cfg);
+    if (!envRole || !envRole.env_allow.includes("PATH")) {
+      out.push({
+        level: "WARN",
+        code: "PLAN_REVIEW_ENV_NO_PATH",
+        message: `plan review env_allow omits PATH (${envRole ? `role ${envRole.id}` : "no PLAN/adapter-bound role found"}); worker_cmd binaries may not resolve`,
+      });
+    }
+  }
 
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE" || x.stage === "VERIFY")) {
     const a = r.adapter ? cfg.adapters[r.adapter] : undefined;
