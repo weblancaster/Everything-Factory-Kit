@@ -69,6 +69,39 @@ Command: `codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-
           Allow running Codex outside a Git repository
 ```
 
+### Hermes — `mode: run` + repo-local skills
+
+Binary `hermes` (`/Users/michaellancaster/.local/bin/hermes`), help via `hermes --help` and `hermes skills --help`.
+
+Preset command: `hermes -z "<prompt>"`
+
+```
+  -z, --oneshot PROMPT  One-shot mode: send a single prompt and print ONLY the
+                        final response text to stdout.
+```
+
+Hermes launcher env detection evidence (`/Users/michaellancaster/.hermes/hermes-agent/.hermes/bin/hermes`):
+
+```
+if not os.environ.get('HERMES_HOME'):
+    from hermes_constants import get_default_hermes_root
+    os.environ['HERMES_HOME'] = str(get_default_hermes_root())
+```
+
+Repo-local skills path evidence (`hermes skills --help`):
+
+```
+    trust               Trust a project so its repo-local skills
+                        (./.hermes/skills, ./.agents/skills) load
+```
+
+Other env/flag evidence used by integrations:
+
+```
+  --skills, -s SKILLS   Preload one or more skills for the session
+  -m, --model MODEL     ... Also settable via HERMES_INFERENCE_MODEL env var.
+```
+
 Why the skip/bypass flags: with stdin closed, a permission prompt cannot be answered. These flags auto-approve privileged actions; use only in throwaway repos and keep `env_allow` minimal.
 
 ## Not yet verified
@@ -79,6 +112,7 @@ None of these presets has been run end to end by an agent on this capture machin
 - `docs/evidence/canary-antigravity.txt`
 - `docs/evidence/canary-claude-code.txt`
 - `docs/evidence/canary-codex.txt`
+- `docs/evidence/canary-hermes.txt`
 
 ## Pi with a worktree wrapper and per-role models (dogfood 2b)
 
