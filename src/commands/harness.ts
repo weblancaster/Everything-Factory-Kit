@@ -19,10 +19,11 @@ export function harnessStatus(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): H
   const installed = new Map(
     harnessInstallStatus(ctx.root).map((row) => [`${row.harness}:${row.integration}`, row.status] as const),
   );
+  const adapterId = adapter?.id ?? "";
   const integrations = (adapter?.integrations ?? []).map((i) => ({
     id: i.id,
     capability: i.capability,
-    status: installed.get(`${adapter.id}:${i.id}`) ?? "missing",
+    status: installed.get(`${adapterId}:${i.id}`) ?? "missing",
   }));
   return {
     ...detection,
