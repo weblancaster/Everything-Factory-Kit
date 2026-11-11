@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import type { Envelope } from "./events";
 import { EfkError } from "./errors";
 
 export type Usage = {
@@ -32,6 +33,49 @@ export function parseUsage(raw: unknown): Usage | null {
     cost_usd: costUsd as number | null,
     source,
   };
+}
+
+export type SpendWindow = {
+  day_key: string;
+  iso_week_key: string;
+  day_usd: number;
+  week_usd: number;
+};
+
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+export function localDayKey(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** ISO week in local time, formatted as YYYY-Www (example: 2026-W03). */
+export function isoWeekKeyLocal(d: Date): string {
+  const weekday = d.getDay() === 0 ? 7 : d.getDay();
+  const thursday = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  thursday.setDate(thursday.getDate() + (4 - weekday));
+  const year = thursday.getFullYear();
+  const jan4 = new Date(year, 0, 4);
+  const jan4Weekday = jan4.getDay() === 0 ? 7 : jan4.getDay();
+  const week1Thursday = new Date(year, 0, 4);
+  week1Thursday.setDate(week1Thursday.getDate() + (4 - jan4Weekday));
+  const diffDays = Math.round((thursday.getTime() - week1Thursday.getTime()) / 86_400_000);
+  const week = Math.floor(diffDays / 7) + 1;
+  return `${year}-W${pad2(week)}`;
+}
+
+export function spendInCurrentWindows(events: readonly Envelope[], now: Date): SpendWindow {
+  const day_key = localDayKey(now);
+  const iso_week_key = isoWeekKeyLocal(now);
+  let day_usd = 0;
+  let week_usd = 0;
+  for (const e of events) {
+    if (typeof e.cost_usd !== "number" || !Number.isFinite(e.cost_usd)) continue;
+    const ts = new Date(e.ts);
+    if (Number.isNaN(ts.getTime())) continue;
+    if (localDayKey(ts) === day_key) day_usd += e.cost_usd;
+    if (isoWeekKeyLocal(ts) === iso_week_key) week_usd += e.cost_usd;
+  }
+  return { day_key, iso_week_key, day_usd, week_usd };
 }
 
 export function usageFromPiLog(path: string, fromOffset = 0): Usage | null {

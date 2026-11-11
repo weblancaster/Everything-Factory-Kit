@@ -113,6 +113,16 @@
         "max_active_runs": {
           "type": "number",
           "default": 1
+        },
+        "daily_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Optional daemon daily spend cap in local time. At or above this cap the daemon pauses workers/plan review until rollover or manual budget resume."
+        },
+        "weekly_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Optional daemon ISO-week spend cap in local time. At or above this cap the daemon pauses workers/plan review until rollover or manual budget resume."
         }
       }
     },

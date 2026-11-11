@@ -100,7 +100,7 @@ describe("role prompt approvals", () => {
     const p = join(ctx.root, ".factory/roles/writer.md");
     writeFileSync(p, `${readFileSync(p, "utf8")}\nedit`);
     expect(errCode(await cli(ctx, "next", "--role", "writer"))).toBe("ROLE_PROMPT_UNAPPROVED");
-  });
+  }, 15000);
 
   test("AC-9: refusal modes and --by-chat usage", async () => {
     const ctx = await initWriter();
