@@ -7,7 +7,7 @@ import { appendLine, buildEvent, readEvents, type EmitInput } from "../events";
 import { sha256 } from "../hash";
 import { scrubString } from "../scrub";
 
-type Workflow = {
+export type Workflow = {
   title: string;
   trigger: string;
   steps: string[];
@@ -81,7 +81,7 @@ const optBullets = (lines: string[], header: string, title: string): string[] | 
   return items;
 };
 
-function parseWorkflows(body: string): Workflow[] {
+export function parseWorkflows(body: string): Workflow[] {
   const sections = body.split(/^##\s+/m).slice(1);
   if (!sections.length) throw new EfkError("WORKFLOW_INVALID", "No workflows found.", "Add at least one `## <title>` workflow section.");
   const out: Workflow[] = [];
@@ -201,7 +201,7 @@ function piiMatch(line: string): string | null {
   return (EMAIL_RE.exec(line)?.[0] ?? PHONE_RE.exec(line)?.[0] ?? ADDRESS_RE.exec(line)?.[0] ?? (scrubString(line) !== line ? line : null));
 }
 
-function assertNoPii(body: string): void {
+export function assertNoPii(body: string): void {
   const lines = body.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";

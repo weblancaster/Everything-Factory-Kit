@@ -3,6 +3,7 @@ import pkg from "../package.json";
 import { auditFactory } from "./audit";
 import { apply } from "./commands/apply";
 import { approve } from "./commands/approve";
+import { compileWorkflows } from "./commands/compile-workflows";
 import { daemon, daemonResume, daemonStatus } from "./commands/daemon";
 import { installDaemonService, uninstallDaemonService } from "./commands/daemon-service";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
@@ -148,6 +149,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "dry-run": { type: "boolean" },
           harness: { type: "string" },
           interval: { type: "string" },
+          out: { type: "string" }, name: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -203,6 +205,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "board": out(board(c)); break;
+      case "compile-workflows":
+        out(compileWorkflows(resolve(need(a, "workflows.md path")), {
+          out: values.out,
+          name: values.name,
+        }));
+        break;
       case "daemon": {
         if (a === "install") {
           out(installDaemonService(c, { dryRun: values["dry-run"] }));
