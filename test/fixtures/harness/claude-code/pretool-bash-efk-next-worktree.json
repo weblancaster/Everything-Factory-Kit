@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cd .worktrees/x && efk next --role engineer"
+  },
+  "cwd": "/repo"
+}
