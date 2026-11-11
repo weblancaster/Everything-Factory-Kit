@@ -248,6 +248,25 @@ fi
     expect(st2.running).toBe(false);
     expect(st2.ticks).toBe(1);
     expect(st2.started_at).not.toBe("");
+    expect(st2.last_tick_at).not.toBe("");
+    expect(typeof st2.last_tick_at).toBe("string");
+    expect(st2.pid).toBe(process.pid);
+
+    // Assert heartbeat file directly: pid, last_tick_at, ticks, per-step counts
+    const hb = readDaemonHeartbeat(ctx);
+    expect(hb).not.toBeNull();
+    expect(hb!.pid).toBe(process.pid);
+    expect(typeof hb!.last_tick_at).toBe("string");
+    expect(hb!.last_tick_at).not.toBe("");
+    expect(hb!.ticks).toBe(1);
+    expect(typeof hb!.last_tick.plan_reviews).toBe("number");
+    expect(typeof hb!.last_tick.runs).toBe("number");
+    expect(typeof hb!.last_tick.releases).toBe("number");
+    expect(Array.isArray(hb!.last_tick.errors)).toBe(true);
+    expect(hb!.last_tick.plan_reviews).toBe(0);
+    expect(hb!.last_tick.runs).toBe(0);
+    expect(hb!.last_tick.releases).toBe(0);
+    expect(hb!.last_tick.errors).toEqual([]);
 
     // When daemon pid is alive
     const pidPath = join(ctx.root, ".factory", "daemon.pid");
@@ -255,6 +274,11 @@ fi
     const st3 = JSON.parse((await cli(ctx, "daemon", "status")).out) as ReturnType<typeof daemonStatus>;
     expect(st3.running).toBe(true);
     expect(st3.pid).toBe(process.pid);
+    expect(st3.last_tick_at).toBe(hb!.last_tick_at);
+    expect(st3.last_tick.plan_reviews).toBe(0);
+    expect(st3.last_tick.runs).toBe(0);
+    expect(st3.last_tick.releases).toBe(0);
+    expect(st3.last_tick.errors).toEqual([]);
     if (existsSync(pidPath)) writeFileSync(pidPath, "");
   });
 
@@ -311,6 +335,28 @@ fi
     const res5 = await cli(ctx1, "daemon", "--once", "--interval", "5");
     expect(res5.code).toBe(0);
 
+    // Default interval is 30: verify by spawning daemon without --interval, sending SIGTERM during wait
+    const defaultProc = Bun.spawn(["bun", join(import.meta.dir, "../src/cli.ts"), "daemon"], {
+      cwd: ctx1.root,
+      env: { ...process.env, TMPDIR: ctx1.root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const pidPathDefault = join(ctx1.root, ".factory", "daemon.pid");
+    for (let i = 0; i < 50; i++) {
+      if (existsSync(pidPathDefault) && readFileSync(pidPathDefault, "utf8").trim() !== "") break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(existsSync(pidPathDefault)).toBe(true);
+    // After 1 second, daemon should still be running because default interval is 30s (not exiting or immediately looping)
+    await new Promise((r) => setTimeout(r, 1000));
+    const stDefault = JSON.parse((await cli(ctx1, "daemon", "status")).out) as ReturnType<typeof daemonStatus>;
+    expect(stDefault.running).toBe(true);
+    expect(stDefault.ticks).toBe(1);
+    defaultProc.kill("SIGTERM");
+    expect(await defaultProc.exited).toBe(0);
+    expect(existsSync(pidPathDefault)).toBe(false);
+
     // 2. a worker loop that throws is recorded in daemon.json errors and the tick continues
     const ctx2 = mkCtx();
     const validDraft2 = draft(ctx2, (d) => {
@@ -344,8 +390,25 @@ fi
 
     // 3. SIGTERM during a tick finishes the tick, removes daemon.pid and exits 0
     const ctx3 = mkCtx();
-    const draftPath3 = draft(ctx3);
+    const draftPath3 = draft(ctx3, (d) => {
+      d.adapters = {
+        "slow-build": {
+          mode: "run",
+          model: "copilot/gpt-4o",
+          // Worker writes in-tick marker, sleeps so SIGTERM arrives while tick is actively executing, then writes finished marker
+          worker_cmd: `touch "${ctx3.root}/tick-started" && sleep 1 && touch "${ctx3.root}/tick-finished"`,
+        },
+      };
+      (d.roles as Array<{ id: string; adapter?: string }>).forEach((r) => {
+        if (r.id === "engineer") r.adapter = "slow-build";
+      });
+    });
     await cli(ctx3, "init", "--from", draftPath3);
+
+    const planFile3 = writePlan(ctx3, "plan.yaml");
+    const planRes3 = await cli(ctx3, "plan", "add", planFile3);
+    const planId3 = (JSON.parse(planRes3.out) as { plan_id: string }).plan_id;
+    await cli(ctx3, "approve", planId3);
 
     // Spawn a daemon process in the background with long interval
     const proc = Bun.spawn(["bun", join(import.meta.dir, "../src/cli.ts"), "daemon", "--interval", "30"], {
@@ -363,10 +426,24 @@ fi
     }
     expect(existsSync(pidPath3)).toBe(true);
 
-    // Send SIGTERM
+    // Wait until tick is actively running in the worker
+    const tickStartedPath = join(ctx3.root, "tick-started");
+    const tickFinishedPath = join(ctx3.root, "tick-finished");
+    for (let i = 0; i < 50; i++) {
+      if (existsSync(tickStartedPath)) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(existsSync(tickStartedPath)).toBe(true);
+    // At this moment, tick is actively executing (tickFinished does not exist yet)
+    expect(existsSync(tickFinishedPath)).toBe(false);
+
+    // Send SIGTERM during the active tick
     proc.kill("SIGTERM");
     const exitCode = await proc.exited;
     expect(exitCode).toBe(0);
+
+    // The tick finished executing before exiting
+    expect(existsSync(tickFinishedPath)).toBe(true);
 
     // daemon.pid must be cleaned up
     expect(existsSync(pidPath3)).toBe(false);
