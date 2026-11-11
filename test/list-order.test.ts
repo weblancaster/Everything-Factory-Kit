@@ -197,7 +197,7 @@ describe("list order", () => {
     expect(splitRes.error).toContain("split across multiple lines");
   });
 
-  test("AC-5: Unchanged behaviour: (a) every COMMANDS verb is dispatched by cli.ts without reaching switch default; (b) ERROR_CODES has exactly the same key-to-remediation map as main fa1d21c; (c) `efk --help` prints the same set of lines as main fa1d21c, order excepted", async () => {
+  test("AC-5: Unchanged behaviour: (a) every COMMANDS verb is dispatched by cli.ts without reaching switch default; (b) ERROR_CODES has exactly the same key-to-remediation map (set equality) as main b41a4f3; (c) `efk --help` prints exactly the same set of lines as main b41a4f3, order excepted", async () => {
     // (a) Every COMMANDS verb dispatched without reaching switch default branch
     const distinctVerbs = [...new Set(COMMANDS.map((c) => c.verb))];
     const ctx = mkCtx();
@@ -208,28 +208,14 @@ describe("list order", () => {
       expect(combined).not.toContain(`unknown verb ${verb}`);
     }
 
-    // (b) ERROR_CODES has exactly the same key-to-remediation map as main fa1d21c
-    const fa1d21cErrors: Record<string, string> = JSON.parse(readFileSync(join(ROOT, "test/fixtures/error-codes-fa1d21c.json"), "utf8"));
-    for (const [k, v] of Object.entries(fa1d21cErrors)) {
-      expect((ERROR_CODES as Record<string, string>)[k]).toBe(v);
-    }
-    // Verify any new error codes added since fa1d21c (WORKFLOW_UNAPPROVED) don't alter the existing mappings
-    for (const [k, v] of Object.entries(ERROR_CODES)) {
-      if (k in fa1d21cErrors) {
-        expect(fa1d21cErrors[k]).toBe(v);
-      }
-    }
+    // (b) ERROR_CODES has exactly the same key-to-remediation map as main b41a4f3 (set equality)
+    const baseErrors = JSON.parse(readFileSync(join(ROOT, "test/fixtures/error-codes-b41a4f3.json"), "utf8")) as Record<string, string>;
+    expect(ERROR_CODES as Record<string, string>).toEqual(baseErrors);
 
-    // (c) efk --help prints the same set of lines as main fa1d21c, order excepted
-    const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-fa1d21c.txt"), "utf8").trim().split("\n");
+    // (c) efk --help prints the same set of lines as main b41a4f3, order excepted
+    const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-b41a4f3.txt"), "utf8").trim().split("\n");
     const currentHelp = (await cli(ctx, "--help")).out.trim().split("\n");
 
-    const fixtureSet = new Set(helpFixture);
-    const currentSet = new Set(currentHelp);
-
-    // Any line in fixture must be in current, except intentional changes (e.g. workflows diff / approve added after fa1d21c)
-    for (const line of fixtureSet) {
-      expect(currentSet.has(line)).toBe(true);
-    }
+    expect(new Set(currentHelp)).toEqual(new Set(helpFixture));
   });
 });

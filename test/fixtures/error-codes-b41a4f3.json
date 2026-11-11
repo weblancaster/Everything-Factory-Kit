@@ -88,6 +88,7 @@
   "USAGE": "Run `efk --help` for command usage.",
   "WORKFLOW_INVALID": "Fix `workflows.md` format and retry.",
   "WORKFLOW_PII": "Remove private details (email, phone, tokens, street addresses) and retry.",
+  "WORKFLOW_UNAPPROVED": "Run `efk workflows diff <id>`, then approve via `efk pending --json` (chat) or `efk workflows approve <id>` (terminal).",
   "WATCH_ERROR": "Check watch server logs and retry.",
   "YAML_INVALID": "Fix YAML syntax and retry."
 }

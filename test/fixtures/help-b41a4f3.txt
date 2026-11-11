@@ -18,6 +18,8 @@ efk <verb> [args] [flags]
   skills  list
   roles  diff <id>
   roles  approve <id>
+  workflows  diff <id>
+  workflows  approve <id>
   next  --role <role>
   submit  <run>
   verify  <run> --verdict <file>
