@@ -8,7 +8,7 @@ import { installDaemonService, uninstallDaemonService } from "./commands/daemon-
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
-import { harnessStatus } from "./commands/harness";
+import { harnessInstall, harnessStatus } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
@@ -254,7 +254,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "harness": {
-        if (a !== undefined) throw new EfkError("USAGE", "usage: efk harness [--json]", "Run `efk --help`.");
+        if (a === "install") {
+          out(harnessInstall(c, { harness: values.harness, only: values.only, dryRun: values["dry-run"] }));
+          break;
+        }
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk harness [--json] | efk harness install [--harness <id>] [--only <integration>] [--dry-run]", "Run `efk --help`.");
         out(harnessStatus(c));
         break;
       }
