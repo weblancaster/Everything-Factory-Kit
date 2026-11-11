@@ -76,6 +76,13 @@ describe("harness install", () => {
     expect(readFileSync(jsonPath, "utf8")).toBe(beforeJson);
   });
 
+  test("AC-12-t2-install docs match harness install/uninstall usage and HARNESS_FILE_CONFLICT", () => {
+    const reference = readFileSync(join(import.meta.dir, "..", "docs", "reference.md"), "utf8");
+    expect(reference).toContain("harness install [--harness <id>] [--only <integration>] [--dry-run]");
+    expect(reference).toContain("harness uninstall [--harness <id>] [--only <integration>] [--dry-run]");
+    expect(reference).toContain("HARNESS_FILE_CONFLICT");
+  });
+
   test("AC-6 uninstall precise: install then uninstall restores markdown user content bytes and json user keys", () => {
     const root = mkRoot();
     mkdirSync(join(root, "docs"), { recursive: true });
