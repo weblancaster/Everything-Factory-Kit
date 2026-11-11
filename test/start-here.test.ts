@@ -141,4 +141,22 @@ describe("START-HERE", () => {
     expect(md).toContain("Exceptions:                       # optional");
     expect(md).toContain("After import, ask about each field listed in `incomplete` (one question at a time), update workflows.md, and re-import.");
   });
+
+  test("AC-5: START-HERE.md contains the Observe step with per-source consent and the gaps command, and site/start.md is identical", () => {
+    const md = read(START);
+    const siteMd = read(SITE_START);
+    expect(siteMd).toBe(md);
+
+    const iImport = md.indexOf("## 4) Import");
+    const iBuild = md.indexOf("## 5) Build");
+    expect(iImport).toBeGreaterThan(-1);
+    expect(iBuild).toBeGreaterThan(iImport);
+
+    const importSection = md.slice(iImport, iBuild);
+    expect(importSection).toContain("Observe");
+    expect(importSection).toContain("yes per source");
+    expect(importSection).toContain("efk workflows gaps --json");
+    expect(importSection).toContain("Observed steps:");
+    expect(importSection).toContain("Observed from:");
+  });
 });

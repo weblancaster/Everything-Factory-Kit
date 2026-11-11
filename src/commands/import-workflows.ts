@@ -27,6 +27,8 @@ type Workflow = {
   approvalPoints?: string;
   cadence?: string;
   role?: string;
+  observedSteps?: string[];
+  observedFrom?: string;
 };
 
 export type IncompleteWorkflow = {
@@ -138,6 +140,24 @@ function parseWorkflows(body: string): Workflow[] {
     const rules = optBullets(lines, "Rules", title);
     const exceptions = optBullets(lines, "Exceptions", title);
 
+    const observedStepsHeader = lines.findIndex((l) => l === "Observed steps:");
+    let observedSteps: string[] | undefined;
+    if (observedStepsHeader >= 0) {
+      observedSteps = [];
+      for (let i = observedStepsHeader + 1; i < lines.length; i++) {
+        const l = lines[i]!.trim();
+        if (!l) continue;
+        if (/^[A-Za-z].*:\s*/.test(l)) break;
+        const m = /^\d+\.\s+(.+)$/.exec(l);
+        if (m) observedSteps.push(m[1]!);
+      }
+      if (!observedSteps.length) {
+        throw new EfkError("WORKFLOW_INVALID", `${title}: Observed steps must be a numbered list.`, "Use the required workflows.md format and retry.");
+      }
+    }
+
+    const observedFrom = optLine(lines, "Observed from:", title);
+
     out.push({
       title,
       trigger,
@@ -158,6 +178,8 @@ function parseWorkflows(body: string): Workflow[] {
       approvalPoints,
       cadence,
       role,
+      observedSteps,
+      observedFrom,
     });
   }
 
