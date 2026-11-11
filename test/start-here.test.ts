@@ -125,4 +125,20 @@ describe("START-HERE", () => {
     expect(r.code).toBe(0);
     expect(refBlock(read(START))).toBe(r.out.trimEnd());
   });
+
+  test("v2: interview sub-bullets and import format in START-HERE", () => {
+    const md = read(START);
+    expect(md).toContain("What inputs does this workflow need?");
+    expect(md).toContain("What tools do you use?");
+    expect(md).toContain("What decision rules do you follow");
+    expect(md).toContain("What exceptions come up and how do you handle them?");
+    expect(md).toContain("What does good look like (the quality bar)?");
+    expect(md).toContain("Can you describe one good and one bad example");
+    expect(md).toContain("What approval points exist before shipping?");
+    expect(md).toContain("What is the cadence (daily, weekly, per event)?");
+    expect(md).toContain("Inputs: <comma-separated_names>   # optional");
+    expect(md).toContain("Rules:                            # optional");
+    expect(md).toContain("Exceptions:                       # optional");
+    expect(md).toContain("After import, ask about each field listed in `incomplete` (one question at a time), update workflows.md, and re-import.");
+  });
 });
