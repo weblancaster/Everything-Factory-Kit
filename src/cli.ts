@@ -8,6 +8,7 @@ import { installDaemonService, uninstallDaemonService } from "./commands/daemon-
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
+import { harness } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
@@ -146,6 +147,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
           interval: { type: "string" },
+          "worktree-dir": { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -250,6 +252,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
         out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"] }));
         break;
+      }
+      case "harness": {
+        const res = await harness(c, positionals.slice(1), { worktreeDir: values["worktree-dir"] });
+        if (res.stdout) out(res.stdout);
+        return res.code;
       }
       case "history": {
         const rows = history(c, { taskId: values.task, planId: values.plan });

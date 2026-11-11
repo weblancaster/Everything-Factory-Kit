@@ -1,0 +1,38 @@
+import { isAbsolute } from "node:path";
+import type { Ctx } from "../ctx";
+import { EfkError } from "../errors";
+import { evaluateHarnessGuard } from "../harness/guard";
+
+export type HarnessFlags = { worktreeDir?: string };
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+export function runHarnessGuardInput(rawInput: string, ctx: Ctx, flags: HarnessFlags): { code: number; stdout: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawInput);
+  } catch {
+    const deny = { decision: "deny", rule: "invalid-input", reason: "stdin must be valid JSON" };
+    return { code: 2, stdout: `${JSON.stringify(deny)}\n` };
+  }
+  const decision = evaluateHarnessGuard(parsed, { root: ctx.root, worktreeDir: flags.worktreeDir });
+  if (decision.decision === "allow") return { code: 0, stdout: "" };
+  return { code: 2, stdout: `${JSON.stringify(decision)}\n` };
+}
+
+export async function harness(ctx: Ctx, args: string[], flags: HarnessFlags): Promise<{ code: number; stdout: string }> {
+  const [sub, ...rest] = args;
+  if (sub !== "guard" || rest.length > 0) {
+    throw new EfkError("USAGE", "usage: efk harness guard [--worktree-dir <rel>]", "Run `efk --help`.");
+  }
+  if (flags.worktreeDir && isAbsolute(flags.worktreeDir)) {
+    throw new EfkError("USAGE", "--worktree-dir must be repo-relative", "Pass a relative path such as `.worktrees`.");
+  }
+  return runHarnessGuardInput(await readStdin(), ctx, flags);
+}
