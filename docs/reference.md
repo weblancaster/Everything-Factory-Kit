@@ -82,17 +82,18 @@ Workflows define user intent and require human approval before being executed by
 
 Each tick runs in this sequence:
 1. **Plan review**: for each plan with `plan_review` configured where the latest sha256 has no review verdict, runs `planReview(ctx, id)`. Errors are recorded in the tick log rather than thrown.
-2. **Workers**: runs in two sequential phases:
-   - Phase 1: concurrently invokes `runLoop(ctx, role, {once: true})` (`Promise.allSettled`) across all PRODUCE roles with a `mode: run` adapter.
-   - Phase 2: then does the same for all VERIFY roles with a `mode: run` adapter. Work submitted in phase 1 can thus be verified in the same tick. `MAX_ACTIVE_RUNS` is respected and not treated as an error; rejected promises are logged in `last_tick.errors`.
+2. **Workers (parallel pool)**: starts run-loop workers without waiting for them to finish.
+   - PRODUCE: starts new `runLoop(ctx, role, {once: true})` workers while `(claimed tasks + workers started this tick) < budgets.max_active_runs`, up to one new worker per queued task.
+   - VERIFY: starts one `runLoop(ctx, role, {once: true})` worker per submitted task without a live review lease, capped at `budgets.max_active_runs` live VERIFY workers.
+   - Settled workers are removed from the in-flight set; their outcomes/errors are folded into the next heartbeat's `last_tick.errors`.
 3. **Release**: calls `release(ctx, run)` for each task in `verified_pass` with tier `AUTO` or `REVIEWED`. Tasks with `HUMAN` or `FOUNDER` tiers are never released automatically.
 
 Daemon properties and lifecycle:
 - **Agent actor**: daemon runs with actor `agent:daemon` (or the agent actor specified in `EFK_ACTOR`). Setting `EFK_ACTOR=human:...` is refused with USAGE "daemon runs as an agent".
 - **Safety**: never executes human verbs (`approve`, `roles approve`, `unblock`, `unlock`, or human-tier releases).
 - **Single instance**: writes `.factory/daemon.pid`; if a live pid is found, startup aborts with `DAEMON_RUNNING`. Stale pid files are automatically replaced.
-- **Heartbeat**: writes `.factory/daemon.json` after every tick via atomic rename (`{pid, started_at, last_tick_at, ticks, last_tick: {plan_reviews, runs, releases, errors: [{step, code}]}}`).
-- **Shutdown**: on `SIGINT` or `SIGTERM`, finishes the current tick, removes `daemon.pid`, and exits 0. `--once` runs a single tick and exits cleanly.
+- **Heartbeat**: writes `.factory/daemon.json` after every tick via atomic rename (`{pid, started_at, last_tick_at, ticks, in_flight: {produce, verify}, last_tick: {plan_reviews, runs, releases, errors: [{step, code}]}}`). `last_tick.runs` is the number of workers started in that tick.
+- **Shutdown**: on `SIGINT` or `SIGTERM`, stops starting workers, waits (up to `budgets.wall_sec`) for in-flight workers to settle, removes `daemon.pid`, and exits 0. `--once` runs one tick, then waits for workers started by that tick before exiting.
 - **Status & UI**: `efk daemon status` prints `daemon.json` plus `running: boolean` and `service: {installed: bool, path}`. `efk watch` includes daemon status in its view model and displays a status indicator in the header.
 - **Background OS service**: `efk daemon install [--dry-run]` and `efk daemon uninstall [--dry-run]` manage the daemon as an OS user service surviving logout and reboot (`launchd` on macOS, `systemd --user` on Linux, `schtasks` on Windows). Ask the user if the factory should keep running in the background; only on a clear yes run `efk daemon install`. Unit files only inherit `EFK_ACTOR=agent:daemon`, `PATH`, and `HOME`. `efk doctor` flags a finding when the service is installed but heartbeat is stale (> 3x interval).
 

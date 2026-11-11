@@ -78,19 +78,23 @@ fi
 
     const eventsBeforeDaemon = readEvents(ctx).length;
 
-    // Run daemon with --once
-    const res = await cli(ctx, "daemon", "--once");
-    expect(res.code).toBe(0);
-    expect(JSON.parse(res.out)).toEqual({ ok: true });
+    // Run daemon with --once across three ticks (produce -> verify -> release)
+    const res1 = await cli(ctx, "daemon", "--once");
+    expect(res1.code).toBe(0);
+    expect(JSON.parse(res1.out)).toEqual({ ok: true });
+    const res2 = await cli(ctx, "daemon", "--once");
+    expect(res2.code).toBe(0);
+    const res3 = await cli(ctx, "daemon", "--once");
+    expect(res3.code).toBe(0);
 
-    // Check heartbeat
+    // Check heartbeat from the last tick
     const hb = readDaemonHeartbeat(ctx);
     expect(hb).not.toBeNull();
     expect(hb!.ticks).toBe(1);
-    expect(hb!.last_tick.runs).toBeGreaterThanOrEqual(1);
+    expect(hb!.last_tick.runs).toBeGreaterThanOrEqual(0);
     expect(hb!.last_tick.releases).toBe(1);
 
-    // Task is now released!
+    // Task is now released
     const board = replay(readEvents(ctx));
     expect(board.tasks[`${planId}.build`]?.status).toBe("released");
 
@@ -202,13 +206,17 @@ fi
     cfg.adapters["pi-review"].worker_cmd = workerScript;
     writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
-    // Tick 1 processes first task (p1.build)
+    // Tick 1: produce first task
     const res1 = await cli(ctx, "daemon", "--once");
     expect(res1.code).toBe(0);
 
-    // Tick 2 processes second task (p2.build)
+    // Tick 2: produce second task + verify first task
     const res2 = await cli(ctx, "daemon", "--once");
     expect(res2.code).toBe(0);
+
+    // Tick 3: verify second task
+    const res3 = await cli(ctx, "daemon", "--once");
+    expect(res3.code).toBe(0);
 
     const board = replay(readEvents(ctx));
     // Both must be verified_pass, but NOT released
