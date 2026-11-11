@@ -91,9 +91,25 @@ Done when: <text>
 Ships to: <text>
 Never without me: <text>          # optional
 Source: <text>
+Observed steps:                   # optional
+1. <step>
+Observed from: <text>             # optional
 ```
 
 After import, ask about each field listed in `incomplete` (one question at a time), update workflows.md, and re-import.
+
+### Observe
+
+Compare stated steps against real past work:
+1. Ask permission before reading past examples. Read only after a yes per source.
+2. Read 2-3 past instances of each workflow from user-selected files or connected tools.
+3. Privacy rules:
+   - Store only step descriptions, never message bodies, contacts, addresses, amounts, or credentials.
+   - Keep source labels in the existing format: `email:"subject pattern"` or `doc:<title>`.
+4. Write only step descriptions into `Observed steps:` and source labels into `Observed from:`.
+5. Run `efk workflows gaps --json`.
+6. For each gap found, ask the user one question about the difference.
+7. Update `Steps:` based on the user's answers, remove or keep `Observed steps:`, and re-import with `efk import-workflows workflows.md`.
 
 ## 5) Build
 
@@ -168,6 +184,12 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - Flags: (none)
 - JSON output: {"ok":true,"imported":N,"duplicate":N,"incomplete":[{id,missing}]}
 - Supports --op-id: yes
+
+### workflows
+- Usage: `efk workflows gaps [<id>]`
+- Flags: --json
+- JSON output: [{id,only_stated,only_observed,order_differs}] (read-only)
+- Supports --op-id: no
 
 ### plan
 - Usage: `efk plan add <file>`
