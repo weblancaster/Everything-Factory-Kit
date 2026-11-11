@@ -102,6 +102,8 @@ Other env/flag evidence used by integrations:
   -m, --model MODEL     ... Also settable via HERMES_INFERENCE_MODEL env var.
 ```
 
+Hermes integrations shipped in code use only the evidenced env/paths above (`HERMES_HOME`, `HERMES_INFERENCE_MODEL`, and repo-local `./.hermes/skills/...`). No Hermes hook/board/durable integration is installed automatically; notify/durable are docs-only recipes (`efk pending --json` polling) until Hermes-native evidence is added.
+
 Why the skip/bypass flags: with stdin closed, a permission prompt cannot be answered. These flags auto-approve privileged actions; use only in throwaway repos and keep `env_allow` minimal.
 
 ## Not yet verified
