@@ -14,6 +14,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "init", args: "(--from <draft> | --example <name>)", flags: [], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "apply", args: "<draft>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"changes\":{...},\"confirm\":\"...\"} or {\"ok\":true}", supportsOpId: true, human: true },
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N,\"incomplete\":[{id,missing}]}", supportsOpId: true },
+  { verb: "workflows", args: "gaps [<id>]", flags: ["--json"], json: "[{id,only_stated,only_observed,order_differs}] (read-only)", supportsOpId: false },
   { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
   { verb: "plan", args: "review <plan_id>", flags: ["--allow-unknown-author"], json: "{plan_id,plan_sha256,verdict,reviewer_model,blockers,notes,review_path,capsule}", supportsOpId: true },
   { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
@@ -47,6 +48,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "run-loop", args: "--role <role>", flags: ["--once"], json: "{\"runs\":[...]}", supportsOpId: false },
   { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>", "--json"], json: "text or {skills_audit,findings[,canary,adapter,nonce]}", supportsOpId: false },
   { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
+  { verb: "daemon", args: "", flags: ["--once", "--interval <sec>"], json: "{ok:true}", supportsOpId: false, help: "daemon [--once] [--interval <sec>]   run supervised factory loop" },
+  { verb: "daemon", args: "status", flags: [], json: "{pid,running,started_at,last_tick_at,ticks,last_tick}", supportsOpId: false, help: "daemon status          show daemon status and heartbeat (read-only)" },
   { verb: "render", args: "", flags: [], json: "{\"ok\":true}", supportsOpId: true },
 ] as const;
 

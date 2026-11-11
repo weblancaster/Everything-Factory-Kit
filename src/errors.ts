@@ -79,6 +79,7 @@ export const ERROR_CODES = {
   STATE_VERSION_CONFLICT: "Read latest board state and retry with a new `--op-id`.",
   CHECK_TIMEOUT: "Increase check timeout_sec or speed up check commands.",
   CLAIM_EXPIRED: "Retry the run; the previous claim timed out.",
+  DAEMON_RUNNING: "Wait for the active daemon to finish, or kill its pid and remove `.factory/daemon.pid`.",
   GH_UNAVAILABLE: "Run `gh auth login` and retry.",
   FOUNDER_REQUIRED: "Founder approval is required before this run can continue.",
   CAP_MISSING: "Re-claim the task to regenerate the capsule.",
