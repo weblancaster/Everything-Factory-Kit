@@ -6,9 +6,10 @@ import { readEvents } from "../events";
 import { sha256 } from "../hash";
 import { replay, type Board, type TaskState } from "../replay";
 import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
+import { daemonPauseConfirm, readDaemonHeartbeat } from "./daemon";
 
 export type PendingItem = {
-  kind: "plan" | "release" | "role" | "workflow" | "blocked";
+  kind: "plan" | "release" | "role" | "workflow" | "blocked" | "paused";
   id: string;
   summary: string;
   confirm: string;
@@ -226,6 +227,30 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
       confirm,
       command: `efk unblock ${t.task_id}${tail(confirm)}`,
     });
+  }
+
+  const daemonHb = readDaemonHeartbeat(ctx);
+  if (daemonHb) {
+    const confirm = daemonPauseConfirm(daemonHb);
+    for (const [roleId, roleState] of Object.entries(daemonHb.roles ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+      if (roleState.paused !== "REPEATED_FAILURES") continue;
+      items.push({
+        kind: "paused",
+        id: roleId,
+        summary: `role paused: ${roleState.paused}; failures ${roleState.failures}`,
+        confirm,
+        command: `efk daemon resume ${roleId}${tail(confirm)}`,
+      });
+    }
+    if (daemonHb.paused === "BUDGET_EXCEEDED") {
+      items.push({
+        kind: "paused",
+        id: "budget",
+        summary: "daemon paused: BUDGET_EXCEEDED",
+        confirm,
+        command: `efk daemon resume budget${tail(confirm)}`,
+      });
+    }
   }
 
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE")) {
