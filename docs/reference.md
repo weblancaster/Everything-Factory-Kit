@@ -17,7 +17,7 @@ Checks run outside the board lock; long-running L1 checks do not hold `acquireLo
 
 Retries are attempt-aware: attempt 2 capsules include a scrubbed summary of the previous attempt's failed L1 checks and failed L2 citations (or the prior error code when no verdict exists), and when the prior `pr.json` branch is present, `.factory/runs/<run>/continue.json` lets build worktrees continue from `origin/<branch>` if that remote branch still exists.
 
-Producer capsules include an `## Acceptance criteria (graded)` section listing every rubric criterion in plan order with instructions to cite tests and supply an optional `evidence` map in `result.json`. Verifier capsules include producer-claimed evidence when present. `result.json` accepts an optional `evidence` object mapping rubric ids to strings (<= 300 chars); unknown ids or non-string values are rejected as `RESULT_INVALID`.
+Producer capsules include an `## Acceptance criteria (graded)` section listing every rubric criterion in plan order with instructions to cite tests and supply an optional `evidence` map in `result.json`. Verifier capsules include producer-claimed evidence when present. Evidence is optional and advisory. `result.json` accepts an optional `evidence` object mapping rubric ids to strings (<= 300 chars); unknown ids, non-string, or empty values are dropped, and values over 300 characters are truncated with trailing `...`. When malformed evidence entries or unknown ids are encountered, submit records them in `.factory/runs/<run>/evidence-warnings.json` without failing with `RESULT_INVALID`.
 
 Plan review checks `PR-7`: each acceptance criterion names one checkable behaviour or lists sub-cases explicitly, and none requires evidence that only exists after the verifier runs.
 
