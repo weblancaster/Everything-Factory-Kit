@@ -44,8 +44,10 @@ async function submitAndVerify(ctx: Ctx, run: string, dir: string, kind: "pass" 
   const rel = [...fixtureFiles(dir, kind), ...Object.keys(extra)].map((f) => `.factory/artifacts/${run}/${f}`);
   writeFileSync(join(ctx.root, ".factory/runs", run, "result.json"), JSON.stringify({ summary: "done", artifacts: rel }));
   expect((await cli(ctx, "submit", run)).code).toBe(0);
+  const factory = yaml(join(EX, dir, "factory.yaml"));
+  const citation = factory.verify?.citations === "artifact" ? `${rel[0]}:1` : "README.md:1";
   const vf = join(ctx.root, "verdict.json");
-  writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "README.md:1" }] }));
+  writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation }] }));
   const out = JSON.parse((await cli(ctx, "verify", run, "--verdict", vf)).out) as { pass: boolean };
   return out.pass;
 }
@@ -111,6 +113,15 @@ describe("examples", () => {
       expect(cmd.startsWith("efk exec ")).toBe(true);
       expect(y.release?.command).toBeUndefined();
     }
+  });
+
+  test("AC-17 non-software examples opt in to artifact citation resolution", () => {
+    for (const dir of ["content-marketing", "customer-support", "sales-outreach", "research-report", "data-analytics"]) {
+      const y = yaml(join(EX, dir, "factory.yaml"));
+      expect(y.verify?.citations).toBe("artifact");
+    }
+    const software = yaml(join(EX, "software", "factory.yaml"));
+    expect(software.verify).toBeUndefined();
   });
 
   test("AC-11 content-marketing scorer example flags 1/2 runs", async () => {

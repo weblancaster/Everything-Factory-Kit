@@ -12,4 +12,6 @@ checks:
 budgets: { claim_ttl_sec: 3600 }
 tiers:
   rules: []
+verify:
+  citations: artifact
 release: {}
