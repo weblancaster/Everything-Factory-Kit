@@ -19,6 +19,11 @@ export type LimitsConfig = {
   max_producers: number;
 };
 
+export type CitationMode = "free" | "artifact";
+export type VerifyConfig = {
+  citations: CitationMode;
+};
+
 export type Config = {
   name: string;
   index?: string;
@@ -32,6 +37,7 @@ export type Config = {
   tiers: { rules: TierRule[] };
   release: { command: string };
   skills: SkillsConfig;
+  verify: VerifyConfig;
 };
 
 export const MAX_INDEX_LINES = 100;
@@ -204,6 +210,19 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
     }
   }
 
+  let citations: CitationMode = "free";
+  if (raw.verify !== undefined) {
+    if (!isObj(raw.verify)) {
+      bad("CONFIG_INVALID", "verify must be a YAML mapping");
+    } else if (raw.verify.citations !== undefined) {
+      if (raw.verify.citations !== "free" && raw.verify.citations !== "artifact") {
+        bad("CONFIG_INVALID", 'verify.citations must be "free" or "artifact"');
+      } else {
+        citations = raw.verify.citations;
+      }
+    }
+  }
+
   const rules: TierRule[] = [];
   for (const r of isObj(raw.tiers) && Array.isArray(raw.tiers.rules) ? raw.tiers.rules : []) {
     if (!isObj(r) || !isObj(r.match) || !(TIERS as readonly string[]).includes(String(r.min_tier))) {
@@ -249,6 +268,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
         audit_cmd,
         audit_model,
       },
+      verify: { citations },
     },
   };
 }

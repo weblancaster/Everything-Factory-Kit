@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
 import { assertConfirm, humanApprovalProof, type ApprovalProof } from "../challenge";
@@ -98,6 +98,102 @@ export function sanitizeEvidence(raw: unknown, rubricIds: string[]): { evidence:
     evidence[k] = val;
   }
   return { evidence, warnings };
+}
+
+type ArtifactSpec = { rel: string; abs: string; isDir: boolean };
+
+type CitationRef = { path: string; startLine?: number; endLine?: number };
+
+const normalizeRel = (p: string): string => p.replaceAll("\\", "/").replace(/^\.\//, "");
+
+function artifactSpecs(ctx: Ctx, artifacts: string[]): ArtifactSpec[] {
+  return artifacts.flatMap((a) => {
+    const rel = normalizeRel(a);
+    const absPath = fpath(ctx, "..", rel);
+    if (!existsSync(absPath)) return [];
+    const st = statSync(absPath);
+    return [{ rel, abs: absPath, isDir: st.isDirectory() }];
+  });
+}
+
+function listFilesUnder(absDir: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      const st = statSync(full);
+      if (st.isDirectory()) walk(full);
+      else out.push(full);
+    }
+  };
+  walk(absDir);
+  return out;
+}
+
+function citableArtifactPaths(ctx: Ctx, specs: ArtifactSpec[]): string[] {
+  const out = new Set<string>();
+  for (const s of specs) {
+    if (!s.isDir) {
+      out.add(s.rel);
+      continue;
+    }
+    for (const file of listFilesUnder(s.abs)) {
+      out.add(normalizeRel(relative(ctx.root, file)));
+    }
+  }
+  return [...out].sort();
+}
+
+function parseCitationRef(citation: string): CitationRef | null {
+  const m = /^([^:\n]+?)(?::([0-9]+)(?:-([0-9]+))?)?$/.exec(citation.trim());
+  if (!m) return null;
+  const path = normalizeRel(m[1] ?? "");
+  if (!path) return null;
+  const startLine = m[2] ? Number(m[2]) : undefined;
+  const endLine = m[3] ? Number(m[3]) : undefined;
+  if (startLine !== undefined && (!Number.isInteger(startLine) || startLine < 1)) return null;
+  if (endLine !== undefined && (!Number.isInteger(endLine) || endLine < startLine!)) return null;
+  return { path, ...(startLine !== undefined ? { startLine } : {}), ...(endLine !== undefined ? { endLine } : {}) };
+}
+
+function fileLineCount(absPath: string): number {
+  const body = readFileSync(absPath, "utf8");
+  if (body.length === 0) return 0;
+  return body.split("\n").length;
+}
+
+function artifactFilesForHash(ctx: Ctx, artifacts: string[]): string[] {
+  const files: string[] = [];
+  for (const rel of artifacts.map((a) => normalizeRel(a))) {
+    const absPath = fpath(ctx, "..", rel);
+    if (!existsSync(absPath)) continue;
+    const st = statSync(absPath);
+    if (st.isDirectory()) {
+      files.push(...listFilesUnder(absPath));
+    } else {
+      files.push(absPath);
+    }
+  }
+  return files.sort();
+}
+
+function resolvesArtifactCitation(ctx: Ctx, citation: string, specs: ArtifactSpec[]): boolean {
+  const parsed = parseCitationRef(citation);
+  if (!parsed) return false;
+  const hit = specs.find((s) => {
+    if (!s.isDir) return parsed.path === s.rel;
+    if (!(parsed.path === s.rel || parsed.path.startsWith(`${s.rel}/`))) return false;
+    const targetAbs = resolve(fpath(ctx, "..", parsed.path));
+    const relToDir = relative(s.abs, targetAbs);
+    return relToDir === "" || (!relToDir.startsWith("..") && !isAbsolute(relToDir));
+  });
+  if (!hit) return false;
+  const targetAbs = resolve(fpath(ctx, "..", parsed.path));
+  if (!existsSync(targetAbs) || statSync(targetAbs).isDirectory()) return false;
+  if (parsed.startLine === undefined) return true;
+  const max = fileLineCount(targetAbs);
+  const end = parsed.endLine ?? parsed.startLine;
+  return parsed.startLine <= max && end <= max;
 }
 
 function prevAttemptErrorCode(ctx: Ctx, run: string): string {
@@ -297,7 +393,7 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
   });
 }
 
-/** Verifier capsule = rubric + result + artifact paths. progress.md and the producer capsule are never read. */
+/** Verifier capsule = rubric + result. In artifact citation mode it also includes citation rules and citable paths. */
 function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const nowMs = ctx.now().getTime();
   const t = Object.values(tx.board().tasks)
@@ -313,6 +409,8 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const run = t.run_id;
   const leaseExpiresAt = new Date(nowMs + tx.cfg.budgets.wall_sec * 1000).toISOString();
   const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[]; evidence?: Record<string, string> };
+  const specs = artifactSpecs(ctx, result.artifacts);
+  const mode = tx.cfg.verify.citations;
   const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
   const parsedRubric = JSON.parse(rubric) as { criteria?: Array<{ id: string }> };
   const rubricIds = (parsedRubric.criteria ?? []).map((c) => c.id);
@@ -328,10 +426,17 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
       evidenceSection = `## Producer-claimed evidence (verify each claim; do not trust it)\n\n${lines.join("\n")}\n\n`;
     }
   }
+  const artifactModeSection = mode === "artifact"
+    ? (() => {
+      const listed = citableArtifactPaths(ctx, specs);
+      const paths = listed.length > 0 ? listed.map((p) => `- ${p}`).join("\n") : "- (none)";
+      return `## Citation rule (artifact mode)\n\nA criterion can score 1 only when its citation matches <path>[:<line>[-<line>]], resolves to a listed artifact path (or a file under a listed artifact directory), and any cited lines exist in that file.\n\n## Citable artifact paths\n\n${paths}\n\n`;
+    })()
+    : "";
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
     path,
-    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${evidenceSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${artifactModeSection}${evidenceSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n`,
   );
   tx.emit({ event: "review_claimed", ...base(t), status: "submitted", lease_expires_at: leaseExpiresAt });
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
@@ -450,7 +555,7 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     }
 
     const tier = effectiveTier(tx.cfg, t.tier as never, t.role, [], artifacts);
-    const artHash = sha256Files(artifacts.map((a) => fpath(ctx, "..", a)));
+    const artHash = sha256Files(artifactFilesForHash(ctx, artifacts));
     if (prPath && prBytes !== null && readFileSync(prPath, "utf8") !== prBytes) throw invalid("pr.json changed during submit");
     tx.emit({
       event: "submitted", ...base(t), tier, status: "submitted",
@@ -468,7 +573,8 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
   });
 }
 
-type Verdict = { criteria: { id: string; score: number; citation: string }[] };
+type VerdictCriterion = { id: string; score: number; citation: string; citation_unresolved?: true };
+type Verdict = { criteria: VerdictCriterion[] };
 
 export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number, usage?: Usage | null): { pass: boolean } {
   // Phase 1: Pre-phase under the board lock (short mutate).
@@ -478,7 +584,7 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
     assertPlanIntact(ctx, t.plan_id);
     assertContract(ctx, tx, t);
     const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
-    const artifactsSha = sha256Files(result.artifacts.map((a) => fpath(ctx, "..", a)));
+    const artifactsSha = sha256Files(artifactFilesForHash(ctx, result.artifacts));
     if (artifactsSha !== tx.board().tasks[t.task_id]?.artifacts_sha256) {
       tx.endAttempt(t, "TAMPER_DETECTED");
       throw new EfkError("TAMPER_DETECTED", "artifacts changed after submit.", "The attempt was ended. Run `efk next` again.");
@@ -494,6 +600,8 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       checks: spec?.checks ?? [],
       rubric: spec?.rubric ?? [],
       cfgChecks: tx.cfg.checks,
+      artifacts: result.artifacts,
+      citationMode: tx.cfg.verify.citations,
     };
   });
 
@@ -536,12 +644,22 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       /* unreadable verdict file scores nothing, so any rubric criterion fails */
     }
     const finalUsage = usage ?? reviewUsage;
+    const specs = artifactSpecs(ctx, pre.artifacts);
+    const reviewedCriteria: VerdictCriterion[] = verdict.criteria.map((row) => {
+      if (pre.citationMode !== "artifact") return row;
+      const needsCitation = row.score === 1 && typeof row.citation === "string" && row.citation.trim() !== "";
+      if (!needsCitation) return row;
+      if (resolvesArtifactCitation(ctx, row.citation, specs)) return row;
+      return { ...row, score: 0, citation_unresolved: true };
+    });
     const l2Pass = pre.rubric.every((c) => {
-      const s = verdict.criteria.find((x) => x.id === c.id);
-      return s !== undefined && s.score === 1 && typeof s.citation === "string" && s.citation.trim() !== "";
+      const s = reviewedCriteria.find((x) => x.id === c.id);
+      if (!s || s.score !== 1 || typeof s.citation !== "string" || s.citation.trim() === "") return false;
+      if (pre.citationMode !== "artifact") return true;
+      return resolvesArtifactCitation(ctx, s.citation, specs);
     });
     const pass = l1Pass && l2Pass;
-    writeFileSync(fpath(ctx, "runs", run, "verdict.json"), `${JSON.stringify({ pass, l1, l2: verdict.criteria }, null, 2)}\n`);
+    writeFileSync(fpath(ctx, "runs", run, "verdict.json"), `${JSON.stringify({ pass, l1, l2: reviewedCriteria }, null, 2)}\n`);
     if (pass) {
       tx.emit({
         event: "verified_pass", ...base(t), status: "verified_pass", gate_status: "pass", duration_ms: durationMs ?? null,

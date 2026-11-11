@@ -29,6 +29,8 @@ Plan review output must include stable finding ids (`F-1`, `F-2`, ...): `{"crite
 
 When present, the next plan-review capsule includes `## Prior findings and responses` and asks the reviewer to re-raise any rejected `CONTEST` as a new blocker finding id.
 
+Citation policy is configured under `verify.citations` (`free` default, or `artifact`). `free` keeps current behaviour (any non-empty citation can support score 1). In `artifact` mode, a rubric criterion can score 1 only if its citation matches `<path>[:<line>[-<line>]]`, resolves to either a listed artifact path or a file under a listed artifact directory, and cited lines are within file bounds. Unresolved citations are forced to score 0 and recorded as `citation_unresolved: true` in `.factory/runs/<run>/verdict.json`. In `artifact` mode only, verifier capsules include the citation rule and the full list of citable artifact paths.
+
 Plan review checks `PR-7`: each acceptance criterion names one checkable behaviour or lists sub-cases explicitly, and none requires evidence that only exists after the verifier runs.
 
 Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifacts/<run>/pr.json` ({number>0, branch≠main, head_sha 40 lowercase hex}) in result.json or `submit` ends the attempt `RESULT_INVALID`; the check is offline, remote PR verification belongs in an L1 check.
