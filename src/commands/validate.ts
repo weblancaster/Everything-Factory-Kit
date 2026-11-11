@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { EfkError } from "../errors";
-import { parseYaml, validateConfig, type Config } from "../config";
+import { parseYaml, resolvePlanReviewLenses, validateConfig, type Config } from "../config";
 
 /** Pure: reads the draft, writes nothing. Throws the first topology problem. */
 export function validateDraft(path: string): Config {
@@ -8,6 +9,9 @@ export function validateDraft(path: string): Config {
   if (!config) {
     const first = problems[0];
     throw new EfkError(first?.code ?? "DRAFT_INVALID", problems.map((p) => `${p.code}: ${p.message}`).join("; "), "Fix the draft and re-run `efk validate`.");
+  }
+  if (config.plan_review) {
+    resolvePlanReviewLenses(config, resolve(dirname(path)));
   }
   return config;
 }

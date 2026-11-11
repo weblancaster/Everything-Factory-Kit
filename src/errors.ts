@@ -54,6 +54,7 @@ export const ERROR_CODES = {
   PLAN_NOT_FOUND: "Use an existing plan id.",
   PLAN_NOT_REVIEWED: "Run `efk plan review <plan_id>` and ensure it passes before approval.",
   PLAN_REVIEW_NOT_INDEPENDENT: "Use a reviewer adapter with a different known model family than the plan author (or pass --allow-unknown-author when allowed).",
+  PLAN_REVIEW_ROUNDS_EXCEEDED: "Reject the plan or raise plan_review.max_rounds before trying another review.",
   PLAN_ROLE_COUNT: "Define exactly one PLAN role.",
   PORT_IN_USE: "Pick another port with `--port`.",
   PRODUCERS_GT_3: "Merge roles, or raise limits.max_producers (max 12).",

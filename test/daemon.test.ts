@@ -464,7 +464,7 @@ fi
         "plan-agent": {
           mode: "run",
           model: "copilot/claude-3.5-sonnet",
-          worker_cmd: `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[]}\nJSON`,
+          worker_cmd: `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"},{"id":"PR-8","score":1,"citation":"plan.yaml:8"}],"findings":[]}\nJSON`,
         },
       };
       d.plan_review = { adapter: "plan-agent", required: true };
@@ -506,6 +506,28 @@ fi
     expect(hb?.last_tick.plan_reviews).toBe(1);
   });
 
+  test("AC-5: daemon skips capped plan reviews with zero review/error counts", async () => {
+    const ctx = mkCtx({ model: "copilot/gpt-4o" });
+    const draftPath = draft(ctx, (d) => {
+      d.adapters = {
+        "plan-agent": {
+          mode: "run",
+          model: "copilot/claude-3.5-sonnet",
+          worker_cmd: `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"severity":"blocker","text":"fail"}]}\nJSON`,
+        },
+      };
+      d.plan_review = { adapter: "plan-agent", required: true, max_rounds: 2 };
+    });
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+    expect((await cli(ctx, "plan", "add", writePlan(ctx, "plan.yaml", (s) => s.replace("id: p1", "id: pcap")))).code).toBe(0);
+    expect((JSON.parse((await cli(ctx, "plan", "review", "pcap")).out) as { verdict: string }).verdict).toBe("fail");
+    expect((JSON.parse((await cli(ctx, "plan", "review", "pcap")).out) as { verdict: string }).verdict).toBe("fail");
 
+    const res = await cli(ctx, "daemon", "--once");
+    expect(res.code).toBe(0);
+    const hb = readDaemonHeartbeat(ctx);
+    expect(hb?.last_tick.plan_reviews).toBe(0);
+    expect(hb?.last_tick.errors).toEqual([]);
+  });
 
 });

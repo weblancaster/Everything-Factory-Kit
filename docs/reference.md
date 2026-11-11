@@ -26,6 +26,10 @@ On attempts after the first, producers may include `result.json.responses` as `[
 
 Producer capsules include an `## Acceptance criteria (graded)` section listing every rubric criterion in plan order with instructions to cite tests and supply an optional `evidence` map in `result.json`. Verifier capsules include producer-claimed evidence when present. On retry attempts, verifier capsules also include: `A CONTEST response is valid only if its citation supports it; otherwise score the criterion 0.` Evidence is optional and advisory. `result.json` accepts an optional `evidence` object mapping rubric ids to strings (<= 300 chars); unknown ids, non-string, or empty values are dropped, and values over 300 characters are truncated with trailing `...`. When malformed evidence entries or unknown ids are encountered, submit records them in `.factory/runs/<run>/evidence-warnings.json` without failing with `RESULT_INVALID`.
 
+Plan review uses configurable lenses under `plan_review.lenses` (default: `[{id: readiness, standard: builtin:readiness}]`). Lens standards are YAML files with `criteria: [{id, criterion}]`; each criterion id must match `^[A-Za-z0-9][A-Za-z0-9_-]*$`. Built-ins currently support `builtin:readiness` (`PR-1..PR-8`).
+
+When more than one lens is configured, review criterion ids are namespaced as `<lens>/<id>` and all must be scored `1` with non-empty citations. `plan_review.max_rounds` (integer >= 1) caps fail verdict rounds per plan (timeouts/invalid output do not count); once reached, `efk plan review` returns `PLAN_REVIEW_ROUNDS_EXCEEDED`, daemon skips further reviews for that plan, and `efk pending --json` shows `review cap reached` in the plan summary.
+
 Plan review output must include stable finding ids (`F-1`, `F-2`, ...): `{"criteria":[...],"findings":[{"id","severity","text"}]}`. Missing/duplicate finding ids make the review verdict fail with `REVIEW_INVALID`.
 
 `efk plan add <file> --responses <responses.yaml>` is required when revising a plan after a failed id-based review with blocker findings. Responses are YAML/JSON list entries (or `{responses:[...]}`) of `{id, action:"FIX"|"CONTEST", note, citation?}`. Every blocker id needs exactly one response; otherwise `RESPONSES_INCOMPLETE`. Legacy failed reviews without finding ids are still accepted for revision with a warning.
@@ -106,7 +110,7 @@ Workflows define user intent and require human approval before being executed by
 `efk daemon [--once] [--interval <sec>]` (default interval 30s, minimum 5s) runs one supervised loop that keeps the factory moving.
 
 Each tick runs in this sequence:
-1. **Plan review**: for each plan with `plan_review` configured where the latest sha256 has no review verdict, runs `planReview(ctx, id)`. Errors are recorded in the tick log rather than thrown.
+1. **Plan review**: for each plan with `plan_review` configured where the latest sha256 has no review verdict, runs `planReview(ctx, id)`. Plans at `plan_review.max_rounds` cap are skipped silently. Other errors are recorded in the tick log rather than thrown.
 2. **Workers (parallel pool)**: starts run-loop workers without waiting for them to finish.
    - PRODUCE: starts new `runLoop(ctx, role, {once: true})` workers while `(claimed tasks + workers started this tick) < budgets.max_active_runs`, up to one new worker per queued task.
    - VERIFY: starts one `runLoop(ctx, role, {once: true})` worker per submitted task without a live review lease, capped at `budgets.max_active_runs` live VERIFY workers.
