@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveCurrentModel } from "../src/model-family";
 import { harnessAdapters } from "../src/harness/registry";
+import { resolveCurrentModel } from "../src/model-family";
 import { cli, draft, errCode, mkCtx, writePlan } from "./helpers";
 
 async function setupQueuedTask(ctx: ReturnType<typeof mkCtx>): Promise<void> {
