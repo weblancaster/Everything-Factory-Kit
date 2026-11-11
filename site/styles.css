@@ -1,13 +1,14 @@
 /* Mobile-first. Base = phone; min-width queries add layout. */
-:root{--paper:#f6f5f0;--card:#fbfaf6;--ink:#161614;--ink-2:#4b4a45;--ink-3:#6b6a63;--rule:#dad7cc;
---accent:#8a5a00;--bad:#b42318;--bad-bg:#fbe9e7;--ok:#1f6b3f;--ok-bg:#e7f0ea;
---serif:ui-serif,"New York","Iowan Old Style",Georgia,serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+:root{--night:#0b0420;--night-2:#140a33;--panel:#1a0f3d;--grid:#ff2bd6;--neon-pink:#ff2bd6;--neon-cyan:#22e4ff;
+--neon-violet:#9b5cff;--sun-a:#ffd319;--sun-b:#ff2975;--ink:#f4ecff;--ink-2:#c9bfe8;--ink-3:#9d93c2;--rule:#3a2a6b;
+--bad:#ff5470;--ok:#3dffb0;--accent:#22e4ff;
+--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace;--display:var(--mono)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.55 var(--sans)}
+body{margin:0;background:var(--night);color:var(--ink);font:17px/1.55 var(--sans)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
 .wrap{max-width:1120px;margin:0 auto;padding:0 20px}
-h1,h2{font-family:var(--serif);font-weight:500;letter-spacing:-.015em;margin:0}
+h1,h2{font-family:var(--display);font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin:0;text-shadow:0 0 6px currentColor,0 0 24px var(--neon-pink)}
 h1{font-size:clamp(42px,10vw,84px);line-height:1}
 h2{font-size:clamp(30px,6.5vw,48px);line-height:1.08}
 h3{margin:0;font:600 17px/1.3 var(--sans)}
@@ -165,4 +166,6 @@ footer{border-top:1px solid var(--rule);padding:24px 0 40px;font-size:14px;color
 
 .nf{padding:96px 0}
 .nf .lede{max-width:40ch}
-.btn{display:inline-flex;align-items:center;min-height:44px;margin-top:24px;padding:0 20px;background:var(--ink);color:var(--paper);text-decoration:none;font-weight:600;border-radius:2px}
+.btn{display:inline-flex;align-items:center;min-height:44px;margin-top:24px;padding:0 20px;background:linear-gradient(90deg,var(--neon-pink),var(--neon-violet));color:var(--night);text-decoration:none;font-weight:700;border-radius:2px;box-shadow:0 0 18px var(--neon-pink)}
+.btn.ghost{background:none;border:1px solid var(--neon-cyan);color:var(--neon-cyan);box-shadow:none}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(transparent 0 2px,rgba(0,0,0,.18) 2px 3px);z-index:50}
