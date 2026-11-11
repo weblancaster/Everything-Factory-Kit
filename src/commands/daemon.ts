@@ -78,7 +78,7 @@ export type DaemonRuntime = {
   isShuttingDown: () => boolean;
 };
 
-type DaemonTickResult = {
+type DaemonTickResult = DaemonHeartbeat["last_tick"] & {
   last_tick: DaemonHeartbeat["last_tick"];
   roles: Record<string, DaemonRoleState>;
   paused: DaemonPauseReason | null;
@@ -531,13 +531,16 @@ export async function runDaemonTick(
     }
   }
 
+  const last_tick = {
+    plan_reviews: planReviewsCount,
+    runs: runsCount,
+    releases: releasesCount,
+    errors,
+  };
+
   return {
-    last_tick: {
-      plan_reviews: planReviewsCount,
-      runs: runsCount,
-      releases: releasesCount,
-      errors,
-    },
+    ...last_tick,
+    last_tick,
     roles: roleState,
     paused: budgetPaused,
     budget_resume: budgetResume,
