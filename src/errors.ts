@@ -32,6 +32,7 @@ export const ERROR_CODES = {
   LOCK_FORCED: "Lock was force-unlocked by user action.",
   LOCK_RECOVERED: "A stale lock was recovered automatically.",
   LOG_NEEDS_MIGRATE: "Run `efk migrate` once, then retry.",
+  MERGE_CONFLICT: "The task was requeued to rebuild on the new main.",
   MERGED_UNVERIFIED_HEAD: "Re-run verify against the merged head commit.",
   MAX_ACTIVE_RUNS: "Wait for active runs to finish or raise max_active_runs.",
   NOT_INITIALIZED: "Run `efk init --from <draft>` first.",
