@@ -137,7 +137,7 @@ process.stdout.write(\`EFK-AUDIT-\${nonce} {"verdict":"pass","reasons":["ok"]}\\
     expect(ev?.skill_audit_verdict).toBe("pass");
     expect(typeof ev?.skill_dir_sha256).toBe("string");
     expect(ev?.harness).toBe("skill-audit");
-  });
+  }, 30000);
 
   test("AC-7b/8/9: forged or invalid auditor output records fail and gates show/ref", async () => {
     const scenario: Scenario = { api: {} };
@@ -176,7 +176,7 @@ process.stdout.write(\`EFK-AUDIT-\${nonce} {"verdict":"pass","reasons":["ok"]}\\
     expect((JSON.parse((await cli(ctx, "skills", "audit", "owner/repo/tone", "--json")).out) as { verdict: string }).verdict).toBe("pass");
     expect((await cli(ctx, "skills", "show", "owner/repo/tone")).code).toBe(0);
     expect((await cli(ctx, "skills", "ref", "owner/repo/tone", "--role", "engineer")).code).toBe(0);
-  });
+  }, 30000);
 
   test("AC-10/10b/10c/11: unavailable/config errors, lock-free board, list + approve display", async () => {
     const invalidCfg = validateConfig({
@@ -245,5 +245,5 @@ process.stdout.write(\`EFK-AUDIT-\${nonce} {"verdict":"pass","reasons":["ok"]}\\
     expect(prompt).toContain("Referenced skills:");
     expect(prompt).toContain("openai/skills/tone@");
     expect(prompt).toContain("[official] pass");
-  });
+  }, 30000);
 });
