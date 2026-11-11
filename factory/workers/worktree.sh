@@ -33,6 +33,24 @@ cleanup() {
   git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1 || true
 }
 
+lock_mtime_epoch() {
+  local value=""
+
+  value="$(stat -c %Y "$lock_dir" 2>/dev/null || true)"
+  if [[ "$value" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$value"
+    return 0
+  fi
+
+  value="$(stat -f %m "$lock_dir" 2>/dev/null || true)"
+  if [[ "$value" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$value"
+    return 0
+  fi
+
+  return 1
+}
+
 acquire_lock() {
   mkdir -p "$lock_parent" || { echo "worktree.sh: failed to create $lock_parent" >&2; return 1; }
 
@@ -64,7 +82,7 @@ acquire_lock() {
 
     if [ -z "$holder" ]; then
       local lock_mtime=""
-      lock_mtime="$(stat -f %m "$lock_dir" 2>/dev/null || stat -c %Y "$lock_dir" 2>/dev/null || true)"
+      lock_mtime="$(lock_mtime_epoch || true)"
       if [ -n "$lock_mtime" ]; then
         local now
         now="$(date +%s)"
