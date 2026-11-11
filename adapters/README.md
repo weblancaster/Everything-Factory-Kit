@@ -55,6 +55,38 @@ Command: `claude -p "<prompt>" --dangerously-skip-permissions`
                                         Recommended only for sandboxes with no internet access.
 ```
 
+### Claude Code harness evidence (VERIFY)
+
+Evidence captured from Claude Code's own help/docs for every adapter input we use:
+
+- Detection env var (`https://code.claude.com/docs/en/env-vars.md`):
+
+```
+| `CLAUDECODE` | Set to `1` in subprocesses Claude Code spawns ... Use to detect when a script is running inside a subprocess spawned by Claude Code.
+```
+
+- Shared settings file path (`https://code.claude.com/docs/en/settings.md`):
+
+```
+| Shared project | `.claude/settings.json` | ... Team permissions, hooks, plugins ...
+```
+
+- Hook event names + blocking behavior (`https://code.claude.com/docs/en/hooks.md`):
+
+```
+| `PreToolUse` | Before a tool call executes. Can block it |
+| `Notification` | When Claude Code sends a notification |
+```
+
+- Role-skill/subagent path + format (`https://code.claude.com/docs/en/sub-agents.md`):
+
+```
+| `.claude/agents/` | Current project | ... |
+Subagents are Markdown files with YAML frontmatter.
+```
+
+- CLI flags used by the adapter integrations: none (this adapter only writes `.claude` config files).
+
 ### Codex — `mode: run`
 
 Package `@openai/codex` (`codex-cli`) 0.167.0 (run as `npx -y @openai/codex --version`, help via `npx -y @openai/codex exec --help`).

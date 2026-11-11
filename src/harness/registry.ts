@@ -1,6 +1,7 @@
+import { claudeCodeAdapter } from "./adapters/claude-code";
 import type { HarnessAdapter } from "./types";
 
-const PRODUCTION_ADAPTERS: readonly HarnessAdapter[] = [];
+const PRODUCTION_ADAPTERS: readonly HarnessAdapter[] = [claudeCodeAdapter];
 
 const fakeHarnessAdapter: HarnessAdapter = {
   id: "fake",

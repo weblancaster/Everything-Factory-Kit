@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { harnessAdapters } from "../src/harness/registry";
 import { resolveCurrentModel } from "../src/model-family";
 import { cli, draft, errCode, mkCtx, writePlan } from "./helpers";
 
@@ -96,5 +97,17 @@ describe("harness command", () => {
       expect(body.source).toBe("env");
       expect(resolveCurrentModel("ctx-model")).toBe("pi-model-123");
     });
+  });
+});
+
+describe("harness safety", () => {
+  test("AC-11 no approval path in harness sources or generated files", () => {
+    for (const adapter of harnessAdapters({ BUN_TEST: "1" })) {
+      for (const integration of adapter.integrations) {
+        for (const file of integration.files("/tmp")) {
+          expect(file.content).not.toMatch(/\befk\s+(approve|release|reject|unblock|unlock)\b/);
+        }
+      }
+    }
   });
 });
