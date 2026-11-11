@@ -26,7 +26,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "migrate", args: "", flags: [], json: "{ok:true,...}", supportsOpId: true },
   { verb: "next", args: "--role <role>", flags: ["--json"], json: "{task,run_id,...}", supportsOpId: true },
   { verb: "pending", args: "", flags: ["--json"], json: "{items:[{kind,id,summary,confirm,command}]} (read-only)", supportsOpId: false, help: "pending [--json]        decisions waiting on a human, with confirm tokens (read-only)" },
-  { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
+  { verb: "plan", args: "add <file>", flags: ["--responses <file>"], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
   { verb: "plan", args: "review <plan_id>", flags: ["--allow-unknown-author"], json: "{plan_id,plan_sha256,verdict,reviewer_model,blockers,notes,review_path,capsule}", supportsOpId: true },
   { verb: "reject", args: "<plan_id|run_id>", flags: ["--reason <text>", "--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
   { verb: "release", args: "<run>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },

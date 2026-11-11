@@ -25,10 +25,15 @@ const PLAN_REVIEW_RUBRIC = [
 ] as const;
 
 type ReviewCriterion = { id: string; score: 0 | 1; citation: string };
-type ReviewFinding = { severity: "blocker" | "note"; text: string };
+type ReviewFinding = { id: string; severity: "blocker" | "note"; text: string };
+type PriorFinding = { id: string | null; severity: "blocker" | "note"; text: string };
+type ReviewResponse = { id: string; action: "FIX" | "CONTEST"; note: string; citation?: string };
+type StoredResponses = { prior_review_sha256: string; responses: ReviewResponse[] };
 type ReviewFile = { criteria: ReviewCriterion[]; findings: ReviewFinding[] };
 
 const abs = (ctx: Ctx, ...parts: string[]): string => resolve(join(fpath(ctx, ...parts)));
+const findingId = /^F-[1-9][0-9]*$/;
+const sha256Hex = /^[0-9a-f]{64}$/;
 
 function parseReviewFile(path: string): ReviewFile | null {
   if (!existsSync(path)) return null;
@@ -42,12 +47,54 @@ function parseReviewFile(path: string): ReviewFile | null {
         typeof (r as { citation?: unknown }).citation === "string")
       .map((r) => ({ id: r.id, score: r.score, citation: r.citation }));
     const findings = raw.findings
-      .filter((r): r is { severity: "blocker" | "note"; text: string } =>
+      .filter((r): r is { id: string; severity: "blocker" | "note"; text: string } =>
+        typeof (r as { id?: unknown }).id === "string" &&
         (((r as { severity?: unknown }).severity === "blocker") || ((r as { severity?: unknown }).severity === "note")) &&
         typeof (r as { text?: unknown }).text === "string")
-      .map((r) => ({ severity: r.severity, text: r.text }));
+      .map((r) => ({ id: r.id, severity: r.severity, text: r.text }));
     if (criteria.length !== raw.criteria.length || findings.length !== raw.findings.length) return null;
+    if (findings.some((f) => !findingId.test(f.id))) return null;
+    const ids = findings.map((f) => f.id);
+    if (new Set(ids).size !== ids.length) return null;
     return { criteria, findings };
+  } catch {
+    return null;
+  }
+}
+
+export function readPriorFindings(path: string): PriorFinding[] | null {
+  if (!existsSync(path)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as { findings?: unknown };
+    if (!Array.isArray(raw.findings)) return null;
+    const findings = raw.findings
+      .filter((r): r is { id?: string; severity: "blocker" | "note"; text: string } =>
+        ((typeof (r as { id?: unknown }).id === "string") || !((r as { id?: unknown }).id)) &&
+        (((r as { severity?: unknown }).severity === "blocker") || ((r as { severity?: unknown }).severity === "note")) &&
+        typeof (r as { text?: unknown }).text === "string")
+      .map((r) => ({ id: typeof r.id === "string" ? r.id : null, severity: r.severity, text: r.text }));
+    if (findings.length !== raw.findings.length) return null;
+    return findings;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredResponses(path: string): StoredResponses | null {
+  if (!existsSync(path)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as { prior_review_sha256?: unknown; responses?: unknown };
+    if (typeof raw.prior_review_sha256 !== "string" || !sha256Hex.test(raw.prior_review_sha256)) return null;
+    if (!Array.isArray(raw.responses)) return null;
+    const responses = raw.responses
+      .filter((r): r is ReviewResponse =>
+        typeof (r as { id?: unknown }).id === "string" &&
+        (((r as { action?: unknown }).action === "FIX") || ((r as { action?: unknown }).action === "CONTEST")) &&
+        typeof (r as { note?: unknown }).note === "string" &&
+        ((r as { citation?: unknown }).citation === undefined || typeof (r as { citation?: unknown }).citation === "string"))
+      .map((r) => ({ id: r.id, action: r.action, note: r.note, ...(r.citation === undefined ? {} : { citation: r.citation }) }));
+    if (responses.length !== raw.responses.length) return null;
+    return { prior_review_sha256: raw.prior_review_sha256, responses };
   } catch {
     return null;
   }
@@ -59,6 +106,49 @@ function findAuthorModel(ctx: Ctx, planId: string): string | null {
     .at(-1);
   if (!latest) return null;
   return latest.author_model ?? latest.model ?? null;
+}
+
+function priorSection(ctx: Ctx, planId: string, planSha256: string): string {
+  const events = readEvents(ctx);
+  const priorReview = events
+    .filter((e) => e.event === "plan_reviewed" && e.plan_id === planId && typeof e.reviewed_sha256 === "string" && e.reviewed_sha256 !== planSha256)
+    .at(-1);
+  if (!priorReview?.reviewed_sha256) return "";
+
+  const priorReviewPath = abs(ctx, "plan-reviews", planId, priorReview.reviewed_sha256.slice(0, 8), "plan-review.json");
+  const priorFindings = readPriorFindings(priorReviewPath);
+  if (!priorFindings || priorFindings.length === 0) return "";
+
+  const responsesPath = abs(ctx, "plan-reviews", planId, planSha256.slice(0, 8), "responses.json");
+  const stored = readStoredResponses(responsesPath);
+  const responseMap = new Map<string, ReviewResponse>(stored?.responses.map((r) => [r.id, r]));
+
+  const lines = [
+    "## Prior findings and responses",
+    "",
+    "Use this context when reviewing the revised plan.",
+    "If you reject a CONTEST response, re-raise it as a NEW blocker finding with a new id.",
+    "",
+  ];
+
+  for (const finding of priorFindings) {
+    const id = finding.id ?? "(no id)";
+    lines.push(`- ${id} [${finding.severity}]: ${finding.text}`);
+    if (finding.id) {
+      const response = responseMap.get(finding.id);
+      if (response) {
+        const citation = typeof response.citation === "string" && response.citation.trim() !== "" ? ` (citation: ${response.citation})` : "";
+        lines.push(`  - response: ${response.action} — ${response.note}${citation}`);
+      } else {
+        lines.push("  - response: (none provided)");
+      }
+    } else {
+      lines.push("  - response: (legacy finding without id)");
+    }
+  }
+
+  lines.push("");
+  return `${lines.join("\n")}\n`;
 }
 
 export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownAuthor?: boolean } = {}): Promise<{
@@ -105,7 +195,8 @@ export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownA
   const adapterRole = planReviewEnvRole(cfg);
   const roleBody = planRole ? (existsSync(fpath(ctx, "roles", `${planRole.id}.md`)) ? readFileSync(fpath(ctx, "roles", `${planRole.id}.md`), "utf8") : "") : "";
   const rubricText = PLAN_REVIEW_RUBRIC.map((r) => `- ${r.id}: ${r.criterion}`).join("\n");
-  writeFileSync(capsulePath, `# Plan review: ${planId} @ ${sha8}\n\nReview this plan against the fixed rubric.\n\nWrite ${reviewPath} as:\n{\"criteria\":[{\"id\",\"score\":0|1,\"citation\"}],\"findings\":[{\"severity\":\"blocker\"|\"note\",\"text\"}]}\n\n## Plan body\n\n${plan.plan_body}\n\n## Fixed plan rubric\n\n${rubricText}\n\n## PLAN role body\n\n${roleBody}\n\n## FACTORY.md\n\n${factoryMd}\n`);
+  const previous = priorSection(ctx, planId, plan.latest_sha256);
+  writeFileSync(capsulePath, `# Plan review: ${planId} @ ${sha8}\n\nReview this plan against the fixed rubric.\n\nWrite ${reviewPath} as:\n{"criteria":[{"id","score":0|1,"citation"}],"findings":[{"id":"F-1","severity":"blocker"|"note","text"}]}\n\n## Plan body\n\n${plan.plan_body}\n\n## Fixed plan rubric\n\n${rubricText}\n\n${previous}## PLAN role body\n\n${roleBody}\n\n## FACTORY.md\n\n${factoryMd}\n`);
 
   const cmd = interpolate(adapter.worker_cmd, {
     capsule_path: capsulePath,
@@ -133,7 +224,7 @@ export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownA
   let error_code: "REVIEW_INVALID" | "REVIEW_TIMEOUT" | undefined;
   if (worker.timedOut) error_code = "REVIEW_TIMEOUT";
   else if (worker.code !== 0 || !parsed) error_code = "REVIEW_INVALID";
-  if (!parsed) parsed = { criteria: [], findings: [{ severity: "blocker", text: "review output missing or malformed" }] };
+  if (!parsed) parsed = { criteria: [], findings: [{ id: "F-1", severity: "blocker", text: "review output missing or malformed" }] };
 
   const blockers = parsed.findings.filter((f) => f.severity === "blocker").length;
   const notes = parsed.findings.filter((f) => f.severity === "note").length;

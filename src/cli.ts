@@ -142,7 +142,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
-          "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" },
+          "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
           interval: { type: "string" },
@@ -303,14 +303,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "plan":
         if (a === "add") {
-          out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
+          out({ plan_id: planAdd(c, resolve(need(b, "plan file")), { responsesFile: values.responses ? resolve(values.responses) : undefined }) });
           break;
         }
         if (a === "review") {
           out(await planReview(c, need(b, "plan id"), { allowUnknownAuthor: values["allow-unknown-author"] }));
           break;
         }
-        throw new EfkError("USAGE", "usage: efk plan add <file> | efk plan review <plan_id>", "Run `efk --help`.");
+        throw new EfkError("USAGE", "usage: efk plan add <file> [--responses <file>] | efk plan review <plan_id>", "Run `efk --help`.");
       case "reject": {
         out(await reject(c, need(a, "plan_id or run_id"), {
           reason: values.reason,
