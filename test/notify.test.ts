@@ -173,6 +173,11 @@ describe("OS notifications (self-59)", () => {
   test("AC-3: Dedupe: efk notify sends once per new pending item, not again on the next run, and again when the item's confirm token changes; more than 3 items yields 3 + one N more; shown by named tests", async () => {
     const ctx = mkCtx();
     const binDir = makeFakeBinDir(ctx);
+    writeFakeTool(
+      binDir,
+      "notify-send",
+      `#!/bin/sh\nexit 0\n`,
+    );
     const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
     const notifyOpts = { platform: "linux", env };
 
