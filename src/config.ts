@@ -15,6 +15,10 @@ export type SkillsConfig = {
   audit_model?: string;
 };
 
+export type LimitsConfig = {
+  max_producers: number;
+};
+
 export type Config = {
   name: string;
   index?: string;
@@ -22,6 +26,7 @@ export type Config = {
   roles: Role[];
   checks: Check[];
   budgets: { claim_ttl_sec: number; wall_sec: number; max_active_runs: number };
+  limits: LimitsConfig;
   adapters: Record<string, Adapter>;
   plan_review?: { adapter: string; required: boolean };
   tiers: { rules: TierRule[] };
@@ -121,9 +126,27 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
     };
   }
   for (const r of roles) if (r.adapter && !adapters[r.adapter]) bad("ADAPTER_UNKNOWN", `role ${r.id}: adapter ${r.adapter} is not defined under adapters`);
+  let max_producers = 3;
+  if (raw.limits !== undefined) {
+    if (!isObj(raw.limits)) {
+      bad("CONFIG_INVALID", "limits must be a YAML mapping");
+    } else if (raw.limits.max_producers !== undefined) {
+      if (
+        typeof raw.limits.max_producers !== "number" ||
+        !Number.isInteger(raw.limits.max_producers) ||
+        raw.limits.max_producers < 1 ||
+        raw.limits.max_producers > 12
+      ) {
+        bad("CONFIG_INVALID", "limits.max_producers must be an integer between 1 and 12");
+      } else {
+        max_producers = raw.limits.max_producers;
+      }
+    }
+  }
+
   const count = (s: Stage) => roles.filter((r) => r.stage === s).length;
   if (count("PLAN") !== 1) bad("PLAN_ROLE_COUNT", `exactly 1 PLAN role required, found ${count("PLAN")}`);
-  if (count("PRODUCE") > 3) bad("PRODUCERS_GT_3", `at most 3 PRODUCE roles, found ${count("PRODUCE")}`);
+  if (count("PRODUCE") > max_producers) bad("PRODUCERS_GT_3", `at most ${max_producers} PRODUCE roles (limits.max_producers), found ${count("PRODUCE")}`);
   if (count("PRODUCE") === 0) bad("NO_PRODUCER", "at least 1 PRODUCE role required");
   if (count("VERIFY") < 1) bad("NO_VERIFIER", "at least 1 VERIFY role required");
   if (count("RELEASE") < 1) bad("NO_RELEASER", "at least 1 RELEASE role required");
@@ -210,6 +233,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
         wall_sec: typeof budgets.wall_sec === "number" && budgets.wall_sec > 0 ? budgets.wall_sec : 900,
         max_active_runs: typeof budgets.max_active_runs === "number" && budgets.max_active_runs >= 1 ? budgets.max_active_runs : 1,
       },
+      limits: { max_producers },
       adapters,
       ...(plan_review ? { plan_review } : {}),
       tiers: { rules },

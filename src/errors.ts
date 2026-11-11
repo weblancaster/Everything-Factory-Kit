@@ -48,7 +48,7 @@ export const ERROR_CODES = {
   PLAN_ROLE_COUNT: "Define exactly one PLAN role.",
   PLAN_REVIEW_NOT_INDEPENDENT: "Use a reviewer adapter with a different known model family than the plan author (or pass --allow-unknown-author when allowed).",
   PORT_IN_USE: "Pick another port with `--port`.",
-  PRODUCERS_GT_3: "Use at most three PRODUCE roles.",
+  PRODUCERS_GT_3: "Merge roles, or raise limits.max_producers (max 12).",
   RELEASE_HOOK_FAILED: "Fix the release hook, then run `efk pending --json` and `efk unblock <task_id>` with its `--confirm` token.",
   REVIEW_FAILED_TWICE: "A human/founder must run `efk unblock <task_id>` (chat or terminal approval) before retrying this workflow.",
   REVIEW_INVALID: "Fix verifier output format and resubmit verification.",
