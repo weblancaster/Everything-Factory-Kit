@@ -47,6 +47,25 @@ describe("improve proposal", () => {
   test("AC-3: nothing to propose returns null", () => {
     expect(proposal(at, "engineer", [{ key: "x", count: 1, runs: ["a"], last_ts: "2026-01-01T00:00:00.000Z", stale: false }], [])).toBeNull();
   });
+
+  test("AC-3b: window with only rejections produces a proposal with Human rejections and rubric", () => {
+    const p = proposal(at, "engineer", [], [], [
+      { id: "p1", kind: "plan", reason: "scope too large" },
+      { id: "p1.build", kind: "release", reason: "missing tests" },
+    ])!;
+    expect(p).not.toBeNull();
+    const y = parseYaml(p.yaml, "t") as any;
+    expect(y.tier).toBe("FOUNDER");
+    const task = y.tasks[0];
+    expect(task.description).toContain("## Human rejections");
+    expect(task.description).toContain("- p1: scope too large");
+    expect(task.description).toContain("- p1.build: missing tests");
+    expect(task.rubric).toHaveLength(2);
+    expect(task.rubric[0].id).toBe("AC-1");
+    expect(task.rubric[0].criterion).toBe("p1: rejection reason addressed in workflow intent, role prompt or rubric; cited file:line");
+    expect(task.rubric[1].id).toBe("AC-2");
+    expect(task.rubric[1].criterion).toBe("p1.build: rejection reason addressed in workflow intent, role prompt or rubric; cited file:line");
+  });
 });
 
 describe("improve CLI", () => {

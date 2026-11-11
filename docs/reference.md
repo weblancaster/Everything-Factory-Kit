@@ -6,6 +6,7 @@ Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, and `unblock` when `approval: chat` is enabled.
 `efk apply <draft>` applies changes to a running factory without wiping the board; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`.
+Rejection: `efk reject <plan_id|run_id> --reason "<text>"` records why a human said no to a plan or release. In chat mode, add `--by-chat --quote "<words>" --confirm <token>`.
 Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved.
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
@@ -15,6 +16,8 @@ Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk e
 Retries are attempt-aware: attempt 2 capsules include a scrubbed summary of the previous attempt's failed L1 checks and failed L2 citations (or the prior error code when no verdict exists), and when the prior `pr.json` branch is present, `.factory/runs/<run>/continue.json` lets build worktrees continue from `origin/<branch>` if that remote branch still exists.
 
 Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifacts/<run>/pr.json` ({number>0, branch≠main, head_sha 40 lowercase hex}) in result.json or `submit` ends the attempt `RESULT_INVALID`; the check is offline, remote PR verification belongs in an L1 check.
+
+Optional `limits.max_producers` configures the maximum allowed PRODUCE roles (integer 1..12, default 3).
 
 Release outcomes reserve exit codes for every `release.command`: `0` = merged now (`released`), `10` = already merged externally (`released` with `merged_externally=true`; `MERGED_UNVERIFIED_HEAD` if verified head differs), `11` = head moved (`reverify`, task returns to `submitted`), any other non-zero = blocked with `RELEASE_HOOK_FAILED`.
 
@@ -33,7 +36,7 @@ Release outcomes reserve exit codes for every `release.command`: `0` = merged no
 
 Default mode is `approval: tty`.
 
-Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (founder decision 2026-11-07).
+Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk reject <plan_id|run_id> --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (founder decision 2026-11-07).
 
 ## AI session as the human interface (approval: chat)
 
@@ -46,3 +49,12 @@ With `approval: chat`, the human talks to an AI session and the AI runs every ef
 `confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; and for `role`, the role prompt file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.
 
 Reviewer lease: `next --role <verify-role>` emits `review_claimed` for the selected `submitted` task and sets `lease_expires_at` to `now + budgets.wall_sec`; task status stays `submitted`. While that lease is still live, other verifier pulls skip the task; if all submitted tasks are leased, `next` returns `{"task":null}`. Lease state is derived in replay (`review_lease_expires_at`) and is cleared by later `verified_pass`, `verified_fail`, `review_failed`, `requeued`, `blocked*`, or `reverify` events for that task.
+
+## Workflow intent in capsules
+
+Plan tasks may include an optional `workflow: <id>` field (matching `^[a-z0-9-]+$`). When defined, `efk plan add` requires `.factory/workflows/<id>.md` to exist (imported via `efk import-workflows`).
+
+When claiming a PRODUCE task with `workflow`, `efk next` copies the workflow file into `.factory/runs/<run>/intent.md` and inserts a `## Intent (workflow <id>)` section into the producer capsule directly after the task description, followed by instructions to follow the intent and note any conflicts in `result.json`. When claiming a VERIFY task for a run with `intent.md`, `next` inserts a `## Intent` section before `## rubric.json`, instructing the reviewer to score 0 any criterion contradicting that intent.
+
+When `.factory/runs/<run>/intent.md` exists, it is covered by the run contract hash, so modifying it after claim triggers `TAMPER_DETECTED` on submit or verify.
+

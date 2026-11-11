@@ -125,6 +125,7 @@ const approvalLabel = (e: Envelope): string => {
 const LABELS: Record<EventName, (e: Envelope) => string> = {
   plan_added: (e) => `Plan ${e.plan_id ?? "(unknown)"} added`,
   plan_approved: (e) => `Plan ${e.plan_id ?? "(unknown)"} approved ${approvalLabel(e)}`,
+  plan_rejected: (e) => `Plan ${e.plan_id ?? "(unknown)"} rejected ${approvalLabel(e)}`,
   plan_reviewed: (e) => `Plan ${e.plan_id ?? "(unknown)"} review ${e.review_verdict ?? "(unknown)"}`,
   task_queued: (e) => `${e.task_id ?? "(task)"} queued for ${e.role ?? "worker"}`,
   claimed: (e) => `${e.role ?? "worker"} picked up ${e.task_id ?? "(task)"} (attempt ${e.attempt ?? 0})`,
@@ -138,6 +139,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   blocked: (e) => `${e.task_id ?? "(task)"} blocked${e.error_code ? ` (${e.error_code})` : ""}`,
   unblocked: (e) => `${e.task_id ?? "(task)"} unblocked -> ${e.status ?? "queued"}${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
   released: (e) => `${e.task_id ?? "(task)"} released${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
+  release_rejected: (e) => `${e.task_id ?? "(task)"} release rejected ${approvalLabel(e)}`,
   scored: (e) => `Scored ${e.run_id ?? "(run)"} with ${e.scorer_id ?? "(scorer)"}${e.flagged === true ? " (flagged)" : ""}`,
   review_failed: (e) => `Review failed for ${e.task_id ?? "(task)"}${e.error_code ? ` (${e.error_code})` : ""}`,
   review_claimed: (e) => `${e.task_id ?? "(task)"} reviewer lease claimed${e.lease_expires_at ? ` until ${e.lease_expires_at}` : ""}`,

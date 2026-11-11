@@ -190,6 +190,7 @@ describe("self-40 human command registry", () => {
     expect(human).toEqual([
       "apply <draft>",
       "approve <plan>",
+      "reject <plan_id|run_id>",
       "release <run>",
       "roles approve <id>",
       "unblock <task_id>",

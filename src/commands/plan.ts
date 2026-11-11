@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { sha256 } from "../hash";
 import { EfkError } from "../errors";
-import type { Ctx } from "../ctx";
+import { fpath, type Ctx } from "../ctx";
 import { mutate, effectiveTier } from "../state";
 import { parsePlan } from "../plan";
 import { loadConfig } from "../config";
@@ -15,6 +15,18 @@ export function planAdd(ctx: Ctx, file: string): string {
   if (scrubbed !== raw)
     throw new EfkError("PLAN_HAS_SECRET", "Plan text contains secrets and would be scrubbed.", "Remove secrets from the plan and re-run `efk plan add`." );
   const plan = parsePlan(scrubbed, cfg);
+  for (const t of plan.tasks) {
+    if (t.workflow) {
+      const wfPath = fpath(ctx, "workflows", `${t.workflow}.md`);
+      if (!existsSync(wfPath)) {
+        throw new EfkError(
+          "PLAN_INVALID",
+          `task ${t.id}: unknown workflow ${t.workflow}`,
+          "Run `efk import-workflows` first.",
+        );
+      }
+    }
+  }
   const planSha = sha256(scrubbed);
   mutate(ctx, (tx) => {
     const existing = tx.board().plans[plan.id];

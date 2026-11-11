@@ -1,12 +1,46 @@
 import type { Finding } from "./audit";
+import type { Envelope } from "./events";
 import type { Cluster } from "./introspect";
 
 export const MIN_CLUSTER = 2;
 const q = (s: string) => JSON.stringify(s);
 
-export function proposal(nowIso: string, produceRole: string, cs: readonly Cluster[], findings: readonly Finding[]): { id: string; yaml: string } | null {
+export type HumanRejection = {
+  id: string; // plan_id or task_id
+  kind: "plan" | "release";
+  reason: string;
+};
+
+export function extractRejections(events: readonly Envelope[], sinceMs: number | null = null): HumanRejection[] {
+  const out: HumanRejection[] = [];
+  for (const e of events) {
+    if (e.event !== "plan_rejected" && e.event !== "release_rejected") continue;
+    if (sinceMs !== null) {
+      const t = Date.parse(e.ts);
+      if (Number.isNaN(t) || t < sinceMs) continue;
+    }
+    const reason = typeof e.reason === "string" ? e.reason : "";
+    if (e.event === "plan_rejected" && e.plan_id) {
+      out.push({ id: e.plan_id, kind: "plan", reason });
+    } else if (e.event === "release_rejected" && (e.task_id || e.run_id)) {
+      out.push({ id: e.task_id ?? e.run_id!, kind: "release", reason });
+    }
+  }
+  return out;
+}
+
+export function proposal(
+  nowIso: string,
+  produceRole: string,
+  cs: readonly Cluster[],
+  findings: readonly Finding[],
+  rejections: readonly HumanRejection[] = [],
+): { id: string; yaml: string } | null {
   const hot = cs.filter((c) => c.count >= MIN_CLUSTER);
-  if (hot.length === 0 && findings.length === 0) return null;
+  if (hot.length === 0 && findings.length === 0 && rejections.length === 0) return null;
+
+  // Deduplicate rejected ids while preserving order for rubric
+  const distinctRejectedIds = Array.from(new Set(rejections.map((r) => r.id)));
 
   const id = `improve-${nowIso.slice(0, 16).replace(/[-:]/g, "").replace("T", "-")}`;
   const rubric = [
@@ -15,6 +49,10 @@ export function proposal(nowIso: string, produceRole: string, cs: readonly Clust
       criterion: `${c.key} (${c.count} runs: ${c.runs.join(", ")}) — root cause named and fixed in a role prompt, check or FACTORY.md; cited file:line`,
     })),
     ...(findings.length ? [{ id: `AC-${hot.length + 1}`, criterion: "efk audit reports findings: [] — shown by command output" }] : []),
+    ...distinctRejectedIds.map((rejId, i) => ({
+      id: `AC-${hot.length + (findings.length ? 1 : 0) + i + 1}`,
+      criterion: `${rejId}: rejection reason addressed in workflow intent, role prompt or rubric; cited file:line`,
+    })),
   ];
 
   const body = [
@@ -26,6 +64,11 @@ export function proposal(nowIso: string, produceRole: string, cs: readonly Clust
     "## Prompt debt (efk audit)",
     ...(findings.length
       ? ["```", ...findings.map((f) => `- ${f.file}:${f.line} ${f.code} — ${f.text}`), "```"]
+      : ["- none"]),
+    "",
+    "## Human rejections",
+    ...(rejections.length
+      ? rejections.map((r) => `- ${r.id}: ${r.reason}`)
       : ["- none"]),
     "",
     "## Acceptance criteria",

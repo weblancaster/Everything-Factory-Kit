@@ -38,7 +38,8 @@ import { skills } from "./commands/skills";
 import { roles } from "./commands/roles";
 import { scorePlan, scoreRecord } from "./commands/score";
 import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
-import { proposal } from "./improve";
+import { extractRejections, proposal } from "./improve";
+import { reject } from "./commands/reject";
 import type { Actor } from "./events";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
@@ -138,7 +139,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
-          "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" },
+          "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -160,6 +161,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     const interactive =
       (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "apply" && !(values["by-chat"] ?? false) && (Boolean(values.confirm) || ctx.prompter.isInteractive())) ||
+      (positionals[0] === "reject" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "roles" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "unblock" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "unlock" && !(values["by-chat"] ?? false));
@@ -294,7 +296,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         const { rows, allRows, events } = loadIntrospectRows(c, { since: values.since, history: values.history });
         const combined = [...clusters(rows, { includeStale: values.all, allRows }), ...scorerClusters(events)]
           .sort((x, y) => y.count - x.count || x.key.localeCompare(y.key));
-        const p = proposal(c.now().toISOString(), role.id, combined, auditFactory(c));
+        const sinceMs = values.since === undefined ? null : parseIsoMs(values.since);
+        const rejections = extractRejections(events, sinceMs);
+        const p = proposal(c.now().toISOString(), role.id, combined, auditFactory(c), rejections);
         if (!p) {
           out({ ok: true, proposal: null });
           break;
@@ -305,6 +309,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         writeFileSync(path, p.yaml);
         const rel = relative(c.root, path);
         out({ ok: true, proposal: rel, next: `review and edit it, then: efk plan add ${rel} && efk approve ${p.id}` });
+        break;
+      }
+      case "reject": {
+        out(await reject(c, need(a, "plan_id or run_id"), {
+          reason: values.reason,
+          byChat: values["by-chat"] ?? false,
+          quote: values.quote,
+          confirm: values.confirm,
+        }));
         break;
       }
       case "migrate": out(migrate(c)); break;
