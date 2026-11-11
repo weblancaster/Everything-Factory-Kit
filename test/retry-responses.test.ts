@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { readEvents } from "../src/events";
 import { replay } from "../src/replay";
 import type { Ctx } from "../src/ctx";
+import { previousAttemptSection, retryResponsesInstruction } from "../src/commands/work";
 import { cli, draft, errCode, mkCtx, writePlan } from "./helpers";
 
 async function started(
@@ -52,6 +53,16 @@ function taskStatus(ctx: Ctx): string {
   return replay(readEvents(ctx)).tasks["p1.build"]?.status ?? "";
 }
 
+function responsesExampleFromCapsule(capsule: string): Array<{ id: string; action: "FIX" | "CONTEST"; note: string; citation?: string }> {
+  const m = /```json\n([\s\S]*?)\n```/.exec(capsule);
+  if (!m) throw new Error("missing json example");
+  const json = m[1];
+  if (!json) throw new Error("missing json payload");
+  const parsed = JSON.parse(json) as { responses?: Array<{ id: string; action: "FIX" | "CONTEST"; note: string; citation?: string }> };
+  if (!Array.isArray(parsed.responses)) throw new Error("missing responses array in json example");
+  return parsed.responses;
+}
+
 async function setupRetryFromFailedVerdict(): Promise<{ ctx: Ctx; retryRun: string }> {
   const ctx = await started(
     (d) => {
@@ -78,6 +89,57 @@ async function setupRetryFromFailedVerdict(): Promise<{ ctx: Ctx; retryRun: stri
 }
 
 describe("retry responses", () => {
+  test("AC-1: retry instruction text includes responses shape/rules and example ids", async () => {
+    const instruction = retryResponsesInstruction(["L2:AC-2", "ERR:RESULT_INVALID"]);
+    expect(instruction).toContain("responses");
+    expect(instruction).toContain('{"id","action":"FIX"|"CONTEST","note","citation"}');
+    expect(instruction).toContain("include a non-empty citation");
+    expect(instruction).toContain("not allowed for ids that start with HUMAN:, ERR:, or CONFLICT:");
+
+    const example = responsesExampleFromCapsule(instruction);
+    expect(example.map((r) => r.id)).toEqual(["L2:AC-2", "ERR:RESULT_INVALID"]);
+    expect(example.every((r) => r.action === "FIX")).toBe(true);
+
+    const { ctx, retryRun } = await setupRetryFromFailedVerdict();
+    const capsule = readFileSync(join(ctx.root, ".factory", "runs", retryRun, "capsule.md"), "utf8");
+    expect(capsule).toContain("responses");
+    expect(capsule).toContain('{"id","action":"FIX"|"CONTEST","note","citation"}');
+  });
+
+  test("AC-2: capsule example responses submit; missing responses is RESPONSES_INCOMPLETE", async () => {
+    const { ctx, retryRun } = await setupRetryFromFailedVerdict();
+    const capsule = readFileSync(join(ctx.root, ".factory", "runs", retryRun, "capsule.md"), "utf8");
+    const exampleResponses = responsesExampleFromCapsule(capsule).map((r) => ({ ...r, note: `handled ${r.id}` }));
+
+    writeResult(ctx, retryRun);
+    const missing = await cli(ctx, "submit", retryRun);
+    expect(errCode(missing)).toBe("RESPONSES_INCOMPLETE");
+    expect(taskStatus(ctx)).toBe("claimed");
+
+    writeResult(ctx, retryRun, exampleResponses);
+    expect((await cli(ctx, "submit", retryRun)).code).toBe(0);
+    expect(taskStatus(ctx)).toBe("submitted");
+  });
+
+  test("AC-3: no-failure previous attempt keeps '- no recorded failures' and no responses block", async () => {
+    const ctx = await started();
+    const a1 = await pull(ctx);
+    writeResult(ctx, a1.run_id);
+    expect((await cli(ctx, "submit", a1.run_id)).code).toBe(0);
+    const verdict = writeVerdict(ctx, "verdict-pass-ac3", [{ id: "R1", score: 1, citation: "ok" }]);
+    expect((await cli(ctx, "verify", a1.run_id, "--verdict", verdict)).code).toBe(0);
+
+    const section = previousAttemptSection(ctx, a1.run_id);
+    expect(section).toContain("- no recorded failures");
+    expect(section).not.toContain("Add `responses` to result.json for retry submit:");
+  });
+
+  test("AC-4: instruction text lives in previousAttemptSection and submit validation string remains present", () => {
+    const work = readFileSync(join(import.meta.dir, "..", "src", "commands", "work.ts"), "utf8");
+    expect(work).toContain("export function previousAttemptSection(ctx: Ctx, run: string): string");
+    expect(work).toContain("retryResponsesInstruction(ids)");
+    expect(work).toContain("const responsesInvalid = (why: string) => new EfkError(\"RESPONSES_INCOMPLETE\"");
+  });
   test("AC-8: retry capsules include id-prefixed previous-attempt lines for L1/L2, human rejection, and conflict", async () => {
     const l1l2 = await setupRetryFromFailedVerdict();
     const cap1 = readFileSync(join(l1l2.ctx.root, ".factory", "runs", l1l2.retryRun, "capsule.md"), "utf8");
