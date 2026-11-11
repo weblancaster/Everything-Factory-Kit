@@ -15,6 +15,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "apply", args: "<draft>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"changes\":{...},\"confirm\":\"...\"} or {\"ok\":true}", supportsOpId: true, human: true },
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N,\"incomplete\":[{id,missing}]}", supportsOpId: true },
   { verb: "compile-workflows", args: "<workflows.md>", flags: ["--out <draft.yaml>", "--name <factory name>"], json: "YAML text", supportsOpId: false },
+  { verb: "workflows", args: "gaps [<id>]", flags: ["--json"], json: "[{id,only_stated,only_observed,order_differs}] (read-only)", supportsOpId: false },
   { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
   { verb: "plan", args: "review <plan_id>", flags: ["--allow-unknown-author"], json: "{plan_id,plan_sha256,verdict,reviewer_model,blockers,notes,review_path,capsule}", supportsOpId: true },
   { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },

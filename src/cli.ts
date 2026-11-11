@@ -29,6 +29,7 @@ import pkg from "../package.json";
 import { guide } from "./commands/guide";
 import { importWorkflows } from "./commands/import-workflows";
 import { compileWorkflows } from "./commands/compile-workflows";
+import { workflows } from "./commands/workflows";
 import { COMMANDS } from "./commands/registry";
 import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
@@ -213,6 +214,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           name: values.name,
         }));
         break;
+      case "workflows": out(await workflows(c, positionals.slice(1), { json: values.json })); break;
       case "plan":
         if (a === "add") {
           out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
