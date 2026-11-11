@@ -224,10 +224,15 @@ describe("list order", () => {
     const baseErrors = JSON.parse(readFileSync(join(ROOT, "test/fixtures/error-codes-62b4a5f.json"), "utf8")) as Record<string, string>;
     expect(ERROR_CODES as Record<string, string>).toEqual(baseErrors);
 
-    // (c) efk --help prints the same set of lines as main 62b4a5f, order excepted
+    // (c) efk --help prints the same set of lines as main 62b4a5f (excluding commands added after 62b4a5f), order excepted
     const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-62b4a5f.txt"), "utf8").trim().split("\n");
     const currentHelp = (await cli(ctx, "--help")).out.trim().split("\n");
+    const knownAddedVerbs = new Set(["notify"]);
+    const filteredHelp = currentHelp.filter((line) => {
+      const verb = line.trim().split(/\s+/)[0] ?? "";
+      return !knownAddedVerbs.has(verb);
+    });
 
-    expect(new Set(currentHelp)).toEqual(new Set(helpFixture));
+    expect(new Set(filteredHelp)).toEqual(new Set(helpFixture));
   });
 });

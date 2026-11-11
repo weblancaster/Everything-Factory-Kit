@@ -8,10 +8,11 @@ import { readEvents } from "../events";
 import { replay } from "../replay";
 import { planReview } from "./plan-review";
 import { runLoop, type LoopRun } from "./run-loop";
+import { runNotify } from "./notify";
 import { release } from "./work";
 
 export type DaemonTickError = {
-  step: "plan_review" | "workers_produce" | "workers_verify" | "release";
+  step: "plan_review" | "workers_produce" | "workers_verify" | "release" | "notify";
   code: string;
 };
 
@@ -174,6 +175,14 @@ export async function runDaemonTick(ctx: Ctx): Promise<DaemonHeartbeat["last_tic
         errors.push({ step: "release", code });
       }
     }
+  }
+
+  // Step d: Notify: notify user about pending decisions or digests
+  try {
+    await runNotify(ctx);
+  } catch (e) {
+    const code = e instanceof EfkError ? e.code : "EXEC_FAILED";
+    errors.push({ step: "notify", code });
   }
 
   return {

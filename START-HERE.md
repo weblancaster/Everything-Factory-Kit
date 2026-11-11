@@ -129,6 +129,7 @@ Run this order:
 10. Ask the user to run `efk roles diff <id>` and `efk roles approve <id>` in their own terminal.
 11. For chat-only apps, list skill links in workflows.md.
 12. Run `efk watch`.
+13. Run `efk notify --test` and ask the user if they saw the notification. If not, tell them to allow notifications for Script Editor/Terminal (macOS), install/enable their desktop notification daemon (Linux), or enable notifications (Windows).
 
 Mapping rules:
 

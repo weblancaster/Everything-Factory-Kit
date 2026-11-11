@@ -11,6 +11,7 @@ import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
 import { migrate } from "./commands/migrate";
+import { runNotify } from "./commands/notify";
 import { formatPending, pending } from "./commands/pending";
 import { planAdd } from "./commands/plan";
 import { planReview } from "./commands/plan-review";
@@ -143,6 +144,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
+          test: { type: "boolean" },
           interval: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -286,6 +288,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "migrate": out(migrate(c)); break;
       case "next": out(next(c, need(values.role, "--role <role>"))); break;
+      case "notify": {
+        const res = await runNotify(c, { test: values.test });
+        out(values.json ? res : (res.test ? "EFK notifications work\n" : `Notified ${res.sent} item(s)\n`));
+        break;
+      }
       case "pending": {
         const r = pending(c);
         out(values.json ? r : formatPending(r));

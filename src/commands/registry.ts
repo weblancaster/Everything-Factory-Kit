@@ -25,6 +25,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "introspect", args: "", flags: ["--since <ISO>", "--all"], json: "metrics JSON (read-only)", supportsOpId: false, help: "introspect [--since ISO] [--all]  per-run metrics and failure clusters (read-only; --all keeps stale clusters)" },
   { verb: "migrate", args: "", flags: [], json: "{ok:true,...}", supportsOpId: true },
   { verb: "next", args: "--role <role>", flags: ["--json"], json: "{task,run_id,...}", supportsOpId: true },
+  { verb: "notify", args: "", flags: ["--test", "--json"], json: "{ok:true,...}", supportsOpId: false, help: "notify [--test] [--json]     notify user via OS notifications when factory waits on them" },
   { verb: "pending", args: "", flags: ["--json"], json: "{items:[{kind,id,summary,confirm,command}]} (read-only)", supportsOpId: false, help: "pending [--json]        decisions waiting on a human, with confirm tokens (read-only)" },
   { verb: "plan", args: "add <file>", flags: [], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },
   { verb: "plan", args: "review <plan_id>", flags: ["--allow-unknown-author"], json: "{plan_id,plan_sha256,verdict,reviewer_model,blockers,notes,review_path,capsule}", supportsOpId: true },
