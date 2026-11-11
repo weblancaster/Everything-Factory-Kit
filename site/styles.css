@@ -2,6 +2,7 @@
 :root{--night:#0b0420;--night-2:#140a33;--panel:#1a0f3d;--grid:#ff2bd6;--neon-pink:#ff2bd6;--neon-cyan:#22e4ff;
 --neon-violet:#9b5cff;--sun-a:#ffd319;--sun-b:#ff2975;--ink:#f4ecff;--ink-2:#c9bfe8;--ink-3:#9d93c2;--rule:#3a2a6b;
 --bad:#ff5470;--ok:#3dffb0;--accent:#22e4ff;
+--paper:var(--night);--card:var(--panel);--serif:var(--display);--bad-bg:#3a0d1f;--ok-bg:#0d3a2a;
 --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace;--display:var(--mono)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--night);color:var(--ink);font:17px/1.55 var(--sans)}
