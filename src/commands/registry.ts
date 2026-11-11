@@ -19,6 +19,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
   { verb: "guide", args: "", flags: ["--reference", "--draft-template", "--check-template", "--plan-template"], json: "Markdown text", supportsOpId: false },
   { verb: "harness", args: "", flags: ["--json"], json: "{id,source,signals,capabilities,integrations:[{id,capability,status}]}", supportsOpId: false },
+  { verb: "harness", args: "guard", flags: ["--worktree-dir <rel>"], json: "stdin JSON guard; exit 0 allow, 2 deny", supportsOpId: false },
   { verb: "history", args: "", flags: ["--task <id>", "--plan <id>", "--json"], json: "rows JSON or text", supportsOpId: false },
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N,\"incomplete\":[{id,missing}]}", supportsOpId: true },
   { verb: "improve", args: "", flags: ["--since <ISO>", "--all"], json: "draft plan path in .factory/proposals/ (never approves)", supportsOpId: false, help: "improve [--since ISO] [--all]     write a draft improvement plan to .factory/proposals/ (never approves)" },

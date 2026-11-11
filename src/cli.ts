@@ -8,7 +8,7 @@ import { installDaemonService, uninstallDaemonService } from "./commands/daemon-
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
-import { harnessStatus } from "./commands/harness";
+import { harnessGuard, harnessStatus } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
@@ -147,6 +147,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
           interval: { type: "string" },
+          "worktree-dir": { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -253,9 +254,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "harness": {
-        if (a !== undefined) throw new EfkError("USAGE", "usage: efk harness [--json]", "Run `efk --help`.");
-        out(harnessStatus(c));
-        break;
+        if (a === undefined) {
+          out(harnessStatus(c));
+          break;
+        }
+        const res = await harnessGuard(c, positionals.slice(1), { worktreeDir: values["worktree-dir"] });
+        if (res.stdout) out(res.stdout);
+        return res.code;
       }
       case "history": {
         const rows = history(c, { taskId: values.task, planId: values.plan });
