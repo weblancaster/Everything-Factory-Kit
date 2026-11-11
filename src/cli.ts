@@ -28,6 +28,7 @@ import { watch } from "./watch/server";
 import pkg from "../package.json";
 import { guide } from "./commands/guide";
 import { importWorkflows } from "./commands/import-workflows";
+import { compileWorkflows } from "./commands/compile-workflows";
 import { COMMANDS } from "./commands/registry";
 import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
@@ -142,6 +143,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
+          out: { type: "string" }, name: { type: "string" },
         },
       });
     } catch (e) {
@@ -203,6 +205,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "import-workflows": out(importWorkflows(c, resolve(need(a, "workflows.md path")))); break;
+      case "compile-workflows":
+        out(compileWorkflows(resolve(need(a, "workflows.md path")), {
+          out: values.out,
+          name: values.name,
+        }));
+        break;
       case "plan":
         if (a === "add") {
           out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });

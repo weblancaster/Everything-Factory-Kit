@@ -87,6 +87,8 @@ export const ERROR_CODES = {
   USAGE: "Run `efk --help` for command usage.",
   WORKFLOW_INVALID: "Fix `workflows.md` format and retry.",
   WORKFLOW_PII: "Remove private details (email, phone, tokens, street addresses) and retry.",
+  WORKFLOWS_NEED_GROUPING: "add Role: to group workflows",
+  WORKFLOWS_TOO_LARGE: "split the workflow or group fewer workflows per Role:",
   WATCH_ERROR: "Check watch server logs and retry.",
   YAML_INVALID: "Fix YAML syntax and retry.",
 } as const;
