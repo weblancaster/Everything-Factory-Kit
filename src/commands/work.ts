@@ -69,6 +69,37 @@ const requireStatus = (t: TaskState, want: string) => {
   if (t.status !== want) throw new EfkError("INVALID_STATE", `Task ${t.task_id} is ${t.status}, expected ${want}.`, "Check `efk board`.");
 };
 
+export function sanitizeEvidence(raw: unknown, rubricIds: string[]): { evidence: Record<string, string>; warnings: string[] } {
+  const warnings: string[] = [];
+  if (!isObj(raw)) {
+    warnings.push("evidence is not an object; dropped");
+    return { evidence: {}, warnings };
+  }
+  const validIds = new Set(rubricIds);
+  const evidence: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!validIds.has(k)) {
+      warnings.push(`evidence key "${k}" is not in rubric; dropped`);
+      continue;
+    }
+    if (typeof v !== "string") {
+      warnings.push(`evidence for "${k}" is not a string; dropped`);
+      continue;
+    }
+    if (v.length === 0) {
+      warnings.push(`evidence for "${k}" is empty; dropped`);
+      continue;
+    }
+    let val = scrubString(v);
+    if (val.length > 300) {
+      val = val.slice(0, 297) + "...";
+      warnings.push(`evidence for "${k}" exceeded 300 characters; truncated`);
+    }
+    evidence[k] = val;
+  }
+  return { evidence, warnings };
+}
+
 function prevAttemptErrorCode(ctx: Ctx, run: string): string {
   const ev = readEvents(ctx)
     .filter((e) => e.run_id === run && typeof e.error_code === "string" && e.error_code.trim() !== "")
@@ -202,6 +233,11 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
         throw new EfkError("PLAN_INVALID", `task ${t.task_id}: missing workflow ${spec.workflow}`, "Import workflows first.");
       }
       intentContent = readFileSync(wfPath, "utf8");
+      const currentWfSha = sha256(intentContent);
+      const approvedWf = tx.board().workflows[spec.workflow];
+      if (!approvedWf || approvedWf.approved_sha256 !== currentWfSha) {
+        throw new EfkError("WORKFLOW_UNAPPROVED", `workflow ${spec.workflow} is not approved for its current content.`, "Run `efk workflows diff <id>`, then approve via `efk pending --json` (chat) or `efk workflows approve <id>` (terminal).");
+      }
     }
     const run_id = `${t.task_id}-a${attempt}`;
     mkdirSync(rd(ctx, run_id), { recursive: true });
@@ -216,7 +252,7 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
 
     const rubricLines = (spec.rubric ?? []).map((r) => `- ${r.id}: ${r.criterion}`).join("\n");
     const rubricSection = (spec.rubric ?? []).length > 0
-      ? `\n## Acceptance criteria (graded)\n\n${rubricLines}\n\nThe verifier scores each criterion 1 or 0 from your diff and tests, with a citation. Write at least one test per criterion whose name starts with its id, covering every sub-case it lists. Put an \`evidence\` map in result.json: {"<id>": "<test name or file:line>"}.\n`
+      ? `\n## Acceptance criteria (graded)\n\n${rubricLines}\n\nThe verifier scores each criterion 1 or 0 from your diff and tests, with a citation. Write at least one test per criterion whose name starts with its id, covering every sub-case it lists. Put an \`evidence\` map in result.json: {"<id>": "<test name or file:line>"}. Each evidence value is at most 300 characters (one test name or file:line); longer values are cut.\n`
       : "";
 
     let capsule = `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n`;
@@ -278,14 +314,19 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const leaseExpiresAt = new Date(nowMs + tx.cfg.budgets.wall_sec * 1000).toISOString();
   const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[]; evidence?: Record<string, string> };
   const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
+  const parsedRubric = JSON.parse(rubric) as { criteria?: Array<{ id: string }> };
+  const rubricIds = (parsedRubric.criteria ?? []).map((c) => c.id);
   const intentPath = fpath(ctx, "runs", run, "intent.md");
   const intentSection = existsSync(intentPath)
     ? `## Intent\n\n${readFileSync(intentPath, "utf8")}\nScore 0 any criterion whose evidence contradicts this intent.\n\n`
     : "";
   let evidenceSection = "";
-  if (result.evidence && isObj(result.evidence) && Object.keys(result.evidence).length > 0) {
-    const lines = Object.entries(result.evidence).map(([id, val]) => `- ${id}: ${scrubString(val)}`);
-    evidenceSection = `## Producer-claimed evidence (verify each claim; do not trust it)\n\n${lines.join("\n")}\n\n`;
+  if ("evidence" in result && result.evidence !== undefined) {
+    const { evidence } = sanitizeEvidence(result.evidence, rubricIds);
+    if (Object.keys(evidence).length > 0) {
+      const lines = Object.entries(evidence).map(([id, val]) => `- ${id}: ${val}`);
+      evidenceSection = `## Producer-claimed evidence (verify each claim; do not trust it)\n\n${lines.join("\n")}\n\n`;
+    }
   }
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
@@ -321,6 +362,14 @@ export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "RE
     const blockedStatus = t.tier === "HUMAN" ? "blocked_human" : "blocked_founder";
     tx.emit({ event: blockedStatus, ...base(t), status: blockedStatus, error_code: "REVIEW_FAILED_TWICE" });
     return { blocked: true };
+  }, {
+    onDuplicate: (events, b) => {
+      const hit = [...events].reverse().find((e) => e.op_id === ctx.opId && e.event === "review_failed");
+      if (!hit?.task_id) return { blocked: false };
+      const t = b.tasks[hit.task_id];
+      const blocked = t?.status === "blocked_human" || t?.status === "blocked_founder";
+      return { blocked };
+    },
   });
 }
 
@@ -329,6 +378,8 @@ export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED", durationMs, usage);
+  }, {
+    onDuplicate: () => {},
   });
 }
 
@@ -354,13 +405,11 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
       throw invalid('must be {"summary": string, "artifacts": string[]}');
 
     if ("evidence" in r && r.evidence !== undefined) {
-      if (!isObj(r.evidence)) throw invalid("evidence must map rubric ids to strings");
       const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
-      const validIds = new Set((spec?.rubric ?? []).map((x) => x.id));
-      for (const [k, v] of Object.entries(r.evidence)) {
-        if (!validIds.has(k) || typeof v !== "string" || v.length === 0 || v.length > 300) {
-          throw invalid("evidence must map rubric ids to strings");
-        }
+      const rubricIds = (spec?.rubric ?? []).map((x) => x.id);
+      const { warnings } = sanitizeEvidence(r.evidence, rubricIds);
+      if (warnings.length > 0) {
+        writeFileSync(fpath(ctx, "runs", run, "evidence-warnings.json"), `${JSON.stringify({ warnings }, null, 2)}\n`);
       }
     }
 
@@ -414,27 +463,61 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
         usage_source: finalUsage.source,
       } : {}),
     });
+  }, {
+    onDuplicate: () => {},
   });
 }
 
 type Verdict = { criteria: { id: string; score: number; citation: string }[] };
 
 export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number, usage?: Usage | null): { pass: boolean } {
-  return mutate(ctx, (tx) => {
+  // Phase 1: Pre-phase under the board lock (short mutate).
+  const pre = mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "submitted");
     assertPlanIntact(ctx, t.plan_id);
     assertContract(ctx, tx, t);
     const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
-    if (sha256Files(result.artifacts.map((a) => fpath(ctx, "..", a))) !== tx.board().tasks[t.task_id]?.artifacts_sha256) {
+    const artifactsSha = sha256Files(result.artifacts.map((a) => fpath(ctx, "..", a)));
+    if (artifactsSha !== tx.board().tasks[t.task_id]?.artifacts_sha256) {
       tx.endAttempt(t, "TAMPER_DETECTED");
       throw new EfkError("TAMPER_DETECTED", "artifacts changed after submit.", "The attempt was ended. Run `efk next` again.");
     }
     const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
-    const env = { ...ctx.checkEnv, EFK_RUN_DIR: rd(ctx, run), EFK_ARTIFACTS_DIR: artifactsDir(ctx, run), EFK_RUN_ID: run };
-    const l1 = (spec?.checks ?? []).map((id) => runCheck(tx.cfg.checks.find((c) => c.id === id) ?? { id, kind: "script", command: "false", timeout_sec: 1 }, ctx.root, env));
-    const timedOut = l1.some((c) => c.timedOut);
-    const l1Pass = l1.length > 0 && l1.every((c) => c.code === 0);
+    return {
+      taskId: t.task_id,
+      status: t.status,
+      runId: t.run_id,
+      attempt: t.attempt,
+      contractSha256: t.contract_sha256,
+      artifactsSha256: artifactsSha,
+      checks: spec?.checks ?? [],
+      rubric: spec?.rubric ?? [],
+      cfgChecks: tx.cfg.checks,
+    };
+  });
+
+  // Phase 2: Run L1 checks with NO lock held.
+  const env = { ...ctx.checkEnv, EFK_RUN_DIR: rd(ctx, run), EFK_ARTIFACTS_DIR: artifactsDir(ctx, run), EFK_RUN_ID: run };
+  const l1 = pre.checks.map((id) =>
+    runCheck(pre.cfgChecks.find((c) => c.id === id) ?? { id, kind: "script", command: "false", timeout_sec: 1 }, ctx.root, env),
+  );
+  const timedOut = l1.some((c) => c.timedOut);
+  const l1Pass = l1.length > 0 && l1.every((c) => c.code === 0);
+
+  // Phase 3: Commit phase under the lock.
+  return mutate(ctx, (tx) => {
+    const t = tx.board().tasks[pre.taskId];
+    if (
+      !t ||
+      t.status !== pre.status ||
+      t.run_id !== pre.runId ||
+      t.attempt !== pre.attempt ||
+      t.contract_sha256 !== pre.contractSha256 ||
+      t.artifacts_sha256 !== pre.artifactsSha256
+    ) {
+      throw new EfkError("INVALID_STATE", "task changed while checks ran", "Check `efk board`.");
+    }
 
     let verdict: Verdict = { criteria: [] };
     let reviewUsage: Usage | null = null;
@@ -453,7 +536,7 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       /* unreadable verdict file scores nothing, so any rubric criterion fails */
     }
     const finalUsage = usage ?? reviewUsage;
-    const l2Pass = (spec?.rubric ?? []).every((c) => {
+    const l2Pass = pre.rubric.every((c) => {
       const s = verdict.criteria.find((x) => x.id === c.id);
       return s !== undefined && s.score === 1 && typeof s.citation === "string" && s.citation.trim() !== "";
     });
@@ -484,6 +567,11 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
     const blockedStatus = t.tier === "HUMAN" ? "blocked_human" : "blocked_founder";
     tx.emit({ event: "requeued", ...base(t), status: t.attempt - t.attempt_base >= 2 ? blockedStatus : "queued" });
     return { pass };
+  }, {
+    onDuplicate: (events) => {
+      const hit = [...events].reverse().find((e) => e.op_id === ctx.opId && (e.event === "verified_pass" || e.event === "verified_fail"));
+      return { pass: hit?.event === "verified_pass" };
+    },
   });
 }
 

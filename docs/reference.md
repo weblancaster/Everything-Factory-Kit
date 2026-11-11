@@ -2,21 +2,25 @@
 
 Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory/events.jsonl`; `board.json` is `replay(events)`.
 
+The canonical CLI reference is `efk guide --reference`.
+
 Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
 `efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` compiles workflows into a draft factory configuration deterministically. Without `--out` it prints YAML to stdout; with `--out` it writes the draft and generates `checks/check-nonempty.ts` next to it if not present, refusing to overwrite an existing `--out` file.
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, and `unblock` when `approval: chat` is enabled.
 `efk apply <draft>` applies changes to a running factory without wiping the board; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`.
 Rejection: `efk reject <plan_id|run_id> --reason "<text>"` records why a human said no to a plan or release. In chat mode, add `--by-chat --quote "<words>" --confirm <token>`.
-Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved.
+Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved. Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 ms).
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
+
+Checks run outside the board lock; long-running L1 checks do not hold `acquireLock`.
 
 `efk audit` scans FACTORY.md, role prompts, and plan descriptions for prompt debt findings. `efk introspect` summarizes run-level outcomes and failure clusters from event logs and verdict files, using check-signature cluster keys (`check:<id>: <signature>`) and excluding stale clusters by default after 3 later passing runs (`STALE_AFTER = 3`). `efk improve` turns hot clusters plus audit findings into a draft plan under `.factory/proposals/` and never auto-approves it; pass `--all` on either command to include stale clusters.
 
 Retries are attempt-aware: attempt 2 capsules include a scrubbed summary of the previous attempt's failed L1 checks and failed L2 citations (or the prior error code when no verdict exists), and when the prior `pr.json` branch is present, `.factory/runs/<run>/continue.json` lets build worktrees continue from `origin/<branch>` if that remote branch still exists.
 
-Producer capsules include an `## Acceptance criteria (graded)` section listing every rubric criterion in plan order with instructions to cite tests and supply an optional `evidence` map in `result.json`. Verifier capsules include producer-claimed evidence when present. `result.json` accepts an optional `evidence` object mapping rubric ids to strings (<= 300 chars); unknown ids or non-string values are rejected as `RESULT_INVALID`.
+Producer capsules include an `## Acceptance criteria (graded)` section listing every rubric criterion in plan order with instructions to cite tests and supply an optional `evidence` map in `result.json`. Verifier capsules include producer-claimed evidence when present. Evidence is optional and advisory. `result.json` accepts an optional `evidence` object mapping rubric ids to strings (<= 300 chars); unknown ids, non-string, or empty values are dropped, and values over 300 characters are truncated with trailing `...`. When malformed evidence entries or unknown ids are encountered, submit records them in `.factory/runs/<run>/evidence-warnings.json` without failing with `RESULT_INVALID`.
 
 Plan review checks `PR-7`: each acceptance criterion names one checkable behaviour or lists sub-cases explicitly, and none requires evidence that only exists after the verifier runs.
 
@@ -41,17 +45,17 @@ Release outcomes reserve exit codes for every `release.command`: `0` = merged no
 
 Default mode is `approval: tty`.
 
-Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk reject <plan_id|run_id> --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (founder decision 2026-11-07).
+Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk reject <plan_id|run_id> --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk workflows approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (founder decision 2026-11-07).
 
 ## AI session as the human interface (approval: chat)
 
 With `approval: chat`, the human talks to an AI session and the AI runs every efk command for them. The rendered `AGENTS.md` gets a "Human proxy" section with these rules:
 
-1. `efk pending --json` returns `{items:[{kind, id, summary, confirm, command}]}`. `kind` is `plan`, `release`, `blocked` or `role`. It never writes state.
+1. `efk pending --json` returns `{items:[{kind, id, summary, confirm, command}]}`. `kind` is `plan`, `release`, `blocked`, `role`, or `workflow`. It never writes state.
 2. The AI shows the human each item's `summary` and asks about that one item. Only a clear yes about that item counts; anything unclear is a no.
 3. The AI runs the item's `command` with `--quote` set to the human's exact words and `--confirm` set to the item's token.
 
-`confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; and for `role`, the role prompt file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.
+`confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; for `role`, the role prompt file bytes; and for `workflow`, the workflow file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.
 
 Reviewer lease: `next --role <verify-role>` emits `review_claimed` for the selected `submitted` task and sets `lease_expires_at` to `now + budgets.wall_sec`; task status stays `submitted`. While that lease is still live, other verifier pulls skip the task; if all submitted tasks are leased, `next` returns `{"task":null}`. Lease state is derived in replay (`review_lease_expires_at`) and is cleared by later `verified_pass`, `verified_fail`, `review_failed`, `requeued`, `blocked*`, or `reverify` events for that task.
 
@@ -73,6 +77,16 @@ When `.factory/runs/<run>/intent.md` exists, it is covered by the run contract h
 - **Tiers**: produces `{ match: { role }, min_tier: HUMAN }` rules for any PRODUCE role containing a workflow with `Never without me:` or `Approval points:`.
 - **Defaults**: `approval: chat`, `budgets: { wall_sec: 1800, claim_ttl_sec: 3600, max_active_runs: 2 }`, `release: {}`, and a single script check `artifact-nonempty`.
 - **Limits**: role bodies must not exceed 120 lines and FACTORY.md index must not exceed 100 lines; otherwise fails with `WORKFLOWS_TOO_LARGE`.
+
+## Workflow approvals
+
+Workflows define user intent and require human approval before being executed by tasks.
+
+1. `efk workflows diff <id>`: prints a unified diff between the approved workflow text and current `.factory/workflows/<id>.md` (shows the entire workflow if not yet approved).
+2. `efk workflows approve <id>`: human approval verb (via interactive challenge or `--by-chat --quote ... --confirm <token>`). Emits `workflow_approved` recording `workflow_id`, `workflow_sha256`, and the approved content. The board tracks `{approved_sha256, approved_body, version}` under `workflows: {<id>: ...}`.
+3. `efk pending`: lists any workflow file whose content hash differs from its approved hash as kind `workflow` with confirm token `confirmToken(workflow_body)`.
+4. Gating: `efk next` refuses any task referencing `workflow: <id>` with `WORKFLOW_UNAPPROVED` if the workflow's current content is not approved. Tasks without `workflow:` are unaffected.
+5. Re-importing: `efk import-workflows` writes changed workflow files without auto-approving them, placing them into `efk pending` until approved.
 
 ## Running in the background
 

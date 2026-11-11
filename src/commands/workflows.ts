@@ -1,8 +1,117 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../config";
-import { fpath, type Ctx } from "../ctx";
+import type { Ctx } from "../ctx";
+import { fpath } from "../ctx";
 import { EfkError } from "../errors";
+import { readEvents } from "../events";
+import { sha256 } from "../hash";
+import { replay } from "../replay";
+import { mutate } from "../state";
+import { assertConfirm, assertRolePromptApprovalAllowed, humanApprovalProof, humanChallenge, type ApprovalProof } from "../challenge";
+import { workflowConfirm } from "./pending";
+import { loadConfig } from "../config";
+
+function readWorkflowBody(ctx: Ctx, workflowId: string): string {
+  const p = fpath(ctx, "workflows", `${workflowId}.md`);
+  if (!existsSync(p)) {
+    throw new EfkError("USAGE", `Workflow ${workflowId} not found in .factory/workflows/.`, "Run `efk import-workflows` first.");
+  }
+  return readFileSync(p, "utf8");
+}
+
+function escapeLine(line: string): string {
+  return line.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]|[\x00-\x1F\x7F]/g, (ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code === 0x0a || code === 0x0d || code === 0x09) return ch;
+    if (code <= 0xff) return `\\x${code.toString(16).padStart(2, "0")}`;
+    return `\\u${code.toString(16).padStart(4, "0")}`;
+  });
+}
+
+function escapePrompt(text: string): string {
+  return text.split("\n").map(escapeLine).join("\n");
+}
+
+function unifiedDiff(workflowId: string, approved: string, current: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "efk-workflow-diff-"));
+  const left = join(dir, "approved.txt");
+  const right = join(dir, "current.txt");
+  writeFileSync(left, escapePrompt(approved));
+  writeFileSync(right, escapePrompt(current));
+  const out = spawnSync("git", ["diff", "--no-index", "--unified=3", "--", left, right], { encoding: "utf8" });
+  rmSync(dir, { recursive: true, force: true });
+  if (out.status === 0) return "";
+  const text = out.stdout || "";
+  const lines = text.split("\n");
+  const first = lines.findIndex((l) => l.startsWith("--- "));
+  if (first >= 0) {
+    const sliced = lines.slice(first);
+    if (sliced[0]?.startsWith("--- ")) sliced[0] = `--- approved/${workflowId}.md`;
+    const second = sliced.findIndex((l) => l.startsWith("+++ "));
+    if (second >= 0) sliced[second] = `+++ current/${workflowId}.md`;
+    return `${sliced.join("\n").trimEnd()}\n`;
+  }
+  return text;
+}
+
+export function workflowsDiff(ctx: Ctx, workflowId: string): string {
+  loadConfig(ctx);
+  const board = replay(readEvents(ctx));
+  const approved = board.workflows[workflowId]?.approved_body ?? "";
+  const hasApproval = Boolean(board.workflows[workflowId]?.approved_sha256);
+  const current = readWorkflowBody(ctx, workflowId);
+  const prefix = hasApproval ? "" : "(no approved version yet — whole workflow shown)\n";
+  return `${prefix}${unifiedDiff(workflowId, approved, current)}`;
+}
+
+export type WorkflowApproveOpts = { byChat?: boolean; quote?: string; confirm?: string };
+
+export async function workflowsApprove(ctx: Ctx, workflowId: string, opts: WorkflowApproveOpts = {}): Promise<{ ok: true }> {
+  const byChat = opts.byChat ?? false;
+  const cfg = loadConfig(ctx);
+  if (byChat) {
+    if (cfg.approval !== "chat")
+      throw new EfkError("APPROVAL_CHAT_DISABLED", "This factory uses terminal-only approvals.", "Use terminal approval, or set `approval: chat` in efk.yaml.");
+  } else {
+    assertRolePromptApprovalAllowed();
+  }
+
+  // Ensure file exists
+  readWorkflowBody(ctx, workflowId);
+
+  const what = `Workflow ${workflowId}`;
+  const confirmOpts = { byChat, confirm: opts.confirm };
+  const question = `Approve workflow ${workflowId}?`;
+
+  let proof: ApprovalProof;
+  if (byChat) {
+    proof = await humanApprovalProof(ctx, cfg, question, { byChat: true, quote: opts.quote });
+    assertConfirm(confirmOpts, workflowConfirm(ctx, workflowId), what);
+  } else {
+    assertConfirm(confirmOpts, workflowConfirm(ctx, workflowId), what);
+    const challenge_sha256 = await humanChallenge(ctx, question);
+    proof = { approved_via: "tty", quote: "typed terminal challenge", quote_sha256: challenge_sha256, challenge_sha256 };
+  }
+
+  return mutate(ctx, (tx) => {
+    assertConfirm(confirmOpts, workflowConfirm(ctx, workflowId), what);
+    const body = readWorkflowBody(ctx, workflowId);
+    tx.emit({
+      event: "workflow_approved",
+      workflow_id: workflowId,
+      workflow_sha256: sha256(body),
+      workflow_body: body,
+      prompt_body: body,
+      approved_via: proof.approved_via,
+      quote: proof.quote,
+      quote_sha256: proof.quote_sha256,
+      challenge_sha256: proof.challenge_sha256,
+    });
+    return { ok: true as const };
+  });
+}
 
 const STOPWORDS = new Set([
   "a", "an", "the", "to", "for", "of", "in", "on", "at", "with", "from", "by",
@@ -10,7 +119,6 @@ const STOPWORDS = new Set([
 ]);
 
 export function normalizeStep(step: string): Set<string> {
-  // Lowercase, strip punctuation, collapse spaces, drop words in a fixed stopword list
   const cleaned = step.toLowerCase().replace(/[^a-z0-9\s]+/g, " ");
   const words = cleaned.split(/\s+/).map((w) => w.trim()).filter((w) => w !== "" && !STOPWORDS.has(w));
   return new Set(words);
@@ -56,7 +164,6 @@ export function compareWorkflowSteps(id: string, statedSteps: string[], observed
   const matchedObservedIndices = new Set<number>();
   const pairs: Array<{ statedIdx: number; observedIdx: number }> = [];
 
-  // Match greedily: each stated step pairs with the first unmatched observed step at or above 0.6
   for (let sIdx = 0; sIdx < statedSteps.length; sIdx++) {
     const sWords = statedNorm[sIdx]!;
     for (let oIdx = 0; oIdx < observedSteps.length; oIdx++) {
@@ -86,8 +193,6 @@ export function compareWorkflowSteps(id: string, statedSteps: string[], observed
     }
   }
 
-  // order_differs is true when the matched pairs are not in the same relative order in both lists
-  // Since pairs are collected in increasing statedIdx order, we check if observedIdx are strictly non-decreasing (increasing)
   let order_differs = false;
   for (let i = 1; i < pairs.length; i++) {
     if (pairs[i]!.observedIdx < pairs[i - 1]!.observedIdx) {
@@ -139,21 +244,6 @@ export function computeWorkflowGaps(ctx: Ctx, targetId?: string): WorkflowGapRep
   return reports;
 }
 
-export async function workflows(ctx: Ctx, args: string[], flags: { json?: boolean }): Promise<unknown> {
-  const [sub, targetId] = args;
-  switch (sub) {
-    case "gaps": {
-      const reports = computeWorkflowGaps(ctx, targetId);
-      if (flags.json) {
-        return targetId && reports.length === 1 ? reports[0] : reports;
-      }
-      return formatGapsText(reports);
-    }
-    default:
-      throw new EfkError("USAGE", "usage: efk workflows gaps [<id>] [--json]", "Run `efk --help`.");
-  }
-}
-
 function formatGapsText(reports: WorkflowGapReport[]): string {
   if (reports.length === 0) return "No workflows found.\n";
   const lines: string[] = [];
@@ -168,4 +258,27 @@ function formatGapsText(reports: WorkflowGapReport[]): string {
     lines.push(`  only_observed: ${r.only_observed.length === 0 ? "none" : r.only_observed.join("; ")}`);
   }
   return lines.join("\n") + "\n";
+}
+
+export type WorkflowFlags = WorkflowApproveOpts & { json?: boolean };
+
+export async function workflows(ctx: Ctx, args: string[], flags: WorkflowFlags = {}): Promise<unknown> {
+  const [sub, targetId] = args;
+  switch (sub) {
+    case "approve":
+      if (!targetId) throw new EfkError("USAGE", "usage: efk workflows approve <id>", "Run `efk --help`.");
+      return workflowsApprove(ctx, targetId, flags);
+    case "diff":
+      if (!targetId) throw new EfkError("USAGE", "usage: efk workflows diff <id>", "Run `efk --help`.");
+      return workflowsDiff(ctx, targetId);
+    case "gaps": {
+      const reports = computeWorkflowGaps(ctx, targetId);
+      if (flags.json) {
+        return targetId && reports.length === 1 ? reports[0] : reports;
+      }
+      return formatGapsText(reports);
+    }
+    default:
+      throw new EfkError("USAGE", "usage: efk workflows approve|diff|gaps [<id>]", "Run `efk --help`.");
+  }
 }

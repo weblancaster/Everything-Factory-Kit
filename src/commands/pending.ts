@@ -8,7 +8,7 @@ import { replay, type Board, type TaskState } from "../replay";
 import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
 
 export type PendingItem = {
-  kind: "plan" | "release" | "role" | "blocked";
+  kind: "plan" | "release" | "role" | "workflow" | "blocked";
   id: string;
   summary: string;
   confirm: string;
@@ -29,6 +29,100 @@ function readJson(p: string): unknown {
 
 const readText = (p: string): string => (existsSync(p) ? readFileSync(p, "utf8") : "");
 
+const FIELD_LABEL_MAP: Record<string, string> = {
+  trigger: "Trigger",
+  checkedby: "Checked by",
+  checked_by: "Checked by",
+  donewhen: "Done when",
+  done_when: "Done when",
+  shipsto: "Ships to",
+  ships_to: "Ships to",
+  neverwithoutme: "Never without me",
+  never_without_me: "Never without me",
+  source: "Source",
+  inputs: "Inputs",
+  tools: "Tools",
+  rules: "Rules",
+  exceptions: "Exceptions",
+  qualitybar: "Quality bar",
+  quality_bar: "Quality bar",
+  goodexample: "Good example",
+  good_example: "Good example",
+  badexample: "Bad example",
+  bad_example: "Bad example",
+  approvalpoints: "Approval points",
+  approval_points: "Approval points",
+  cadence: "Cadence",
+  role: "Role",
+};
+
+function normalizeFieldKey(raw: string): string {
+  const norm = raw.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return FIELD_LABEL_MAP[norm] ?? raw.trim();
+}
+
+function parseWorkflowFields(content: string): Map<string, string> {
+  const fields = new Map<string, string>();
+  if (!content) return fields;
+  const lines = content.split("\n");
+  let currentKey: string | null = null;
+  let currentLines: string[] = [];
+
+  const flush = () => {
+    if (currentKey !== null) {
+      fields.set(currentKey, currentLines.join("\n").trim());
+    }
+    currentKey = null;
+    currentLines = [];
+  };
+
+  for (const line of lines) {
+    if (/^##\s+/.test(line)) {
+      continue;
+    }
+    const match = /^([A-Za-z][A-Za-z0-9\s_-]*):(.*)$/.exec(line);
+    if (match) {
+      flush();
+      const rawKey = match[1]!.trim();
+      currentKey = normalizeFieldKey(rawKey);
+      const rest = match[2]!.trim();
+      if (rest) currentLines.push(rest);
+    } else if (currentKey !== null) {
+      currentLines.push(line);
+    }
+  }
+  flush();
+  return fields;
+}
+
+export function detectWorkflowChangedFields(approvedBody: string, currentBody: string): string[] {
+  const approvedMap = parseWorkflowFields(approvedBody);
+  const currentMap = parseWorkflowFields(currentBody);
+  const changed: string[] = [];
+
+  // Check in current
+  for (const [key, val] of currentMap) {
+    const prev = approvedMap.get(key);
+    if (prev === undefined || prev !== val) {
+      changed.push(key);
+    }
+  }
+  // Check for deleted fields
+  for (const [key] of approvedMap) {
+    if (!currentMap.has(key) && !changed.includes(key)) {
+      changed.push(key);
+    }
+  }
+
+  if (changed.length === 0) {
+    // If field map is identical or no fields parsed, fall back to Steps or text
+    if (approvedBody.trim() !== currentBody.trim()) {
+      changed.push("text");
+    }
+  }
+  return changed;
+}
+
 /** Token for a plan: its exact body plus plan review bytes (when present). */
 export function planConfirm(board: Board, planId: string, reviewBytes = ""): string {
   return confirmToken(`${board.plans[planId]?.plan_body ?? ""}\n${reviewBytes}`);
@@ -44,6 +138,11 @@ export function releaseConfirm(ctx: Ctx, run: string): string {
 /** Token for a role prompt: the current prompt file bytes. */
 export function roleConfirm(ctx: Ctx, roleId: string): string {
   return confirmToken(readText(fpath(ctx, "roles", `${roleId}.md`)));
+}
+
+/** Token for a workflow file: the current workflow file bytes. */
+export function workflowConfirm(ctx: Ctx, workflowId: string): string {
+  return confirmToken(readText(fpath(ctx, "workflows", `${workflowId}.md`)));
 }
 
 /** Token for an unblock decision: task id + current blocked status + attempt + last error. */
@@ -143,6 +242,36 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
       summary: `prompt ${entry.approved_sha256 ? "changed since approval" : "not approved yet"} (see \`efk roles diff ${r.id}\`); refs: ${refs.join(", ") || "(none)"}`,
       confirm, command: `efk roles approve ${r.id}${tail(confirm)}`,
     });
+  }
+
+  const workflowsDir = fpath(ctx, "workflows");
+  if (existsSync(workflowsDir)) {
+    let files: string[] = [];
+    try {
+      files = Array.from(new Bun.Glob("*.md").scanSync({ cwd: workflowsDir })).sort();
+    } catch {
+      files = [];
+    }
+    for (const f of files) {
+      const id = f.replace(/\.md$/, "");
+      const fullPath = fpath(ctx, "workflows", f);
+      const content = readFileSync(fullPath, "utf8");
+      const currentSha = sha256(content);
+      const entry = board.workflows[id];
+      if (entry && entry.approved_sha256 === currentSha) continue;
+
+      const versionPart = entry && entry.version > 0 ? `version ${entry.version}` : "version new";
+      const changed = detectWorkflowChangedFields(entry?.approved_body ?? "", content);
+      const changedPart = changed.length > 0 ? `changed fields: ${changed.join(", ")}` : "changed fields: (none)";
+      const confirm = workflowConfirm(ctx, id);
+      items.push({
+        kind: "workflow",
+        id,
+        summary: `${versionPart}; ${changedPart}`,
+        confirm,
+        command: `efk workflows approve ${id}${tail(confirm)}`,
+      });
+    }
   }
   return { items };
 }

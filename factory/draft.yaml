@@ -67,6 +67,7 @@ roles:
       6. Write `result.json` with `{"summary": "...", "artifacts": [".factory/artifacts/<run>/pr.json"]}`, then stop.
       Under headless runs (efk run-loop), run-loop submits for you after you exit; never run efk submit in a worktree.
       A push after `pr.json` changes the head and the gate fails: rewrite `pr.json` after the last push.
+      Adding a CLI verb or error code: insert it at its alphabetical position in registry.ts, cli.ts (import and case) and errors.ts; never append at the end. Do not edit START-HERE.md for CLI reference changes.
   - id: reviewer
     stage: VERIFY
     adapter: pi-review

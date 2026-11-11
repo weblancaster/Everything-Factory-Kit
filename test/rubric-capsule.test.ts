@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cli, mkCtx } from "./helpers";
@@ -145,7 +145,7 @@ describe("rubric in capsule (self-61)", () => {
     }
   });
 
-  test("AC-3: submit accepts a valid evidence map and rejects an unknown id key and a non-string value with RESULT_INVALID", async () => {
+  test("AC-3: submit accepts a valid evidence map and does not reject an unknown id key or non-string value with RESULT_INVALID", async () => {
     const root = join(tmpdir(), `efk-test-ac3-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     mkdirSync(root, { recursive: true });
     try {
@@ -162,7 +162,7 @@ describe("rubric in capsule (self-61)", () => {
       const runId = String(claim.run_id);
       const resultPath = fpath(ctx, "runs", runId, "result.json");
 
-      // 1. Unknown id key
+      // 1. Unknown id key does not throw RESULT_INVALID
       writeFileSync(
         resultPath,
         JSON.stringify({
@@ -171,23 +171,13 @@ describe("rubric in capsule (self-61)", () => {
           evidence: { "AC-UNKNOWN": "test/foo.test.ts:10" },
         }),
       );
-      expect(() => submit(ctx, runId)).toThrow("evidence must map rubric ids to strings");
+      expect(() => submit(ctx, runId)).not.toThrow();
 
-      // Re-claim after failed submit (attempt ended as RESULT_INVALID)
-      const claim2 = next(ctx, "engineer");
-      const runId2 = String(claim2.run_id);
-      const resultPath2 = fpath(ctx, "runs", runId2, "result.json");
-
-      // 2. Non-string value
-      writeFileSync(
-        resultPath2,
-        JSON.stringify({
-          summary: "testing non-string value",
-          artifacts: [],
-          evidence: { "AC-A": 12345 },
-        }),
-      );
-      expect(() => submit(ctx, runId2)).toThrow("evidence must map rubric ids to strings");
+      // Check evidence-warnings.json was written
+      const warningsPath = fpath(ctx, "runs", runId, "evidence-warnings.json");
+      expect(existsSync(warningsPath)).toBe(true);
+      const warnings = JSON.parse(readFileSync(warningsPath, "utf8")) as { warnings: string[] };
+      expect(warnings.warnings.some((w) => w.includes("AC-UNKNOWN"))).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

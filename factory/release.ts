@@ -67,9 +67,28 @@ if (existsSync(verifiedPath)) {
 const info = view<{ headRefOid?: string; baseRefName?: string; state?: string; mergeCommit?: { oid?: string } | null }>(n, "headRefOid,baseRefName,state,mergeCommit");
 if (!info) refuse("GH_VIEW_FAILED", `gh pr view ${n}`);
 
+const taskId = process.env.EFK_TASK_ID;
+const closeSuperseded = () => {
+  if (!taskId) return;
+  try {
+    const scriptPath = join(process.cwd(), "factory", "close-superseded.ts");
+    if (!existsSync(scriptPath)) return;
+    const res = spawnSync("bun", [scriptPath, "--task", taskId], { encoding: "utf8" });
+    const output = (res.stdout ?? "") + (res.stderr ?? "");
+    if (output.trim()) {
+      for (const line of output.trim().split("\n")) {
+        if (line.trim()) log(`CLOSE_SUPERSEDED ${line.trim()}`);
+      }
+    }
+  } catch (err) {
+    log(`CLOSE_SUPERSEDED_ERROR ${String(err)}`);
+  }
+};
+
 const headRefOid = info.headRefOid ?? "";
 if (info.state === "MERGED") {
   log(`ALREADY_MERGED pr=${n} mergeCommit=${info.mergeCommit?.oid ?? "null"} headRefOid=${headRefOid} verified_head=${verifiedHead}`);
+  closeSuperseded();
   process.exit(10);
 }
 if (info.state !== "OPEN") refuse("PR_NOT_OPEN", `state=${info.state}`);
@@ -95,4 +114,5 @@ const merge = gh("pr", "merge", n, "--squash", "--delete-branch", "--match-head-
 const after = view<{ state?: string; mergeCommit?: { oid?: string } | null }>(n, "state,mergeCommit");
 if (after?.state !== "MERGED") refuse("NOT_MERGED", `merge exit ${merge.status}, state=${after?.state}`);
 log(`MERGED pr=${n} verified_head=${verifiedHead} mergeCommit=${after?.mergeCommit?.oid ?? "null"}${merge.status === 0 ? "" : ` (gh merge exit ${merge.status}, PR is MERGED)`}`);
+closeSuperseded();
 process.exit(0);
