@@ -668,6 +668,11 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
       const { run_id } = await pull(ctx);
       expect(run_id.endsWith(`-a${n}`)).toBe(true);
       produce(ctx, run_id, FAIL);
+      if (n === 2) {
+        const resultPath = join(ctx.root, ".factory/runs", run_id, "result.json");
+        const result = JSON.parse(readFileSync(resultPath, "utf8")) as { summary: string; artifacts: string[] };
+        writeFileSync(resultPath, JSON.stringify({ ...result, responses: [{ id: "L1:tests-pass", action: "FIX", note: "fixed failing check" }] }));
+      }
       await cli(ctx, "submit", run_id);
       await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"));
     }
@@ -788,8 +793,8 @@ describe("retry feedback", () => {
     const r2 = await pull(ctx);
     const cap = readFileSync(join(ctx.root, r2.capsule), "utf8");
     expect(cap).toContain("## Previous attempt (p1.build-a1)");
-    expect(cap).toContain("- R2: token=[REDACTED]");
-    expect(cap).toContain("- tests-pass: exit 1");
+    expect(cap).toContain("- L2:R2: token=[REDACTED]");
+    expect(cap).toContain("- L1:tests-pass: exit 1");
     expect(cap).not.toContain("- R1: ok");
     expect(cap).not.toContain("PROGRESS_SECRET_SENTINEL");
   });
@@ -823,7 +828,7 @@ describe("retry feedback", () => {
     const r2 = await pull(ctx);
     const cap = readFileSync(join(ctx.root, r2.capsule), "utf8");
     expect(cap).toContain("## Previous attempt (p1.build-a1)");
-    expect(cap).toContain("- ended without a verdict: RESULT_INVALID");
+    expect(cap).toContain("- ERR:RESULT_INVALID: ended without a verdict");
   });
 });
 

@@ -203,6 +203,7 @@ describe("evidence sanitization (self-67)", () => {
         JSON.stringify({
           summary: "missing artifact test",
           artifacts: ["non-existent-artifact.txt"],
+          responses: [{ id: "ERR:RESULT_INVALID", action: "FIX", note: "fixed result.json shape" }],
         }),
       );
       expect(() => submit(ctx, runId2)).toThrow("lists a missing artifact: non-existent-artifact.txt");
