@@ -33,6 +33,10 @@ async function socialFactory(worker: string, mod: (d: Obj) => void = () => {}, c
 const postWorker = (len: number) =>
   `d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; { printf 'https://x.io/a '; head -c ${len - 15} /dev/zero | tr '\\0' a; } > $d/post.txt; printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/post.txt"]}' $EFK_RUN_ID > $EFK_RUN_DIR/result.json`;
 
+/** Same as postWorker(), but includes a retry response from attempt 2 onward. */
+const postWorkerWithRetryResponse = (len: number, responseId = "L1:post-lint") =>
+  `d=.factory/artifacts/$EFK_RUN_ID; mkdir -p $d; { printf 'https://x.io/a '; head -c ${len - 15} /dev/zero | tr '\\0' a; } > $d/post.txt; if [ "${"${EFK_RUN_ID##*-a}"}" -gt 1 ]; then printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/post.txt"],"responses":[{"id":"${responseId}","action":"FIX","note":"addressed retry failure"}]}' $EFK_RUN_ID > $EFK_RUN_DIR/result.json; else printf '{"summary":"ok","artifacts":[".factory/artifacts/%s/post.txt"]}' $EFK_RUN_ID > $EFK_RUN_DIR/result.json; fi`;
+
 describe("run-loop (AC-1, AC-2, AC-3)", () => {
   test("AC-1: non-allowlisted parent secret is unset in the worker; allowlisted name passes", async () => {
     process.env.SENTINEL_SECRET = "x";
@@ -438,7 +442,7 @@ describe("task probes: tamper, plan edit, replay, secrets, lineage, verifier iso
   });
 
   test("probe lineage cap: 2 failures -> blocked_founder", async () => {
-    const ctx = await socialFactory(postWorker(300)); // length 300 fails check
+    const ctx = await socialFactory(postWorkerWithRetryResponse(300)); // length 300 fails check
     const vf = join(ctx.root, "v.json");
     writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "post.txt:1" }] }));
 
@@ -584,7 +588,7 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
     // and make reviewer crash ("exit 1") on attempt 2
     const cfgPath = join(ctx.root, ".factory/efk.yaml");
     const cfg = Bun.YAML.parse(readFileSync(cfgPath, "utf8")) as Obj;
-    (cfg.adapters as Obj).stub = { mode: "run", worker_cmd: postWorker(240) };
+    (cfg.adapters as Obj).stub = { mode: "run", worker_cmd: postWorkerWithRetryResponse(240) };
     (cfg.adapters as Obj).rev = { mode: "run", worker_cmd: "exit 1" };
     writeFileSync(cfgPath, `${JSON.stringify(cfg, null, 2)}\n`);
 

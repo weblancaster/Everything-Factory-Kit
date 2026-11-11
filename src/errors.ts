@@ -59,7 +59,7 @@ export const ERROR_CODES = {
   PRODUCERS_GT_3: "Merge roles, or raise limits.max_producers (max 12).",
   PROPOSAL_EXISTS: "Wait a minute or delete the old proposal in .factory/proposals/.",
   RELEASE_HOOK_FAILED: "Fix the release hook, then run `efk pending --json` and `efk unblock <task_id>` with its `--confirm` token.",
-  RESPONSES_INCOMPLETE: "Provide exactly one response for each blocker finding id from the latest failed plan review.",
+  RESPONSES_INCOMPLETE: "Provide exactly one response for each required blocker/retry id; include citation when using CONTEST.",
   RESULT_INVALID: "Write `.factory/runs/<run>/result.json` with valid shape and paths.",
   REVIEW_FAILED_TWICE: "A human/founder must run `efk unblock <task_id>` (chat or terminal approval) before retrying this workflow.",
   REVIEW_INVALID: "Fix verifier output format and resubmit verification.",

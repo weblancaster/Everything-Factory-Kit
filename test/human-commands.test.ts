@@ -46,10 +46,18 @@ async function submitAttempt(ctx: ReturnType<typeof mkCtx>, pass: boolean): Prom
   writeFileSync(join(dir, "test-report.json"), JSON.stringify({ passed: pass ? 1 : 0, failed: pass ? 0 : 1 }));
   writeFileSync(join(dir, "patch.diff"), "+++ b/src/a.ts\n");
   writeFileSync(join(dir, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: "a".repeat(40) }));
-  writeFileSync(join(ctx.root, ".factory/runs", run, "result.json"), JSON.stringify({
+  const attempt = Number(run.split("-a").at(-1) ?? "1");
+  const result: Record<string, unknown> = {
     summary: pass ? "ok" : "fail",
     artifacts: [`.factory/artifacts/${run}/test-report.json`, `.factory/artifacts/${run}/patch.diff`, `.factory/artifacts/${run}/pr.json`],
-  }));
+  };
+  if (attempt > 1 && !pass) {
+    result.responses = [
+      { id: "L1:tests-pass", action: "FIX", note: "fixed check" },
+      { id: "L2:R1", action: "FIX", note: "fixed rubric issue" },
+    ];
+  }
+  writeFileSync(join(ctx.root, ".factory/runs", run, "result.json"), JSON.stringify(result));
   expect((await cli(ctx, "submit", run)).code).toBe(0);
 
   const verdict = join(ctx.root, `verdict-${run}.json`);
