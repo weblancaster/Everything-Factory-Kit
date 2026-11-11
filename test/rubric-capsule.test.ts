@@ -9,6 +9,23 @@ import { fpath } from "../src/ctx";
 const WORKER_ENV = ["EFK_RUN_ID", "EFK_RUN_DIR", "EFK_SESSION", "EFK_HARNESS", "EFK_ACTOR", "EFK_CAPSULE_PATH"] as const;
 const savedEnv: Record<string, string | undefined> = {};
 
+function withModelEnv<T>(vars: { PI_MODEL?: string; EFK_MODEL?: string }, fn: () => Promise<T>): Promise<T> {
+  const prevPi = process.env.PI_MODEL;
+  const prevEfk = process.env.EFK_MODEL;
+  const prevRunId = process.env.EFK_RUN_ID;
+  const prevCapsule = process.env.EFK_CAPSULE_PATH;
+  delete process.env.EFK_RUN_ID;
+  delete process.env.EFK_CAPSULE_PATH;
+  if (vars.PI_MODEL === undefined) delete process.env.PI_MODEL; else process.env.PI_MODEL = vars.PI_MODEL;
+  if (vars.EFK_MODEL === undefined) delete process.env.EFK_MODEL; else process.env.EFK_MODEL = vars.EFK_MODEL;
+  return fn().finally(() => {
+    if (prevPi === undefined) delete process.env.PI_MODEL; else process.env.PI_MODEL = prevPi;
+    if (prevEfk === undefined) delete process.env.EFK_MODEL; else process.env.EFK_MODEL = prevEfk;
+    if (prevRunId === undefined) delete process.env.EFK_RUN_ID; else process.env.EFK_RUN_ID = prevRunId;
+    if (prevCapsule === undefined) delete process.env.EFK_CAPSULE_PATH; else process.env.EFK_CAPSULE_PATH = prevCapsule;
+  });
+}
+
 beforeEach(() => {
   for (const v of WORKER_ENV) {
     savedEnv[v] = process.env[v];
@@ -254,72 +271,74 @@ describe("rubric in capsule (self-61)", () => {
   });
 
   test("AC-5: Plan review capsule includes PR-7 and a review missing PR-7 fails", async () => {
-    const root = join(tmpdir(), `efk-test-ac5-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(root, { recursive: true });
-    try {
-      const ctx = mkCtx({ root });
-      // Review worker script that returns PR-1 through PR-6, but omits PR-7
-      const cmdMissingPR7 = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"c1"},{"id":"PR-2","score":1,"citation":"c2"},{"id":"PR-3","score":1,"citation":"c3"},{"id":"PR-4","score":1,"citation":"c4"},{"id":"PR-5","score":1,"citation":"c5"},{"id":"PR-6","score":1,"citation":"c6"}],"findings":[]}\nJSON`;
-
-      const draftObj = {
-        name: "review-factory",
-        approval: "chat",
-        roles: [
-          { id: "planner", stage: "PLAN", env_allow: ["PATH"] },
-          { id: "engineer", stage: "PRODUCE" },
-          { id: "reviewer", stage: "VERIFY" },
-          { id: "releaser", stage: "RELEASE" },
-        ],
-        checks: [{ id: "ok", kind: "script", command: "true", timeout_sec: 5 }],
-        adapters: {
-          "plan-agent": { mode: "run", model: "github-copilot/claude-sonnet-5.5", worker_cmd: cmdMissingPR7 },
-        },
-        plan_review: { adapter: "plan-agent", required: true },
-        tiers: { rules: [] },
-        release: { command: "true" },
-      };
-      writeFileSync(join(root, "draft.yaml"), Bun.YAML.stringify(draftObj));
-      writeFileSync(join(root, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n");
-
-      expect((await cli(ctx, "init", "--from", join(root, "draft.yaml"))).code).toBe(0);
-      expect((await cli(ctx, "plan", "add", join(root, "plan.yaml"))).code).toBe(0);
-
-      // Run plan review with missing PR-7
-      const reviewResult = JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as {
-        verdict: string;
-        capsule: string;
-      };
-
-      // Review capsule should include PR-7
-      const capsuleContent = readFileSync(reviewResult.capsule, "utf8");
-      expect(capsuleContent).toContain("PR-7:");
-      expect(capsuleContent).toContain("each acceptance criterion names one checkable behaviour");
-
-      // Review missing PR-7 must fail verdict
-      expect(reviewResult.verdict).toBe("fail");
-
-      // Now with PR-7 included and scored 1, in a fresh factory, it passes
-      const rootPass = join(tmpdir(), `efk-test-ac5-pass-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-      mkdirSync(rootPass, { recursive: true });
+    await withModelEnv({ PI_MODEL: undefined, EFK_MODEL: undefined }, async () => {
+      const root = join(tmpdir(), `efk-test-ac5-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      mkdirSync(root, { recursive: true });
       try {
-        const ctxPass = mkCtx({ root: rootPass });
-        const cmdWithPR7 = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"c1"},{"id":"PR-2","score":1,"citation":"c2"},{"id":"PR-3","score":1,"citation":"c3"},{"id":"PR-4","score":1,"citation":"c4"},{"id":"PR-5","score":1,"citation":"c5"},{"id":"PR-6","score":1,"citation":"c6"},{"id":"PR-7","score":1,"citation":"c7"}],"findings":[]}\nJSON`;
-        draftObj.adapters["plan-agent"].worker_cmd = cmdWithPR7;
-        writeFileSync(join(rootPass, "draft.yaml"), Bun.YAML.stringify(draftObj));
-        writeFileSync(join(rootPass, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n");
-        expect((await cli(ctxPass, "init", "--from", join(rootPass, "draft.yaml"))).code).toBe(0);
-        expect((await cli(ctxPass, "plan", "add", join(rootPass, "plan.yaml"))).code).toBe(0);
+        const ctx = mkCtx({ root });
+        // Review worker script that returns PR-1 through PR-6, but omits PR-7
+        const cmdMissingPR7 = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"c1"},{"id":"PR-2","score":1,"citation":"c2"},{"id":"PR-3","score":1,"citation":"c3"},{"id":"PR-4","score":1,"citation":"c4"},{"id":"PR-5","score":1,"citation":"c5"},{"id":"PR-6","score":1,"citation":"c6"}],"findings":[]}\nJSON`;
 
-        const reviewResultPass = JSON.parse((await cli(ctxPass, "plan", "review", "p1", "--allow-unknown-author")).out) as {
-          verdict: string;
+        const draftObj = {
+          name: "review-factory",
+          approval: "chat",
+          roles: [
+            { id: "planner", stage: "PLAN", env_allow: ["PATH"] },
+            { id: "engineer", stage: "PRODUCE" },
+            { id: "reviewer", stage: "VERIFY" },
+            { id: "releaser", stage: "RELEASE" },
+          ],
+          checks: [{ id: "ok", kind: "script", command: "true", timeout_sec: 5 }],
+          adapters: {
+            "plan-agent": { mode: "run", model: "github-copilot/claude-sonnet-5.5", worker_cmd: cmdMissingPR7 },
+          },
+          plan_review: { adapter: "plan-agent", required: true },
+          tiers: { rules: [] },
+          release: { command: "true" },
         };
-        expect(reviewResultPass.verdict).toBe("pass");
+        writeFileSync(join(root, "draft.yaml"), Bun.YAML.stringify(draftObj));
+        writeFileSync(join(root, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n");
+
+        expect((await cli(ctx, "init", "--from", join(root, "draft.yaml"))).code).toBe(0);
+        expect((await cli(ctx, "plan", "add", join(root, "plan.yaml"))).code).toBe(0);
+
+        // Run plan review with missing PR-7
+        const reviewResult = JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as {
+          verdict: string;
+          capsule: string;
+        };
+
+        // Review capsule should include PR-7
+        const capsuleContent = readFileSync(reviewResult.capsule, "utf8");
+        expect(capsuleContent).toContain("PR-7:");
+        expect(capsuleContent).toContain("each acceptance criterion names one checkable behaviour");
+
+        // Review missing PR-7 must fail verdict
+        expect(reviewResult.verdict).toBe("fail");
+
+        // Now with PR-7 included and scored 1, in a fresh factory, it passes
+        const rootPass = join(tmpdir(), `efk-test-ac5-pass-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        mkdirSync(rootPass, { recursive: true });
+        try {
+          const ctxPass = mkCtx({ root: rootPass });
+          const cmdWithPR7 = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"c1"},{"id":"PR-2","score":1,"citation":"c2"},{"id":"PR-3","score":1,"citation":"c3"},{"id":"PR-4","score":1,"citation":"c4"},{"id":"PR-5","score":1,"citation":"c5"},{"id":"PR-6","score":1,"citation":"c6"},{"id":"PR-7","score":1,"citation":"c7"}],"findings":[]}\nJSON`;
+          draftObj.adapters["plan-agent"].worker_cmd = cmdWithPR7;
+          writeFileSync(join(rootPass, "draft.yaml"), Bun.YAML.stringify(draftObj));
+          writeFileSync(join(rootPass, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n");
+          expect((await cli(ctxPass, "init", "--from", join(rootPass, "draft.yaml"))).code).toBe(0);
+          expect((await cli(ctxPass, "plan", "add", join(rootPass, "plan.yaml"))).code).toBe(0);
+
+          const reviewResultPass = JSON.parse((await cli(ctxPass, "plan", "review", "p1", "--allow-unknown-author")).out) as {
+            verdict: string;
+          };
+          expect(reviewResultPass.verdict).toBe("pass");
+        } finally {
+          rmSync(rootPass, { recursive: true, force: true });
+        }
       } finally {
-        rmSync(rootPass, { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true });
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test("AC-7: factory/draft.yaml tech-lead body and docs/reference.md contain the new guidance; shown by file:line", () => {
