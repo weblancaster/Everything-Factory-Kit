@@ -5,7 +5,7 @@ Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory
 The canonical CLI reference is `efk guide --reference`.
 
 Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
-Additional harness verb: `harness [--json]` prints detected harness adapter id/source/signals plus capability/integration status.
+Additional harness verb: `harness [--json]` prints detected harness adapter id/source/signals plus capability/integration status. `harness install [--harness <id>] [--dry-run]` and `harness uninstall [--harness <id>] [--dry-run]` write/remove harness-managed files.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, `unblock`, and `daemon resume <role|all|budget>` when `approval: chat` is enabled.
 `efk apply <draft>` applies changes to a running factory without wiping the board; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`.
@@ -42,6 +42,7 @@ Release outcomes reserve exit codes for every `release.command`: `0` = merged no
 ## Harness adapters (v1-B)
 
 `SKILL.md` interviews you into a draft; `seeds/` are starting points; `adapters/` holds presets (Pi, Antigravity, Claude Code, Codex; evidence in `adapters/README.md`). `efk run-loop` runs a role's `adapters.<n>.worker_cmd` headless: stdin `/dev/null`, own process group, SIGTERM then SIGKILL after `budgets.wall_sec` (attempt ends `CLAIM_EXPIRED`), env limited to that role's `env_allow` names. **Pull mode inherits the host harness env; `env_allow` does not apply** and `efk doctor` prints `WARN PULL_MODE_ENV_UNFILTERED`. `efk init` also renders `AGENTS.md` from `FACTORY.md` (`efk render` regenerates it). For plan review, env filtering uses the role bound to `plan_review.adapter`, or the PLAN role when none is bound; if that role omits `PATH`, `efk doctor` prints `WARN PLAN_REVIEW_ENV_NO_PATH`. `efk doctor` may also print `WARN SAME_MODEL_FAMILY` and `WARN MODEL_FAMILY_UNKNOWN` from a simple model-name prefix heuristic (after the last `/`, lower-cased, stopping at the first `-` or `.`, so `gpt` vs `o3` is treated as split and aliases are not normalized).
+Hermes is also available as an adapter preset (`adapters/hermes.yaml`) with evidence in `adapters/README.md`.
 `max_active_runs` caps claimed PRODUCE tasks, is enforced under the board lock in `next`, and multiple run-loop processes can run concurrently when the cap is greater than 1.
 
 ### worker_cmd placeholders
