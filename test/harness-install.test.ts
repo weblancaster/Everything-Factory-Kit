@@ -76,13 +76,24 @@ describe("harness install", () => {
     expect(readFileSync(jsonPath, "utf8")).toBe(beforeJson);
   });
 
-  test("AC-6 uninstall precise: install then uninstall restores markdown bytes and json parsed value", () => {
+  test("AC-6 uninstall precise: install then uninstall restores markdown user content bytes and json user keys", () => {
     const root = mkRoot();
     mkdirSync(join(root, "docs"), { recursive: true });
     mkdirSync(join(root, "config"), { recursive: true });
     const mdPath = join(root, "docs/integration.md");
     const jsonPath = join(root, "config/harness.json");
-    const mdOriginal = "\n\n";
+    const mdOriginal = [
+      "# User heading",
+      "",
+      "Do not delete this user-authored section.",
+      "",
+      "<!-- efk:harness:notes begin -->",
+      "previous managed content",
+      "<!-- efk:harness:notes end -->",
+      "",
+      "User footer stays.",
+      "",
+    ].join("\n");
     const jsonOriginal = { user: { keep: true } };
     writeFileSync(mdPath, mdOriginal);
     writeFileSync(jsonPath, `${JSON.stringify(jsonOriginal, null, 2)}\n`);
