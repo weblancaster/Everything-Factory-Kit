@@ -69,6 +69,37 @@ const requireStatus = (t: TaskState, want: string) => {
   if (t.status !== want) throw new EfkError("INVALID_STATE", `Task ${t.task_id} is ${t.status}, expected ${want}.`, "Check `efk board`.");
 };
 
+export function sanitizeEvidence(raw: unknown, rubricIds: string[]): { evidence: Record<string, string>; warnings: string[] } {
+  const warnings: string[] = [];
+  if (!isObj(raw)) {
+    warnings.push("evidence is not an object; dropped");
+    return { evidence: {}, warnings };
+  }
+  const validIds = new Set(rubricIds);
+  const evidence: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!validIds.has(k)) {
+      warnings.push(`evidence key "${k}" is not in rubric; dropped`);
+      continue;
+    }
+    if (typeof v !== "string") {
+      warnings.push(`evidence for "${k}" is not a string; dropped`);
+      continue;
+    }
+    if (v.length === 0) {
+      warnings.push(`evidence for "${k}" is empty; dropped`);
+      continue;
+    }
+    let val = scrubString(v);
+    if (val.length > 300) {
+      val = val.slice(0, 297) + "...";
+      warnings.push(`evidence for "${k}" exceeded 300 characters; truncated`);
+    }
+    evidence[k] = val;
+  }
+  return { evidence, warnings };
+}
+
 function prevAttemptErrorCode(ctx: Ctx, run: string): string {
   const ev = readEvents(ctx)
     .filter((e) => e.run_id === run && typeof e.error_code === "string" && e.error_code.trim() !== "")
@@ -221,7 +252,7 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
 
     const rubricLines = (spec.rubric ?? []).map((r) => `- ${r.id}: ${r.criterion}`).join("\n");
     const rubricSection = (spec.rubric ?? []).length > 0
-      ? `\n## Acceptance criteria (graded)\n\n${rubricLines}\n\nThe verifier scores each criterion 1 or 0 from your diff and tests, with a citation. Write at least one test per criterion whose name starts with its id, covering every sub-case it lists. Put an \`evidence\` map in result.json: {"<id>": "<test name or file:line>"}.\n`
+      ? `\n## Acceptance criteria (graded)\n\n${rubricLines}\n\nThe verifier scores each criterion 1 or 0 from your diff and tests, with a citation. Write at least one test per criterion whose name starts with its id, covering every sub-case it lists. Put an \`evidence\` map in result.json: {"<id>": "<test name or file:line>"}. Each evidence value is at most 300 characters (one test name or file:line); longer values are cut.\n`
       : "";
 
     let capsule = `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n`;
@@ -283,14 +314,19 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const leaseExpiresAt = new Date(nowMs + tx.cfg.budgets.wall_sec * 1000).toISOString();
   const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[]; evidence?: Record<string, string> };
   const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
+  const parsedRubric = JSON.parse(rubric) as { criteria?: Array<{ id: string }> };
+  const rubricIds = (parsedRubric.criteria ?? []).map((c) => c.id);
   const intentPath = fpath(ctx, "runs", run, "intent.md");
   const intentSection = existsSync(intentPath)
     ? `## Intent\n\n${readFileSync(intentPath, "utf8")}\nScore 0 any criterion whose evidence contradicts this intent.\n\n`
     : "";
   let evidenceSection = "";
-  if (result.evidence && isObj(result.evidence) && Object.keys(result.evidence).length > 0) {
-    const lines = Object.entries(result.evidence).map(([id, val]) => `- ${id}: ${scrubString(val)}`);
-    evidenceSection = `## Producer-claimed evidence (verify each claim; do not trust it)\n\n${lines.join("\n")}\n\n`;
+  if ("evidence" in result && result.evidence !== undefined) {
+    const { evidence } = sanitizeEvidence(result.evidence, rubricIds);
+    if (Object.keys(evidence).length > 0) {
+      const lines = Object.entries(evidence).map(([id, val]) => `- ${id}: ${val}`);
+      evidenceSection = `## Producer-claimed evidence (verify each claim; do not trust it)\n\n${lines.join("\n")}\n\n`;
+    }
   }
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
@@ -369,13 +405,11 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
       throw invalid('must be {"summary": string, "artifacts": string[]}');
 
     if ("evidence" in r && r.evidence !== undefined) {
-      if (!isObj(r.evidence)) throw invalid("evidence must map rubric ids to strings");
       const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
-      const validIds = new Set((spec?.rubric ?? []).map((x) => x.id));
-      for (const [k, v] of Object.entries(r.evidence)) {
-        if (!validIds.has(k) || typeof v !== "string" || v.length === 0 || v.length > 300) {
-          throw invalid("evidence must map rubric ids to strings");
-        }
+      const rubricIds = (spec?.rubric ?? []).map((x) => x.id);
+      const { warnings } = sanitizeEvidence(r.evidence, rubricIds);
+      if (warnings.length > 0) {
+        writeFileSync(fpath(ctx, "runs", run, "evidence-warnings.json"), `${JSON.stringify({ warnings }, null, 2)}\n`);
       }
     }
 
