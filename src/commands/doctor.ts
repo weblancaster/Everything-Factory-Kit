@@ -8,6 +8,7 @@ import { filterEnv, interpolate, runWorker } from "../spawn";
 import { readEvents } from "../events";
 import { replay } from "../replay";
 import { sha256 } from "../hash";
+import { harnessDriftFindings } from "../harness/install";
 import { commandLookupCmd, runShell } from "../shell";
 import { modelFamily as modelFamilyOf } from "../model-family";
 import { planReviewEnvRole } from "../plan-review-role";
@@ -122,6 +123,8 @@ export function doctor(ctx: Ctx, serviceOpts?: DaemonServiceOptions): Finding[] 
     if (sha256(readFileSync(p, "utf8")) !== entry.approved_sha256)
       out.push({ level: "WARN", code: "ROLE_PROMPT_UNAPPROVED_EDIT", message: `role ${r.id}: ${relativePath(ctx.root, p)} differs from approved prompt` });
   }
+
+  out.push(...harnessDriftFindings(ctx.root));
 
   // Daemon service staleness check
   const serviceStatus = getDaemonServiceStatus(ctx, serviceOpts);

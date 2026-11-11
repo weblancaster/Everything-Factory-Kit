@@ -5,13 +5,14 @@ Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory
 The canonical CLI reference is `efk guide --reference`.
 
 Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
-Additional harness verb: `harness [--json]` prints detected harness adapter id/source/signals plus capability/integration status.
+Additional harness verbs: `harness [--json]`, `harness install [--harness <id>] [--only <integration>] [--dry-run]`, `harness uninstall [--harness <id>] [--only <integration>] [--dry-run]`.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, `unblock`, and `daemon resume <role|all|budget>` when `approval: chat` is enabled.
 `efk apply <draft>` applies changes to a running factory without wiping the board; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`.
 Rejection: `efk reject <plan_id|run_id> --reason "<text>"` records why a human said no to a plan or release. In chat mode, add `--by-chat --quote "<words>" --confirm <token>`.
 Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved. Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 ms).
 `efk harness` returns `HARNESS_UNKNOWN` when `EFK_HARNESS_ADAPTER` names an unregistered adapter id.
+Harness install refuses unmarked or conflicting targets with `HARNESS_FILE_CONFLICT`.
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
 

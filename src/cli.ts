@@ -8,7 +8,7 @@ import { installDaemonService, uninstallDaemonService } from "./commands/daemon-
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
-import { harnessStatus } from "./commands/harness";
+import { harnessCommand } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
@@ -142,6 +142,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" }, "plan-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
+          harness: { type: "string" }, only: { type: "string" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
@@ -262,8 +263,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "harness": {
-        if (a !== undefined) throw new EfkError("USAGE", "usage: efk harness [--json]", "Run `efk --help`.");
-        out(harnessStatus(c));
+        out(harnessCommand(c, positionals.slice(1), { harness: values.harness, only: values.only, dryRun: values["dry-run"], json: values.json }));
         break;
       }
       case "history": {
