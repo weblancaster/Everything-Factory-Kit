@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { cli, mkCtx } from "./helpers";
 import {
   buildClaudeCodeInstallPlan,
@@ -32,6 +33,8 @@ const withEnv = async (vars: Record<string, string | undefined>, fn: () => Promi
   }
 };
 
+const dryRunPaths = (roles: string[]): string => buildClaudeCodeInstallPlan(roles).map((f) => f.path).join("\n");
+
 describe("claude-code harness adapter", () => {
   test("H-1: fixture env drives efk harness --json detection source env", async () => {
     await withEnv({ EFK_HARNESS_ADAPTER: undefined, CLAUDECODE: "1" }, async () => {
@@ -50,13 +53,19 @@ describe("claude-code harness adapter", () => {
     });
   });
 
-  test("H-3: dry-run install snapshot paths for engineer + reviewer", () => {
-    const files = buildClaudeCodeInstallPlan(["engineer", "reviewer"]);
-    const snapshot = readFileSync(join(process.cwd(), "test/fixtures/harness/claude-code/install-dry-run.snapshot"), "utf8").trim();
-    const observed = files.map((f) => f.path).join("\n");
-    expect(observed).toBe(snapshot);
+  test("H-3: fixture roles engineer+reviewer produce dry-run install path snapshot", async () => {
+    await withEnv({ EFK_HARNESS_ADAPTER: "claude-code" }, async () => {
+      const res = await cli(mkCtx(), "harness", "--json");
+      expect(res.code).toBe(0);
+      const body = JSON.parse(res.out) as { id: string; source: string };
+      expect(body.id).toBe("claude-code");
+      expect(body.source).toBe("override");
+    });
 
-    const settings = JSON.parse(files[0]!.content) as { hooks: Record<string, unknown> };
+    const snapshot = readFileSync(join(process.cwd(), "test/fixtures/harness/claude-code/install-dry-run.snapshot"), "utf8").trim();
+    expect(dryRunPaths(["engineer", "reviewer"])).toBe(snapshot);
+
+    const settings = JSON.parse(buildClaudeCodeInstallPlan(["engineer", "reviewer"])[0]!.content) as { hooks: Record<string, unknown> };
     expect(Object.keys(settings.hooks)).toEqual(["PreToolUse", "Notification"]);
   });
 
@@ -81,17 +90,48 @@ describe("claude-code harness adapter", () => {
     expect(reviewer).not.toMatch(/\befk\s+(approve|release|reject|unblock|unlock)\b/);
   });
 
-  test("H-7: install/uninstall round-trip leaves parsed JSON byte-equivalent", () => {
-    const before = { hooks: { Existing: [{ matcher: "*", hooks: [] }] } };
-    const generated = buildClaudeCodeInstallPlan(["engineer"])[0]!;
-    const merged = {
-      ...before,
-      hooks: { ...before.hooks, ...(JSON.parse(generated.content) as { hooks: Record<string, unknown> }).hooks },
-    };
-    const removed = { hooks: { Existing: [{ matcher: "*", hooks: [] }] } };
+  test("H-7: install/uninstall round-trip leaves targets unchanged (JSON by parsed value)", () => {
+    const root = mkdtempSync(join(tmpdir(), "efk-claude-roundtrip-"));
+    try {
+      const settingsPath = join(root, ".claude", "settings.json");
+      mkdirSync(dirname(settingsPath), { recursive: true });
+      const originalSettings = { hooks: { Existing: [{ matcher: "*", hooks: [] }] } };
+      writeFileSync(settingsPath, JSON.stringify(originalSettings, null, 2));
 
-    expect(merged.hooks).toHaveProperty("PreToolUse");
-    expect(merged.hooks).toHaveProperty("Notification");
-    expect(removed).toEqual(before);
+      const plan = buildClaudeCodeInstallPlan(["engineer", "reviewer"]);
+
+      for (const file of plan) {
+        const abs = join(root, file.path);
+        mkdirSync(dirname(abs), { recursive: true });
+        if (file.path === ".claude/settings.json") {
+          const before = JSON.parse(readFileSync(abs, "utf8")) as { hooks?: Record<string, unknown> };
+          const generated = JSON.parse(file.content) as { hooks: Record<string, unknown> };
+          const merged = {
+            ...before,
+            hooks: { ...(before.hooks ?? {}), ...generated.hooks },
+          };
+          writeFileSync(abs, JSON.stringify(merged, null, 2));
+        } else {
+          writeFileSync(abs, file.content);
+        }
+      }
+
+      const installed = JSON.parse(readFileSync(settingsPath, "utf8")) as { hooks: Record<string, unknown> };
+      expect(installed.hooks).toHaveProperty("Existing");
+      expect(installed.hooks).toHaveProperty("PreToolUse");
+      expect(installed.hooks).toHaveProperty("Notification");
+
+      const afterUninstall = { ...installed, hooks: { ...installed.hooks } };
+      delete afterUninstall.hooks.PreToolUse;
+      delete afterUninstall.hooks.Notification;
+      writeFileSync(settingsPath, JSON.stringify(afterUninstall, null, 2));
+      unlinkSync(join(root, ".claude/agents/efk-engineer.md"));
+      unlinkSync(join(root, ".claude/agents/efk-reviewer.md"));
+
+      const finalSettings = JSON.parse(readFileSync(settingsPath, "utf8"));
+      expect(finalSettings).toEqual(originalSettings);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
