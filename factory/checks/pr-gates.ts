@@ -21,6 +21,8 @@ const fail = (m: string): number => {
   return 1;
 };
 
+const firstLine = (s: string): string => s.split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
+
 type Pr = { number: number; branch: string; head_sha: string };
 function readPr(): Pr | null {
   try {
@@ -67,12 +69,28 @@ function main(dir: string): number {
   const fetchMain = spawnSync("git", ["fetch", "--quiet", "origin", "main:refs/remotes/origin/main"], { cwd: dir, encoding: "utf8" });
   if (fetchMain.status !== 0) return fail(`FETCH_MAIN_FAILED exit ${fetchMain.status}`);
 
-  const mergeTrial = spawnSync("git", ["merge", "--no-commit", "--no-ff", "origin/main"], { cwd: dir, encoding: "utf8" });
+  const mergeTrial = spawnSync(
+    "git",
+    [
+      "-c",
+      "user.name=efk-gate",
+      "-c",
+      "user.email=efk-gate@localhost",
+      "merge",
+      "--no-commit",
+      "--no-ff",
+      "origin/main",
+    ],
+    { cwd: dir, encoding: "utf8" },
+  );
   if (mergeTrial.status !== 0) {
     const conflictsOut = spawnSync("git", ["diff", "--name-only", "--diff-filter=U"], { cwd: dir, encoding: "utf8" }).stdout;
-    spawnSync("git", ["merge", "--abort"], { cwd: dir, encoding: "utf8" });
+    const hasMergeHeadOnFailure = spawnSync("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { cwd: dir, encoding: "utf8" });
+    if (hasMergeHeadOnFailure.status === 0) spawnSync("git", ["merge", "--abort"], { cwd: dir, encoding: "utf8" });
     const conflicts = conflictsOut.split("\n").map((s) => s.trim()).filter(Boolean);
-    return fail(`CONFLICTS_WITH_MAIN ${conflicts.join(",")}`);
+    if (conflicts.length > 0) return fail(`CONFLICTS_WITH_MAIN ${conflicts.join(",")}`);
+    const exitCode = mergeTrial.status ?? -1;
+    return fail(`MERGE_TRIAL_FAILED exit ${exitCode} ${firstLine(mergeTrial.stderr)}`.trim());
   }
 
   const hasMergeHead = spawnSync("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { cwd: dir, encoding: "utf8" });
