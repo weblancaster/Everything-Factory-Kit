@@ -419,23 +419,35 @@ describe("plan review", () => {
   });
 
   test("AC-3: configured lenses replace default and prefix criterion ids", async () => {
-    const ctx = mkCtx({ model: "github-copilot/o3" });
-    mkdirSync(join(ctx.root, "plan-review"), { recursive: true });
-    writeFileSync(join(ctx.root, "plan-review", "software.yaml"), "criteria:\n  - id: SW-1\n    criterion: software-only check\n");
-    const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"readiness/PR-1","score":1,"citation":"x"},{"id":"readiness/PR-2","score":1,"citation":"x"},{"id":"readiness/PR-3","score":1,"citation":"x"},{"id":"readiness/PR-4","score":1,"citation":"x"},{"id":"readiness/PR-5","score":1,"citation":"x"},{"id":"readiness/PR-6","score":1,"citation":"x"},{"id":"readiness/PR-7","score":1,"citation":"x"},{"id":"readiness/PR-8","score":1,"citation":"x"},{"id":"software/SW-1","score":1,"citation":"x"}],"findings":[]}\nJSON`;
-    const draftPath = writeDraft(ctx.root, cmd);
-    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
-    (raw.plan_review as Record<string, unknown>).lenses = [
-      { id: "readiness", standard: "builtin:readiness" },
-      { id: "software", standard: "plan-review/software.yaml" },
-    ];
-    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+    const setup = (ctx: ReturnType<typeof mkCtx>, planReviewJson: string) => {
+      mkdirSync(join(ctx.root, "plan-review"), { recursive: true });
+      writeFileSync(join(ctx.root, "plan-review", "software.yaml"), "criteria:\n  - id: SW-1\n    criterion: software-only check\n");
+      const draftPath = writeDraft(ctx.root, planReviewJson);
+      const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+      (raw.plan_review as Record<string, unknown>).lenses = [
+        { id: "readiness", standard: "builtin:readiness" },
+        { id: "software", standard: "plan-review/software.yaml" },
+      ];
+      writeFileSync(draftPath, Bun.YAML.stringify(raw));
+      return draftPath;
+    };
 
-    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
-    expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
-    const ok = JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string; capsule: string };
+    const passCtx = mkCtx({ model: "github-copilot/o3" });
+    const passCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"readiness/PR-1","score":1,"citation":"x"},{"id":"readiness/PR-2","score":1,"citation":"x"},{"id":"readiness/PR-3","score":1,"citation":"x"},{"id":"readiness/PR-4","score":1,"citation":"x"},{"id":"readiness/PR-5","score":1,"citation":"x"},{"id":"readiness/PR-6","score":1,"citation":"x"},{"id":"readiness/PR-7","score":1,"citation":"x"},{"id":"readiness/PR-8","score":1,"citation":"x"},{"id":"software/SW-1","score":1,"citation":"x"}],"findings":[]}\nJSON`;
+    const passDraft = setup(passCtx, passCmd);
+    expect((await cli(passCtx, "init", "--from", passDraft)).code).toBe(0);
+    expect((await cli(passCtx, "plan", "add", writePlan(passCtx.root))).code).toBe(0);
+    const ok = JSON.parse((await cli(passCtx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string; capsule: string };
     expect(ok.verdict).toBe("pass");
     expect(readFileSync(ok.capsule, "utf8")).toContain("software/SW-1");
+
+    const failCtx = mkCtx({ model: "github-copilot/o3" });
+    const failCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"readiness/PR-1","score":1,"citation":"x"},{"id":"readiness/PR-2","score":1,"citation":"x"},{"id":"readiness/PR-3","score":1,"citation":"x"},{"id":"readiness/PR-4","score":1,"citation":"x"},{"id":"readiness/PR-5","score":1,"citation":"x"},{"id":"readiness/PR-6","score":1,"citation":"x"},{"id":"readiness/PR-7","score":1,"citation":"x"},{"id":"readiness/PR-8","score":1,"citation":"x"},{"id":"software/SW-1","score":0,"citation":"x"}],"findings":[]}\nJSON`;
+    const failDraft = setup(failCtx, failCmd);
+    expect((await cli(failCtx, "init", "--from", failDraft)).code).toBe(0);
+    expect((await cli(failCtx, "plan", "add", writePlan(failCtx.root))).code).toBe(0);
+    const failed = JSON.parse((await cli(failCtx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string };
+    expect(failed.verdict).toBe("fail");
   });
 
   test("AC-4: missing lens file is CONFIG_INVALID", async () => {
