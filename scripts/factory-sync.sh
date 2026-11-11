@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Re-initialise the factory after factory/draft.yaml changed. Starts a FRESH board; the old one is kept in .factory.bak-<ts>.
+# Apply configuration changes from factory/draft.yaml without wiping the board.
 # Refuses while any task is claimed or submitted. Run in the main checkout only.
 # Env: EFK_ROOT (default: repo root), EFK_DRAFT (default: $EFK_ROOT/factory/draft.yaml).
 set -euo pipefail
@@ -16,20 +16,23 @@ if [ -f .factory/board.json ]; then
   fi
 fi
 
-bak=""
-ts="$(date -u +%Y%m%dT%H%M%SZ)"
-if [ -d .factory ]; then
-  bak=".factory.bak-$ts"
-  mv .factory "$bak"
-fi
-if ! bun "$here/src/cli.ts" init --from "$draft"; then
-  mv .factory ".factory.failed-$ts" 2>/dev/null || true
-  if [ -n "$bak" ]; then mv "$bak" .factory; fi
-  echo "factory-sync: init failed; previous .factory restored (partial output in .factory.failed-$ts)" >&2
+if [ ! -f .factory/efk.yaml ]; then
+  echo "factory-sync: .factory/efk.yaml not found. Run 'efk init --from $draft' first." >&2
   exit 1
 fi
-if [ -n "$bak" ]; then
-  mkdir -p factory/history
-  echo "$ts $bak events=$(wc -l < "$bak/events.jsonl" | tr -d ' ')" >> factory/history/index.txt
+
+preview="$(bun "$here/src/cli.ts" apply "$draft")"
+token="$(bun -e 'const p=JSON.parse(process.argv[1]);console.log(p.confirm||"")' "$preview")"
+if [ -z "$token" ]; then
+  echo "factory-sync: failed to get apply preview token" >&2
+  exit 1
 fi
-echo "factory-sync: ok${bak:+, previous board kept in $bak}"
+
+approval="$(bun -e 'const c=Bun.YAML.parse(await Bun.file(".factory/efk.yaml").text());console.log(c.approval||"tty")')"
+if [ "$approval" = "chat" ]; then
+  bun "$here/src/cli.ts" apply "$draft" --by-chat --quote "factory-sync apply" --confirm "$token"
+else
+  python3 "$here/scripts/efk-tty.py" apply "$draft" --confirm "$token" --answer-from-prompt
+fi
+
+echo "factory-sync: ok"

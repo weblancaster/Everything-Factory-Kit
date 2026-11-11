@@ -116,6 +116,19 @@
         }
       }
     },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_producers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12,
+          "default": 3,
+          "description": "Maximum number of PRODUCE roles allowed (1..12, default 3)."
+        }
+      },
+      "additionalProperties": false
+    },
     "plan_review": {
       "type": "object",
       "properties": {
