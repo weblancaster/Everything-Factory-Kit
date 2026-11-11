@@ -85,6 +85,42 @@ describe("stats by_builder + first_pass_yield (s12)", () => {
     expect(s.by_builder.r).toBeUndefined();
   });
 
+  test("AC-6: efk stats reports first_attempt_pass_rate for a fixture with one first-attempt pass and one second-attempt pass (0.5), and null with no verdicts", () => {
+    const fixture = stats([
+      {
+        path: "one/events.jsonl",
+        events: [
+          env(1, "claimed", { task_id: "t1", attempt: 1, run_id: "t1-a1" }),
+          env(2, "submitted", { task_id: "t1", attempt: 1, run_id: "t1-a1" }),
+          env(3, "verified_pass", { task_id: "t1", attempt: 1, run_id: "t1-a1" }),
+
+          env(4, "claimed", { task_id: "t2", attempt: 1, run_id: "t2-a1" }),
+          env(5, "submitted", { task_id: "t2", attempt: 1, run_id: "t2-a1" }),
+          env(6, "verified_fail", { task_id: "t2", attempt: 1, run_id: "t2-a1" }),
+          env(7, "claimed", { task_id: "t2", attempt: 2, run_id: "t2-a2" }),
+          env(8, "submitted", { task_id: "t2", attempt: 2, run_id: "t2-a2" }),
+          env(9, "verified_pass", { task_id: "t2", attempt: 2, run_id: "t2-a2" }),
+        ],
+      },
+    ], []);
+
+    expect(fixture.first_attempt_pass_rate).toBe(0.5);
+
+    const empty = stats([], []);
+    expect(empty.first_attempt_pass_rate).toBeNull();
+
+    const noVerdicts = stats([
+      {
+        path: "one/events.jsonl",
+        events: [
+          env(1, "claimed", { task_id: "t1", attempt: 1, run_id: "t1-a1" }),
+          env(2, "submitted", { task_id: "t1", attempt: 1, run_id: "t1-a1" }),
+        ],
+      },
+    ], []);
+    expect(noVerdicts.first_attempt_pass_rate).toBeNull();
+  });
+
   test("AC-2 first_pass_yield uses first verdict of attempt 1 and rounds to 2 decimals", () => {
     const half = stats([
       {
