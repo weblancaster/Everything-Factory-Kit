@@ -1,6 +1,7 @@
+import { piAdapter } from "./adapters/pi";
 import type { HarnessAdapter } from "./types";
 
-const PRODUCTION_ADAPTERS: readonly HarnessAdapter[] = [];
+const PRODUCTION_ADAPTERS: readonly HarnessAdapter[] = [piAdapter];
 
 const fakeHarnessAdapter: HarnessAdapter = {
   id: "fake",
