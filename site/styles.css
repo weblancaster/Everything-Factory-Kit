@@ -169,3 +169,18 @@ footer{border-top:1px solid var(--rule);padding:24px 0 40px;font-size:14px;color
 .btn{display:inline-flex;align-items:center;min-height:44px;margin-top:24px;padding:0 20px;background:linear-gradient(90deg,var(--neon-pink),var(--neon-violet));color:var(--night);text-decoration:none;font-weight:700;border-radius:2px;box-shadow:0 0 18px var(--neon-pink)}
 .btn.ghost{background:none;border:1px solid var(--neon-cyan);color:var(--neon-cyan);box-shadow:none}
 body::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(transparent 0 2px,rgba(0,0,0,.18) 2px 3px);z-index:50}
+
+.hero.drive{position:relative;overflow:hidden;min-height:88vh;display:grid;align-items:center;border-top:0}
+.hero-copy{position:relative;z-index:2;text-align:center}.drive .lede{margin:18px auto 0}
+.drive h1{font-size:clamp(32px,9vw,84px)}
+.ctas{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.sky{position:absolute;inset:0;background:linear-gradient(var(--night) 0%,var(--night-2) 55%,#2a0b4a 62%,var(--night) 100%)}
+.sun{position:absolute;left:50%;top:22%;width:280px;height:280px;margin-left:-140px;border-radius:50%;
+background:linear-gradient(var(--sun-a),var(--sun-b));box-shadow:0 0 80px var(--sun-b);
+-webkit-mask:repeating-linear-gradient(#000 0 14px,transparent 14px 20px) bottom/100% 45% no-repeat,linear-gradient(#000,#000) top/100% 56% no-repeat;
+mask:repeating-linear-gradient(#000 0 14px,transparent 14px 20px) bottom/100% 45% no-repeat,linear-gradient(#000,#000) top/100% 56% no-repeat}
+.grid-floor{position:absolute;left:-50%;right:-50%;bottom:0;height:42%;transform:perspective(300px) rotateX(60deg);transform-origin:bottom;
+background:linear-gradient(var(--grid) 1px,transparent 1px) 0 0/100% 40px,linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/40px 100%;
+opacity:.55;animation:drive 6s linear infinite}
+@keyframes drive{to{background-position:0 40px,0 0}}
+.navlink{color:var(--neon-cyan);text-decoration:none;font:600 14px var(--mono);letter-spacing:.1em;text-transform:uppercase}
