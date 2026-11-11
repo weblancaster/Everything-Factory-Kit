@@ -78,9 +78,30 @@ export function itemNotifyKey(item: PendingItem): string {
   return `${item.kind}:${item.id}:${item.confirm}`;
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function sanitizeSummaryForNotification(summary: string, confirm: string): string {
+  let out = summary;
+  // Remove inline command/code spans first.
+  out = out.replace(/`[^`]*`/g, "");
+  // Remove any remaining "efk ..." command fragments to end-of-clause.
+  out = out.replace(/\befk\s[^;,.!\n)]*/gi, "");
+  // Never allow confirm material through.
+  if (confirm) out = out.replace(new RegExp(escapeRegExp(confirm), "g"), "");
+  out = out.replace(/--confirm\s+\S+/g, "");
+  // Cleanup spacing / punctuation after removals.
+  out = out.replace(/\(\s*\)/g, "");
+  out = out.replace(/\s+/g, " ").trim();
+  out = out.replace(/\s+([,;:.!?\)])/g, "$1");
+  return out;
+}
+
 export function buildPendingNotification(item: PendingItem): { title: string; body: string } {
   const title = `EFK: ${item.kind} waiting`;
-  const body = `${item.kind} ${item.id}: ${item.summary} Open your AI session and say: show pending`;
+  const safeSummary = sanitizeSummaryForNotification(item.summary, item.confirm);
+  const body = `${item.kind} ${item.id}: ${safeSummary || "update waiting"}. Open your AI session and say: show pending`;
   return { title, body };
 }
 
@@ -136,16 +157,21 @@ export async function runNotify(
   const pendingResult = pending(ctx);
   const items = pendingResult.items;
 
-  // Handle daily digest if configured
-  if (notifyCfg.digest === "daily" && items.length > 0) {
+  // Handle daily digest if configured. In digest mode we send only one summary.
+  if (notifyCfg.digest === "daily") {
+    if (items.length === 0) {
+      return { ok: true, sent: 0, new_items: 0 };
+    }
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const digestAt = notifyCfg.digest_at ?? "09:00";
     if (isDigestTime(now, digestAt) && state.last_digest_date !== todayStr) {
       const digestNote = buildDigestNotification(items.length);
-      notify(ctx, digestNote.title, digestNote.body, opts?.notifyOpts);
+      const sentOk = notify(ctx, digestNote.title, digestNote.body, opts?.notifyOpts);
       state.last_digest_date = todayStr;
       writeNotifyState(ctx, state);
+      return { ok: true, sent: sentOk ? 1 : 0, new_items: items.length };
     }
+    return { ok: true, sent: 0, new_items: items.length };
   }
 
   // Filter items to only new or changed items

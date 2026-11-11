@@ -10,6 +10,7 @@ import { planReview } from "./plan-review";
 import { runLoop, type LoopRun } from "./run-loop";
 import { runNotify } from "./notify";
 import { release } from "./work";
+import { getDaemonServiceStatus, type DaemonServiceOptions, type DaemonServiceStatus } from "./daemon-service";
 
 export type DaemonTickError = {
   step: "plan_review" | "workers_produce" | "workers_verify" | "release" | "notify";
@@ -31,6 +32,7 @@ export type DaemonHeartbeat = {
 
 export type DaemonStatus = DaemonHeartbeat & {
   running: boolean;
+  service: DaemonServiceStatus;
 };
 
 export function writeDaemonHeartbeat(ctx: Ctx, state: DaemonHeartbeat): void {
@@ -74,12 +76,13 @@ export function removeDaemonPid(ctx: Ctx): void {
   }
 }
 
-export function daemonStatus(ctx: Ctx): DaemonStatus {
+export function daemonStatus(ctx: Ctx, serviceOpts?: DaemonServiceOptions): DaemonStatus {
   const pid = readDaemonPid(ctx);
   const running = pid !== null && pidAlive(pid);
   const hb = readDaemonHeartbeat(ctx);
+  const service = getDaemonServiceStatus(ctx, serviceOpts);
   if (hb) {
-    return { ...hb, running };
+    return { ...hb, running, service };
   }
   return {
     pid: pid ?? 0,
@@ -93,6 +96,7 @@ export function daemonStatus(ctx: Ctx): DaemonStatus {
       errors: [],
     },
     running,
+    service,
   };
 }
 

@@ -11,6 +11,8 @@ import { sha256 } from "../hash";
 import { commandLookupCmd, runShell } from "../shell";
 import { modelFamily as modelFamilyOf } from "../model-family";
 import { planReviewEnvRole } from "../plan-review-role";
+import { readDaemonHeartbeat } from "./daemon";
+import { getDaemonServiceStatus, type DaemonServiceOptions } from "./daemon-service";
 
 export const modelFamily = modelFamilyOf;
 
@@ -52,7 +54,7 @@ export function skillsAuditStatus(ctx: Ctx): SkillsAuditStatus {
 }
 
 /** Static checks: config loads, adapters resolve, worker binaries exist, pull-mode env exposure is flagged. */
-export function doctor(ctx: Ctx): Finding[] {
+export function doctor(ctx: Ctx, serviceOpts?: DaemonServiceOptions): Finding[] {
   const cfg = loadConfig(ctx);
   const out: Finding[] = [{ level: "OK", code: "CONFIG_VALID", message: `${cfg.name}: ${cfg.roles.length} roles, ${cfg.checks.length} checks` }];
   for (const [name, a] of Object.entries(cfg.adapters)) {
@@ -120,6 +122,33 @@ export function doctor(ctx: Ctx): Finding[] {
     if (sha256(readFileSync(p, "utf8")) !== entry.approved_sha256)
       out.push({ level: "WARN", code: "ROLE_PROMPT_UNAPPROVED_EDIT", message: `role ${r.id}: ${relativePath(ctx.root, p)} differs from approved prompt` });
   }
+
+  // Daemon service staleness check
+  const serviceStatus = getDaemonServiceStatus(ctx, serviceOpts);
+  if (serviceStatus.installed) {
+    const hb = readDaemonHeartbeat(ctx);
+    const intervalSec = 30; // default interval
+    const thresholdMs = 3 * intervalSec * 1000;
+    const nowMs = ctx.now().getTime();
+    if (!hb || !hb.last_tick_at) {
+      out.push({
+        level: "WARN",
+        code: "DAEMON_SERVICE_STALE",
+        message: "daemon service is installed but daemon heartbeat has never ticked",
+      });
+    } else {
+      const lastTickMs = new Date(hb.last_tick_at).getTime();
+      const ageMs = nowMs - lastTickMs;
+      if (ageMs > thresholdMs) {
+        out.push({
+          level: "WARN",
+          code: "DAEMON_SERVICE_STALE",
+          message: `daemon service is installed but daemon heartbeat is stale (${Math.round(ageMs / 1000)}s old > ${3 * intervalSec}s)`,
+        });
+      }
+    }
+  }
+
   return out;
 }
 

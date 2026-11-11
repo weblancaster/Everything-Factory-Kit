@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { notify, buildNotifyInvocation } from "../src/notify";
-import { runNotify, readNotifyState } from "../src/commands/notify";
+import { buildPendingNotification, runNotify, readNotifyState } from "../src/commands/notify";
 import { runDaemonTick } from "../src/commands/daemon";
 import { validateConfig } from "../src/config";
 import { mkCtx } from "./helpers";
@@ -297,6 +297,19 @@ tasks:
     expect(directContent).not.toContain("sk-123456789012345678");
     expect(directContent).toContain("[REDACTED]");
 
+    // Build a role-style summary containing command text and a confirm token.
+    const roleItem = {
+      kind: "role" as const,
+      id: "engineer",
+      summary: "prompt changed (see `efk roles diff engineer`); run efk roles diff engineer now; token abc123",
+      confirm: "abc123",
+      command: "efk roles approve engineer --confirm abc123",
+    };
+    const pendingNote = buildPendingNotification(roleItem);
+    expect(pendingNote.body).not.toContain("efk ");
+    expect(pendingNote.body).not.toContain("abc123");
+    expect(pendingNote.body).not.toContain("--confirm");
+
     // Now test pending notifications via runNotify
     const planFile = join(ctx.root, "safe-plan.yaml");
     writeFileSync(
@@ -317,15 +330,9 @@ tasks:
     await runNotify(ctx, { notifyOpts });
 
     const content = readFileSync(notificationsLog, "utf8");
-    // Body contains instruction to open AI session
     expect(content).toContain("Open your AI session and say: show pending");
-
-    // Safety checks: never contains a confirm token or efk command
     expect(content).not.toContain("--confirm");
-    expect(content).not.toContain("efk approve");
-    expect(content).not.toContain("efk reject");
-    expect(content).not.toContain("efk release");
-    expect(content).not.toContain("efk unblock");
+    expect(content).not.toContain("efk ");
   });
 
   test("AC-5: Quiet hours suppress sending and items are sent after; digest daily sends one summary; bad notify config gives CONFIG_INVALID; shown by named tests", async () => {
@@ -401,14 +408,16 @@ tasks:
     ctx.now = () => new Date("2026-11-11T10:00:00");
     const activeRes = await runNotify(ctx, { notifyOpts });
     expect(activeRes.quiet_hours_active).toBeFalsy();
-    // Daily digest summary sent (at 10:00, >= 09:00) + the 1 pending item
+    // Daily digest sends only one summary notification.
     expect(activeRes.new_items).toBe(1);
-    expect(activeRes.sent).toBeGreaterThanOrEqual(1);
+    expect(activeRes.sent).toBe(1);
 
     expect(existsSync(notificationsLog)).toBe(true);
-    const afterContent = readFileSync(notificationsLog, "utf8");
-    expect(afterContent).toContain("EFK: daily digest");
-    expect(afterContent).toContain("1 items waiting");
+    const afterContent = readFileSync(notificationsLog, "utf8").trim().split("\n");
+    expect(afterContent.length).toBe(1);
+    expect(afterContent[0]).toContain("EFK: daily digest");
+    expect(afterContent[0]).toContain("1 items waiting");
+    expect(afterContent[0]).not.toContain("plan waiting");
   });
 
   test("AC-6: Daemon tick runs the notify step; docs/reference.md states approvals are never taken from notifications; START-HERE has the --test step; shown by a named test and file:line", async () => {

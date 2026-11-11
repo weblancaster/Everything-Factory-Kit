@@ -97,6 +97,37 @@ export function checkErrorCodeOrder(source: string): { ok: boolean; error?: stri
   return { ok: true };
 }
 
+export function checkErrorCodesContainBase(
+  current: Record<string, string>,
+  base: Record<string, string>,
+): { ok: boolean; error?: string } {
+  for (const [key, remediation] of Object.entries(base)) {
+    if (!(key in current)) {
+      return { ok: false, error: `missing error code: '${key}'` };
+    }
+    if (current[key] !== remediation) {
+      return {
+        ok: false,
+        error: `remediation text changed for error code '${key}': expected '${remediation}', got '${current[key]}'`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+export function checkHelpLinesContainBase(
+  currentHelpLines: readonly string[],
+  baseHelpLines: readonly string[],
+): { ok: boolean; error?: string } {
+  const currentSet = new Set(currentHelpLines);
+  for (const line of baseHelpLines) {
+    if (!currentSet.has(line)) {
+      return { ok: false, error: `missing help line: '${line}'` };
+    }
+  }
+  return { ok: true };
+}
+
 describe("list order", () => {
   test("AC-4: PR source lists are sorted and single-line", () => {
     // 1. COMMANDS order
@@ -197,7 +228,7 @@ describe("list order", () => {
     expect(splitRes.error).toContain("split across multiple lines");
   });
 
-  test("AC-5: Unchanged behaviour: (a) every COMMANDS verb has a case label in the main dispatch switch of src/cli.ts and an unknown verb reaches default (USAGE); (b) ERROR_CODES has exactly the same key-to-remediation map (set equality) as main 62b4a5f; (c) `efk --help` prints exactly the same set of lines as main 62b4a5f, order excepted", async () => {
+  test("AC-5: Unchanged behaviour: (a) every COMMANDS verb has a case label in the main dispatch switch of src/cli.ts and an unknown verb reaches default (USAGE); (b) ERROR_CODES has no removed or changed entries compared to main 62b4a5f; (c) `efk --help` contains all lines from main 62b4a5f, order excepted, no removed or changed entries", async () => {
     // (a) every COMMANDS verb has a `case` label in the main dispatch switch of src/cli.ts (checked by parsing the file, not by running commands)
     const cliSource = readFileSync(join(ROOT, "src/cli.ts"), "utf8");
     const switchStart = cliSource.indexOf("switch (verb) {");
@@ -220,19 +251,59 @@ describe("list order", () => {
     expect(err.error_code).toBe("USAGE");
     expect(err.message).toContain("unknown verb nonexistent-verb-xyz-123");
 
-    // (b) ERROR_CODES has exactly the same key-to-remediation map as main 62b4a5f (set equality)
+    // (b) ERROR_CODES has no removed or changed entries compared to main 62b4a5f (extra keys allowed)
     const baseErrors = JSON.parse(readFileSync(join(ROOT, "test/fixtures/error-codes-62b4a5f.json"), "utf8")) as Record<string, string>;
-    expect(ERROR_CODES as Record<string, string>).toEqual(baseErrors);
+    const errCodesRes = checkErrorCodesContainBase(ERROR_CODES as Record<string, string>, baseErrors);
+    expect(errCodesRes.ok).toBe(true);
 
-    // (c) efk --help prints the same set of lines as main 62b4a5f (excluding commands added after 62b4a5f), order excepted
+    // (c) efk --help contains all lines from main 62b4a5f, order excepted (extra lines allowed)
     const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-62b4a5f.txt"), "utf8").trim().split("\n");
     const currentHelp = (await cli(ctx, "--help")).out.trim().split("\n");
-    const knownAddedVerbs = new Set(["notify"]);
-    const filteredHelp = currentHelp.filter((line) => {
-      const verb = line.trim().split(/\s+/)[0] ?? "";
-      return !knownAddedVerbs.has(verb);
-    });
+    const helpRes = checkHelpLinesContainBase(currentHelp, helpFixture);
+    expect(helpRes.ok).toBe(true);
+  });
 
-    expect(new Set(filteredHelp)).toEqual(new Set(helpFixture));
+  test("AC-1: The error-code check passes with an extra key added to an in-memory copy of ERROR_CODES and fails, naming the key, when a fixture key is removed or its remediation text changed", () => {
+    const baseErrors = JSON.parse(readFileSync(join(ROOT, "test/fixtures/error-codes-62b4a5f.json"), "utf8")) as Record<string, string>;
+
+    // 1. Passes with an extra key added
+    const withExtra: Record<string, string> = {
+      ...baseErrors,
+      BRAND_NEW_CODE_XYZ: "New error code remediation",
+    };
+    const passRes = checkErrorCodesContainBase(withExtra, baseErrors);
+    expect(passRes.ok).toBe(true);
+
+    // 2. Fails naming the key when a fixture key is removed
+    const withRemoved: Record<string, string> = { ...baseErrors };
+    delete withRemoved.USAGE;
+    const removedRes = checkErrorCodesContainBase(withRemoved, baseErrors);
+    expect(removedRes.ok).toBe(false);
+    expect(removedRes.error).toContain("USAGE");
+
+    // 3. Fails naming the key when a fixture key's remediation text is changed
+    const withChanged: Record<string, string> = {
+      ...baseErrors,
+      USAGE: "Different usage remediation text",
+    };
+    const changedRes = checkErrorCodesContainBase(withChanged, baseErrors);
+    expect(changedRes.ok).toBe(false);
+    expect(changedRes.error).toContain("USAGE");
+  });
+
+  test("AC-2: The help check passes with an extra help line and fails, naming the line, when a fixture line is missing", () => {
+    const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-62b4a5f.txt"), "utf8").trim().split("\n");
+
+    // 1. Passes with an extra line added
+    const withExtra = [...helpFixture, "  efk extra-cmd <arg>  # brand new command help line"];
+    const passRes = checkHelpLinesContainBase(withExtra, helpFixture);
+    expect(passRes.ok).toBe(true);
+
+    // 2. Fails naming the missing line when a fixture line is removed
+    const removedLine = helpFixture[0]!;
+    const withRemoved = helpFixture.slice(1);
+    const removedRes = checkHelpLinesContainBase(withRemoved, helpFixture);
+    expect(removedRes.ok).toBe(false);
+    expect(removedRes.error).toContain(removedLine);
   });
 });

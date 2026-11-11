@@ -4,6 +4,7 @@ import { auditFactory } from "./audit";
 import { apply } from "./commands/apply";
 import { approve } from "./commands/approve";
 import { daemon, daemonStatus } from "./commands/daemon";
+import { installDaemonService, uninstallDaemonService } from "./commands/daemon-service";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
@@ -144,6 +145,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
+          "dry-run": { type: "boolean" },
           test: { type: "boolean" },
           interval: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
@@ -201,11 +203,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "board": out(board(c)); break;
       case "daemon": {
+        if (a === "install") {
+          out(installDaemonService(c, { dryRun: values["dry-run"] }));
+          break;
+        }
+        if (a === "uninstall") {
+          out(uninstallDaemonService(c, { dryRun: values["dry-run"] }));
+          break;
+        }
         if (a === "status") {
           out(daemonStatus(c));
           break;
         }
-        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status", "Run `efk --help`.");
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status | efk daemon install [--dry-run] | efk daemon uninstall [--dry-run]", "Run `efk --help`.");
         const rawActor = process.env.EFK_ACTOR;
         if (rawActor) {
           const parsed = parseActor(rawActor);

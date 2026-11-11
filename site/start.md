@@ -130,6 +130,7 @@ Run this order:
 11. For chat-only apps, list skill links in workflows.md.
 12. Run `efk watch`.
 13. Run `efk notify --test` and ask the user if they saw the notification. If not, tell them to allow notifications for Script Editor/Terminal (macOS), install/enable their desktop notification daemon (Linux), or enable notifications (Windows).
+14. Optional final step: Ask the user if the factory should keep running in the background; only on a clear yes run `efk daemon install`.
 
 Mapping rules:
 
