@@ -485,7 +485,7 @@ describe("plan review", () => {
 
   test("AC-5: max_rounds caps after two non-timeout fail reviews", async () => {
     const capCtx = mkCtx({ model: "github-copilot/o3" });
-    const failCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"severity":"blocker","text":"nope"}]}\nJSON`;
+    const failCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"id":"F-1","severity":"blocker","text":"nope"}]}\nJSON`;
     const capDraft = writeDraft(capCtx.root, failCmd);
     const capRaw = Bun.YAML.parse(readFileSync(capDraft, "utf8")) as Record<string, unknown>;
     (capRaw.plan_review as Record<string, unknown>).max_rounds = 2;
@@ -505,7 +505,7 @@ describe("plan review", () => {
 
   test("AC-5: REVIEW_TIMEOUT does not count toward max_rounds", async () => {
     const ctx = mkCtx({ model: "github-copilot/o3" });
-    const firstTimeoutThenFailCmd = `if [ -f {root}/switch-to-fail ]; then cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"severity":"blocker","text":"still failing"}]}\nJSON\nelse sleep 2; fi`;
+    const firstTimeoutThenFailCmd = `if [ -f {root}/switch-to-fail ]; then cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"id":"F-1","severity":"blocker","text":"still failing"}]}\nJSON\nelse sleep 2; fi`;
     const timeoutDraft = writeDraft(ctx.root, firstTimeoutThenFailCmd);
     const timeoutRaw = Bun.YAML.parse(readFileSync(timeoutDraft, "utf8")) as Record<string, unknown>;
     timeoutRaw.budgets = { wall_sec: 1 };
