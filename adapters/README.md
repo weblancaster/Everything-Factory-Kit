@@ -28,6 +28,18 @@ Command: `pi -p --no-session @{capsule_path} "<prompt>"`
   pi @prompt.md @image.png "What color is the sky?"
 ```
 
+#### Pi harness adapter evidence (env-only detection)
+
+Source: `docs/environment-variables.md` from Pi's own docs.
+
+```
+- `AI_AGENT=pi` is a generic marker that lets tooling identify Pi as the agent that launched the process.
+- `PI_CODING_AGENT=true` is Pi-specific and lets child processes detect that they run inside Pi.
+| `PI_MODEL` | Currently selected model ID |
+```
+
+The Pi harness adapter in EFK uses only these documented env markers for detection and exposes `model_env` capability only. It does not install hooks, files, or durable/board integrations.
+
 ### Antigravity — `mode: run`
 
 Binary `agy` (`/Users/michaellancaster/.local/bin/agy`). `antigravity` is not a binary name on PATH; the preset calls `agy`.
