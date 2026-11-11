@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli, env, errCode, mkCtx } from "./helpers";
 import { readEvents, type Envelope } from "../src/events";
@@ -45,6 +45,12 @@ function writePlan(ctxRoot: string, body = "id: p1\ntier: AUTO\ntasks:\n  - id: 
   return p;
 }
 
+function writeResponses(ctxRoot: string, body: string): string {
+  const p = join(ctxRoot, "responses.yaml");
+  writeFileSync(p, body);
+  return p;
+}
+
 function withModelEnv<T>(vars: { PI_MODEL?: string; EFK_MODEL?: string }, fn: () => Promise<T>): Promise<T> {
   const prevPi = process.env.PI_MODEL;
   const prevEfk = process.env.EFK_MODEL;
@@ -66,7 +72,7 @@ describe("plan review", () => {
   test("plan add records author_model from env and plan review gates approve/pending", async () => {
     await withModelEnv({ PI_MODEL: "github-copilot/gpt-5.3-codex", EFK_MODEL: undefined }, async () => {
       const ctx = mkCtx({ model: null });
-      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[{"severity":"note","text":"tighten acceptance wording"}]}\nJSON`;
+      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[{"id":"F-1","severity":"note","text":"tighten acceptance wording"}]}\nJSON`;
       expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, cmd))).code).toBe(0);
       expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
 
@@ -148,7 +154,7 @@ describe("plan review", () => {
       expect((JSON.parse((await cli(missingCitation, "plan", "review", "p1")).out) as { verdict: string }).verdict).toBe("fail");
 
       const blocker = mkCtx({ model: "github-copilot/o3" });
-      const blockerCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[{"severity":"blocker","text":"missing blast-radius file"}]}\nJSON`;
+      const blockerCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[{"id":"F-1","severity":"blocker","text":"missing blast-radius file"}]}\nJSON`;
       expect((await cli(blocker, "init", "--from", writeDraft(blocker.root, blockerCmd))).code).toBe(0);
       expect((await cli(blocker, "plan", "add", writePlan(blocker.root))).code).toBe(0);
       const blockerResult = JSON.parse((await cli(blocker, "plan", "review", "p1")).out) as { verdict: string; blockers: number };
@@ -167,6 +173,117 @@ describe("plan review", () => {
       const t = JSON.parse((await cli(timeout, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string; error_code: string };
       expect(t.verdict).toBe("fail");
       expect(t.error_code).toBe("REVIEW_TIMEOUT");
+    });
+  });
+
+  test("AC-12: fresh reviews require finding ids and reject duplicates", async () => {
+    await withModelEnv({ PI_MODEL: undefined, EFK_MODEL: undefined }, async () => {
+      const missingId = mkCtx({ model: "github-copilot/o3" });
+      const missingIdCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"}],"findings":[{"severity":"blocker","text":"missing id"}]}\nJSON`;
+      expect((await cli(missingId, "init", "--from", writeDraft(missingId.root, missingIdCmd))).code).toBe(0);
+      expect((await cli(missingId, "plan", "add", writePlan(missingId.root))).code).toBe(0);
+      const missing = JSON.parse((await cli(missingId, "plan", "review", "p1", "--allow-unknown-author")).out) as { error_code: string; verdict: string };
+      expect(missing.verdict).toBe("fail");
+      expect(missing.error_code).toBe("REVIEW_INVALID");
+
+      const duplicateId = mkCtx({ model: "github-copilot/o3" });
+      const duplicateCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"}],"findings":[{"id":"F-1","severity":"blocker","text":"one"},{"id":"F-1","severity":"note","text":"dup"}]}\nJSON`;
+      expect((await cli(duplicateId, "init", "--from", writeDraft(duplicateId.root, duplicateCmd))).code).toBe(0);
+      expect((await cli(duplicateId, "plan", "add", writePlan(duplicateId.root))).code).toBe(0);
+      const dup = JSON.parse((await cli(duplicateId, "plan", "review", "p1", "--allow-unknown-author")).out) as { error_code: string; verdict: string };
+      expect(dup.verdict).toBe("fail");
+      expect(dup.error_code).toBe("REVIEW_INVALID");
+    });
+  });
+
+  test("AC-13: revisions answer blocker ids and carry findings + responses into next review capsule", async () => {
+    await withModelEnv({ PI_MODEL: undefined, EFK_MODEL: undefined }, async () => {
+      const ctx = mkCtx({ model: "github-copilot/o3" });
+      const cmd = `if grep -q "## Prior findings and responses" {capsule_path}; then\ncat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[]}\nJSON\nelse\ncat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[{"id":"F-1","severity":"blocker","text":"scope is unclear"},{"id":"F-2","severity":"blocker","text":"contest me"}]}\nJSON\nfi`;
+      expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, cmd))).code).toBe(0);
+      expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
+      const failed = JSON.parse((await cli(ctx, "plan", "review", "p1")).out) as { verdict: string; blockers: number };
+      expect(failed.verdict).toBe("fail");
+      expect(failed.blockers).toBe(2);
+
+      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n";
+      const missing = await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody));
+      expect(missing.code).toBe(1);
+      expect(errCode(missing)).toBe("RESPONSES_INCOMPLETE");
+      const eventsAfterMissing = readEvents(ctx).filter((e) => e.event === "plan_revised" && e.plan_id === "p1");
+      expect(eventsAfterMissing.length).toBe(0);
+
+      const incompleteResponses = writeResponses(ctx.root, "responses:\n  - id: F-1\n    action: FIX\n    note: tightened wording\n");
+      const incomplete = await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody), "--responses", incompleteResponses);
+      expect(incomplete.code).toBe(1);
+      expect(errCode(incomplete)).toBe("RESPONSES_INCOMPLETE");
+
+      const completeResponses = writeResponses(ctx.root, "responses:\n  - id: F-1\n    action: FIX\n    note: tightened wording\n  - id: F-2\n    action: CONTEST\n    note: this is already covered\n    citation: plan.yaml:8\n");
+      expect((await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody), "--responses", completeResponses)).code).toBe(0);
+      const revised = readEvents(ctx).filter((e) => e.event === "plan_revised" && e.plan_id === "p1");
+      expect(revised.length).toBe(1);
+
+      const secondReview = JSON.parse((await cli(ctx, "plan", "review", "p1")).out) as { capsule: string };
+      const secondCapsule = readFileSync(secondReview.capsule, "utf8");
+      expect(secondCapsule).toContain("## Prior findings and responses");
+      expect(secondCapsule).toContain("- F-1 [blocker]: scope is unclear");
+      expect(secondCapsule).toContain("response: FIX — tightened wording");
+      expect(secondCapsule).toContain("- F-2 [blocker]: contest me");
+      expect(secondCapsule).toContain("response: CONTEST — this is already covered (citation: plan.yaml:8)");
+    });
+  });
+
+  test("AC-14: legacy failed review without finding ids allows revision and warns", async () => {
+    await withModelEnv({ PI_MODEL: undefined, EFK_MODEL: undefined }, async () => {
+      const ctx = mkCtx({ model: "github-copilot/o3" });
+      expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, "true"))).code).toBe(0);
+      expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
+
+      const board = replay(readEvents(ctx));
+      const sha = board.plans.p1!.latest_sha256!;
+      const reviewDir = join(ctx.root, ".factory", "plan-reviews", "p1", sha.slice(0, 8));
+      mkdirSync(reviewDir, { recursive: true });
+      writeFileSync(join(reviewDir, "plan-review.json"), "{\"criteria\":[],\"findings\":[{\"severity\":\"blocker\",\"text\":\"legacy blocker\"}]}\n");
+
+      const seq = readEvents(ctx).at(-1)?.seq ?? 0;
+      appendFileSync(
+        join(ctx.root, ".factory", "events.jsonl"),
+        `${JSON.stringify(env(seq + 1, "plan_reviewed", { plan_id: "p1", plan_sha256: sha, reviewed_sha256: sha, review_verdict: "fail", reviewer_model: "legacy", blocker_count: 1, note_count: 0 }))}\n`,
+      );
+
+      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n";
+      const revised = await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody));
+      expect(revised.code).toBe(0);
+      expect(revised.err).toContain("WARN prior failed review has blocker findings without stable ids");
+    });
+  });
+
+  test("AC-18-T3: docs/reference.md documents responses and finding ids", () => {
+    const reference = readFileSync(join(import.meta.dir, "../docs/reference.md"), "utf8");
+    expect(reference).toContain("--responses <responses.yaml>");
+    expect(reference).toContain("RESPONSES_INCOMPLETE");
+    expect(reference).toContain("findings");
+    expect(reference).toContain("\"id\"");
+    expect(reference).toContain("CONTEST");
+  });
+
+  test("AC-22: plan-review capsule tells reviewer to re-raise rejected CONTEST as a new blocker", async () => {
+    await withModelEnv({ PI_MODEL: undefined, EFK_MODEL: undefined }, async () => {
+      const ctx = mkCtx({ model: "github-copilot/o3" });
+      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[{"id":"F-1","severity":"blocker","text":"contest me"}]}\nJSON`;
+      expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, cmd))).code).toBe(0);
+      expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
+      expect((await cli(ctx, "plan", "review", "p1")).code).toBe(0);
+
+      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n";
+      const responses = writeResponses(ctx.root, "responses:\n  - id: F-1\n    action: CONTEST\n    note: reviewer misunderstood\n    citation: plan.yaml:3\n");
+      expect((await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody), "--responses", responses)).code).toBe(0);
+
+      const next = JSON.parse((await cli(ctx, "plan", "review", "p1")).out) as { capsule: string };
+      const capsule = readFileSync(next.capsule, "utf8");
+      expect(capsule).toContain("If you reject a CONTEST response, re-raise it as a NEW blocker finding with a new id.");
+      expect(capsule).toContain("- F-1 [blocker]: contest me");
+      expect(capsule).toContain("response: CONTEST — reviewer misunderstood (citation: plan.yaml:3)");
     });
   });
 

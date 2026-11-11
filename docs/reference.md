@@ -21,6 +21,12 @@ Retries are attempt-aware: attempt 2 capsules include a scrubbed summary of the 
 
 Producer capsules include an `## Acceptance criteria (graded)` section listing every rubric criterion in plan order with instructions to cite tests and supply an optional `evidence` map in `result.json`. Verifier capsules include producer-claimed evidence when present. Evidence is optional and advisory. `result.json` accepts an optional `evidence` object mapping rubric ids to strings (<= 300 chars); unknown ids, non-string, or empty values are dropped, and values over 300 characters are truncated with trailing `...`. When malformed evidence entries or unknown ids are encountered, submit records them in `.factory/runs/<run>/evidence-warnings.json` without failing with `RESULT_INVALID`.
 
+Plan review output must include stable finding ids (`F-1`, `F-2`, ...): `{"criteria":[...],"findings":[{"id","severity","text"}]}`. Missing/duplicate finding ids make the review verdict fail with `REVIEW_INVALID`.
+
+`efk plan add <file> --responses <responses.yaml>` is required when revising a plan after a failed id-based review with blocker findings. Responses are YAML/JSON list entries (or `{responses:[...]}`) of `{id, action:"FIX"|"CONTEST", note, citation?}`. Every blocker id needs exactly one response; otherwise `RESPONSES_INCOMPLETE`. Legacy failed reviews without finding ids are still accepted for revision with a warning.
+
+When present, the next plan-review capsule includes `## Prior findings and responses` and asks the reviewer to re-raise any rejected `CONTEST` as a new blocker finding id.
+
 Plan review checks `PR-7`: each acceptance criterion names one checkable behaviour or lists sub-cases explicitly, and none requires evidence that only exists after the verifier runs.
 
 Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifacts/<run>/pr.json` ({number>0, branch≠main, head_sha 40 lowercase hex}) in result.json or `submit` ends the attempt `RESULT_INVALID`; the check is offline, remote PR verification belongs in an L1 check.
