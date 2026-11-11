@@ -389,15 +389,19 @@ fi
     // Plan added with distinct model family
     const planFile = writePlan(ctx, "plan.yaml");
     const prevEfkModel = process.env.EFK_MODEL;
+    const prevPiModel = process.env.PI_MODEL;
     let planId = "";
     try {
       process.env.EFK_MODEL = "copilot/gpt-4o";
+      delete process.env.PI_MODEL;
       const planRes = await cli(ctx, "plan", "add", planFile);
       expect(planRes.code).toBe(0);
       planId = (JSON.parse(planRes.out) as { plan_id: string }).plan_id;
     } finally {
       if (prevEfkModel !== undefined) process.env.EFK_MODEL = prevEfkModel;
       else delete process.env.EFK_MODEL;
+      if (prevPiModel !== undefined) process.env.PI_MODEL = prevPiModel;
+      else delete process.env.PI_MODEL;
     }
 
     const boardBefore = replay(readEvents(ctx));
