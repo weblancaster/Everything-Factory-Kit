@@ -31,6 +31,7 @@ export const ERROR_CODES = {
   EXEC_FAILED: "Fix the script or command and retry.",
   FOUNDER_REQUIRED: "Founder approval is required before this run can continue.",
   GH_UNAVAILABLE: "Run `gh auth login` and retry.",
+  HARNESS_FILE_CONFLICT: "Resolve the conflicting file content and rerun `efk harness install`.",
   HISTORY_INDEX_INVALID: "Fix `factory/history/index.txt` format and paths.",
   INDEX_TOO_LONG: "Shorten FACTORY.md in the draft.",
   INVALID_STATE: "Run `efk board`/`efk resume` and continue from current state.",
