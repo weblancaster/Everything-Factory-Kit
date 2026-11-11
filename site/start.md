@@ -414,6 +414,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `LOCK_RECOVERED`: A stale lock was recovered automatically.
 - `LOG_NEEDS_MIGRATE`: Run `efk migrate` once, then retry.
 - `MAX_ACTIVE_RUNS`: Wait for active runs to finish or raise max_active_runs.
+- `MERGE_CONFLICT`: The task was requeued to rebuild on the new main.
 - `MERGED_UNVERIFIED_HEAD`: Re-run verify against the merged head commit.
 - `NO_DETERMINISTIC_CHECK`: Add at least one script check.
 - `NO_PRODUCER`: Define at least one PRODUCE role.

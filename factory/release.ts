@@ -1,5 +1,5 @@
 // Release hook: resolves release outcome for the PR in pr.json.
-// Exit codes: 0 merged now, 10 already merged, 11 head moved since verify, 1 refused/failed.
+// Exit codes: 0 merged now, 10 already merged, 11 head moved since verify, 12 conflicts with base, 1 refused/failed.
 // Runs from the main checkout with EFK_RUN_ID set (efk release does this). Writes .factory/runs/<run>/release.log.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -18,6 +18,10 @@ const refuse = (code: string, detail: string): never => {
   process.exit(1);
 };
 const gh = (...args: string[]) => spawnSync("gh", args, { encoding: "utf8" });
+const sleep = (ms: number) => {
+  const sab = new SharedArrayBuffer(4);
+  Atomics.wait(new Int32Array(sab), 0, 0, ms);
+};
 const view = <T>(n: string, fields: string): T | null => {
   const r = gh("pr", "view", n, "--json", fields);
   if (r.status !== 0) return null;
@@ -73,6 +77,16 @@ if (info.baseRefName !== "main") refuse("BASE_NOT_MAIN", `base=${info.baseRefNam
 if (headRefOid !== verifiedHead) {
   log(`HEAD_MOVED pr=${n} current_head=${headRefOid} verified_head=${verifiedHead}`);
   process.exit(11);
+}
+
+let mergeableInfo: { mergeable?: string } | null = view<{ mergeable?: string }>(n, "mergeable");
+for (let attempt = 0; attempt < 5 && mergeableInfo?.mergeable === "UNKNOWN"; attempt++) {
+  sleep(3000);
+  mergeableInfo = view<{ mergeable?: string }>(n, "mergeable");
+}
+if (mergeableInfo?.mergeable === "CONFLICTING") {
+  log(`CONFLICT pr=${n} head=${headRefOid}`);
+  process.exit(12);
 }
 
 // --match-head-commit closes the window between the check above and the merge.
