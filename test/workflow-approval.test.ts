@@ -6,6 +6,7 @@ import { readEvents } from "../src/events";
 import { sha256 } from "../src/hash";
 import { confirmToken } from "../src/challenge";
 import { replay } from "../src/replay";
+import { renderReference } from "../src/commands/guide";
 
 function draftWithWorkflow(ctx: ReturnType<typeof mkCtx>, approval: "tty" | "chat" = "tty"): string {
   return draft(ctx, (d) => {
@@ -299,13 +300,13 @@ describe("workflow-approval (self-47)", () => {
     expect(replayedBoard.workflows["deploy-service"]?.version).toBe(2);
   });
 
-  test("AC-7: AGENTS.md human verbs, START-HERE generated reference and docs/reference.md include workflows approve; shown by file:line", () => {
+  test("AC-7: AGENTS.md human verbs, guide reference and docs/reference.md include workflows approve; shown by file:line", () => {
     const agents = readFileSync(join(import.meta.dir, "../AGENTS.md"), "utf8");
     expect(agents).toContain("`workflows approve <id>`");
 
-    const startHere = readFileSync(join(import.meta.dir, "../START-HERE.md"), "utf8");
-    expect(startHere).toContain("`workflows approve <id>`");
-    expect(startHere).toContain("### workflows\n- Usage: `efk workflows approve <id>`");
+    const guideRef = renderReference();
+    expect(guideRef).toContain("`workflows approve <id>`");
+    expect(guideRef).toContain("### workflows\n- Usage: `efk workflows approve <id>`");
 
     const reference = readFileSync(join(import.meta.dir, "../docs/reference.md"), "utf8");
     expect(reference).toContain("efk workflows approve <id>");
