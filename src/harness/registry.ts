@@ -1,26 +1,21 @@
-import { detectHermes, hermesAdapter } from "./adapters/hermes";
+import { hermesAdapter } from "./adapters/hermes";
+import type { HarnessAdapter } from "./types";
 
-export type HarnessId = "hermes" | "none";
+const PRODUCTION_ADAPTERS: readonly HarnessAdapter[] = [hermesAdapter];
 
-export type HarnessDetection = {
-  id: HarnessId;
-  source: "override" | "env" | "none";
-  signals: string[];
+const fakeHarnessAdapter: HarnessAdapter = {
+  id: "fake",
+  detect: (env) => (env.EFK_TEST_FAKE_HARNESS === "1" ? { signals: ["EFK_TEST_FAKE_HARNESS=1"] } : null),
+  capabilities: () => ["model_env"],
+  integrations: [],
 };
 
-const REGISTERED = new Map([[hermesAdapter.id, hermesAdapter] as const]);
+const includeTestAdapters = (env: NodeJS.ProcessEnv): boolean => env.BUN_TEST === "1" || env.NODE_ENV === "test";
 
-export function detectHarness(env: NodeJS.ProcessEnv): HarnessDetection {
-  const override = env.EFK_HARNESS_ADAPTER?.trim().toLowerCase();
-  if (override === "none") return { id: "none", source: "override", signals: ["EFK_HARNESS_ADAPTER=none"] };
-  if (override && REGISTERED.has(override as "hermes")) {
-    return { id: override as HarnessId, source: "override", signals: [`EFK_HARNESS_ADAPTER=${override}`] };
-  }
-
-  const hermes = detectHermes(env);
-  if (hermes) return hermes;
-
-  return { id: "none", source: "none", signals: [] };
+export function harnessAdapters(env: NodeJS.ProcessEnv = process.env): readonly HarnessAdapter[] {
+  return includeTestAdapters(env) ? [...PRODUCTION_ADAPTERS, fakeHarnessAdapter] : PRODUCTION_ADAPTERS;
 }
 
-export const HARNESS_ADAPTERS = [hermesAdapter] as const;
+export function harnessAdapterById(id: string, env: NodeJS.ProcessEnv = process.env): HarnessAdapter | null {
+  return harnessAdapters(env).find((a) => a.id === id) ?? null;
+}
