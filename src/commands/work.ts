@@ -307,11 +307,29 @@ function previousAttemptFailureIds(ctx: Ctx, run: string): string[] {
   return previousAttemptFailures(ctx, run).map((f) => f.id);
 }
 
-function previousAttemptSection(ctx: Ctx, run: string): string {
+export function retryResponsesInstruction(ids: string[]): string {
+  const example = {
+    responses: ids.map((id) => ({ id, action: "FIX" as const, note: "describe what you changed" })),
+  };
+  return [
+    "",
+    "Add `responses` to result.json for retry submit:",
+    '- Include exactly one entry per id listed above using {"id","action":"FIX"|"CONTEST","note","citation"}.',
+    "- Use action CONTEST only when you are disputing a retry id and include a non-empty citation.",
+    "- CONTEST is not allowed for ids that start with HUMAN:, ERR:, or CONFLICT:.",
+    "- Example (fill in each note before submit):",
+    "```json",
+    JSON.stringify(example, null, 2),
+    "```",
+  ].join("\n");
+}
+
+export function previousAttemptSection(ctx: Ctx, run: string): string {
   const head = `## Previous attempt (${run})\n`;
   const failures = previousAttemptFailures(ctx, run);
   if (failures.length === 0) return `${head}\n- no recorded failures\n`;
-  return `${head}\n${failures.map((f) => `- ${f.id}: ${f.detail}`).join("\n")}\n`;
+  const ids = failures.map((f) => f.id);
+  return `${head}\n${failures.map((f) => `- ${f.id}: ${f.detail}`).join("\n")}\n${retryResponsesInstruction(ids)}\n`;
 }
 
 export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
