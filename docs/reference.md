@@ -32,6 +32,7 @@ Release outcomes reserve exit codes for every `release.command`: `0` = merged no
 ## Harness adapters (v1-B)
 
 `SKILL.md` interviews you into a draft; `seeds/` are starting points; `adapters/` holds presets (Pi, Antigravity, Claude Code, Codex; evidence in `adapters/README.md`). `efk run-loop` runs a role's `adapters.<n>.worker_cmd` headless: stdin `/dev/null`, own process group, SIGTERM then SIGKILL after `budgets.wall_sec` (attempt ends `CLAIM_EXPIRED`), env limited to that role's `env_allow` names. **Pull mode inherits the host harness env; `env_allow` does not apply** and `efk doctor` prints `WARN PULL_MODE_ENV_UNFILTERED`. `efk init` also renders `AGENTS.md` from `FACTORY.md` (`efk render` regenerates it). For plan review, env filtering uses the role bound to `plan_review.adapter`, or the PLAN role when none is bound; if that role omits `PATH`, `efk doctor` prints `WARN PLAN_REVIEW_ENV_NO_PATH`. `efk doctor` may also print `WARN SAME_MODEL_FAMILY` and `WARN MODEL_FAMILY_UNKNOWN` from a simple model-name prefix heuristic (after the last `/`, lower-cased, stopping at the first `-` or `.`, so `gpt` vs `o3` is treated as split and aliases are not normalized).
+Hermes is also available as an adapter preset (`adapters/hermes.yaml`) with evidence in `adapters/README.md`.
 `max_active_runs` caps claimed PRODUCE tasks, is enforced under the board lock in `next`, and multiple run-loop processes can run concurrently when the cap is greater than 1.
 
 ### worker_cmd placeholders
