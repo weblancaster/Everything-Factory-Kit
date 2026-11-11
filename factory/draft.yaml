@@ -32,7 +32,7 @@ index: |
   A stacked PR (base is not `main`) is refused with `BASE_NOT_MAIN` until the PM retargets it.
   Every refusal and merge outcome is written to `.factory/runs/<run>/release.log`.
 
-  Release outcomes reserve exit codes for every `release.command`: `0` = merged now; `10` = already merged (`released`, `merged_externally=true`); `11` = head moved (`reverify`, task goes back to `submitted`); any other non-zero = `blocked` with `RELEASE_HOOK_FAILED`.
+  Release outcomes reserve exit codes for every `release.command`: `0` = merged now; `10` = already merged (`released`, `merged_externally=true`); `11` = head moved (`reverify`, task goes back to `submitted`); `12` = conflicts with base; rebuild; any other non-zero = `blocked` with `RELEASE_HOOK_FAILED`.
 
   ## Rules
   - Never edit `.factory/` by hand. Never merge outside `efk release`.

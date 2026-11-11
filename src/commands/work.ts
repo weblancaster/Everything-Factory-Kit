@@ -76,6 +76,10 @@ function prevAttemptErrorCode(ctx: Ctx, run: string): string {
   return ev?.error_code ?? "UNKNOWN";
 }
 
+function prevAttemptHasMergeConflict(ctx: Ctx, run: string): boolean {
+  return readEvents(ctx).some((e) => e.run_id === run && e.event === "requeued" && e.error_code === "MERGE_CONFLICT");
+}
+
 function readPrevBranch(ctx: Ctx, run: string): string | null {
   const p = fpath(ctx, "artifacts", run, "pr.json");
   if (!existsSync(p)) return null;
@@ -119,9 +123,13 @@ function prevAttemptRejection(ctx: Ctx, run: string): string | null {
 
 function previousAttemptSection(ctx: Ctx, run: string): string {
   const head = `## Previous attempt (${run})\n`;
+  const isConflict = prevAttemptHasMergeConflict(ctx, run);
+  const conflictLine =
+    "- merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR";
   const rejectionReason = prevAttemptRejection(ctx, run);
   const verdictPath = fpath(ctx, "runs", run, "verdict.json");
   if (!existsSync(verdictPath)) {
+    if (isConflict) return `${head}\n${conflictLine}\n`;
     if (rejectionReason) return `${head}\n- human rejected: ${rejectionReason}\n`;
     return `${head}\n- ended without a verdict: ${prevAttemptErrorCode(ctx, run)}\n`;
   }
@@ -135,6 +143,7 @@ function previousAttemptSection(ctx: Ctx, run: string): string {
   }
 
   const lines: string[] = [];
+  if (isConflict) lines.push(conflictLine);
   if (rejectionReason) lines.push(`- human rejected: ${rejectionReason}`);
   const prevPr = fpath(ctx, "artifacts", run, "pr.json");
   if (existsSync(prevPr)) {
@@ -507,6 +516,10 @@ export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; qu
     }
     if (code === 11) {
       tx.emit({ event: "reverify", ...base(t), status: "submitted" });
+      return;
+    }
+    if (code === 12) {
+      tx.emit({ event: "requeued", ...base(t), status: "queued", error_code: "MERGE_CONFLICT" });
       return;
     }
     if (code !== 0) {

@@ -180,6 +180,9 @@ export function replay(events: readonly Envelope[]): Board {
     if (["verified_pass", "verified_fail", "review_failed", "requeued", "blocked", "blocked_human", "blocked_founder", "reverify"].includes(e.event)) {
       t.review_lease_expires_at = null;
     }
+    if (e.event === "requeued" && e.error_code === "MERGE_CONFLICT") {
+      t.attempt_base = t.attempt;
+    }
     if (e.event === "unblocked" && (prevStatus === "blocked_founder" || prevStatus === "blocked_human") && t.status === "queued") {
       t.attempt_base = t.attempt;
       t.last_error = null;
