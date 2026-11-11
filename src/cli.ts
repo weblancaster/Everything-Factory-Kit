@@ -41,6 +41,7 @@ import { scorePlan, scoreRecord } from "./commands/score";
 import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
 import { extractRejections, proposal } from "./improve";
 import { reject } from "./commands/reject";
+import { daemon, daemonStatus } from "./commands/daemon";
 import type { Actor } from "./events";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
@@ -142,6 +143,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
+          interval: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
           out: { type: "string" }, name: { type: "string" },
         },
@@ -344,6 +346,29 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           break;
         }
         await watch(c, Number(values.port ?? 4747));
+        break;
+      }
+      case "daemon": {
+        if (a === "status") {
+          out(daemonStatus(c));
+          break;
+        }
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status", "Run `efk --help`.");
+        const rawActor = process.env.EFK_ACTOR;
+        if (rawActor) {
+          const parsed = parseActor(rawActor);
+          if (parsed.kind === "human") throw new EfkError("USAGE", "daemon runs as an agent", "Set EFK_ACTOR to an agent identifier or leave unset.");
+        }
+        const daemonCtx: Ctx = {
+          ...c,
+          actor: rawActor ? parseActor(rawActor) : { kind: "agent", id: "daemon", session: PROCESS_SESSION },
+        };
+        const intervalNum = values.interval !== undefined ? Number.parseInt(values.interval, 10) : undefined;
+        if (values.interval !== undefined && (!Number.isInteger(intervalNum) || intervalNum! < 5)) {
+          throw new EfkError("USAGE", "invalid --interval", "Pass an integer number of seconds (minimum 5).");
+        }
+        await daemon(daemonCtx, { once: values.once, interval: intervalNum });
+        out({ ok: true });
         break;
       }
       default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Run `efk --help`.");
