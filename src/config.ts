@@ -25,7 +25,7 @@ export type Config = {
   approval: ApprovalMode;
   roles: Role[];
   checks: Check[];
-  budgets: { claim_ttl_sec: number; wall_sec: number; max_active_runs: number };
+  budgets: { claim_ttl_sec: number; wall_sec: number; max_active_runs: number; daily_usd?: number; weekly_usd?: number };
   limits: LimitsConfig;
   adapters: Record<string, Adapter>;
   plan_review?: { adapter: string; required: boolean };
@@ -168,6 +168,10 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
     if (r.body && lines(r.body) > MAX_ROLE_LINES) bad("ROLE_TOO_LONG", `roles/${r.id}.md is ${lines(r.body)} lines; max ${MAX_ROLE_LINES}`);
 
   const budgets = isObj(raw.budgets) ? raw.budgets : {};
+  if ("daily_usd" in budgets && (typeof budgets.daily_usd !== "number" || !Number.isFinite(budgets.daily_usd) || budgets.daily_usd <= 0))
+    bad("CONFIG_INVALID", "budgets.daily_usd must be a positive number when set");
+  if ("weekly_usd" in budgets && (typeof budgets.weekly_usd !== "number" || !Number.isFinite(budgets.weekly_usd) || budgets.weekly_usd <= 0))
+    bad("CONFIG_INVALID", "budgets.weekly_usd must be a positive number when set");
 
   const skillsRaw = isObj(raw.skills) ? raw.skills : {};
   const officialRaw = Array.isArray(skillsRaw.official_orgs) ? skillsRaw.official_orgs : [];
@@ -232,6 +236,8 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
         claim_ttl_sec: typeof budgets.claim_ttl_sec === "number" ? budgets.claim_ttl_sec : 3600,
         wall_sec: typeof budgets.wall_sec === "number" && budgets.wall_sec > 0 ? budgets.wall_sec : 900,
         max_active_runs: typeof budgets.max_active_runs === "number" && budgets.max_active_runs >= 1 ? budgets.max_active_runs : 1,
+        ...(typeof budgets.daily_usd === "number" && Number.isFinite(budgets.daily_usd) && budgets.daily_usd > 0 ? { daily_usd: budgets.daily_usd } : {}),
+        ...(typeof budgets.weekly_usd === "number" && Number.isFinite(budgets.weekly_usd) && budgets.weekly_usd > 0 ? { weekly_usd: budgets.weekly_usd } : {}),
       },
       limits: { max_producers },
       adapters,

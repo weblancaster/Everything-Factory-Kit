@@ -3,7 +3,7 @@ import pkg from "../package.json";
 import { auditFactory } from "./audit";
 import { apply } from "./commands/apply";
 import { approve } from "./commands/approve";
-import { daemon, daemonStatus } from "./commands/daemon";
+import { daemon, daemonResume, daemonStatus } from "./commands/daemon";
 import { installDaemonService, uninstallDaemonService } from "./commands/daemon-service";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
@@ -166,6 +166,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     const interactive =
       (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "apply" && !(values["by-chat"] ?? false) && (Boolean(values.confirm) || ctx.prompter.isInteractive())) ||
+      (positionals[0] === "daemon" && positionals[1] === "resume" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "reject" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "roles" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "unblock" && !(values["by-chat"] ?? false)) ||
@@ -209,11 +210,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           out(uninstallDaemonService(c, { dryRun: values["dry-run"] }));
           break;
         }
+        if (a === "resume") {
+          out(await daemonResume(c, need(b, "resume target"), {
+            byChat: values["by-chat"] ?? false,
+            quote: values.quote,
+            confirm: values.confirm,
+          }));
+          break;
+        }
         if (a === "status") {
           out(daemonStatus(c));
           break;
         }
-        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status | efk daemon install [--dry-run] | efk daemon uninstall [--dry-run]", "Run `efk --help`.");
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status | efk daemon resume <role|all|budget> [--by-chat --quote <text> --confirm <token>] | efk daemon install [--dry-run] | efk daemon uninstall [--dry-run]", "Run `efk --help`.");
         const rawActor = process.env.EFK_ACTOR;
         if (rawActor) {
           const parsed = parseActor(rawActor);

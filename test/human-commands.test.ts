@@ -190,6 +190,7 @@ describe("self-40 human command registry", () => {
     expect(human).toEqual([
       "apply <draft>",
       "approve <plan>",
+      "daemon resume <role|all|budget>",
       "reject <plan_id|run_id>",
       "release <run>",
       "roles approve <id>",
@@ -205,6 +206,7 @@ describe("self-40 human command registry", () => {
 
     const ctx = await factory("chat");
     expect(errCode(await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_CONFIRM_REQUIRED");
+    expect(errCode(await cli(ctx, "daemon", "resume", "all", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_CONFIRM_REQUIRED");
     expect(errCode(await cli(ctx, "release", "missing-run", "--by-chat", "--quote", "yes", "--confirm", "abcd1234"))).toBe("RUN_NOT_FOUND");
     expect(errCode(await cli(ctx, "roles", "approve", "engineer", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_CONFIRM_REQUIRED");
     expect(errCode(await cli(ctx, "unblock", "missing.task", "--by-chat", "--quote", "yes", "--confirm", "abcd1234"))).toBe("INVALID_STATE");

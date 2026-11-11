@@ -5,8 +5,8 @@ Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory
 The canonical CLI reference is `efk guide --reference`.
 
 Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
-`pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
-Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, and `unblock` when `approval: chat` is enabled.
+`pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
+Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, `unblock`, and `daemon resume <role|all|budget>` when `approval: chat` is enabled.
 `efk apply <draft>` applies changes to a running factory without wiping the board; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`.
 Rejection: `efk reject <plan_id|run_id> --reason "<text>"` records why a human said no to a plan or release. In chat mode, add `--by-chat --quote "<words>" --confirm <token>`.
 Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved. Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 ms).
@@ -50,7 +50,7 @@ Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk
 
 With `approval: chat`, the human talks to an AI session and the AI runs every efk command for them. The rendered `AGENTS.md` gets a "Human proxy" section with these rules:
 
-1. `efk pending --json` returns `{items:[{kind, id, summary, confirm, command}]}`. `kind` is `plan`, `release`, `blocked`, `role`, or `workflow`. It never writes state.
+1. `efk pending --json` returns `{items:[{kind, id, summary, confirm, command}]}`. `kind` is `plan`, `release`, `blocked`, `paused`, `role`, or `workflow`. It never writes state.
 2. The AI shows the human each item's `summary` and asks about that one item. Only a clear yes about that item counts; anything unclear is a no.
 3. The AI runs the item's `command` with `--quote` set to the human's exact words and `--confirm` set to the item's token.
 
@@ -85,14 +85,16 @@ Each tick runs in this sequence:
 2. **Workers**: runs in two sequential phases:
    - Phase 1: concurrently invokes `runLoop(ctx, role, {once: true})` (`Promise.allSettled`) across all PRODUCE roles with a `mode: run` adapter.
    - Phase 2: then does the same for all VERIFY roles with a `mode: run` adapter. Work submitted in phase 1 can thus be verified in the same tick. `MAX_ACTIVE_RUNS` is respected and not treated as an error; rejected promises are logged in `last_tick.errors`.
-3. **Release**: calls `release(ctx, run)` for each task in `verified_pass` with tier `AUTO` or `REVIEWED`. Tasks with `HUMAN` or `FOUNDER` tiers are never released automatically.
+   - Per-role self-recovery: if a role tick ends `worker_failed`, `timeout`, or `invalid`, that role is skipped for `min(60 * 2^(n-1), 3600)` seconds (`n` = consecutive failing ticks), tracked in `daemon.json.roles.<id>.{failures,next_at}`. A successful run resets `n`. At `n >= 5`, `roles.<id>.paused` is set to `REPEATED_FAILURES` until resumed.
+3. **Budgets + release**: optional `budgets.daily_usd` and `budgets.weekly_usd` caps pause daemon plan review + workers once current local day / ISO-week spend (`sum(cost_usd)`) is at or above cap. While paused, `daemon.json.paused` is `BUDGET_EXCEEDED` and only release continues (`release(ctx, run)` for `verified_pass` tasks with tier `AUTO` or `REVIEWED`). Tasks with `HUMAN` or `FOUNDER` tiers are never released automatically.
 
 Daemon properties and lifecycle:
 - **Agent actor**: daemon runs with actor `agent:daemon` (or the agent actor specified in `EFK_ACTOR`). Setting `EFK_ACTOR=human:...` is refused with USAGE "daemon runs as an agent".
 - **Safety**: never executes human verbs (`approve`, `roles approve`, `unblock`, `unlock`, or human-tier releases).
 - **Single instance**: writes `.factory/daemon.pid`; if a live pid is found, startup aborts with `DAEMON_RUNNING`. Stale pid files are automatically replaced.
-- **Heartbeat**: writes `.factory/daemon.json` after every tick via atomic rename (`{pid, started_at, last_tick_at, ticks, last_tick: {plan_reviews, runs, releases, errors: [{step, code}]}}`).
+- **Heartbeat**: writes `.factory/daemon.json` after every tick via atomic rename (`{pid, started_at, last_tick_at, ticks, last_tick: {plan_reviews, runs, releases, errors: [{step, code}]}, roles, paused, budget_resume}`).
 - **Shutdown**: on `SIGINT` or `SIGTERM`, finishes the current tick, removes `daemon.pid`, and exits 0. `--once` runs a single tick and exits cleanly.
+- **Resume controls**: `efk daemon resume <role|all|budget>` is a human approval verb. `role` clears `REPEATED_FAILURES` for one role; `all` clears every paused role; `budget` temporarily lifts `BUDGET_EXCEEDED` until the current day/week window rolls over (then caps apply again). Pending shows these as `kind: paused` with a confirm token derived from daemon paused state.
 - **Status & UI**: `efk daemon status` prints `daemon.json` plus `running: boolean` and `service: {installed: bool, path}`. `efk watch` includes daemon status in its view model and displays a status indicator in the header.
 - **Background OS service**: `efk daemon install [--dry-run]` and `efk daemon uninstall [--dry-run]` manage the daemon as an OS user service surviving logout and reboot (`launchd` on macOS, `systemd --user` on Linux, `schtasks` on Windows). Ask the user if the factory should keep running in the background; only on a clear yes run `efk daemon install`. Unit files only inherit `EFK_ACTOR=agent:daemon`, `PATH`, and `HOME`. `efk doctor` flags a finding when the service is installed but heartbeat is stale (> 3x interval).
 
