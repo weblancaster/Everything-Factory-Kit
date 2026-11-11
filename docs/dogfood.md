@@ -32,6 +32,9 @@ The founder answers yes/no ("start this?", "ship this?"). Approval is TTY by def
 
 `factory/release.ts` squash-merges only when the PR head equals `head_sha` and the base is `main`. A stacked PR is refused with `BASE_NOT_MAIN` until its parent merges and the PM runs `gh pr edit <n> --base main`. Results and refusals go to `.factory/runs/<run>/release.log`.
 
+After a successful release (exit 0 `MERGED` or exit 10 `ALREADY_MERGED`), `factory/release.ts` runs `factory/close-superseded.ts` to automatically close open PRs left behind by prior attempts of the released task with an explanatory comment, leaving the active attempt's PR and branches untouched. You can also inspect candidates manually without closing anything by running `bun factory/close-superseded.ts --dry-run` (or `--task <task_id>` to filter to a single task).
+
+
 ## Changing the factory
 
 Edit `factory/draft.yaml`, merge it, then in the main checkout run `scripts/factory-sync.sh`. It refuses while any task is `claimed` or `submitted`. It runs `efk apply` to update `.factory/efk.yaml`, role prompts, check files, and generated docs without resetting the board or wiping history.
