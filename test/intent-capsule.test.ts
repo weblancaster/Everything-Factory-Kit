@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, beforeEach, afterEach } from "bun:test";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli, draft, errCode, mkCtx } from "./helpers";
@@ -17,6 +17,18 @@ const sampleWorkflow = [
   "Source: doc:Playbook",
   "",
 ].join("\n");
+
+beforeEach(() => {
+  delete process.env.EFK_ACTOR;
+  delete process.env.EFK_RUN_ID;
+  delete process.env.EFK_CAPSULE_PATH;
+});
+
+afterEach(() => {
+  delete process.env.EFK_ACTOR;
+  delete process.env.EFK_RUN_ID;
+  delete process.env.EFK_CAPSULE_PATH;
+});
 
 describe("self-46: workflow intent in capsules", () => {
   test("AC-1: plan parsing and plan add: accepts valid workflow, rejects invalid workflow id, rejects unknown workflow file, and leaves plans without workflow unchanged", async () => {
@@ -92,6 +104,7 @@ tasks:
     const wfPath = join(ctx.root, "workflows.md");
     writeFileSync(wfPath, sampleWorkflow);
     await cli(ctx, "import-workflows", wfPath);
+    await cli(ctx, "workflows", "approve", "monthly-sale");
 
     const planPath = join(ctx.root, "plan.yaml");
     writeFileSync(
@@ -169,6 +182,7 @@ tasks:
     const wfPath = join(ctx.root, "workflows.md");
     writeFileSync(wfPath, sampleWorkflow);
     await cli(ctx, "import-workflows", wfPath);
+    await cli(ctx, "workflows", "approve", "monthly-sale");
 
     const planPath = join(ctx.root, "plan.yaml");
     writeFileSync(
@@ -207,6 +221,7 @@ tasks:
     const wfPath = join(ctx.root, "workflows.md");
     writeFileSync(wfPath, sampleWorkflow);
     await cli(ctx, "import-workflows", wfPath);
+    await cli(ctx, "workflows", "approve", "monthly-sale");
 
     const planPath = join(ctx.root, "plan.yaml");
     writeFileSync(

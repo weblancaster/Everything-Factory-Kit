@@ -40,17 +40,17 @@ Release outcomes reserve exit codes for every `release.command`: `0` = merged no
 
 Default mode is `approval: tty`.
 
-Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk reject <plan_id|run_id> --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (founder decision 2026-11-07).
+Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk reject <plan_id|run_id> --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk workflows approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (founder decision 2026-11-07).
 
 ## AI session as the human interface (approval: chat)
 
 With `approval: chat`, the human talks to an AI session and the AI runs every efk command for them. The rendered `AGENTS.md` gets a "Human proxy" section with these rules:
 
-1. `efk pending --json` returns `{items:[{kind, id, summary, confirm, command}]}`. `kind` is `plan`, `release`, `blocked` or `role`. It never writes state.
+1. `efk pending --json` returns `{items:[{kind, id, summary, confirm, command}]}`. `kind` is `plan`, `release`, `blocked`, `role`, or `workflow`. It never writes state.
 2. The AI shows the human each item's `summary` and asks about that one item. Only a clear yes about that item counts; anything unclear is a no.
 3. The AI runs the item's `command` with `--quote` set to the human's exact words and `--confirm` set to the item's token.
 
-`confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; and for `role`, the role prompt file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.
+`confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; for `role`, the role prompt file bytes; and for `workflow`, the workflow file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.
 
 Reviewer lease: `next --role <verify-role>` emits `review_claimed` for the selected `submitted` task and sets `lease_expires_at` to `now + budgets.wall_sec`; task status stays `submitted`. While that lease is still live, other verifier pulls skip the task; if all submitted tasks are leased, `next` returns `{"task":null}`. Lease state is derived in replay (`review_lease_expires_at`) and is cleared by later `verified_pass`, `verified_fail`, `review_failed`, `requeued`, `blocked*`, or `reverify` events for that task.
 
@@ -61,6 +61,16 @@ Plan tasks may include an optional `workflow: <id>` field (matching `^[a-z0-9-]+
 When claiming a PRODUCE task with `workflow`, `efk next` copies the workflow file into `.factory/runs/<run>/intent.md` and inserts a `## Intent (workflow <id>)` section into the producer capsule directly after the task description, followed by instructions to follow the intent and note any conflicts in `result.json`. When claiming a VERIFY task for a run with `intent.md`, `next` inserts a `## Intent` section before `## rubric.json`, instructing the reviewer to score 0 any criterion contradicting that intent.
 
 When `.factory/runs/<run>/intent.md` exists, it is covered by the run contract hash, so modifying it after claim triggers `TAMPER_DETECTED` on submit or verify.
+
+## Workflow approvals
+
+Workflows define user intent and require human approval before being executed by tasks.
+
+1. `efk workflows diff <id>`: prints a unified diff between the approved workflow text and current `.factory/workflows/<id>.md` (shows the entire workflow if not yet approved).
+2. `efk workflows approve <id>`: human approval verb (via interactive challenge or `--by-chat --quote ... --confirm <token>`). Emits `workflow_approved` recording `workflow_id`, `workflow_sha256`, and the approved content. The board tracks `{approved_sha256, approved_body, version}` under `workflows: {<id>: ...}`.
+3. `efk pending`: lists any workflow file whose content hash differs from its approved hash as kind `workflow` with confirm token `confirmToken(workflow_body)`.
+4. Gating: `efk next` refuses any task referencing `workflow: <id>` with `WORKFLOW_UNAPPROVED` if the workflow's current content is not approved. Tasks without `workflow:` are unaffected.
+5. Re-importing: `efk import-workflows` writes changed workflow files without auto-approving them, placing them into `efk pending` until approved.
 
 ## Running in the background
 

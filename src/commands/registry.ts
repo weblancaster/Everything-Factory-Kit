@@ -28,6 +28,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "skills", args: "list", flags: [], json: "{roles:{approved_sha256,references[{source,sha,tier,audit_verdict,...}]}}", supportsOpId: false },
   { verb: "roles", args: "diff <id>", flags: [], json: "unified diff text", supportsOpId: false },
   { verb: "roles", args: "approve <id>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{ok:true}", supportsOpId: true, human: true },
+  { verb: "workflows", args: "diff <id>", flags: [], json: "unified diff text", supportsOpId: false },
+  { verb: "workflows", args: "approve <id>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{ok:true}", supportsOpId: true, human: true },
   { verb: "next", args: "--role <role>", flags: ["--json"], json: "{task,run_id,...}", supportsOpId: true },
   { verb: "submit", args: "<run>", flags: [], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "verify", args: "<run> --verdict <file>", flags: [], json: "{\"pass\":true|false}", supportsOpId: true },

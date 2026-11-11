@@ -28,7 +28,6 @@ import { watch } from "./watch/server";
 import pkg from "../package.json";
 import { guide } from "./commands/guide";
 import { importWorkflows } from "./commands/import-workflows";
-import { workflows } from "./commands/workflows";
 import { COMMANDS } from "./commands/registry";
 import { history, historyText } from "./commands/history";
 import { migrate } from "./commands/migrate";
@@ -37,6 +36,7 @@ import { unblock } from "./commands/unblock";
 import { auditFactory } from "./audit";
 import { skills } from "./commands/skills";
 import { roles } from "./commands/roles";
+import { workflows } from "./commands/workflows";
 import { scorePlan, scoreRecord } from "./commands/score";
 import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
 import { extractRejections, proposal } from "./improve";
@@ -206,7 +206,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "import-workflows": out(importWorkflows(c, resolve(need(a, "workflows.md path")))); break;
-      case "workflows": out(await workflows(c, positionals.slice(1), { json: values.json })); break;
+      case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"], quote: values.quote, confirm: values.confirm })); break;
+      case "workflows": out(await workflows(c, positionals.slice(1), {
+        byChat: values["by-chat"],
+        quote: values.quote,
+        confirm: values.confirm,
+        json: values.json,
+      })); break;
       case "plan":
         if (a === "add") {
           out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
@@ -241,7 +247,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         wide: values.wide,
         candidate: values.candidate,
       })); break;
-      case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"], quote: values.quote, confirm: values.confirm })); break;
+
       case "doctor": {
         const findings = doctor(c);
         const skills_audit = skillsAuditStatus(c);
