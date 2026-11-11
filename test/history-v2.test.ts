@@ -72,7 +72,16 @@ async function setupResumeCtx() {
 async function submitRun(ctx: ReturnType<typeof mkCtx>, run: string) {
   const artifactRel = `.factory/artifacts/${run}/a.txt`;
   writeFileSync(join(ctx.root, artifactRel), "ok\n");
-  writeFileSync(join(ctx.root, ".factory", "runs", run, "result.json"), `${JSON.stringify({ summary: "ok", artifacts: [artifactRel] })}\n`);
+  const result: Record<string, unknown> = { summary: "ok", artifacts: [artifactRel] };
+  const capsulePath = join(ctx.root, ".factory", "runs", run, "capsule.md");
+  const retryIds = readFileSync(capsulePath, "utf8")
+    .split("\n")
+    .map((line) => /^- ([A-Z0-9]+:[^:]+): /.exec(line)?.[1] ?? null)
+    .filter((id): id is string => id !== null);
+  if (retryIds.length > 0) {
+    result.responses = retryIds.map((id) => ({ id, action: "FIX", note: "addressed retry failure" }));
+  }
+  writeFileSync(join(ctx.root, ".factory", "runs", run, "result.json"), `${JSON.stringify(result)}\n`);
   const s = await cli(ctx, "submit", run);
   expect(s.code).toBe(0);
 }

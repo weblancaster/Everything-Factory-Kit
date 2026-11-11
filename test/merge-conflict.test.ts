@@ -161,7 +161,11 @@ describe("self-63 merge conflict rebuild", () => {
     const n2 = JSON.parse((await cli(ctx, "next", "--role", "engineer")).out) as { run_id: string };
     expect(n2.run_id).toBe("p1.t1-a2");
     mkdirSync(join(ctx.root, ".factory", "artifacts", n2.run_id), { recursive: true });
-    writeFileSync(join(ctx.root, ".factory", "runs", n2.run_id, "result.json"), JSON.stringify({ summary: "a2", artifacts: [] }));
+    writeFileSync(join(ctx.root, ".factory", "runs", n2.run_id, "result.json"), JSON.stringify({
+      summary: "a2",
+      artifacts: [],
+      responses: [{ id: "L2:R1", action: "FIX", note: "addressed review failure" }],
+    }));
     await cli(ctx, "submit", n2.run_id);
     const passVerdict = join(ctx.root, "v-pass.json");
     writeFileSync(passVerdict, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "c" }] }));
@@ -181,7 +185,11 @@ describe("self-63 merge conflict rebuild", () => {
 
     // A failing verify afterwards should requeue instead of blocking (since attempt 3 - attempt_base 2 = 1 < 2)
     mkdirSync(join(ctx.root, ".factory", "artifacts", n3.run_id), { recursive: true });
-    writeFileSync(join(ctx.root, ".factory", "runs", n3.run_id, "result.json"), JSON.stringify({ summary: "a3", artifacts: [] }));
+    writeFileSync(join(ctx.root, ".factory", "runs", n3.run_id, "result.json"), JSON.stringify({
+      summary: "a3",
+      artifacts: [],
+      responses: [{ id: "CONFLICT:main", action: "FIX", note: "rebased onto main" }],
+    }));
     await cli(ctx, "submit", n3.run_id);
     await cli(ctx, "verify", n3.run_id, "--verdict", failVerdict);
 
@@ -223,7 +231,7 @@ describe("self-63 merge conflict rebuild", () => {
     const capContent = readFileSync(capsulePath, "utf8");
 
     const expectedLine =
-      "- merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR";
+      "- CONFLICT:main: merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR";
 
     expect(capContent).toContain("## Previous attempt (p1.t1-a1)");
     expect(capContent).toContain(expectedLine);
@@ -287,7 +295,11 @@ describe("self-63 merge conflict rebuild", () => {
     const artDir2 = join(ctx.root, ".factory", "artifacts", n2.run_id);
     mkdirSync(artDir2, { recursive: true });
     writeFileSync(join(artDir2, "pr.json"), JSON.stringify({ number: 51, branch: "efk/h2", head_sha: SHA_B }));
-    writeFileSync(join(ctx.root, ".factory", "runs", n2.run_id, "result.json"), JSON.stringify({ summary: "done2", artifacts: [`.factory/artifacts/${n2.run_id}/pr.json`] }));
+    writeFileSync(join(ctx.root, ".factory", "runs", n2.run_id, "result.json"), JSON.stringify({
+      summary: "done2",
+      artifacts: [`.factory/artifacts/${n2.run_id}/pr.json`],
+      responses: [{ id: "CONFLICT:main", action: "FIX", note: "rebased onto main" }],
+    }));
     await cli(ctx, "submit", n2.run_id);
     await cli(ctx, "verify", n2.run_id, "--verdict", vPath);
 
