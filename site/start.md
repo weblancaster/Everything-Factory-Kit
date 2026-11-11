@@ -129,6 +129,7 @@ Run this order:
 10. Ask the user to run `efk roles diff <id>` and `efk roles approve <id>` in their own terminal.
 11. For chat-only apps, list skill links in workflows.md.
 12. Run `efk watch`.
+13. Optional final step: Ask the user if the factory should keep running in the background; only on a clear yes run `efk daemon install`.
 
 Mapping rules:
 

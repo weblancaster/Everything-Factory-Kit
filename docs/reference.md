@@ -93,5 +93,7 @@ Daemon properties and lifecycle:
 - **Single instance**: writes `.factory/daemon.pid`; if a live pid is found, startup aborts with `DAEMON_RUNNING`. Stale pid files are automatically replaced.
 - **Heartbeat**: writes `.factory/daemon.json` after every tick via atomic rename (`{pid, started_at, last_tick_at, ticks, last_tick: {plan_reviews, runs, releases, errors: [{step, code}]}}`).
 - **Shutdown**: on `SIGINT` or `SIGTERM`, finishes the current tick, removes `daemon.pid`, and exits 0. `--once` runs a single tick and exits cleanly.
-- **Status & UI**: `efk daemon status` prints `daemon.json` plus `running: boolean`. `efk watch` includes daemon status in its view model and displays a status indicator in the header.
+- **Status & UI**: `efk daemon status` prints `daemon.json` plus `running: boolean` and `service: {installed: bool, path}`. `efk watch` includes daemon status in its view model and displays a status indicator in the header.
+- **Background OS service**: `efk daemon install [--dry-run]` and `efk daemon uninstall [--dry-run]` manage the daemon as an OS user service surviving logout and reboot (`launchd` on macOS, `systemd --user` on Linux, `schtasks` on Windows). Ask the user if the factory should keep running in the background; only on a clear yes run `efk daemon install`. Unit files only inherit `EFK_ACTOR=agent:daemon`, `PATH`, and `HOME`. `efk doctor` flags a finding when the service is installed but heartbeat is stale (> 3x interval).
+
 

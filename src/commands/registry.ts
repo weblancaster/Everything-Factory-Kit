@@ -14,7 +14,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "audit", args: "", flags: [], json: "findings JSON", supportsOpId: false, help: "audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt" },
   { verb: "board", args: "", flags: [], json: "{state_version,plans,tasks}", supportsOpId: true },
   { verb: "daemon", args: "", flags: ["--once", "--interval <sec>"], json: "{ok:true}", supportsOpId: false, help: "daemon [--once] [--interval <sec>]   run supervised factory loop" },
-  { verb: "daemon", args: "status", flags: [], json: "{pid,running,started_at,last_tick_at,ticks,last_tick}", supportsOpId: false, help: "daemon status          show daemon status and heartbeat (read-only)" },
+  { verb: "daemon", args: "status", flags: [], json: "{pid,running,started_at,last_tick_at,ticks,last_tick,service}", supportsOpId: false, help: "daemon status          show daemon status and heartbeat (read-only)" },
   { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>", "--json"], json: "text or {skills_audit,findings[,canary,adapter,nonce]}", supportsOpId: false },
   { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
   { verb: "guide", args: "", flags: ["--reference", "--draft-template", "--check-template", "--plan-template"], json: "Markdown text", supportsOpId: false },
