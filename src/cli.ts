@@ -10,7 +10,7 @@ import { installDaemonService, uninstallDaemonService } from "./commands/daemon-
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
-import { harnessGuard, harnessInstall, harnessStatus, harnessUninstall } from "./commands/harness";
+import { harnessCommand, harnessGuard } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
@@ -145,12 +145,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           from: { type: "string" }, example: { type: "string" }, role: { type: "string" }, verdict: { type: "string" }, json: { type: "boolean" }, reference: { type: "boolean" }, "draft-template": { type: "boolean" }, "check-template": { type: "boolean" }, "plan-template": { type: "boolean" },
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
+          harness: { type: "string" }, only: { type: "string" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           autonomous: { type: "boolean" },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
-          harness: { type: "string" },
           interval: { type: "string" },
           test: { type: "boolean" },
           out: { type: "string" }, name: { type: "string" },
@@ -281,21 +281,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "harness": {
-        if (a === undefined || a === "--json") {
-          out(harnessStatus(c));
-          break;
+        if (a === "guard") {
+          const res = await harnessGuard(c, positionals.slice(1), { worktreeDir: values["worktree-dir"] });
+          if (res.stdout) out(res.stdout);
+          return res.code;
         }
-        if (a === "install") {
-          out(harnessInstall(c, { harness: values.harness, dryRun: values["dry-run"] }));
-          break;
-        }
-        if (a === "uninstall") {
-          out(harnessUninstall(c, { harness: values.harness, dryRun: values["dry-run"] }));
-          break;
-        }
-        const res = await harnessGuard(c, positionals.slice(1), { worktreeDir: values["worktree-dir"] });
-        if (res.stdout) out(res.stdout);
-        return res.code;
+        out(harnessCommand(c, positionals.slice(1), { harness: values.harness, only: values.only, dryRun: values["dry-run"] }));
+        break;
       }
       case "history": {
         const rows = history(c, { taskId: values.task, planId: values.plan });

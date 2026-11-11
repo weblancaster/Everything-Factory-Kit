@@ -31,6 +31,17 @@ async function withEnv(vars: Record<string, string | undefined>, fn: () => Promi
   }
 }
 
+const walk = (dir: string): string[] => {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) out.push(...walk(full));
+    else out.push(full);
+  }
+  return out;
+};
+
 describe("harness command", () => {
   test("AC-1: Override wins: EFK_HARNESS_ADAPTER=fake -> efk harness --json returns id fake and source override", async () => {
     await withEnv({ EFK_HARNESS_ADAPTER: "fake" }, async () => {
@@ -99,34 +110,25 @@ describe("harness command", () => {
       expect(resolveCurrentModel("ctx-model")).toBe("pi-model-123");
     });
   });
+});
 
-  test("AC-11 no approval path in harness sources or generated files", () => {
-    const walk = (dir: string): string[] => {
-      const out: string[] = [];
-      for (const entry of readdirSync(dir)) {
-        const full = join(dir, entry);
-        const st = statSync(full);
-        if (st.isDirectory()) out.push(...walk(full));
-        else out.push(full);
-      }
-      return out;
-    };
+test("AC-11 no approval path in harness sources or generated files", () => {
+  const harnessSources = walk(join(import.meta.dir, "..", "src", "harness"));
+  const forbiddenImport = /from\s+["'][^"']*(approve|release|unblock|reject)[^"']*["']/;
+  for (const source of harnessSources) {
+    const text = readFileSync(source, "utf8");
+    expect(forbiddenImport.test(text)).toBe(false);
+  }
 
-    const harnessSources = walk(join(import.meta.dir, "..", "src", "harness"));
-    const forbiddenImport = /from\s+["'][^"']*(approve|release|unblock|reject)[^"']*["']/;
-    for (const source of harnessSources) {
-      const text = readFileSync(source, "utf8");
-      expect(forbiddenImport.test(text)).toBe(false);
-    }
-
-    const root = mkdtempSync(join(tmpdir(), "efk-harness-ac11-"));
-    const forbiddenLine = /\b(approve|release|unblock|reject|apply)\b.*--confirm\s+[0-9a-f]+/i;
-    for (const adapter of harnessAdapters({ BUN_TEST: "1" } as NodeJS.ProcessEnv)) {
-      for (const integration of adapter.integrations) {
-        for (const file of integration.files(root)) {
-          for (const line of file.content.split("\n")) expect(forbiddenLine.test(line)).toBe(false);
+  const root = mkdtempSync(join(tmpdir(), "efk-harness-ac11-"));
+  const forbiddenLine = /\b(approve|release|unblock|reject|apply)\b.*--confirm\s+[0-9a-f]+/i;
+  for (const adapter of harnessAdapters({ BUN_TEST: "1" } as NodeJS.ProcessEnv)) {
+    for (const integration of adapter.integrations) {
+      for (const file of integration.files(root)) {
+        for (const line of file.content.split("\n")) {
+          expect(forbiddenLine.test(line)).toBe(false);
         }
       }
     }
-  });
+  }
 });

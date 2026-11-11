@@ -21,7 +21,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "doctor", args: "", flags: ["--canary", "--adapter <name>", "--json"], json: "text or {skills_audit,findings[,canary,adapter,nonce]}", supportsOpId: false },
   { verb: "exec", args: "<file> [args...]", flags: [], json: "script stdout", supportsOpId: false },
   { verb: "guide", args: "", flags: ["--reference", "--draft-template", "--check-template", "--plan-template"], json: "Markdown text", supportsOpId: false },
-  { verb: "harness", args: "", flags: ["--json", "install [--harness <id>] [--dry-run]", "uninstall [--harness <id>] [--dry-run]"], json: "{id,source,signals,capabilities,integrations:[{id,capability,status}]} or {harness,dry_run,files[]}", supportsOpId: false },
+  { verb: "harness", args: "", flags: ["--json", "install [--harness <id>] [--only <integration>] [--dry-run]", "uninstall [--harness <id>] [--only <integration>] [--dry-run]"], json: "{id,source,signals,capabilities,integrations:[{id,capability,status}]} | {harness,changed,installs} | {harness,changed,removed}", supportsOpId: false },
   { verb: "harness", args: "guard", flags: ["--worktree-dir <rel>"], json: "stdin JSON guard; exit 0 allow, 2 deny", supportsOpId: false },
   { verb: "history", args: "", flags: ["--task <id>", "--plan <id>", "--json"], json: "rows JSON or text", supportsOpId: false },
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N,\"incomplete\":[{id,missing}]}", supportsOpId: true },

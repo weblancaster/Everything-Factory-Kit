@@ -1,36 +1,33 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import type { Ctx } from "../ctx";
 import { EfkError } from "../errors";
-import { buildHermesInstallFiles } from "../harness/adapters/hermes";
 import { detectHarness } from "../harness/detect";
 import { evaluateHarnessGuard } from "../harness/guard";
-import { harnessAdapterById } from "../harness/registry";
+import { harnessInstallStatus, installHarness, type InstallStatus, uninstallHarness } from "../harness/install";
+import { harnessAdapterById, harnessAdapters } from "../harness/registry";
 
 export type HarnessStatus = {
   id: string;
   source: "override" | "env" | "none";
   signals: string[];
   capabilities: string[];
-  integrations: { id: string; capability: string; status: "missing" }[];
+  integrations: { id: string; capability: string; status: InstallStatus }[];
 };
 
 export type HarnessFlags = { worktreeDir?: string };
-
-const installFilesFor = (ctx: Ctx, harness: string) => {
-  if (harness !== "hermes") throw new EfkError("HARNESS_UNKNOWN", `unknown harness adapter: ${harness}`);
-  const configPath = join(ctx.root, ".factory", "efk.yaml");
-  if (!existsSync(configPath)) return buildHermesInstallFiles([]);
-  const raw = Bun.YAML.parse(readFileSync(configPath, "utf8")) as { roles?: { id?: string }[] };
-  const roleIds = (raw.roles ?? []).map((r) => (typeof r.id === "string" ? r.id : "")).filter(Boolean);
-  return buildHermesInstallFiles(roleIds);
-};
 
 export function harnessStatus(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): HarnessStatus {
   const detection = detectHarness(env, ctx.root);
   const adapter = detection.id === "none" ? null : harnessAdapterById(detection.id, env);
   const capabilities = adapter?.capabilities() ?? [];
-  const integrations = (adapter?.integrations ?? []).map((i) => ({ id: i.id, capability: i.capability, status: "missing" as const }));
+  const installed = new Map(
+    harnessInstallStatus(ctx.root, harnessAdapters(env)).map((row) => [`${row.harness}:${row.integration}`, row.status] as const),
+  );
+  const integrations = (adapter?.integrations ?? []).map((i) => ({
+    id: i.id,
+    capability: i.capability,
+    status: installed.get(`${adapter.id}:${i.id}`) ?? "missing",
+  }));
   return {
     ...detection,
     capabilities,
@@ -38,24 +35,26 @@ export function harnessStatus(ctx: Ctx, env: NodeJS.ProcessEnv = process.env): H
   };
 }
 
-export function harnessInstall(ctx: Ctx, opts: { harness?: string; dryRun?: boolean }): { harness: string; dry_run: boolean; files: string[] } {
-  const harness = opts.harness ?? "hermes";
-  const files = installFilesFor(ctx, harness);
-  if (!opts.dryRun) {
-    for (const file of files) {
-      const abs = join(ctx.root, file.path);
-      mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, `${file.content}\n`);
-    }
+export function harnessCommand(ctx: Ctx, argv: string[], opts: { harness?: string; only?: string; dryRun?: boolean }, env: NodeJS.ProcessEnv = process.env): unknown {
+  const [subcommand] = argv;
+  if (subcommand === undefined || subcommand === "--json") {
+    return harnessStatus(ctx, env);
   }
-  return { harness, dry_run: Boolean(opts.dryRun), files: files.map((f) => f.path) };
-}
 
-export function harnessUninstall(ctx: Ctx, opts: { harness?: string; dryRun?: boolean }): { harness: string; dry_run: boolean; files: string[] } {
-  const harness = opts.harness ?? "hermes";
-  const files = installFilesFor(ctx, harness);
-  if (!opts.dryRun) for (const file of files) rmSync(join(ctx.root, file.path), { force: true });
-  return { harness, dry_run: Boolean(opts.dryRun), files: files.map((f) => f.path) };
+  const targetHarness = opts.harness ?? detectHarness(env, ctx.root).id;
+  if (targetHarness === "none") {
+    throw new EfkError("USAGE", "no harness adapter selected", "Pass --harness <id> or set EFK_HARNESS_ADAPTER to a registered adapter.");
+  }
+
+  if (subcommand === "install") {
+    return installHarness(ctx.root, { harness: targetHarness, only: opts.only, dryRun: opts.dryRun, adapters: harnessAdapters(env) });
+  }
+
+  if (subcommand === "uninstall") {
+    return uninstallHarness(ctx.root, { harness: targetHarness, only: opts.only, dryRun: opts.dryRun, adapters: harnessAdapters(env) });
+  }
+
+  throw new EfkError("USAGE", "usage: efk harness [--json] | efk harness install [--harness <id>] [--only <integration>] [--dry-run] | efk harness uninstall [--harness <id>] [--only <integration>] [--dry-run] | efk harness guard [--worktree-dir <rel>]", "Run `efk --help`.");
 }
 
 async function readStdin(): Promise<string> {
