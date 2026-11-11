@@ -205,10 +205,16 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     const continueBranch = prevRunId ? readPrevBranch(ctx, prevRunId) : null;
     if (continueBranch) writeFileSync(fpath(ctx, "runs", run_id, "continue.json"), `${JSON.stringify({ branch: continueBranch })}\n`);
 
+    const rubricLines = (spec.rubric ?? []).map((r) => `- ${r.id}: ${r.criterion}`).join("\n");
+    const rubricSection = (spec.rubric ?? []).length > 0
+      ? `\n## Acceptance criteria (graded)\n\n${rubricLines}\n\nThe verifier scores each criterion 1 or 0 from your diff and tests, with a citation. Write at least one test per criterion whose name starts with its id, covering every sub-case it lists. Put an \`evidence\` map in result.json: {"<id>": "<test name or file:line>"}.\n`
+      : "";
+
     let capsule = `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n`;
     if (intentContent !== null) {
       capsule += `\n## Intent (workflow ${spec.workflow})\n\n${intentContent}\nFollow this intent. If the task conflicts with it, say so in result.json summary; do not silently pick one.\n`;
     }
+    capsule += rubricSection;
     if (continueBranch) capsule += `\nContinue from branch ${continueBranch}; open a new PR; fix the listed failures first.\n`;
     if (prevRunId) capsule += `\n${previousAttemptSection(ctx, prevRunId)}`;
     capsule += `\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- If your tool shows token usage, add \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"} to the JSON; otherwise omit it.\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`;
@@ -261,16 +267,21 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   assertPlanIntact(ctx, t.plan_id);
   const run = t.run_id;
   const leaseExpiresAt = new Date(nowMs + tx.cfg.budgets.wall_sec * 1000).toISOString();
-  const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
+  const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[]; evidence?: Record<string, string> };
   const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
   const intentPath = fpath(ctx, "runs", run, "intent.md");
   const intentSection = existsSync(intentPath)
     ? `## Intent\n\n${readFileSync(intentPath, "utf8")}\nScore 0 any criterion whose evidence contradicts this intent.\n\n`
     : "";
+  let evidenceSection = "";
+  if (result.evidence && isObj(result.evidence) && Object.keys(result.evidence).length > 0) {
+    const lines = Object.entries(result.evidence).map(([id, val]) => `- ${id}: ${scrubString(val)}`);
+    evidenceSection = `## Producer-claimed evidence (verify each claim; do not trust it)\n\n${lines.join("\n")}\n\n`;
+  }
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
     path,
-    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${evidenceSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
   );
   tx.emit({ event: "review_claimed", ...base(t), status: "submitted", lease_expires_at: leaseExpiresAt });
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
@@ -332,6 +343,17 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     }
     if (!isObj(r) || typeof r.summary !== "string" || !Array.isArray(r.artifacts) || !r.artifacts.every((a) => typeof a === "string"))
       throw invalid('must be {"summary": string, "artifacts": string[]}');
+
+    if ("evidence" in r && r.evidence !== undefined) {
+      if (!isObj(r.evidence)) throw invalid("evidence must map rubric ids to strings");
+      const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
+      const validIds = new Set((spec?.rubric ?? []).map((x) => x.id));
+      for (const [k, v] of Object.entries(r.evidence)) {
+        if (!validIds.has(k) || typeof v !== "string" || v.length === 0 || v.length > 300) {
+          throw invalid("evidence must map rubric ids to strings");
+        }
+      }
+    }
 
     let resultUsage: Usage | null = null;
     if (usage === undefined) {

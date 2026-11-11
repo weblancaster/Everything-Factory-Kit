@@ -46,6 +46,7 @@ roles:
       Turn the approved intent into a plan file for `efk plan add`.
       - One task per sequenced task. Each names `role: engineer` and `checks: [pr-gates]`.
       - One rubric criterion per acceptance criterion, worded so it can be checked from a diff or a test name.
+      - One checkable behaviour per criterion (list sub-cases explicitly). Never ask for efk's L1 pr-gates output; cite the PR CI check instead.
       - State the PR base: `main`, or the parent branch for a stacked task.
       - After `efk plan add`, run `efk plan review <id>`. If it fails, fix blockers and re-add/re-review until it passes.
       - Never show the human an unreviewed plan. Do not write code. Do not approve your own plan.

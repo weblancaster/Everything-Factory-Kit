@@ -54,6 +54,7 @@ export type StatsOut = {
   by_harness: Record<string, HarnessStats>;
   by_builder: Record<string, BuilderStats>;
   first_pass_yield: number | null;
+  first_attempt_pass_rate: number | null;
   flow: FlowStats;
   cost: CostStats;
   scorers: Record<string, ScorerStats>;
@@ -87,6 +88,10 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
   const tasks = new Map<string, TaskRollup>();
   const byHarness = new Map<string, HarnessRollup>();
   const byBuilder = new Map<string, BuilderRollup>();
+  const firstClaimedRunByTask = new Map<string, string>();
+  const firstClaimAttemptByTask = new Map<string, number>();
+  const taskWithVerdict = new Set<string>();
+  const firstClaimEndedVerifiedPass = new Set<string>();
   const submittedByAttempt = new Map<string, { builder: string; model: string }>();
   const firstVerdictAttempt1 = new Map<string, FirstVerdict>();
   const plans = new Map<string, PlanRollup>();
@@ -212,6 +217,14 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
         }
       }
 
+      if (e.event === "claimed" && e.task_id !== null) {
+        const taskKey = `${src.path}\u0000${e.task_id}`;
+        if (!firstClaimedRunByTask.has(taskKey)) {
+          if (e.run_id !== null) firstClaimedRunByTask.set(taskKey, e.run_id);
+          if (e.attempt !== null) firstClaimAttemptByTask.set(taskKey, e.attempt);
+        }
+      }
+
       if (e.event === "submitted" && e.task_id !== null && e.attempt !== null) {
         const attemptKey = `${src.path}\u0000${e.task_id}\u0000${e.attempt}`;
         const builderName = e.harness ?? "unknown";
@@ -223,6 +236,19 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
       }
 
       if (e.event === "verified_pass" || e.event === "verified_fail") {
+        if (e.task_id !== null) {
+          const taskKey = `${src.path}\u0000${e.task_id}`;
+          taskWithVerdict.add(taskKey);
+          const firstRun = firstClaimedRunByTask.get(taskKey);
+          const firstAttempt = firstClaimAttemptByTask.get(taskKey);
+          const matchesFirstClaim =
+            firstRun !== undefined
+              ? e.run_id === firstRun
+              : (firstAttempt !== undefined ? e.attempt === firstAttempt : e.attempt === 1);
+          if (matchesFirstClaim && e.event === "verified_pass") {
+            firstClaimEndedVerifiedPass.add(taskKey);
+          }
+        }
         const submitted = e.task_id !== null && e.attempt !== null
           ? submittedByAttempt.get(`${src.path}\u0000${e.task_id}\u0000${e.attempt}`)
           : undefined;
@@ -366,6 +392,9 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
     };
   }
 
+  const firstAttemptPassDen = taskWithVerdict.size;
+  const firstAttemptPassNum = firstClaimEndedVerifiedPass.size;
+
   return {
     sources: sources.length,
     sources_missing: [...missing],
@@ -376,6 +405,7 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
     by_harness: byHarnessOut,
     by_builder: byBuilderOut,
     first_pass_yield: firstPassDenominator === 0 ? null : round2(firstPassNumerator / firstPassDenominator),
+    first_attempt_pass_rate: firstAttemptPassDen === 0 ? null : round2(firstAttemptPassNum / firstAttemptPassDen),
     flow,
     cost,
     scorers,
