@@ -98,7 +98,7 @@ After import, ask about each field listed in `incomplete` (one question at a tim
 ## 5) Build
 
 Run this order:
-1. Run `efk guide --draft-template`, fill it from the confirmed workflows using the mapping table below, then save it as `draft.yaml`.
+1. Run `efk compile-workflows workflows.md --out draft.yaml`, read it back to the user in plain words, edit only if the user asks.
 2. Run `efk validate draft.yaml` until it returns `{"ok":true}`.
 3. Run `efk init --from draft.yaml`.
 4. Run `efk import-workflows workflows.md`.
@@ -168,6 +168,12 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - Flags: (none)
 - JSON output: {"ok":true,"imported":N,"duplicate":N,"incomplete":[{id,missing}]}
 - Supports --op-id: yes
+
+### compile-workflows
+- Usage: `efk compile-workflows <workflows.md>`
+- Flags: --out <draft.yaml>, --name <factory name>
+- JSON output: YAML text
+- Supports --op-id: no
 
 ### plan
 - Usage: `efk plan add <file>`
@@ -447,6 +453,8 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `WATCH_ERROR`: Check watch server logs and retry.
 - `WORKFLOW_INVALID`: Fix `workflows.md` format and retry.
 - `WORKFLOW_PII`: Remove private details (email, phone, tokens, street addresses) and retry.
+- `WORKFLOWS_NEED_GROUPING`: add Role: to group workflows
+- `WORKFLOWS_TOO_LARGE`: split the workflow or group fewer workflows per Role:
 - `YAML_INVALID`: Fix YAML syntax and retry.
 
 ### Approval rules
