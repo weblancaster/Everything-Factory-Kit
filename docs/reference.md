@@ -16,6 +16,7 @@ Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD
 `efk harness` returns `HARNESS_UNKNOWN` when `EFK_HARNESS_ADAPTER` names an unregistered adapter id.
 Harness install refuses unmarked or conflicting targets with `HARNESS_FILE_CONFLICT`.
 `efk harness guard` is a deny-on-2 tripwire: it reads one JSON object from stdin, prints nothing and exits 0 on allow, and prints exactly one JSON line `{decision:"deny",rule,reason}` with exit 2 on deny (including malformed input via rule `invalid-input`).
+`efk doctor` reports `WARN HARNESS_INTEGRATION_DRIFT` when installed harness-managed files are missing or changed.
 Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 ms).
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
