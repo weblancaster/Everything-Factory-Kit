@@ -131,7 +131,7 @@ describe("efk reject", () => {
     const { capsule } = JSON.parse(nextRes.out) as { capsule: string };
     const capContent = readFileSync(join(ctx.root, capsule), "utf8");
     expect(capContent).toContain(`## Previous attempt (${run})`);
-    expect(capContent).toContain("- human rejected: needs better assertions");
+    expect(capContent).toContain("- HUMAN:rejection: human rejected: needs better assertions");
   });
 
   test("release rejection on attempt 2 transitions to blocked_human", async () => {
@@ -153,6 +153,7 @@ describe("efk reject", () => {
     writeFileSync(join(ctx.root, ".factory/runs", run2, "result.json"), JSON.stringify({
       summary: "done attempt 2",
       artifacts: [`.factory/artifacts/${run2}/test-report.json`, `.factory/artifacts/${run2}/patch.diff`, `.factory/artifacts/${run2}/pr.json`],
+      responses: [{ id: "HUMAN:rejection", action: "FIX", note: "addressed prior rejection" }],
     }));
     expect((await cli(ctx, "submit", run2)).code).toBe(0);
     const verdict = join(ctx.root, "verdict2.json");

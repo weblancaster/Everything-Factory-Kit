@@ -152,43 +152,40 @@ function prevAttemptRejection(ctx: Ctx, run: string): string | null {
   return ev?.reason ? scrubString(ev.reason) : null;
 }
 
-function previousAttemptSection(ctx: Ctx, run: string): string {
-  const head = `## Previous attempt (${run})\n`;
+type VerdictFailures = { l1?: { id?: unknown; code?: unknown }[]; l2?: { id?: unknown; score?: unknown; citation?: unknown }[] };
+
+type RetryFailure = { id: string; detail: string };
+
+function previousAttemptFailures(ctx: Ctx, run: string): RetryFailure[] {
   const isConflict = prevAttemptHasMergeConflict(ctx, run);
-  const conflictLine =
-    "- merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR";
   const rejectionReason = prevAttemptRejection(ctx, run);
   const verdictPath = fpath(ctx, "runs", run, "verdict.json");
   if (!existsSync(verdictPath)) {
-    if (isConflict) return `${head}\n${conflictLine}\n`;
-    if (rejectionReason) return `${head}\n- human rejected: ${rejectionReason}\n`;
-    return `${head}\n- ended without a verdict: ${prevAttemptErrorCode(ctx, run)}\n`;
+    if (isConflict) {
+      return [{
+        id: "CONFLICT:main",
+        detail: "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR",
+      }];
+    }
+    if (rejectionReason) return [{ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` }];
+    return [{ id: `ERR:${prevAttemptErrorCode(ctx, run)}`, detail: "ended without a verdict" }];
   }
 
-  type Verdict = { l1?: { id?: unknown; code?: unknown }[]; l2?: { id?: unknown; score?: unknown; citation?: unknown }[] };
-  let verdict: Verdict = {};
+  let verdict: VerdictFailures = {};
   try {
-    verdict = JSON.parse(readFileSync(verdictPath, "utf8")) as Verdict;
+    verdict = JSON.parse(readFileSync(verdictPath, "utf8")) as VerdictFailures;
   } catch {
     verdict = {};
   }
 
-  const lines: string[] = [];
-  if (isConflict) lines.push(conflictLine);
-  if (rejectionReason) lines.push(`- human rejected: ${rejectionReason}`);
-  const prevPr = fpath(ctx, "artifacts", run, "pr.json");
-  if (existsSync(prevPr)) {
-    try {
-      const pr = JSON.parse(readFileSync(prevPr, "utf8")) as unknown;
-      if (isObj(pr)) {
-        if (typeof pr.number === "number") lines.push(`- PR number: ${pr.number}`);
-        if (typeof pr.branch === "string" && pr.branch.trim() !== "") lines.push(`- PR branch: ${pr.branch}`);
-        if (typeof pr.head_sha === "string" && pr.head_sha.trim() !== "") lines.push(`- PR head_sha: ${pr.head_sha}`);
-      }
-    } catch {
-      /* ignore malformed pr.json */
-    }
+  const failures: RetryFailure[] = [];
+  if (isConflict) {
+    failures.push({
+      id: "CONFLICT:main",
+      detail: "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR",
+    });
   }
+  if (rejectionReason) failures.push({ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` });
 
   const l2 = Array.isArray(verdict.l2) ? verdict.l2 : [];
   for (const c of l2) {
@@ -196,7 +193,7 @@ function previousAttemptSection(ctx: Ctx, run: string): string {
     const score = typeof c.score === "number" ? c.score : null;
     if (!id || score === 1) continue;
     const citation = typeof c.citation === "string" ? scrubString(c.citation) : "";
-    lines.push(`- ${id}: ${citation}`);
+    failures.push({ id: `L2:${id}`, detail: citation === "" ? "score 0" : citation });
   }
 
   const l1 = Array.isArray(verdict.l1) ? verdict.l1 : [];
@@ -204,10 +201,21 @@ function previousAttemptSection(ctx: Ctx, run: string): string {
     const id = typeof c.id === "string" ? c.id : null;
     const code = typeof c.code === "number" ? c.code : null;
     if (!id || code === null || code === 0) continue;
-    lines.push(`- ${id}: exit ${code}`);
+    failures.push({ id: `L1:${id}`, detail: `exit ${code}` });
   }
 
-  return `${head}\n${lines.length > 0 ? `${lines.join("\n")}\n` : "- no recorded failures\n"}`;
+  return failures;
+}
+
+function previousAttemptFailureIds(ctx: Ctx, run: string): string[] {
+  return previousAttemptFailures(ctx, run).map((f) => f.id);
+}
+
+function previousAttemptSection(ctx: Ctx, run: string): string {
+  const head = `## Previous attempt (${run})\n`;
+  const failures = previousAttemptFailures(ctx, run);
+  if (failures.length === 0) return `${head}\n- no recorded failures\n`;
+  return `${head}\n${failures.map((f) => `- ${f.id}: ${f.detail}`).join("\n")}\n`;
 }
 
 export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
@@ -328,10 +336,13 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
       evidenceSection = `## Producer-claimed evidence (verify each claim; do not trust it)\n\n${lines.join("\n")}\n\n`;
     }
   }
+  const retryContestGuidance = t.attempt > 1
+    ? "A CONTEST response is valid only if its citation supports it; otherwise score the criterion 0.\n\n"
+    : "";
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
     path,
-    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${evidenceSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\n${retryContestGuidance}Artifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${evidenceSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
   );
   tx.emit({ event: "review_claimed", ...base(t), status: "submitted", lease_expires_at: leaseExpiresAt });
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
@@ -403,6 +414,39 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     }
     if (!isObj(r) || typeof r.summary !== "string" || !Array.isArray(r.artifacts) || !r.artifacts.every((a) => typeof a === "string"))
       throw invalid('must be {"summary": string, "artifacts": string[]}');
+
+    const responsesInvalid = (why: string) => new EfkError("RESPONSES_INCOMPLETE", `result.json responses ${why}`, "Answer each retry id exactly once using FIX or CONTEST (with citation for CONTEST), then submit again.");
+    if (t.attempt > 1) {
+      const prevRun = `${t.task_id}-a${t.attempt - 1}`;
+      const requiredIds = previousAttemptFailureIds(ctx, prevRun);
+      const required = new Set(requiredIds);
+      const seen = new Map<string, number>();
+      const raw = "responses" in r ? r.responses : undefined;
+      const responses = raw === undefined ? [] : raw;
+      if (!Array.isArray(responses)) throw responsesInvalid("must be an array when present");
+      for (const item of responses) {
+        if (!isObj(item)) throw responsesInvalid("contains a non-object entry");
+        const id = typeof item.id === "string" ? item.id.trim() : "";
+        const action = item.action;
+        const note = item.note;
+        const citation = item.citation;
+        if (id === "") throw responsesInvalid("contains an entry with empty id");
+        if (!required.has(id)) throw responsesInvalid(`includes unknown id ${id}`);
+        if (action !== "FIX" && action !== "CONTEST") throw responsesInvalid(`for ${id} must use action FIX or CONTEST`);
+        if (typeof note !== "string" || note.trim() === "") throw responsesInvalid(`for ${id} must include a non-empty note`);
+        if (action === "CONTEST") {
+          if (id.startsWith("HUMAN:") || id.startsWith("ERR:") || id.startsWith("CONFLICT:")) {
+            throw responsesInvalid(`for ${id} cannot use CONTEST`);
+          }
+          if (typeof citation !== "string" || citation.trim() === "") throw responsesInvalid(`for ${id} must include a non-empty citation when action is CONTEST`);
+        }
+        seen.set(id, (seen.get(id) ?? 0) + 1);
+      }
+      for (const id of requiredIds) {
+        const n = seen.get(id) ?? 0;
+        if (n !== 1) throw responsesInvalid(`must include exactly one response for ${id}`);
+      }
+    }
 
     if ("evidence" in r && r.evidence !== undefined) {
       const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
