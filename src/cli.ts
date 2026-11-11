@@ -9,7 +9,7 @@ import { installDaemonService, uninstallDaemonService } from "./commands/daemon-
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
-import { harnessInstall, harnessStatus, harnessUninstall } from "./commands/harness";
+import { harnessGuard, harnessInstall, harnessStatus, harnessUninstall } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
@@ -152,6 +152,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           interval: { type: "string" },
           test: { type: "boolean" },
           out: { type: "string" }, name: { type: "string" },
+          "worktree-dir": { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -285,7 +286,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           out(harnessUninstall(c, { harness: values.harness, dryRun: values["dry-run"] }));
           break;
         }
-        throw new EfkError("USAGE", "usage: efk harness [--json] | efk harness install [--harness <id>] [--dry-run] | efk harness uninstall [--harness <id>] [--dry-run]", "Run `efk --help`.");
+        const res = await harnessGuard(c, positionals.slice(1), { worktreeDir: values["worktree-dir"] });
+        if (res.stdout) out(res.stdout);
+        return res.code;
       }
       case "history": {
         const rows = history(c, { taskId: values.task, planId: values.plan });
