@@ -90,6 +90,8 @@ export const ERROR_CODES = {
   WORKFLOW_INVALID: "Fix `workflows.md` format and retry.",
   WORKFLOW_PII: "Remove private details (email, phone, tokens, street addresses) and retry.",
   WORKFLOW_UNAPPROVED: "Run `efk workflows diff <id>`, then approve via `efk pending --json` (chat) or `efk workflows approve <id>` (terminal).",
+  WORKFLOWS_NEED_GROUPING: "add Role: to group workflows",
+  WORKFLOWS_TOO_LARGE: "split the workflow or group fewer workflows per Role:",
   YAML_INVALID: "Fix YAML syntax and retry.",
 } as const;
 

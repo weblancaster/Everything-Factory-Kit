@@ -114,7 +114,7 @@ Compare stated steps against real past work:
 ## 5) Build
 
 Run this order:
-1. Run `efk guide --draft-template`, fill it from the confirmed workflows using the mapping table below, then save it as `draft.yaml`.
+1. Run `efk compile-workflows workflows.md --out draft.yaml`, read it back to the user in plain words, edit only if the user asks.
 2. Run `efk validate draft.yaml` until it returns `{"ok":true}`.
 3. Run `efk init --from draft.yaml`.
 4. Run `efk import-workflows workflows.md`.

@@ -6,6 +6,7 @@ The canonical CLI reference is `efk guide --reference`.
 
 Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
+`efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` compiles workflows into a draft factory configuration deterministically. Without `--out` it prints YAML to stdout; with `--out` it writes the draft and generates `checks/check-nonempty.ts` next to it if not present, refusing to overwrite an existing `--out` file.
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, and `unblock` when `approval: chat` is enabled.
 `efk apply <draft>` applies changes to a running factory without wiping the board; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`.
 Rejection: `efk reject <plan_id|run_id> --reason "<text>"` records why a human said no to a plan or release. In chat mode, add `--by-chat --quote "<words>" --confirm <token>`.
@@ -65,6 +66,17 @@ Plan tasks may include an optional `workflow: <id>` field (matching `^[a-z0-9-]+
 When claiming a PRODUCE task with `workflow`, `efk next` copies the workflow file into `.factory/runs/<run>/intent.md` and inserts a `## Intent (workflow <id>)` section into the producer capsule directly after the task description, followed by instructions to follow the intent and note any conflicts in `result.json`. When claiming a VERIFY task for a run with `intent.md`, `next` inserts a `## Intent` section before `## rubric.json`, instructing the reviewer to score 0 any criterion contradicting that intent.
 
 When `.factory/runs/<run>/intent.md` exists, it is covered by the run contract hash, so modifying it after claim triggers `TAMPER_DETECTED` on submit or verify.
+
+## Compiling workflows into a draft factory
+
+`efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` deterministically maps workflow definitions into a draft factory:
+- **Roles**: creates one PLAN `planner`, one VERIFY `reviewer`, and one RELEASE `releaser`.
+- **PRODUCE roles**: workflows are grouped by `Role:` if set, or by identical `Ships to:` text (slugified). Generated ids equal to `planner`, `reviewer`, or `releaser` get a `-work` suffix; empty slugs become `producer-<n>` (n = group order); duplicate ids get `-2`, `-3`, etc. in file order. Ids match `^[a-z][a-z0-9-]*$`. When 4 to 12 PRODUCE roles are generated, `limits.max_producers` is emitted matching the count; more than 12 PRODUCE roles fails with `WORKFLOWS_NEED_GROUPING`.
+- **PRODUCE role bodies**: contains each workflow's title, Steps, Rules, Exceptions, Quality bar, Done when, and "Read the Intent section in your capsule".
+- **Reviewer role body**: contains each workflow's title, Checked by, Quality bar, Good example, Bad example, and "Score 0 when the work breaks a Rule or Never without me".
+- **Tiers**: produces `{ match: { role }, min_tier: HUMAN }` rules for any PRODUCE role containing a workflow with `Never without me:` or `Approval points:`.
+- **Defaults**: `approval: chat`, `budgets: { wall_sec: 1800, claim_ttl_sec: 3600, max_active_runs: 2 }`, `release: {}`, and a single script check `artifact-nonempty`.
+- **Limits**: role bodies must not exceed 120 lines and FACTORY.md index must not exceed 100 lines; otherwise fails with `WORKFLOWS_TOO_LARGE`.
 
 ## Workflow approvals
 

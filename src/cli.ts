@@ -3,6 +3,7 @@ import pkg from "../package.json";
 import { auditFactory } from "./audit";
 import { apply } from "./commands/apply";
 import { approve } from "./commands/approve";
+import { compileWorkflows } from "./commands/compile-workflows";
 import { daemon, daemonStatus } from "./commands/daemon";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
@@ -144,6 +145,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           interval: { type: "string" },
+          out: { type: "string" }, name: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -198,6 +200,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "board": out(board(c)); break;
+      case "compile-workflows":
+        out(compileWorkflows(resolve(need(a, "workflows.md path")), {
+          out: values.out,
+          name: values.name,
+        }));
+        break;
       case "daemon": {
         if (a === "status") {
           out(daemonStatus(c));

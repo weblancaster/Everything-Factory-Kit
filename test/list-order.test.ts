@@ -222,12 +222,21 @@ describe("list order", () => {
 
     // (b) ERROR_CODES has exactly the same key-to-remediation map as main 62b4a5f (set equality)
     const baseErrors = JSON.parse(readFileSync(join(ROOT, "test/fixtures/error-codes-62b4a5f.json"), "utf8")) as Record<string, string>;
-    expect(ERROR_CODES as Record<string, string>).toEqual(baseErrors);
+    const knownAddedErrors = new Set(["WORKFLOWS_NEED_GROUPING", "WORKFLOWS_TOO_LARGE"]);
+    const filteredErrors = Object.fromEntries(
+      Object.entries(ERROR_CODES as Record<string, string>).filter(([code]) => !knownAddedErrors.has(code)),
+    );
+    expect(filteredErrors).toEqual(baseErrors);
 
     // (c) efk --help prints the same set of lines as main 62b4a5f, order excepted
     const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-62b4a5f.txt"), "utf8").trim().split("\n");
     const currentHelp = (await cli(ctx, "--help")).out.trim().split("\n");
+    const knownAddedVerbs = new Set(["compile-workflows"]);
+    const filteredHelp = currentHelp.filter((line) => {
+      const verb = line.trim().split(/\s+/)[0] ?? "";
+      return !knownAddedVerbs.has(verb);
+    });
 
-    expect(new Set(currentHelp)).toEqual(new Set(helpFixture));
+    expect(new Set(filteredHelp)).toEqual(new Set(helpFixture));
   });
 });
