@@ -8,6 +8,7 @@ import { installDaemonService, uninstallDaemonService } from "./commands/daemon-
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
+import { harnessStatus } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
@@ -249,6 +250,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false) + Number(values["plan-template"] ?? false);
         if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
         out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"] }));
+        break;
+      }
+      case "harness": {
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk harness [--json]", "Run `efk --help`.");
+        out(harnessStatus(c));
         break;
       }
       case "history": {
