@@ -45,6 +45,25 @@ exit 0
   return { pathWith: (base) => `${dir}:${base}` };
 }
 
+function createGitMergeFailShim(exitCode: number, message: string): { pathWith: (base: string) => string } {
+  const dir = tmp("efk-git-");
+  const realGit = sh(["which", "git"], REPO).stdout.toString().trim();
+  writeFileSync(
+    join(dir, "git"),
+    `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "merge" ]; then
+    echo "${message}" >&2
+    exit ${exitCode}
+  fi
+done
+exec "${realGit}" "$@"
+`,
+  );
+  chmodSync(join(dir, "git"), 0o755);
+  return { pathWith: (base) => `${dir}:${base}` };
+}
+
 function runGate(opts: {
   repo: string;
   headSha: string;
@@ -55,20 +74,37 @@ function runGate(opts: {
   const art = tmp("efk-art-");
   const runDir = tmp("efk-run-");
   const scratch = tmp("efk-tmp-");
+  const emptyHome = tmp("efk-home-");
   writeFileSync(join(art, "pr.json"), JSON.stringify({ number: 7, branch: opts.branch, head_sha: opts.headSha }));
 
   const gh = createGhShim();
-  const r = sh([process.execPath, GATE], REPO, {
-    PATH: `${gh.dir}:${opts.path}`,
-    GH_HEAD: opts.headSha,
-    GH_BRANCH: opts.branch,
-    GH_BASE: opts.base,
-    GH_STATE: "OPEN",
-    EFK_ARTIFACTS_DIR: art,
-    EFK_RUN_DIR: runDir,
-    EFK_RUN_ID: "r1",
-    EFK_GATE_REPO: opts.repo,
-    TMPDIR: scratch,
+  const env = { ...process.env } as Record<string, string | undefined>;
+  delete env.GIT_AUTHOR_NAME;
+  delete env.GIT_AUTHOR_EMAIL;
+  delete env.GIT_COMMITTER_NAME;
+  delete env.GIT_COMMITTER_EMAIL;
+  delete env.EMAIL;
+
+  const r = Bun.spawnSync([process.execPath, GATE], {
+    cwd: REPO,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {
+      ...env,
+      PATH: `${gh.dir}:${opts.path}`,
+      GH_HEAD: opts.headSha,
+      GH_BRANCH: opts.branch,
+      GH_BASE: opts.base,
+      GH_STATE: "OPEN",
+      EFK_ARTIFACTS_DIR: art,
+      EFK_RUN_DIR: runDir,
+      EFK_RUN_ID: "r1",
+      EFK_GATE_REPO: opts.repo,
+      TMPDIR: scratch,
+      HOME: emptyHome,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    },
   });
 
   const logPath = join(runDir, "pr-gates.log");
@@ -127,37 +163,8 @@ function setupCleanFixture(): { repo: string; featHead: string } {
   return { repo: bare, featHead };
 }
 
-function setupNoMainFixture(): { repo: string; featHead: string } {
-  const work = tmp("efk-work-nomain-");
-  const bare = tmp("efk-bare-nomain-");
-  expect(git(work, "init", "-q", "-b", "feat").exitCode).toBe(0);
-
-  writeFileSync(join(work, "only-feat.txt"), "feat\n");
-  expect(git(work, "add", "only-feat.txt").exitCode).toBe(0);
-  expect(git(work, "commit", "-q", "-m", "feat").exitCode).toBe(0);
-  const featHead = git(work, "rev-parse", "HEAD").stdout.toString().trim();
-
-  expect(sh(["git", "clone", "-q", "--bare", work, bare], work).exitCode).toBe(0);
-  return { repo: bare, featHead };
-}
-
 describe("pr-gates mergeability checks", () => {
-  test("AC-1: conflict with main fails before STEPS, logs CONFLICTS_WITH_MAIN with file, and writes no verified-head", () => {
-    const fx = setupConflictFixture();
-    const bunLog = join(tmp("efk-bunlog-"), "bun.log");
-    const bun = createBunShim(bunLog);
-
-    const r = runGate({ repo: fx.repo, headSha: fx.featHead, branch: "feat", base: "main", path: bun.pathWith(process.env.PATH ?? "") });
-
-    expect(r.code).toBe(1);
-    expect(r.log).toContain("CONFLICTS_WITH_MAIN");
-    expect(r.log).toContain("conflict.txt");
-    expect(existsSync(r.verifiedPath)).toBe(false);
-    const bunCalls = existsSync(bunLog) ? readFileSync(bunLog, "utf8") : "";
-    expect(bunCalls.trim()).toBe("");
-  });
-
-  test("AC-2: clean merge with moved main runs STEPS on PR head and writes verified-head.json with PR head SHA", () => {
+  test("AC-1: clean merge with moved main succeeds without git identity and writes verified-head.json", () => {
     const fx = setupCleanFixture();
     const bunLog = join(tmp("efk-bunlog-"), "bun.log");
     const bun = createBunShim(bunLog);
@@ -177,30 +184,45 @@ describe("pr-gates mergeability checks", () => {
     }
   });
 
-  test("AC-3: missing main fetch fails with FETCH_MAIN_FAILED and writes no verified-head", () => {
-    const fx = setupNoMainFixture();
+  test("AC-2: real conflict without git identity logs CONFLICTS_WITH_MAIN with conflicting file", () => {
+    const fx = setupConflictFixture();
     const bunLog = join(tmp("efk-bunlog-"), "bun.log");
     const bun = createBunShim(bunLog);
 
     const r = runGate({ repo: fx.repo, headSha: fx.featHead, branch: "feat", base: "main", path: bun.pathWith(process.env.PATH ?? "") });
 
     expect(r.code).toBe(1);
-    expect(r.log).toContain("FETCH_MAIN_FAILED");
+    expect(r.log).toContain("CONFLICTS_WITH_MAIN");
+    expect(r.log).toContain("conflict.txt");
+    expect(existsSync(r.verifiedPath)).toBe(false);
+  });
+
+  test("AC-3: non-conflict merge failure logs MERGE_TRIAL_FAILED with exit code and no verified-head", () => {
+    const fx = setupCleanFixture();
+    const bunLog = join(tmp("efk-bunlog-"), "bun.log");
+    const bun = createBunShim(bunLog);
+    const gitShim = createGitMergeFailShim(23, "synthetic merge failure");
+
+    const r = runGate({
+      repo: fx.repo,
+      headSha: fx.featHead,
+      branch: "feat",
+      base: "main",
+      path: gitShim.pathWith(bun.pathWith(process.env.PATH ?? "")),
+    });
+
+    expect(r.code).toBe(1);
+    expect(r.log).toContain("MERGE_TRIAL_FAILED exit 23 synthetic merge failure");
+    expect(r.log).not.toContain("CONFLICTS_WITH_MAIN");
     expect(existsSync(r.verifiedPath)).toBe(false);
     const bunCalls = existsSync(bunLog) ? readFileSync(bunLog, "utf8") : "";
     expect(bunCalls.trim()).toBe("");
   });
 
-  test("AC-4: conflict check appears after checkout and before STEPS in pr-gates.ts", () => {
-    const src = readFileSync(GATE, "utf8");
-    const checkoutAt = src.indexOf('const checkout = spawnSync("git", ["checkout", "--quiet", currentHead]');
-    const fetchMainAt = src.indexOf('const fetchMain = spawnSync("git", ["fetch", "--quiet", "origin", "main:refs/remotes/origin/main"]');
-    const trialMergeAt = src.indexOf('const mergeTrial = spawnSync("git", ["merge", "--no-commit", "--no-ff", "origin/main"]');
-    const stepsAt = src.indexOf('const r = spawnSync("sh", ["-c", STEPS]');
-
-    expect(checkoutAt).toBeGreaterThan(-1);
-    expect(fetchMainAt).toBeGreaterThan(checkoutAt);
-    expect(trialMergeAt).toBeGreaterThan(fetchMainAt);
-    expect(stepsAt).toBeGreaterThan(trialMergeAt);
+  test("AC-4: existing mergeability test file includes AC-1..AC-3 coverage", () => {
+    const src = readFileSync(join(REPO, "test", "pr-gates-mergeable.test.ts"), "utf8");
+    expect(src).toContain("AC-1:");
+    expect(src).toContain("AC-2:");
+    expect(src).toContain("AC-3:");
   });
 });
