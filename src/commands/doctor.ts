@@ -101,6 +101,8 @@ export function doctor(ctx: Ctx, serviceOpts?: DaemonServiceOptions): Finding[] 
         message: `plan review env_allow omits PATH (${envRole ? `role ${envRole.id}` : "no PLAN/adapter-bound role found"}); worker_cmd binaries may not resolve`,
       });
     }
+    const lensIds = (cfg.plan_review.lenses ?? [{ id: "readiness", standard: "builtin:readiness" }]).map((l) => l.id);
+    out.push({ level: "OK", code: "PLAN_REVIEW_LENSES", message: `plan review lenses: ${lensIds.join(", ")}` });
   }
 
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE" || x.stage === "VERIFY")) {

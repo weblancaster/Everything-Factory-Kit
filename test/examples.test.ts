@@ -124,6 +124,18 @@ describe("examples", () => {
     expect(software.verify).toBeUndefined();
   });
 
+  test("AC-6: software example keeps software plan-review checks", async () => {
+    const ctx = mkCtx();
+    expect((await cli(ctx, "init", "--from", join(EX, "software", "factory.yaml"))).code).toBe(0);
+    const cfg = Bun.YAML.parse(readFileSync(join(ctx.root, ".factory", "efk.yaml"), "utf8")) as any;
+    expect(cfg.plan_review.lenses[1].standard).toBe("plan-review/software.yaml");
+    const lensPath = join(ctx.root, ".factory", "plan-review", "software.yaml");
+    expect(existsSync(lensPath)).toBe(true);
+    const lensText = readFileSync(lensPath, "utf8");
+    expect(lensText).toContain("file:line");
+    expect(lensText).toContain("PR base");
+  });
+
   test("AC-11 content-marketing scorer example flags 1/2 runs", async () => {
     const { ctx } = await start("content-marketing");
 

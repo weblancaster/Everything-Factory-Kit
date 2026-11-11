@@ -55,6 +55,12 @@ describe("embedded binary assets", () => {
       expect(init.status).toBe(0);
       expect(existsSync(join(initDir, ".factory", "efk.yaml"))).toBe(true);
       expect(existsSync(join(initDir, ".factory", "checks", "post-rules.ts"))).toBe(true);
+
+      const softwareDir = join(dir, "software-example");
+      mkdirSync(softwareDir, { recursive: true });
+      const softwareInit = spawnSync(bin, ["init", "--example", "software"], { cwd: softwareDir, encoding: "utf8" });
+      expect(softwareInit.status).toBe(0);
+      expect(existsSync(join(softwareDir, ".factory", "plan-review", "software.yaml"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

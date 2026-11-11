@@ -72,7 +72,7 @@ describe("plan review", () => {
   test("plan add records author_model from env and plan review gates approve/pending", async () => {
     await withModelEnv({ PI_MODEL: "github-copilot/gpt-5.3-codex", EFK_MODEL: undefined }, async () => {
       const ctx = mkCtx({ model: null });
-      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[{"id":"F-1","severity":"note","text":"tighten acceptance wording"}]}\nJSON`;
+      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"},{"id":"PR-8","score":1,"citation":"plan.yaml:8"}],"findings":[{"id":"F-1","severity":"note","text":"tighten acceptance wording"}]}\nJSON`;
       expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, cmd))).code).toBe(0);
       expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
 
@@ -91,7 +91,7 @@ describe("plan review", () => {
       const capsule = readFileSync(review.capsule, "utf8");
       expect(capsule).toContain("## Plan body");
       expect(capsule).toContain("id: p1");
-      for (const id of ["PR-1", "PR-2", "PR-3", "PR-4", "PR-5", "PR-6", "PR-7"]) expect(capsule).toContain(id);
+      for (const id of ["PR-1", "PR-2", "PR-3", "PR-4", "PR-5", "PR-6", "PR-7", "PR-8"]) expect(capsule).toContain(id);
       expect(capsule).toContain("## PLAN role body");
       expect(capsule).toContain(readFileSync(join(ctx.root, ".factory", "roles", "planner.md"), "utf8").trim());
       expect(capsule).toContain("## FACTORY.md");
@@ -112,7 +112,7 @@ describe("plan review", () => {
   test("same-family and unknown-model independence checks", async () => {
     await withModelEnv({ PI_MODEL: undefined, EFK_MODEL: undefined }, async () => {
       const ctx = mkCtx({ model: "github-copilot/gpt-4.1" });
-      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"}],"findings":[]}\nJSON`;
+      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[]}\nJSON`;
       expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, cmd, { model: "github-copilot/gpt-5.3-codex" }))).code).toBe(0);
       expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
       const same = await cli(ctx, "plan", "review", "p1");
@@ -142,19 +142,19 @@ describe("plan review", () => {
       expect(bad.error_code).toBe("REVIEW_INVALID");
 
       const scoreZero = mkCtx({ model: "github-copilot/o3" });
-      const scoreZeroCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":0,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[]}\nJSON`;
+      const scoreZeroCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":0,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"},{"id":"PR-8","score":1,"citation":"plan.yaml:8"}],"findings":[]}\nJSON`;
       expect((await cli(scoreZero, "init", "--from", writeDraft(scoreZero.root, scoreZeroCmd))).code).toBe(0);
       expect((await cli(scoreZero, "plan", "add", writePlan(scoreZero.root))).code).toBe(0);
       expect((JSON.parse((await cli(scoreZero, "plan", "review", "p1")).out) as { verdict: string }).verdict).toBe("fail");
 
       const missingCitation = mkCtx({ model: "github-copilot/o3" });
-      const missingCitationCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":""},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[]}\nJSON`;
+      const missingCitationCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":""},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"},{"id":"PR-8","score":1,"citation":"plan.yaml:8"}],"findings":[]}\nJSON`;
       expect((await cli(missingCitation, "init", "--from", writeDraft(missingCitation.root, missingCitationCmd))).code).toBe(0);
       expect((await cli(missingCitation, "plan", "add", writePlan(missingCitation.root))).code).toBe(0);
       expect((JSON.parse((await cli(missingCitation, "plan", "review", "p1")).out) as { verdict: string }).verdict).toBe("fail");
 
       const blocker = mkCtx({ model: "github-copilot/o3" });
-      const blockerCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[{"id":"F-1","severity":"blocker","text":"missing blast-radius file"}]}\nJSON`;
+      const blockerCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"},{"id":"PR-8","score":1,"citation":"plan.yaml:8"}],"findings":[{"id":"F-1","severity":"blocker","text":"missing blast-radius file"}]}\nJSON`;
       expect((await cli(blocker, "init", "--from", writeDraft(blocker.root, blockerCmd))).code).toBe(0);
       expect((await cli(blocker, "plan", "add", writePlan(blocker.root))).code).toBe(0);
       const blockerResult = JSON.parse((await cli(blocker, "plan", "review", "p1")).out) as { verdict: string; blockers: number };
@@ -355,7 +355,7 @@ describe("plan review", () => {
   test("tty approve is gated by review and revising a plan voids passing review", async () => {
     await withModelEnv({ PI_MODEL: undefined, EFK_MODEL: undefined }, async () => {
       const ctx = mkCtx({ model: "github-copilot/o3" });
-      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[]}\nJSON`;
+      const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"},{"id":"PR-8","score":1,"citation":"plan.yaml:8"}],"findings":[]}\nJSON`;
       expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, cmd, { approval: "tty" }))).code).toBe(0);
       expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
 
@@ -380,6 +380,95 @@ describe("plan review", () => {
     const board = replay([oldEvent]);
     expect(board.plans["p-old"]?.latest_sha256).toBe("a".repeat(64));
     expect(board.plans["p-old"]?.plan_body).toBe("id: p-old\n");
+  });
+
+  test("AC-1: default readiness lens has no software wording", () => {
+    const text = readFileSync(join(import.meta.dir, "../templates/plan-review/readiness.yaml"), "utf8");
+    expect(/\b(diff|file:line|pull request|PR base)\b/i.test(text)).toBe(false);
+  });
+
+  test("AC-2/AC-19: default and builtin readiness require PR-1..PR-8", async () => {
+    const ctx = mkCtx({ model: "github-copilot/o3" });
+    const passCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[]}\nJSON`;
+    expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, passCmd))).code).toBe(0);
+    expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
+    const pass = JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string; capsule: string };
+    expect(pass.verdict).toBe("pass");
+    const capsule = readFileSync(pass.capsule, "utf8");
+    for (const id of ["PR-1", "PR-2", "PR-3", "PR-4", "PR-5", "PR-6", "PR-7", "PR-8"]) expect(capsule).toContain(id);
+
+    const ctxFail = mkCtx({ model: "github-copilot/o3" });
+    const failCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"}],"findings":[]}\nJSON`;
+    const builtInDraft = writeDraft(ctxFail.root, failCmd);
+    const builtInRaw = Bun.YAML.parse(readFileSync(builtInDraft, "utf8")) as Record<string, unknown>;
+    (builtInRaw.plan_review as Record<string, unknown>).lenses = [{ id: "readiness", standard: "builtin:readiness" }];
+    writeFileSync(builtInDraft, Bun.YAML.stringify(builtInRaw));
+    expect((await cli(ctxFail, "init", "--from", builtInDraft)).code).toBe(0);
+    expect((await cli(ctxFail, "plan", "add", writePlan(ctxFail.root))).code).toBe(0);
+    const fail = JSON.parse((await cli(ctxFail, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string };
+    expect(fail.verdict).toBe("fail");
+
+    const ctxBadBuiltin = mkCtx();
+    const badDraft = writeDraft(ctxBadBuiltin.root, passCmd);
+    const badRaw = Bun.YAML.parse(readFileSync(badDraft, "utf8")) as Record<string, unknown>;
+    (badRaw.plan_review as Record<string, unknown>).lenses = [{ id: "x", standard: "builtin:nope" }];
+    writeFileSync(badDraft, Bun.YAML.stringify(badRaw));
+    expect(errCode(await cli(ctxBadBuiltin, "validate", badDraft))).toBe("CONFIG_INVALID");
+  });
+
+  test("AC-3/AC-24: configured lenses prefix ids and invalid lens files are rejected", async () => {
+    const ctx = mkCtx({ model: "github-copilot/o3" });
+    const lensDir = join(ctx.root, "plan-review");
+    mkdirSync(lensDir, { recursive: true });
+    writeFileSync(join(ctx.root, "plan-review", "software.yaml"), "criteria:\n  - id: SW-1\n    criterion: software-only check\n");
+    const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"readiness/PR-1","score":1,"citation":"x"},{"id":"readiness/PR-2","score":1,"citation":"x"},{"id":"readiness/PR-3","score":1,"citation":"x"},{"id":"readiness/PR-4","score":1,"citation":"x"},{"id":"readiness/PR-5","score":1,"citation":"x"},{"id":"readiness/PR-6","score":1,"citation":"x"},{"id":"readiness/PR-7","score":1,"citation":"x"},{"id":"readiness/PR-8","score":1,"citation":"x"},{"id":"software/SW-1","score":1,"citation":"x"}],"findings":[]}\nJSON`;
+    const draftPath = writeDraft(ctx.root, cmd);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    const pr = raw.plan_review as Record<string, unknown>;
+    pr.lenses = [
+      { id: "readiness", standard: "builtin:readiness" },
+      { id: "software", standard: "plan-review/software.yaml" },
+    ];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+    expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
+    const ok = JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string; capsule: string };
+    expect(ok.verdict).toBe("pass");
+    expect(readFileSync(ok.capsule, "utf8")).toContain("software/SW-1");
+
+    const ctxBad = mkCtx();
+    const badDraft = writeDraft(ctxBad.root, cmd);
+    const badRaw = Bun.YAML.parse(readFileSync(badDraft, "utf8")) as Record<string, unknown>;
+    const badPr = badRaw.plan_review as Record<string, unknown>;
+    badPr.lenses = [{ id: "dup", standard: "plan-review/missing.yaml" }, { id: "dup", standard: "plan-review/missing.yaml" }];
+    writeFileSync(badDraft, Bun.YAML.stringify(badRaw));
+    expect(errCode(await cli(ctxBad, "validate", badDraft))).toBe("CONFIG_INVALID");
+  });
+
+  test("AC-4/AC-5/AC-20: round caps and bad path/round config are enforced", async () => {
+    const ctxBad = mkCtx();
+    const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`;
+    const badDraft = writeDraft(ctxBad.root, cmd);
+    const badRaw = Bun.YAML.parse(readFileSync(badDraft, "utf8")) as Record<string, unknown>;
+    (badRaw.plan_review as Record<string, unknown>).lenses = [{ id: "readiness", standard: "../x.md" }];
+    writeFileSync(badDraft, Bun.YAML.stringify(badRaw));
+    expect(errCode(await cli(ctxBad, "validate", badDraft))).toBe("CONFIG_INVALID");
+
+    const capCtx = mkCtx({ model: "github-copilot/o3" });
+    const failCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"severity":"blocker","text":"nope"}]}\nJSON`;
+    const capDraft = writeDraft(capCtx.root, failCmd);
+    const capRaw = Bun.YAML.parse(readFileSync(capDraft, "utf8")) as Record<string, unknown>;
+    (capRaw.plan_review as Record<string, unknown>).max_rounds = 2;
+    writeFileSync(capDraft, Bun.YAML.stringify(capRaw));
+    expect((await cli(capCtx, "init", "--from", capDraft)).code).toBe(0);
+    expect((await cli(capCtx, "plan", "add", writePlan(capCtx.root))).code).toBe(0);
+    expect((JSON.parse((await cli(capCtx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string }).verdict).toBe("fail");
+    expect((JSON.parse((await cli(capCtx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string }).verdict).toBe("fail");
+    const capped = await cli(capCtx, "plan", "review", "p1", "--allow-unknown-author");
+    expect(capped.code).toBe(1);
+    expect(errCode(capped)).toBe("PLAN_REVIEW_ROUNDS_EXCEEDED");
+    const pending = JSON.parse((await cli(capCtx, "pending", "--json")).out) as { items: { kind: string; id: string; summary: string }[] };
+    expect(pending.items.find((i) => i.kind === "plan" && i.id === "p1")?.summary).toContain("review cap reached");
   });
 
   test("watch planning row shows in review/review failed/reviewed labels", () => {

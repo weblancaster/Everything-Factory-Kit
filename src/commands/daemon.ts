@@ -9,7 +9,7 @@ import { pidAlive } from "../lock";
 import { replay } from "../replay";
 import { spendInCurrentWindows } from "../usage";
 import { getDaemonServiceStatus, type DaemonServiceOptions, type DaemonServiceStatus } from "./daemon-service";
-import { planReview } from "./plan-review";
+import { planReview, countPlanReviewFailRounds } from "./plan-review";
 import { runLoop, type LoopRun } from "./run-loop";
 import { release } from "./work";
 
@@ -455,6 +455,10 @@ export async function runDaemonTick(
           && planState.reviewed_sha256 !== planState.latest_sha256
           && planState.review_verdict === null
         ) {
+          const maxRounds = cfg.plan_review?.max_rounds;
+          if (typeof maxRounds === "number" && countPlanReviewFailRounds(ctx, planId) >= maxRounds) {
+            continue;
+          }
           try {
             await planReview(ctx, planId);
             planReviewsCount += 1;
