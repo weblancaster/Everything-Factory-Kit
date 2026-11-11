@@ -13,6 +13,7 @@ Rejection: `efk reject <plan_id|run_id> --reason "<text>"` records why a human s
 Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved. Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 ms).
 `efk harness` returns `HARNESS_UNKNOWN` when `EFK_HARNESS_ADAPTER` names an unregistered adapter id.
 Harness install refuses unmarked or conflicting targets with `HARNESS_FILE_CONFLICT`.
+`efk doctor` reports `WARN HARNESS_INTEGRATION_DRIFT` when installed harness-managed files are missing or changed.
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
 
