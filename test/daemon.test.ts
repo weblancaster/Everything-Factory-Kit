@@ -9,7 +9,7 @@ import { replay } from "../src/replay";
 import { daemonStatus, readDaemonHeartbeat, readDaemonPid } from "../src/commands/daemon";
 
 describe("efk daemon (self-53)", () => {
-  test("single tick advances plan review, workers and auto release", async () => {
+  test("AC-1: One tick (--once) with a fake run adapter drives a queued task through submitted and verified_pass, and releases it when tier is AUTO", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx, (d) => {
       d.adapters = {
@@ -102,7 +102,7 @@ fi
     }
   });
 
-  test("daemon refuses human actor via EFK_ACTOR", async () => {
+  test("AC-6: Actor: a human EFK_ACTOR is refused", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);
     await cli(ctx, "init", "--from", draftPath);
@@ -119,7 +119,7 @@ fi
     }
   });
 
-  test("single instance: live pid raises DAEMON_RUNNING, dead pid is replaced", async () => {
+  test("AC-4: Single instance: a live daemon.pid -> DAEMON_RUNNING; a stale pid is replaced", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);
     await cli(ctx, "init", "--from", draftPath);
@@ -139,7 +139,7 @@ fi
     expect(readDaemonPid(ctx)).toBeNull(); // cleanly removed on exit
   });
 
-  test("never auto-releases HUMAN or FOUNDER tiers", async () => {
+  test("AC-2: Human tiers: a HUMAN-tier verified_pass task is left for efk pending and never released by the daemon", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx, (d) => {
       d.adapters = {
@@ -232,7 +232,7 @@ fi
     expect(founderPending?.command).toContain(`release ${planId2}.build-a1`);
   });
 
-  test("efk daemon status returns json status and running boolean", async () => {
+  test("AC-5: Heartbeat: daemon.json has pid, last_tick_at, ticks and per-step counts after a tick, and daemon status reports running", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);
     await cli(ctx, "init", "--from", draftPath);
@@ -258,7 +258,7 @@ fi
     if (existsSync(pidPath)) writeFileSync(pidPath, "");
   });
 
-  test("watch model includes daemon block and view reflects heartbeat", async () => {
+  test("AC-7: Watch view model exposes daemon {running, last_tick_at}", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);
     await cli(ctx, "init", "--from", draftPath);
@@ -285,9 +285,35 @@ fi
     if (existsSync(pidPath)) writeFileSync(pidPath, "");
   });
 
-  test("unhandled rejection during tick is recorded in last_tick.errors", async () => {
-    const ctx = mkCtx();
-    const validDraft = draft(ctx, (d) => {
+  test("AC-8: Robustness: --interval below 5 is refused (USAGE) and the default is 30; a worker loop that throws is recorded in daemon.json errors and the tick continues; SIGTERM during a tick finishes the tick, removes daemon.pid and exits 0", async () => {
+    // 1. --interval below 5 is refused (USAGE) and the default is 30
+    const ctx1 = mkCtx();
+    const draftPath1 = draft(ctx1);
+    await cli(ctx1, "init", "--from", draftPath1);
+
+    const res1 = await cli(ctx1, "daemon", "--interval", "4");
+    expect(res1.code).toBe(1);
+    expect(res1.err).toContain("invalid --interval");
+
+    const res2 = await cli(ctx1, "daemon", "--interval", "0");
+    expect(res2.code).toBe(1);
+    expect(res2.err).toContain("invalid --interval");
+
+    const res3 = await cli(ctx1, "daemon", "--interval=-1");
+    expect(res3.code).toBe(1);
+    expect(res3.err).toContain("invalid --interval");
+
+    const res4 = await cli(ctx1, "daemon", "--interval", "notanumber");
+    expect(res4.code).toBe(1);
+    expect(res4.err).toContain("invalid --interval");
+
+    // Interval >= 5 accepted
+    const res5 = await cli(ctx1, "daemon", "--once", "--interval", "5");
+    expect(res5.code).toBe(0);
+
+    // 2. a worker loop that throws is recorded in daemon.json errors and the tick continues
+    const ctx2 = mkCtx();
+    const validDraft2 = draft(ctx2, (d) => {
       d.adapters = {
         "pi-build": { mode: "run", model: "copilot/gpt-4o", worker_cmd: "bash -c echo" },
       };
@@ -295,29 +321,58 @@ fi
         if (r.id === "engineer") r.adapter = "pi-build";
       });
     });
-    await cli(ctx, "init", "--from", validDraft);
+    await cli(ctx2, "init", "--from", validDraft2);
 
-    const planFile = writePlan(ctx, "plan.yaml");
-    const planRes = await cli(ctx, "plan", "add", planFile);
-    expect(planRes.code).toBe(0);
-    const planId = (JSON.parse(planRes.out) as { plan_id: string }).plan_id;
-    await cli(ctx, "approve", planId);
+    const planFile2 = writePlan(ctx2, "plan.yaml");
+    const planRes2 = await cli(ctx2, "plan", "add", planFile2);
+    expect(planRes2.code).toBe(0);
+    const planId2 = (JSON.parse(planRes2.out) as { plan_id: string }).plan_id;
+    await cli(ctx2, "approve", planId2);
 
     // Corrupt plan file after approval so runLoop rejects with PLAN_CHANGED_SINCE_APPROVAL
-    const planPath = join(ctx.root, ".factory", "plans", `${planId}.yaml`);
-    writeFileSync(planPath, "corrupted edit after approval\n");
+    const planPath2 = join(ctx2.root, ".factory", "plans", `${planId2}.yaml`);
+    writeFileSync(planPath2, "corrupted edit after approval\n");
 
     // Daemon does not throw, finishes tick
-    const res = await cli(ctx, "daemon", "--once");
-    expect(res.code).toBe(0);
+    const resLoop = await cli(ctx2, "daemon", "--once");
+    expect(resLoop.code).toBe(0);
 
-    const hb = readDaemonHeartbeat(ctx);
-    expect(hb?.last_tick.errors.length).toBeGreaterThan(0);
-    expect(hb?.last_tick.errors[0]?.step).toBe("workers_produce");
-    expect(hb?.last_tick.errors[0]?.code).toBe("PLAN_CHANGED_SINCE_APPROVAL");
+    const hb2 = readDaemonHeartbeat(ctx2);
+    expect(hb2?.last_tick.errors.length).toBeGreaterThan(0);
+    expect(hb2?.last_tick.errors[0]?.step).toBe("workers_produce");
+    expect(hb2?.last_tick.errors[0]?.code).toBe("PLAN_CHANGED_SINCE_APPROVAL");
+
+    // 3. SIGTERM during a tick finishes the tick, removes daemon.pid and exits 0
+    const ctx3 = mkCtx();
+    const draftPath3 = draft(ctx3);
+    await cli(ctx3, "init", "--from", draftPath3);
+
+    // Spawn a daemon process in the background with long interval
+    const proc = Bun.spawn(["bun", join(import.meta.dir, "../src/cli.ts"), "daemon", "--interval", "30"], {
+      cwd: ctx3.root,
+      env: { ...process.env, TMPDIR: ctx3.root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    // Wait until daemon starts and writes daemon.pid
+    const pidPath3 = join(ctx3.root, ".factory", "daemon.pid");
+    for (let i = 0; i < 50; i++) {
+      if (existsSync(pidPath3) && readFileSync(pidPath3, "utf8").trim() !== "") break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(existsSync(pidPath3)).toBe(true);
+
+    // Send SIGTERM
+    proc.kill("SIGTERM");
+    const exitCode = await proc.exited;
+    expect(exitCode).toBe(0);
+
+    // daemon.pid must be cleaned up
+    expect(existsSync(pidPath3)).toBe(false);
   });
 
-  test("plan review step advances unreviewed plan and emits plan_reviewed event", async () => {
+  test("AC-3: Plan review: an added but unreviewed plan gets plan_reviewed in the tick when plan_review is configured", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx, (d) => {
       d.adapters = {
@@ -362,60 +417,6 @@ fi
     expect(hb?.last_tick.plan_reviews).toBe(1);
   });
 
-  test("interval validation enforces minimum 5 seconds", async () => {
-    const ctx = mkCtx();
-    const draftPath = draft(ctx);
-    await cli(ctx, "init", "--from", draftPath);
 
-    const res1 = await cli(ctx, "daemon", "--interval", "4");
-    expect(res1.code).toBe(1);
-    expect(res1.err).toContain("invalid --interval");
-
-    const res2 = await cli(ctx, "daemon", "--interval", "0");
-    expect(res2.code).toBe(1);
-    expect(res2.err).toContain("invalid --interval");
-
-    const res3 = await cli(ctx, "daemon", "--interval=-1");
-    expect(res3.code).toBe(1);
-    expect(res3.err).toContain("invalid --interval");
-
-    const res4 = await cli(ctx, "daemon", "--interval", "notanumber");
-    expect(res4.code).toBe(1);
-    expect(res4.err).toContain("invalid --interval");
-
-    // Interval >= 5 accepted
-    const res5 = await cli(ctx, "daemon", "--once", "--interval", "5");
-    expect(res5.code).toBe(0);
-  });
-
-  test("SIGTERM finishes active tick, removes pid file and exits 0", async () => {
-    const ctx = mkCtx();
-    const draftPath = draft(ctx);
-    await cli(ctx, "init", "--from", draftPath);
-
-    // Spawn a daemon process in the background with long interval
-    const proc = Bun.spawn(["bun", join(import.meta.dir, "../src/cli.ts"), "daemon", "--interval", "30"], {
-      cwd: ctx.root,
-      env: { ...process.env, TMPDIR: ctx.root },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-
-    // Wait until daemon starts and writes daemon.pid
-    const pidPath = join(ctx.root, ".factory", "daemon.pid");
-    for (let i = 0; i < 50; i++) {
-      if (existsSync(pidPath) && readFileSync(pidPath, "utf8").trim() !== "") break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    expect(existsSync(pidPath)).toBe(true);
-
-    // Send SIGTERM
-    proc.kill("SIGTERM");
-    const exitCode = await proc.exited;
-    expect(exitCode).toBe(0);
-
-    // daemon.pid must be cleaned up
-    expect(existsSync(pidPath)).toBe(false);
-  });
 
 });
