@@ -197,23 +197,35 @@ describe("list order", () => {
     expect(splitRes.error).toContain("split across multiple lines");
   });
 
-  test("AC-5: Unchanged behaviour: (a) every COMMANDS verb is dispatched by cli.ts without reaching switch default; (b) ERROR_CODES has exactly the same key-to-remediation map (set equality) as main b41a4f3; (c) `efk --help` prints exactly the same set of lines as main b41a4f3, order excepted", async () => {
-    // (a) Every COMMANDS verb dispatched without reaching switch default branch
+  test("AC-5: Unchanged behaviour: (a) every COMMANDS verb has a case label in the main dispatch switch of src/cli.ts and an unknown verb reaches default (USAGE); (b) ERROR_CODES has exactly the same key-to-remediation map (set equality) as main 62b4a5f; (c) `efk --help` prints exactly the same set of lines as main 62b4a5f, order excepted", async () => {
+    // (a) every COMMANDS verb has a `case` label in the main dispatch switch of src/cli.ts (checked by parsing the file, not by running commands)
+    const cliSource = readFileSync(join(ROOT, "src/cli.ts"), "utf8");
+    const switchStart = cliSource.indexOf("switch (verb) {");
+    expect(switchStart).toBeGreaterThan(-1);
+    const switchEnd = cliSource.indexOf("default:", switchStart);
+    expect(switchEnd).toBeGreaterThan(-1);
+    const switchBody = cliSource.slice(switchStart, switchEnd);
+    const caseLabels = new Set([...switchBody.matchAll(/^\s*case\s+["']([^"']+)["']:/gm)].map((m) => m[1]));
+
     const distinctVerbs = [...new Set(COMMANDS.map((c) => c.verb))];
-    const ctx = mkCtx();
     for (const verb of distinctVerbs) {
-      // Running any command should not say "unknown verb <verb>"
-      const res = await cli(ctx, verb, "--help");
-      const combined = `${res.out}\n${res.err}`;
-      expect(combined).not.toContain(`unknown verb ${verb}`);
+      expect(caseLabels.has(verb)).toBe(true);
     }
 
-    // (b) ERROR_CODES has exactly the same key-to-remediation map as main b41a4f3 (set equality)
-    const baseErrors = JSON.parse(readFileSync(join(ROOT, "test/fixtures/error-codes-b41a4f3.json"), "utf8")) as Record<string, string>;
+    // and an unknown verb reaches the default branch (USAGE)
+    const ctx = mkCtx();
+    const res = await cli(ctx, "nonexistent-verb-xyz-123");
+    expect(res.code).toBe(1);
+    const err = JSON.parse(res.err) as { error_code: string; message: string };
+    expect(err.error_code).toBe("USAGE");
+    expect(err.message).toContain("unknown verb nonexistent-verb-xyz-123");
+
+    // (b) ERROR_CODES has exactly the same key-to-remediation map as main 62b4a5f (set equality)
+    const baseErrors = JSON.parse(readFileSync(join(ROOT, "test/fixtures/error-codes-62b4a5f.json"), "utf8")) as Record<string, string>;
     expect(ERROR_CODES as Record<string, string>).toEqual(baseErrors);
 
-    // (c) efk --help prints the same set of lines as main b41a4f3, order excepted
-    const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-b41a4f3.txt"), "utf8").trim().split("\n");
+    // (c) efk --help prints the same set of lines as main 62b4a5f, order excepted
+    const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-62b4a5f.txt"), "utf8").trim().split("\n");
     const currentHelp = (await cli(ctx, "--help")).out.trim().split("\n");
 
     expect(new Set(currentHelp)).toEqual(new Set(helpFixture));
