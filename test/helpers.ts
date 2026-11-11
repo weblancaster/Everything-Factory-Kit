@@ -6,6 +6,8 @@ import type { EventName, Envelope } from "../src/events";
 import type { Prompter } from "../src/prompter";
 import { run } from "../src/cli";
 
+if (process.env.EFK_HARNESS_ADAPTER === undefined) process.env.EFK_HARNESS_ADAPTER = "none";
+
 export const fakePrompter = (answer: (prompt: string) => string, tty = true): Prompter => ({
   isInteractive: () => tty,
   ask: async (p) => answer(p),

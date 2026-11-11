@@ -23,7 +23,10 @@ async function attempt(ctx: Ctx, report: { passed: number; failed: number }) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "test-report.json"), JSON.stringify(report));
   writeFileSync(join(dir, "patch.diff"), "+++ b/src/a.ts\n");
-  writeFileSync(join(ctx.root, ".factory/runs", n.run_id, "result.json"), JSON.stringify({ summary: "built", artifacts: [`.factory/artifacts/${n.run_id}/test-report.json`, `.factory/artifacts/${n.run_id}/patch.diff`] }));
+  const attemptNum = Number(n.run_id.split("-a").at(-1) ?? "1");
+  const result: Record<string, unknown> = { summary: "built", artifacts: [`.factory/artifacts/${n.run_id}/test-report.json`, `.factory/artifacts/${n.run_id}/patch.diff`] };
+  if (attemptNum > 1) result.responses = [{ id: "L1:tests-pass", action: "FIX", note: "fixed failing tests" }];
+  writeFileSync(join(ctx.root, ".factory/runs", n.run_id, "result.json"), JSON.stringify(result));
   expect((await cli(ctx, "submit", n.run_id)).code).toBe(0);
   const v = (await cli(ctx, "next", "--role", "reviewer")).out;
   expect(JSON.parse(v).run_id).toBe(n.run_id);

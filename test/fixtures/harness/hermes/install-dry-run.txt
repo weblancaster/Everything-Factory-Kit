@@ -1,0 +1,3 @@
+.hermes/skills/efk-engineer/SKILL.md
+.hermes/skills/efk-reviewer/SKILL.md
+.hermes/skills/efk-approvals/SKILL.md

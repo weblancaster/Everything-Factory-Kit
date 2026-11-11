@@ -301,7 +301,7 @@ describe("rubric in capsule (self-61)", () => {
         // Review capsule should include PR-7
         const capsuleContent = readFileSync(reviewResult.capsule, "utf8");
         expect(capsuleContent).toContain("PR-7:");
-        expect(capsuleContent).toContain("each acceptance criterion names one checkable behaviour");
+        expect(capsuleContent).toContain("each AC names one checkable behaviour");
 
         // Review missing PR-7 must fail verdict
         expect(reviewResult.verdict).toBe("fail");
@@ -311,7 +311,7 @@ describe("rubric in capsule (self-61)", () => {
         mkdirSync(rootPass, { recursive: true });
         try {
           const ctxPass = mkCtx({ root: rootPass });
-          const cmdWithPR7 = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"c1"},{"id":"PR-2","score":1,"citation":"c2"},{"id":"PR-3","score":1,"citation":"c3"},{"id":"PR-4","score":1,"citation":"c4"},{"id":"PR-5","score":1,"citation":"c5"},{"id":"PR-6","score":1,"citation":"c6"},{"id":"PR-7","score":1,"citation":"c7"}],"findings":[]}\nJSON`;
+          const cmdWithPR7 = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"c1"},{"id":"PR-2","score":1,"citation":"c2"},{"id":"PR-3","score":1,"citation":"c3"},{"id":"PR-4","score":1,"citation":"c4"},{"id":"PR-5","score":1,"citation":"c5"},{"id":"PR-6","score":1,"citation":"c6"},{"id":"PR-7","score":1,"citation":"c7"},{"id":"PR-8","score":1,"citation":"c8"}],"findings":[]}\nJSON`;
           draftObj.adapters["plan-agent"].worker_cmd = cmdWithPR7;
           writeFileSync(join(rootPass, "draft.yaml"), Bun.YAML.stringify(draftObj));
           writeFileSync(join(rootPass, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n");

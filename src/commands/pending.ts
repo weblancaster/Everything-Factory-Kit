@@ -6,9 +6,11 @@ import { readEvents } from "../events";
 import { sha256 } from "../hash";
 import { replay, type Board, type TaskState } from "../replay";
 import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
+import { daemonPauseConfirm, readDaemonHeartbeat } from "./daemon";
+import { countPlanReviewFailRounds } from "./plan-review";
 
 export type PendingItem = {
-  kind: "plan" | "release" | "role" | "workflow" | "blocked";
+  kind: "plan" | "release" | "role" | "workflow" | "blocked" | "paused";
   id: string;
   summary: string;
   confirm: string;
@@ -150,7 +152,7 @@ export function blockedConfirm(task: TaskState): string {
   return sha256(`${task.task_id}\n${task.status}\n${task.attempt}\n${task.last_error ?? ""}`).slice(0, 8);
 }
 
-function planSummary(body: string, review: { required: boolean; passed: boolean; reviewer: string | null; notes: number }): string {
+function planSummary(body: string, review: { required: boolean; passed: boolean; reviewer: string | null; notes: number; capReached: boolean }): string {
   let plan: PlanShape | null = null;
   try {
     plan = Bun.YAML.parse(body) as PlanShape;
@@ -162,7 +164,7 @@ function planSummary(body: string, review: { required: boolean; passed: boolean;
   const rubric = tasks.reduce((n, t) => n + (Array.isArray(t.rubric) ? t.rubric.length : 0), 0);
   const tier = typeof plan?.tier === "string" ? plan.tier : "?";
   const reviewPart = review.required
-    ? (review.passed ? `reviewed by ${review.reviewer ?? "(unknown)"}; ${review.notes} notes` : "review pending")
+    ? (review.passed ? `reviewed by ${review.reviewer ?? "(unknown)"}; ${review.notes} notes` : (review.capReached ? "review cap reached" : "review pending"))
     : "review not required";
   return `tier ${tier}; tasks: ${ids || "(none)"}; ${rubric} rubric criteria; ${reviewPart}`;
 }
@@ -190,13 +192,16 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
     if (p.rejected_sha256 !== null && p.rejected_sha256 === p.latest_sha256) continue;
     const reviewRequired = cfg.plan_review?.required === true;
     const reviewPassed = hasPassingPlanReview(board, id);
-    if (reviewRequired && !reviewPassed) continue;
+    const maxRounds = cfg.plan_review?.max_rounds;
+    const failRounds = countPlanReviewFailRounds(ctx, id);
+    const capReached = typeof maxRounds === "number" && failRounds >= maxRounds;
+    if (reviewRequired && !reviewPassed && !capReached) continue;
     const reviewBytes = readPlanReviewBytes(ctx, id, p.latest_sha256);
     const confirm = planConfirm(board, id, reviewBytes);
     items.push({
       kind: "plan",
       id,
-      summary: planSummary(p.plan_body, { required: reviewRequired, passed: reviewPassed, reviewer: p.reviewer_model, notes: p.review_note_count }),
+      summary: planSummary(p.plan_body, { required: reviewRequired, passed: reviewPassed, reviewer: p.reviewer_model, notes: p.review_note_count, capReached }),
       confirm,
       command: `efk approve ${id}${tail(confirm)}`,
       reject_command: `efk reject ${id}${tail(confirm)}`,
@@ -226,6 +231,30 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
       confirm,
       command: `efk unblock ${t.task_id}${tail(confirm)}`,
     });
+  }
+
+  const daemonHb = readDaemonHeartbeat(ctx);
+  if (daemonHb) {
+    const confirm = daemonPauseConfirm(daemonHb);
+    for (const [roleId, roleState] of Object.entries(daemonHb.roles ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+      if (roleState.paused !== "REPEATED_FAILURES") continue;
+      items.push({
+        kind: "paused",
+        id: roleId,
+        summary: `role paused: ${roleState.paused}; failures ${roleState.failures}`,
+        confirm,
+        command: `efk daemon resume ${roleId}${tail(confirm)}`,
+      });
+    }
+    if (daemonHb.paused === "BUDGET_EXCEEDED") {
+      items.push({
+        kind: "paused",
+        id: "budget",
+        summary: "daemon paused: BUDGET_EXCEEDED",
+        confirm,
+        command: `efk daemon resume budget${tail(confirm)}`,
+      });
+    }
   }
 
   for (const r of cfg.roles.filter((x) => x.stage === "PRODUCE")) {

@@ -108,10 +108,11 @@ describe("pr-gates", () => {
     writeFileSync(join(work, "fx.test.ts"), `import { expect, test } from "bun:test";\ntest("fx", () => expect(1).toBe(${testPasses ? 1 : 2}));\n`);
     expect(sh(["bun", "install"], work).exitCode).toBe(0);
     const git = (...a: string[]) => sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...a], work);
-    git("init", "-q", "-b", "feat");
+    git("init", "-q", "-b", "main");
     git("add", "-A");
     expect(git("commit", "-q", "-m", "fx-1").exitCode).toBe(0);
     const first = git("rev-parse", "HEAD").stdout.toString().trim();
+    expect(git("checkout", "-q", "-b", "feat").exitCode).toBe(0);
     writeFileSync(join(work, "marker.txt"), "second\n");
     git("add", "marker.txt");
     expect(git("commit", "-q", "-m", "fx-2").exitCode).toBe(0);

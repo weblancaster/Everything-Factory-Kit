@@ -33,6 +33,24 @@ cleanup() {
   git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1 || true
 }
 
+lock_mtime_epoch() {
+  local value=""
+
+  value="$(stat -c %Y "$lock_dir" 2>/dev/null || true)"
+  if [[ "$value" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$value"
+    return 0
+  fi
+
+  value="$(stat -f %m "$lock_dir" 2>/dev/null || true)"
+  if [[ "$value" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "$value"
+    return 0
+  fi
+
+  return 1
+}
+
 acquire_lock() {
   mkdir -p "$lock_parent" || { echo "worktree.sh: failed to create $lock_parent" >&2; return 1; }
 
@@ -40,7 +58,9 @@ acquire_lock() {
   local max_attempts=240
   while true; do
     if mkdir "$lock_dir" 2>/dev/null; then
-      if ! printf '%s\n' "$$" > "$lock_pid_file"; then
+      local tmp_pid_file="$lock_dir/pid.tmp.$$"
+      if ! printf '%s\n' "$$" > "$tmp_pid_file" || ! mv "$tmp_pid_file" "$lock_pid_file"; then
+        rm -f "$tmp_pid_file" >/dev/null 2>&1 || true
         rmdir "$lock_dir" >/dev/null 2>&1 || true
         echo "worktree.sh: failed to write lock pid at $lock_pid_file" >&2
         return 1
@@ -53,10 +73,26 @@ acquire_lock() {
     if [ -f "$lock_pid_file" ]; then
       holder="$(tr -cd '0-9' < "$lock_pid_file" 2>/dev/null || true)"
     fi
-    if [ -z "$holder" ] || ! kill -0 "$holder" 2>/dev/null; then
+
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
       rm -f "$lock_pid_file" >/dev/null 2>&1 || true
       rmdir "$lock_dir" >/dev/null 2>&1 || true
       continue
+    fi
+
+    if [ -z "$holder" ]; then
+      local lock_mtime=""
+      lock_mtime="$(lock_mtime_epoch || true)"
+      if [ -n "$lock_mtime" ]; then
+        local now
+        now="$(date +%s)"
+        local age=$((now - lock_mtime))
+        if [ "$age" -ge 10 ]; then
+          rm -f "$lock_pid_file" >/dev/null 2>&1 || true
+          rmdir "$lock_dir" >/dev/null 2>&1 || true
+          continue
+        fi
+      fi
     fi
 
     attempts=$((attempts + 1))

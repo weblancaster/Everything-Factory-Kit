@@ -3,11 +3,13 @@ import pkg from "../package.json";
 import { auditFactory } from "./audit";
 import { apply } from "./commands/apply";
 import { approve } from "./commands/approve";
-import { daemon, daemonStatus } from "./commands/daemon";
+import { compileWorkflows } from "./commands/compile-workflows";
+import { daemon, daemonResume, daemonStatus } from "./commands/daemon";
 import { installDaemonService, uninstallDaemonService } from "./commands/daemon-service";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
 import { guide } from "./commands/guide";
+import { harnessInstall, harnessStatus, harnessUninstall } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
@@ -143,11 +145,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
-          "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" },
+          "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
-          test: { type: "boolean" },
+          harness: { type: "string" },
           interval: { type: "string" },
+          test: { type: "boolean" },
+          out: { type: "string" }, name: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
@@ -168,6 +172,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     const interactive =
       (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "apply" && !(values["by-chat"] ?? false) && (Boolean(values.confirm) || ctx.prompter.isInteractive())) ||
+      (positionals[0] === "daemon" && positionals[1] === "resume" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "reject" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "roles" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "unblock" && !(values["by-chat"] ?? false)) ||
@@ -202,6 +207,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "board": out(board(c)); break;
+      case "compile-workflows":
+        out(compileWorkflows(resolve(need(a, "workflows.md path")), {
+          out: values.out,
+          name: values.name,
+        }));
+        break;
       case "daemon": {
         if (a === "install") {
           out(installDaemonService(c, { dryRun: values["dry-run"] }));
@@ -211,11 +222,19 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           out(uninstallDaemonService(c, { dryRun: values["dry-run"] }));
           break;
         }
+        if (a === "resume") {
+          out(await daemonResume(c, need(b, "resume target"), {
+            byChat: values["by-chat"] ?? false,
+            quote: values.quote,
+            confirm: values.confirm,
+          }));
+          break;
+        }
         if (a === "status") {
           out(daemonStatus(c));
           break;
         }
-        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status | efk daemon install [--dry-run] | efk daemon uninstall [--dry-run]", "Run `efk --help`.");
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status | efk daemon resume <role|all|budget> [--by-chat --quote <text> --confirm <token>] | efk daemon install [--dry-run] | efk daemon uninstall [--dry-run]", "Run `efk --help`.");
         const rawActor = process.env.EFK_ACTOR;
         if (rawActor) {
           const parsed = parseActor(rawActor);
@@ -252,6 +271,21 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
         out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"] }));
         break;
+      }
+      case "harness": {
+        if (a === undefined || a === "--json") {
+          out(harnessStatus(c));
+          break;
+        }
+        if (a === "install") {
+          out(harnessInstall(c, { harness: values.harness, dryRun: values["dry-run"] }));
+          break;
+        }
+        if (a === "uninstall") {
+          out(harnessUninstall(c, { harness: values.harness, dryRun: values["dry-run"] }));
+          break;
+        }
+        throw new EfkError("USAGE", "usage: efk harness [--json] | efk harness install [--harness <id>] [--dry-run] | efk harness uninstall [--harness <id>] [--dry-run]", "Run `efk --help`.");
       }
       case "history": {
         const rows = history(c, { taskId: values.task, planId: values.plan });
@@ -310,14 +344,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "plan":
         if (a === "add") {
-          out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
+          out({ plan_id: planAdd(c, resolve(need(b, "plan file")), { responsesFile: values.responses ? resolve(values.responses) : undefined }) });
           break;
         }
         if (a === "review") {
           out(await planReview(c, need(b, "plan id"), { allowUnknownAuthor: values["allow-unknown-author"] }));
           break;
         }
-        throw new EfkError("USAGE", "usage: efk plan add <file> | efk plan review <plan_id>", "Run `efk --help`.");
+        throw new EfkError("USAGE", "usage: efk plan add <file> [--responses <file>] | efk plan review <plan_id>", "Run `efk --help`.");
       case "reject": {
         out(await reject(c, need(a, "plan_id or run_id"), {
           reason: values.reason,

@@ -46,10 +46,18 @@ async function submitAttempt(ctx: ReturnType<typeof mkCtx>, pass: boolean): Prom
   writeFileSync(join(dir, "test-report.json"), JSON.stringify({ passed: pass ? 1 : 0, failed: pass ? 0 : 1 }));
   writeFileSync(join(dir, "patch.diff"), "+++ b/src/a.ts\n");
   writeFileSync(join(dir, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: "a".repeat(40) }));
-  writeFileSync(join(ctx.root, ".factory/runs", run, "result.json"), JSON.stringify({
+  const attempt = Number(run.split("-a").at(-1) ?? "1");
+  const result: Record<string, unknown> = {
     summary: pass ? "ok" : "fail",
     artifacts: [`.factory/artifacts/${run}/test-report.json`, `.factory/artifacts/${run}/patch.diff`, `.factory/artifacts/${run}/pr.json`],
-  }));
+  };
+  if (attempt > 1 && !pass) {
+    result.responses = [
+      { id: "L1:tests-pass", action: "FIX", note: "fixed check" },
+      { id: "L2:R1", action: "FIX", note: "fixed rubric issue" },
+    ];
+  }
+  writeFileSync(join(ctx.root, ".factory/runs", run, "result.json"), JSON.stringify(result));
   expect((await cli(ctx, "submit", run)).code).toBe(0);
 
   const verdict = join(ctx.root, `verdict-${run}.json`);
@@ -190,6 +198,7 @@ describe("self-40 human command registry", () => {
     expect(human).toEqual([
       "apply <draft>",
       "approve <plan>",
+      "daemon resume <role|all|budget>",
       "reject <plan_id|run_id>",
       "release <run>",
       "roles approve <id>",
@@ -205,6 +214,7 @@ describe("self-40 human command registry", () => {
 
     const ctx = await factory("chat");
     expect(errCode(await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_CONFIRM_REQUIRED");
+    expect(errCode(await cli(ctx, "daemon", "resume", "all", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_CONFIRM_REQUIRED");
     expect(errCode(await cli(ctx, "release", "missing-run", "--by-chat", "--quote", "yes", "--confirm", "abcd1234"))).toBe("RUN_NOT_FOUND");
     expect(errCode(await cli(ctx, "roles", "approve", "engineer", "--by-chat", "--quote", "yes"))).toBe("APPROVAL_CONFIRM_REQUIRED");
     expect(errCode(await cli(ctx, "unblock", "missing.task", "--by-chat", "--quote", "yes", "--confirm", "abcd1234"))).toBe("INVALID_STATE");

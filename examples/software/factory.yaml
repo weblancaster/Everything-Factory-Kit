@@ -3,12 +3,20 @@ index: |
   # software factory
   Plan a change, build it with tests, review it, release it as a draft.
 roles:
-  - { id: tech-lead, stage: PLAN }
+  - { id: tech-lead, stage: PLAN, adapter: plan-agent, env_allow: [PATH] }
   - { id: engineer, stage: PRODUCE }
   - { id: reviewer, stage: VERIFY }
   - { id: releaser, stage: RELEASE }
 checks:
   - { id: tests-pass, kind: script, command: "efk exec .factory/checks/tests-pass.ts", timeout_sec: 20, file: checks/tests-pass.ts }
+adapters:
+  plan-agent: { mode: run, worker_cmd: "true", model: "copilot/claude-sonnet-4" }
+plan_review:
+  adapter: plan-agent
+  required: false
+  lenses:
+    - { id: readiness, standard: builtin:readiness }
+    - { id: software, standard: plan-review/software.yaml }
 budgets: { claim_ttl_sec: 3600 }
 tiers:
   rules:

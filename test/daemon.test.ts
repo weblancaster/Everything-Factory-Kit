@@ -78,19 +78,23 @@ fi
 
     const eventsBeforeDaemon = readEvents(ctx).length;
 
-    // Run daemon with --once
-    const res = await cli(ctx, "daemon", "--once");
-    expect(res.code).toBe(0);
-    expect(JSON.parse(res.out)).toEqual({ ok: true });
+    // Run daemon with --once across three ticks (produce -> verify -> release)
+    const res1 = await cli(ctx, "daemon", "--once");
+    expect(res1.code).toBe(0);
+    expect(JSON.parse(res1.out)).toEqual({ ok: true });
+    const res2 = await cli(ctx, "daemon", "--once");
+    expect(res2.code).toBe(0);
+    const res3 = await cli(ctx, "daemon", "--once");
+    expect(res3.code).toBe(0);
 
-    // Check heartbeat
+    // Check heartbeat from the last tick
     const hb = readDaemonHeartbeat(ctx);
     expect(hb).not.toBeNull();
     expect(hb!.ticks).toBe(1);
-    expect(hb!.last_tick.runs).toBeGreaterThanOrEqual(1);
+    expect(hb!.last_tick.runs).toBeGreaterThanOrEqual(0);
     expect(hb!.last_tick.releases).toBe(1);
 
-    // Task is now released!
+    // Task is now released
     const board = replay(readEvents(ctx));
     expect(board.tasks[`${planId}.build`]?.status).toBe("released");
 
@@ -202,13 +206,17 @@ fi
     cfg.adapters["pi-review"].worker_cmd = workerScript;
     writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
-    // Tick 1 processes first task (p1.build)
+    // Tick 1: produce first task
     const res1 = await cli(ctx, "daemon", "--once");
     expect(res1.code).toBe(0);
 
-    // Tick 2 processes second task (p2.build)
+    // Tick 2: produce second task + verify first task
     const res2 = await cli(ctx, "daemon", "--once");
     expect(res2.code).toBe(0);
+
+    // Tick 3: verify second task
+    const res3 = await cli(ctx, "daemon", "--once");
+    expect(res3.code).toBe(0);
 
     const board = replay(readEvents(ctx));
     // Both must be verified_pass, but NOT released
@@ -456,7 +464,7 @@ fi
         "plan-agent": {
           mode: "run",
           model: "copilot/claude-3.5-sonnet",
-          worker_cmd: `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"}],"findings":[]}\nJSON`,
+          worker_cmd: `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"plan.yaml:1"},{"id":"PR-2","score":1,"citation":"plan.yaml:2"},{"id":"PR-3","score":1,"citation":"plan.yaml:3"},{"id":"PR-4","score":1,"citation":"plan.yaml:4"},{"id":"PR-5","score":1,"citation":"plan.yaml:5"},{"id":"PR-6","score":1,"citation":"plan.yaml:6"},{"id":"PR-7","score":1,"citation":"plan.yaml:7"},{"id":"PR-8","score":1,"citation":"plan.yaml:8"}],"findings":[]}\nJSON`,
         },
       };
       d.plan_review = { adapter: "plan-agent", required: true };
@@ -498,6 +506,28 @@ fi
     expect(hb?.last_tick.plan_reviews).toBe(1);
   });
 
+  test("AC-5: daemon skips capped plan reviews with zero review/error counts", async () => {
+    const ctx = mkCtx({ model: "copilot/gpt-4o" });
+    const draftPath = draft(ctx, (d) => {
+      d.adapters = {
+        "plan-agent": {
+          mode: "run",
+          model: "copilot/claude-3.5-sonnet",
+          worker_cmd: `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"severity":"blocker","text":"fail"}]}\nJSON`,
+        },
+      };
+      d.plan_review = { adapter: "plan-agent", required: true, max_rounds: 2 };
+    });
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+    expect((await cli(ctx, "plan", "add", writePlan(ctx, "plan.yaml", (s) => s.replace("id: p1", "id: pcap")))).code).toBe(0);
+    expect((JSON.parse((await cli(ctx, "plan", "review", "pcap")).out) as { verdict: string }).verdict).toBe("fail");
+    expect((JSON.parse((await cli(ctx, "plan", "review", "pcap")).out) as { verdict: string }).verdict).toBe("fail");
 
+    const res = await cli(ctx, "daemon", "--once");
+    expect(res.code).toBe(0);
+    const hb = readDaemonHeartbeat(ctx);
+    expect(hb?.last_tick.plan_reviews).toBe(0);
+    expect(hb?.last_tick.errors).toEqual([]);
+  });
 
 });

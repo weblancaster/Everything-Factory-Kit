@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
 import { assertConfirm, humanApprovalProof, type ApprovalProof } from "../challenge";
@@ -100,6 +100,102 @@ export function sanitizeEvidence(raw: unknown, rubricIds: string[]): { evidence:
   return { evidence, warnings };
 }
 
+type ArtifactSpec = { rel: string; abs: string; isDir: boolean };
+
+type CitationRef = { path: string; startLine?: number; endLine?: number };
+
+const normalizeRel = (p: string): string => p.replaceAll("\\", "/").replace(/^\.\//, "");
+
+function artifactSpecs(ctx: Ctx, artifacts: string[]): ArtifactSpec[] {
+  return artifacts.flatMap((a) => {
+    const rel = normalizeRel(a);
+    const absPath = fpath(ctx, "..", rel);
+    if (!existsSync(absPath)) return [];
+    const st = statSync(absPath);
+    return [{ rel, abs: absPath, isDir: st.isDirectory() }];
+  });
+}
+
+function listFilesUnder(absDir: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      const st = statSync(full);
+      if (st.isDirectory()) walk(full);
+      else out.push(full);
+    }
+  };
+  walk(absDir);
+  return out;
+}
+
+function citableArtifactPaths(ctx: Ctx, specs: ArtifactSpec[]): string[] {
+  const out = new Set<string>();
+  for (const s of specs) {
+    if (!s.isDir) {
+      out.add(s.rel);
+      continue;
+    }
+    for (const file of listFilesUnder(s.abs)) {
+      out.add(normalizeRel(relative(ctx.root, file)));
+    }
+  }
+  return [...out].sort();
+}
+
+function parseCitationRef(citation: string): CitationRef | null {
+  const m = /^([^:\n]+?)(?::([0-9]+)(?:-([0-9]+))?)?$/.exec(citation.trim());
+  if (!m) return null;
+  const path = normalizeRel(m[1] ?? "");
+  if (!path) return null;
+  const startLine = m[2] ? Number(m[2]) : undefined;
+  const endLine = m[3] ? Number(m[3]) : undefined;
+  if (startLine !== undefined && (!Number.isInteger(startLine) || startLine < 1)) return null;
+  if (endLine !== undefined && (!Number.isInteger(endLine) || endLine < startLine!)) return null;
+  return { path, ...(startLine !== undefined ? { startLine } : {}), ...(endLine !== undefined ? { endLine } : {}) };
+}
+
+function fileLineCount(absPath: string): number {
+  const body = readFileSync(absPath, "utf8");
+  if (body.length === 0) return 0;
+  return body.split("\n").length;
+}
+
+function artifactFilesForHash(ctx: Ctx, artifacts: string[]): string[] {
+  const files: string[] = [];
+  for (const rel of artifacts.map((a) => normalizeRel(a))) {
+    const absPath = fpath(ctx, "..", rel);
+    if (!existsSync(absPath)) continue;
+    const st = statSync(absPath);
+    if (st.isDirectory()) {
+      files.push(...listFilesUnder(absPath));
+    } else {
+      files.push(absPath);
+    }
+  }
+  return files.sort();
+}
+
+function resolvesArtifactCitation(ctx: Ctx, citation: string, specs: ArtifactSpec[]): boolean {
+  const parsed = parseCitationRef(citation);
+  if (!parsed) return false;
+  const hit = specs.find((s) => {
+    if (!s.isDir) return parsed.path === s.rel;
+    if (!(parsed.path === s.rel || parsed.path.startsWith(`${s.rel}/`))) return false;
+    const targetAbs = resolve(fpath(ctx, "..", parsed.path));
+    const relToDir = relative(s.abs, targetAbs);
+    return relToDir === "" || (!relToDir.startsWith("..") && !isAbsolute(relToDir));
+  });
+  if (!hit) return false;
+  const targetAbs = resolve(fpath(ctx, "..", parsed.path));
+  if (!existsSync(targetAbs) || statSync(targetAbs).isDirectory()) return false;
+  if (parsed.startLine === undefined) return true;
+  const max = fileLineCount(targetAbs);
+  const end = parsed.endLine ?? parsed.startLine;
+  return parsed.startLine <= max && end <= max;
+}
+
 function prevAttemptErrorCode(ctx: Ctx, run: string): string {
   const ev = readEvents(ctx)
     .filter((e) => e.run_id === run && typeof e.error_code === "string" && e.error_code.trim() !== "")
@@ -152,43 +248,40 @@ function prevAttemptRejection(ctx: Ctx, run: string): string | null {
   return ev?.reason ? scrubString(ev.reason) : null;
 }
 
-function previousAttemptSection(ctx: Ctx, run: string): string {
-  const head = `## Previous attempt (${run})\n`;
+type VerdictFailures = { l1?: { id?: unknown; code?: unknown }[]; l2?: { id?: unknown; score?: unknown; citation?: unknown }[] };
+
+type RetryFailure = { id: string; detail: string };
+
+function previousAttemptFailures(ctx: Ctx, run: string): RetryFailure[] {
   const isConflict = prevAttemptHasMergeConflict(ctx, run);
-  const conflictLine =
-    "- merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR";
   const rejectionReason = prevAttemptRejection(ctx, run);
   const verdictPath = fpath(ctx, "runs", run, "verdict.json");
   if (!existsSync(verdictPath)) {
-    if (isConflict) return `${head}\n${conflictLine}\n`;
-    if (rejectionReason) return `${head}\n- human rejected: ${rejectionReason}\n`;
-    return `${head}\n- ended without a verdict: ${prevAttemptErrorCode(ctx, run)}\n`;
+    if (isConflict) {
+      return [{
+        id: "CONFLICT:main",
+        detail: "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR",
+      }];
+    }
+    if (rejectionReason) return [{ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` }];
+    return [{ id: `ERR:${prevAttemptErrorCode(ctx, run)}`, detail: "ended without a verdict" }];
   }
 
-  type Verdict = { l1?: { id?: unknown; code?: unknown }[]; l2?: { id?: unknown; score?: unknown; citation?: unknown }[] };
-  let verdict: Verdict = {};
+  let verdict: VerdictFailures = {};
   try {
-    verdict = JSON.parse(readFileSync(verdictPath, "utf8")) as Verdict;
+    verdict = JSON.parse(readFileSync(verdictPath, "utf8")) as VerdictFailures;
   } catch {
     verdict = {};
   }
 
-  const lines: string[] = [];
-  if (isConflict) lines.push(conflictLine);
-  if (rejectionReason) lines.push(`- human rejected: ${rejectionReason}`);
-  const prevPr = fpath(ctx, "artifacts", run, "pr.json");
-  if (existsSync(prevPr)) {
-    try {
-      const pr = JSON.parse(readFileSync(prevPr, "utf8")) as unknown;
-      if (isObj(pr)) {
-        if (typeof pr.number === "number") lines.push(`- PR number: ${pr.number}`);
-        if (typeof pr.branch === "string" && pr.branch.trim() !== "") lines.push(`- PR branch: ${pr.branch}`);
-        if (typeof pr.head_sha === "string" && pr.head_sha.trim() !== "") lines.push(`- PR head_sha: ${pr.head_sha}`);
-      }
-    } catch {
-      /* ignore malformed pr.json */
-    }
+  const failures: RetryFailure[] = [];
+  if (isConflict) {
+    failures.push({
+      id: "CONFLICT:main",
+      detail: "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR",
+    });
   }
+  if (rejectionReason) failures.push({ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` });
 
   const l2 = Array.isArray(verdict.l2) ? verdict.l2 : [];
   for (const c of l2) {
@@ -196,7 +289,7 @@ function previousAttemptSection(ctx: Ctx, run: string): string {
     const score = typeof c.score === "number" ? c.score : null;
     if (!id || score === 1) continue;
     const citation = typeof c.citation === "string" ? scrubString(c.citation) : "";
-    lines.push(`- ${id}: ${citation}`);
+    failures.push({ id: `L2:${id}`, detail: citation === "" ? "score 0" : citation });
   }
 
   const l1 = Array.isArray(verdict.l1) ? verdict.l1 : [];
@@ -204,10 +297,39 @@ function previousAttemptSection(ctx: Ctx, run: string): string {
     const id = typeof c.id === "string" ? c.id : null;
     const code = typeof c.code === "number" ? c.code : null;
     if (!id || code === null || code === 0) continue;
-    lines.push(`- ${id}: exit ${code}`);
+    failures.push({ id: `L1:${id}`, detail: `exit ${code}` });
   }
 
-  return `${head}\n${lines.length > 0 ? `${lines.join("\n")}\n` : "- no recorded failures\n"}`;
+  return failures;
+}
+
+function previousAttemptFailureIds(ctx: Ctx, run: string): string[] {
+  return previousAttemptFailures(ctx, run).map((f) => f.id);
+}
+
+export function retryResponsesInstruction(ids: string[]): string {
+  const example = {
+    responses: ids.map((id) => ({ id, action: "FIX" as const, note: "describe what you changed" })),
+  };
+  return [
+    "",
+    "Add `responses` to result.json for retry submit:",
+    '- Include exactly one entry per id listed above using {"id","action":"FIX"|"CONTEST","note","citation"}.',
+    "- Use action CONTEST only when you are disputing a retry id and include a non-empty citation.",
+    "- CONTEST is not allowed for ids that start with HUMAN:, ERR:, or CONFLICT:.",
+    "- Example (fill in each note before submit):",
+    "```json",
+    JSON.stringify(example, null, 2),
+    "```",
+  ].join("\n");
+}
+
+export function previousAttemptSection(ctx: Ctx, run: string): string {
+  const head = `## Previous attempt (${run})\n`;
+  const failures = previousAttemptFailures(ctx, run);
+  if (failures.length === 0) return `${head}\n- no recorded failures\n`;
+  const ids = failures.map((f) => f.id);
+  return `${head}\n${failures.map((f) => `- ${f.id}: ${f.detail}`).join("\n")}\n${retryResponsesInstruction(ids)}\n`;
 }
 
 export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
@@ -297,7 +419,7 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
   });
 }
 
-/** Verifier capsule = rubric + result + artifact paths. progress.md and the producer capsule are never read. */
+/** Verifier capsule = rubric + result. In artifact citation mode it also includes citation rules and citable paths. */
 function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const nowMs = ctx.now().getTime();
   const t = Object.values(tx.board().tasks)
@@ -313,6 +435,8 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const run = t.run_id;
   const leaseExpiresAt = new Date(nowMs + tx.cfg.budgets.wall_sec * 1000).toISOString();
   const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[]; evidence?: Record<string, string> };
+  const specs = artifactSpecs(ctx, result.artifacts);
+  const mode = tx.cfg.verify.citations;
   const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
   const parsedRubric = JSON.parse(rubric) as { criteria?: Array<{ id: string }> };
   const rubricIds = (parsedRubric.criteria ?? []).map((c) => c.id);
@@ -328,10 +452,20 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
       evidenceSection = `## Producer-claimed evidence (verify each claim; do not trust it)\n\n${lines.join("\n")}\n\n`;
     }
   }
+  const artifactModeSection = mode === "artifact"
+    ? (() => {
+      const listed = citableArtifactPaths(ctx, specs);
+      const paths = listed.length > 0 ? listed.map((p) => `- ${p}`).join("\n") : "- (none)";
+      return `## Citation rule (artifact mode)\n\nA criterion can score 1 only when its citation matches <path>[:<line>[-<line>]], resolves to a listed artifact path (or a file under a listed artifact directory), and any cited lines exist in that file.\n\n## Citable artifact paths\n\n${paths}\n\n`;
+    })()
+    : "";
+  const retryContestGuidance = t.attempt > 1
+    ? "A CONTEST response is valid only if its citation supports it; otherwise score the criterion 0.\n\n"
+    : "";
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
     path,
-    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\nArtifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${evidenceSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n## Artifact paths\n\n${result.artifacts.map((a) => `- ${a}`).join("\n")}\n`,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\n${retryContestGuidance}Artifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${artifactModeSection}${evidenceSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n`,
   );
   tx.emit({ event: "review_claimed", ...base(t), status: "submitted", lease_expires_at: leaseExpiresAt });
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
@@ -404,6 +538,39 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     if (!isObj(r) || typeof r.summary !== "string" || !Array.isArray(r.artifacts) || !r.artifacts.every((a) => typeof a === "string"))
       throw invalid('must be {"summary": string, "artifacts": string[]}');
 
+    const responsesInvalid = (why: string) => new EfkError("RESPONSES_INCOMPLETE", `result.json responses ${why}`, "Answer each retry id exactly once using FIX or CONTEST (with citation for CONTEST), then submit again.");
+    if (t.attempt > 1) {
+      const prevRun = `${t.task_id}-a${t.attempt - 1}`;
+      const requiredIds = previousAttemptFailureIds(ctx, prevRun);
+      const required = new Set(requiredIds);
+      const seen = new Map<string, number>();
+      const raw = "responses" in r ? r.responses : undefined;
+      const responses = raw === undefined ? [] : raw;
+      if (!Array.isArray(responses)) throw responsesInvalid("must be an array when present");
+      for (const item of responses) {
+        if (!isObj(item)) throw responsesInvalid("contains a non-object entry");
+        const id = typeof item.id === "string" ? item.id.trim() : "";
+        const action = item.action;
+        const note = item.note;
+        const citation = item.citation;
+        if (id === "") throw responsesInvalid("contains an entry with empty id");
+        if (!required.has(id)) throw responsesInvalid(`includes unknown id ${id}`);
+        if (action !== "FIX" && action !== "CONTEST") throw responsesInvalid(`for ${id} must use action FIX or CONTEST`);
+        if (typeof note !== "string" || note.trim() === "") throw responsesInvalid(`for ${id} must include a non-empty note`);
+        if (action === "CONTEST") {
+          if (id.startsWith("HUMAN:") || id.startsWith("ERR:") || id.startsWith("CONFLICT:")) {
+            throw responsesInvalid(`for ${id} cannot use CONTEST`);
+          }
+          if (typeof citation !== "string" || citation.trim() === "") throw responsesInvalid(`for ${id} must include a non-empty citation when action is CONTEST`);
+        }
+        seen.set(id, (seen.get(id) ?? 0) + 1);
+      }
+      for (const id of requiredIds) {
+        const n = seen.get(id) ?? 0;
+        if (n !== 1) throw responsesInvalid(`must include exactly one response for ${id}`);
+      }
+    }
+
     if ("evidence" in r && r.evidence !== undefined) {
       const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
       const rubricIds = (spec?.rubric ?? []).map((x) => x.id);
@@ -450,7 +617,7 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     }
 
     const tier = effectiveTier(tx.cfg, t.tier as never, t.role, [], artifacts);
-    const artHash = sha256Files(artifacts.map((a) => fpath(ctx, "..", a)));
+    const artHash = sha256Files(artifactFilesForHash(ctx, artifacts));
     if (prPath && prBytes !== null && readFileSync(prPath, "utf8") !== prBytes) throw invalid("pr.json changed during submit");
     tx.emit({
       event: "submitted", ...base(t), tier, status: "submitted",
@@ -468,7 +635,8 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
   });
 }
 
-type Verdict = { criteria: { id: string; score: number; citation: string }[] };
+type VerdictCriterion = { id: string; score: number; citation: string; citation_unresolved?: true };
+type Verdict = { criteria: VerdictCriterion[] };
 
 export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number, usage?: Usage | null): { pass: boolean } {
   // Phase 1: Pre-phase under the board lock (short mutate).
@@ -478,7 +646,7 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
     assertPlanIntact(ctx, t.plan_id);
     assertContract(ctx, tx, t);
     const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
-    const artifactsSha = sha256Files(result.artifacts.map((a) => fpath(ctx, "..", a)));
+    const artifactsSha = sha256Files(artifactFilesForHash(ctx, result.artifacts));
     if (artifactsSha !== tx.board().tasks[t.task_id]?.artifacts_sha256) {
       tx.endAttempt(t, "TAMPER_DETECTED");
       throw new EfkError("TAMPER_DETECTED", "artifacts changed after submit.", "The attempt was ended. Run `efk next` again.");
@@ -494,6 +662,8 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       checks: spec?.checks ?? [],
       rubric: spec?.rubric ?? [],
       cfgChecks: tx.cfg.checks,
+      artifacts: result.artifacts,
+      citationMode: tx.cfg.verify.citations,
     };
   });
 
@@ -536,12 +706,22 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       /* unreadable verdict file scores nothing, so any rubric criterion fails */
     }
     const finalUsage = usage ?? reviewUsage;
+    const specs = artifactSpecs(ctx, pre.artifacts);
+    const reviewedCriteria: VerdictCriterion[] = verdict.criteria.map((row) => {
+      if (pre.citationMode !== "artifact") return row;
+      const needsCitation = row.score === 1 && typeof row.citation === "string" && row.citation.trim() !== "";
+      if (!needsCitation) return row;
+      if (resolvesArtifactCitation(ctx, row.citation, specs)) return row;
+      return { ...row, score: 0, citation_unresolved: true };
+    });
     const l2Pass = pre.rubric.every((c) => {
-      const s = verdict.criteria.find((x) => x.id === c.id);
-      return s !== undefined && s.score === 1 && typeof s.citation === "string" && s.citation.trim() !== "";
+      const s = reviewedCriteria.find((x) => x.id === c.id);
+      if (!s || s.score !== 1 || typeof s.citation !== "string" || s.citation.trim() === "") return false;
+      if (pre.citationMode !== "artifact") return true;
+      return resolvesArtifactCitation(ctx, s.citation, specs);
     });
     const pass = l1Pass && l2Pass;
-    writeFileSync(fpath(ctx, "runs", run, "verdict.json"), `${JSON.stringify({ pass, l1, l2: verdict.criteria }, null, 2)}\n`);
+    writeFileSync(fpath(ctx, "runs", run, "verdict.json"), `${JSON.stringify({ pass, l1, l2: reviewedCriteria }, null, 2)}\n`);
     if (pass) {
       tx.emit({
         event: "verified_pass", ...base(t), status: "verified_pass", gate_status: "pass", duration_ms: durationMs ?? null,

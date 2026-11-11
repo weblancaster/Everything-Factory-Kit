@@ -122,7 +122,28 @@ export function writeFactoryConfig(
     ...(requires_pr ? { requires_pr } : {}),
   }));
   const { index, ...rest } = raw;
-  writeFileSync(fpath(ctx, "efk.yaml"), `${JSON.stringify({ ...rest, roles, checks }, null, 2)}\n`);
+
+  let planReviewOut = (typeof rest.plan_review === "object" && rest.plan_review !== null) ? { ...(rest.plan_review as Record<string, unknown>) } : undefined;
+  if (planReviewOut && Array.isArray(planReviewOut.lenses)) {
+    planReviewOut.lenses = planReviewOut.lenses.map((lens) => {
+      if (typeof lens !== "object" || lens === null) return lens;
+      const row = lens as Record<string, unknown>;
+      if (typeof row.standard !== "string" || row.standard.startsWith("builtin:")) return row;
+      const src = resolve(dirname(draftPath), row.standard);
+      const dest = join(ctx.root, ".factory", row.standard);
+      mkdirSync(dirname(dest), { recursive: true });
+      copyFileSync(src, dest);
+      return row;
+    });
+  }
+
+  const out = {
+    ...rest,
+    ...(planReviewOut ? { plan_review: planReviewOut } : {}),
+    roles,
+    checks,
+  };
+  writeFileSync(fpath(ctx, "efk.yaml"), `${JSON.stringify(out, null, 2)}\n`);
   result.efkYamlWritten = true;
 
   // Write FACTORY.md
@@ -179,5 +200,10 @@ export function initExample(ctx: Ctx, name: string): void {
   writeFileSync(draftPath, ex["factory.yaml"]);
   mkdirSync(checkDir, { recursive: true });
   for (const [file, content] of Object.entries(ex.checks)) writeFileSync(join(checkDir, file), content);
+  for (const [file, content] of Object.entries(ex.files)) {
+    const full = join(ctx.root, file);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
   init(ctx, draftPath);
 }

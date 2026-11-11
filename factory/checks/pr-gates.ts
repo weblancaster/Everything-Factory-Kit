@@ -64,6 +64,26 @@ function main(dir: string): number {
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).stdout.trim();
   if (head !== currentHead) return fail(`CHECKOUT_HEAD_MISMATCH checkout=${head} expected=${currentHead}`);
 
+  const fetchMain = spawnSync("git", ["fetch", "--quiet", "origin", "main:refs/remotes/origin/main"], { cwd: dir, encoding: "utf8" });
+  if (fetchMain.status !== 0) return fail(`FETCH_MAIN_FAILED exit ${fetchMain.status}`);
+
+  const mergeTrial = spawnSync("git", ["merge", "--no-commit", "--no-ff", "origin/main"], { cwd: dir, encoding: "utf8" });
+  if (mergeTrial.status !== 0) {
+    const conflictsOut = spawnSync("git", ["diff", "--name-only", "--diff-filter=U"], { cwd: dir, encoding: "utf8" }).stdout;
+    spawnSync("git", ["merge", "--abort"], { cwd: dir, encoding: "utf8" });
+    const conflicts = conflictsOut.split("\n").map((s) => s.trim()).filter(Boolean);
+    return fail(`CONFLICTS_WITH_MAIN ${conflicts.join(",")}`);
+  }
+
+  const hasMergeHead = spawnSync("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { cwd: dir, encoding: "utf8" });
+  if (hasMergeHead.status === 0) {
+    const abortMerge = spawnSync("git", ["merge", "--abort"], { cwd: dir, encoding: "utf8" });
+    if (abortMerge.status !== 0) return fail(`MERGE_ABORT_FAILED exit ${abortMerge.status}`);
+  }
+
+  const afterMergeHead = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).stdout.trim();
+  if (afterMergeHead !== currentHead) return fail(`HEAD_MOVED_DURING_TRIAL_MERGE head=${afterMergeHead} expected=${currentHead}`);
+
   const fd = logPath ? openSync(logPath, "a") : null;
   const r = spawnSync("sh", ["-c", STEPS], { cwd: dir, timeout: STEP_TIMEOUT_MS, stdio: ["ignore", fd ?? "ignore", fd ?? "ignore"] });
   if (fd !== null) closeSync(fd);

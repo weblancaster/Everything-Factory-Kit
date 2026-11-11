@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { modelFamily } from "../src/commands/doctor";
@@ -56,14 +56,14 @@ const run = (
   });
 
 describe("worktree worker", () => {
-  test("AC-1 build: cwd is .worktrees/<run> on branch efk/run-<run>", () => {
+  test("build: cwd is .worktrees/<run> on branch efk/run-<run>", () => {
     const f = fixture();
     expect(run(f, "build").code).toBe(0);
     const [cwd, branch] = readFileSync(f.log, "utf8").trim().split("\n");
     expect(cwd).toBe(join(f.root, ".worktrees", "r1"));
     expect(branch).toBe("efk/run-r1");
   });
-  test("AC-2 review: HEAD equals origin/<branch from pr.json>", () => {
+  test("review: HEAD equals origin/<branch from pr.json>", () => {
     const f = fixture();
     writeFileSync(join(f.artifacts, "pr.json"), JSON.stringify({ number: 1, branch: "x", head_sha: "0".repeat(40) }));
     expect(run(f, "review").code).toBe(0);
@@ -136,7 +136,7 @@ describe("worktree worker", () => {
     await p.exited;
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r_term");
   });
-  test("AC-3 cleanup and AC-4 exit code, for exit 0, 1 and 7", () => {
+  test("cleanup and exit code, for exit 0, 1 and 7", () => {
     for (const code of [0, 1, 7]) {
       const f = fixture();
       expect(run(f, "build", { stubExit: code }).code).toBe(code);
@@ -144,7 +144,7 @@ describe("worktree worker", () => {
     }
   });
 
-  test("stale git setup lock is reclaimed", () => {
+  test("AC-3: stale git setup lock with dead pid is reclaimed immediately", () => {
     const f = fixture();
     const lockDir = join(f.root, ".worktrees", ".git.lock");
     mkdirSync(lockDir, { recursive: true });
@@ -155,7 +155,35 @@ describe("worktree worker", () => {
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
   });
 
-  test("concurrent workers with different run ids both succeed", async () => {
+  test("AC-2: lock dir without pid waits when fresh and is reclaimed when older than 10s", async () => {
+    const f = fixture();
+    const lockDir = join(f.root, ".worktrees", ".git.lock");
+    mkdirSync(lockDir, { recursive: true });
+
+    const now = new Date();
+    utimesSync(lockDir, now, new Date(Date.now() - 1_000));
+
+    const p = Bun.spawn([SCRIPT, "build", f.root, f.runDir, f.artifacts, "--", f.stub], {
+      cwd: f.root,
+      env: { ...process.env, EFK_RUN_ID: "r_wait" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    await new Promise((r) => setTimeout(r, 700));
+    expect(existsSync(lockDir)).toBe(true);
+    expect(existsSync(f.log)).toBe(false);
+
+    const staleTime = new Date(Date.now() - 12_000);
+    utimesSync(lockDir, staleTime, staleTime);
+
+    const code = await p.exited;
+    expect(code).toBe(0);
+    expect(existsSync(lockDir)).toBe(false);
+    expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r_wait");
+  });
+
+  test("AC-1: six concurrent workers with different run ids all succeed without lock-write or ref-lock errors", async () => {
     const f = fixture();
     const slowStub = join(f.base, "slow_stub.sh");
     writeFileSync(slowStub, "#!/bin/sh\nsleep 1\n");
@@ -169,17 +197,105 @@ describe("worktree worker", () => {
         stderr: "pipe",
       });
 
-    const p1 = spawnWorker("r1");
-    const p2 = spawnWorker("r2");
-    const [code1, code2] = await Promise.all([p1.exited, p2.exited]);
+    const workers = ["r1", "r2", "r3", "r4", "r5", "r6"].map((runId) => ({ runId, proc: spawnWorker(runId) }));
+    const codes = await Promise.all(workers.map(({ proc }) => proc.exited));
+    expect(codes).toEqual([0, 0, 0, 0, 0, 0]);
 
-    expect(code1).toBe(0);
-    expect(code2).toBe(0);
+    const stderr = (await Promise.all(workers.map(({ proc }) => new Response(proc.stderr).text()))).join("\n");
+    expect(stderr).not.toContain("cannot lock ref");
+    expect(stderr).not.toContain("failed to write lock pid");
 
-    const err = `${await new Response(p1.stderr).text()}\n${await new Response(p2.stderr).text()}`;
-    expect(err).not.toContain("cannot lock ref");
+    const worktrees = git(f.root, "worktree", "list");
+    for (const { runId } of workers) {
+      expect(worktrees).not.toContain(`.worktrees/${runId}`);
+    }
+  });
+
+  test("AC-1: GNU-like stat fallback does not crash and stale pid-less lock is reclaimed", () => {
+    const f = fixture();
+    const lockDir = join(f.root, ".worktrees", ".git.lock");
+    mkdirSync(lockDir, { recursive: true });
+
+    const staleTime = new Date(Date.now() - 12_000);
+    utimesSync(lockDir, staleTime, staleTime);
+
+    const fakeBin = join(f.base, "fake-bin");
+    mkdirSync(fakeBin);
+    const fakeStat = join(fakeBin, "stat");
+    const staleEpoch = String(Math.floor(staleTime.getTime() / 1000));
+    writeFileSync(
+      fakeStat,
+      `#!/bin/sh
+if [ "$1" = "-f" ] && [ "$2" = "%m" ]; then
+  echo "?"
+  exit 0
+fi
+if [ "$1" = "-c" ] && [ "$2" = "%Y" ]; then
+  echo "${staleEpoch}"
+  exit 0
+fi
+echo "unexpected args: $*" >&2
+exit 2
+`,
+    );
+    chmodSync(fakeStat, 0o755);
+
+    const r = run(f, "build", { env: { PATH: `${fakeBin}:${process.env.PATH ?? ""}` } });
+    expect(r.code).toBe(0);
+    expect(existsSync(lockDir)).toBe(false);
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
-    expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r2");
+  });
+
+  test("AC-2: non-numeric stat output keeps waiting without arithmetic crash", async () => {
+    const f = fixture();
+    const lockDir = join(f.root, ".worktrees", ".git.lock");
+    mkdirSync(lockDir, { recursive: true });
+
+    const fakeBin = join(f.base, "fake-bin");
+    mkdirSync(fakeBin);
+    const fakeStat = join(fakeBin, "stat");
+    writeFileSync(
+      fakeStat,
+      `#!/bin/sh
+if [ "$1" = "-f" ] && [ "$2" = "%m" ]; then
+  echo "not-a-number"
+  exit 0
+fi
+if [ "$1" = "-c" ] && [ "$2" = "%Y" ]; then
+  echo "also-bad"
+  exit 0
+fi
+echo "unexpected args: $*" >&2
+exit 2
+`,
+    );
+    chmodSync(fakeStat, 0o755);
+
+    const p = Bun.spawn([SCRIPT, "build", f.root, f.runDir, f.artifacts, "--", f.stub], {
+      cwd: f.root,
+      env: { ...process.env, EFK_RUN_ID: "r_non_numeric", PATH: `${fakeBin}:${process.env.PATH ?? ""}` },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    let exited = false;
+    void p.exited.then(() => {
+      exited = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 1_100));
+    expect(exited).toBe(false);
+    expect(existsSync(lockDir)).toBe(true);
+
+    p.kill(15);
+    await new Promise((r) => setTimeout(r, 100));
+    p.kill(9);
+    await p.exited;
+    const stderr = await new Response(p.stderr).text();
+    expect(stderr.toLowerCase()).not.toContain("arithmetic");
+    expect(stderr.toLowerCase()).not.toContain("syntax error");
+    expect(stderr.toLowerCase()).not.toContain("operand expected");
+    expect(existsSync(lockDir)).toBe(true);
   });
 
   test("git setup lock is released before worker command runs and after exit", () => {
@@ -200,6 +316,22 @@ fi
     const r = run(f, "build", { stub: lockCheckStub, env: { LOCK_DIR: lockDir } });
     expect(r.code).toBe(0);
     expect(existsSync(lockDir)).toBe(false);
+  });
+
+  test("AC-3: lock mtime reads -c before -f and validates numeric value before arithmetic", () => {
+    const script = readFileSync(SCRIPT, "utf8");
+    const cIndex = script.indexOf('value="$(stat -c %Y "$lock_dir" 2>/dev/null || true)"');
+    const fIndex = script.indexOf('value="$(stat -f %m "$lock_dir" 2>/dev/null || true)"');
+    expect(cIndex).toBeGreaterThanOrEqual(0);
+    expect(fIndex).toBeGreaterThanOrEqual(0);
+    expect(cIndex).toBeLessThan(fIndex);
+    expect(script).toContain('[[ "$value" =~ ^[0-9]+$ ]]');
+  });
+
+  test("AC-4: lock pid is written through pid.tmp.$$ and moved into place", () => {
+    const script = readFileSync(SCRIPT, "utf8");
+    expect(script).toContain('tmp_pid_file="$lock_dir/pid.tmp.$$"');
+    expect(script).toContain('mv "$tmp_pid_file" "$lock_pid_file"');
   });
 });
 
