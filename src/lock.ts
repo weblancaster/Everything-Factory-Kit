@@ -31,11 +31,18 @@ function readLock(path: string): LockMeta | null {
   }
 }
 
-/** Atomic link lock. Waits with bounded backoff (<=5s). Never auto-recovers foreign-host locks. */
+export function parseLockWaitMs(envVal?: string): number {
+  const parsed = envVal !== undefined && envVal !== "" ? Number(envVal) : 30000;
+  if (!Number.isFinite(parsed)) return 30000;
+  return Math.min(300000, Math.max(1000, Math.floor(parsed)));
+}
+
+/** Atomic link lock. Waits with bounded backoff (default <=30s). Never auto-recovers foreign-host locks. */
 export function acquireLock(ctx: Ctx): Lock {
   const path = fpath(ctx, "lock");
   const host = thisHost();
-  const deadline = Date.now() + 5000;
+  const waitMs = parseLockWaitMs(process.env.EFK_LOCK_WAIT_MS);
+  const deadline = Date.now() + waitMs;
   let recovered = false;
 
   for (;;) {

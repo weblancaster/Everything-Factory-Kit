@@ -321,6 +321,14 @@ export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "RE
     const blockedStatus = t.tier === "HUMAN" ? "blocked_human" : "blocked_founder";
     tx.emit({ event: blockedStatus, ...base(t), status: blockedStatus, error_code: "REVIEW_FAILED_TWICE" });
     return { blocked: true };
+  }, {
+    onDuplicate: (events, b) => {
+      const hit = [...events].reverse().find((e) => e.op_id === ctx.opId && e.event === "review_failed");
+      if (!hit?.task_id) return { blocked: false };
+      const t = b.tasks[hit.task_id];
+      const blocked = t?.status === "blocked_human" || t?.status === "blocked_founder";
+      return { blocked };
+    },
   });
 }
 
@@ -329,6 +337,8 @@ export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED", durationMs, usage);
+  }, {
+    onDuplicate: () => {},
   });
 }
 
@@ -414,27 +424,61 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
         usage_source: finalUsage.source,
       } : {}),
     });
+  }, {
+    onDuplicate: () => {},
   });
 }
 
 type Verdict = { criteria: { id: string; score: number; citation: string }[] };
 
 export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number, usage?: Usage | null): { pass: boolean } {
-  return mutate(ctx, (tx) => {
+  // Phase 1: Pre-phase under the board lock (short mutate).
+  const pre = mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     requireStatus(t, "submitted");
     assertPlanIntact(ctx, t.plan_id);
     assertContract(ctx, tx, t);
     const result = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as { artifacts: string[] };
-    if (sha256Files(result.artifacts.map((a) => fpath(ctx, "..", a))) !== tx.board().tasks[t.task_id]?.artifacts_sha256) {
+    const artifactsSha = sha256Files(result.artifacts.map((a) => fpath(ctx, "..", a)));
+    if (artifactsSha !== tx.board().tasks[t.task_id]?.artifacts_sha256) {
       tx.endAttempt(t, "TAMPER_DETECTED");
       throw new EfkError("TAMPER_DETECTED", "artifacts changed after submit.", "The attempt was ended. Run `efk next` again.");
     }
     const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
-    const env = { ...ctx.checkEnv, EFK_RUN_DIR: rd(ctx, run), EFK_ARTIFACTS_DIR: artifactsDir(ctx, run), EFK_RUN_ID: run };
-    const l1 = (spec?.checks ?? []).map((id) => runCheck(tx.cfg.checks.find((c) => c.id === id) ?? { id, kind: "script", command: "false", timeout_sec: 1 }, ctx.root, env));
-    const timedOut = l1.some((c) => c.timedOut);
-    const l1Pass = l1.length > 0 && l1.every((c) => c.code === 0);
+    return {
+      taskId: t.task_id,
+      status: t.status,
+      runId: t.run_id,
+      attempt: t.attempt,
+      contractSha256: t.contract_sha256,
+      artifactsSha256: artifactsSha,
+      checks: spec?.checks ?? [],
+      rubric: spec?.rubric ?? [],
+      cfgChecks: tx.cfg.checks,
+    };
+  });
+
+  // Phase 2: Run L1 checks with NO lock held.
+  const env = { ...ctx.checkEnv, EFK_RUN_DIR: rd(ctx, run), EFK_ARTIFACTS_DIR: artifactsDir(ctx, run), EFK_RUN_ID: run };
+  const l1 = pre.checks.map((id) =>
+    runCheck(pre.cfgChecks.find((c) => c.id === id) ?? { id, kind: "script", command: "false", timeout_sec: 1 }, ctx.root, env),
+  );
+  const timedOut = l1.some((c) => c.timedOut);
+  const l1Pass = l1.length > 0 && l1.every((c) => c.code === 0);
+
+  // Phase 3: Commit phase under the lock.
+  return mutate(ctx, (tx) => {
+    const t = tx.board().tasks[pre.taskId];
+    if (
+      !t ||
+      t.status !== pre.status ||
+      t.run_id !== pre.runId ||
+      t.attempt !== pre.attempt ||
+      t.contract_sha256 !== pre.contractSha256 ||
+      t.artifacts_sha256 !== pre.artifactsSha256
+    ) {
+      throw new EfkError("INVALID_STATE", "task changed while checks ran", "Check `efk board`.");
+    }
 
     let verdict: Verdict = { criteria: [] };
     let reviewUsage: Usage | null = null;
@@ -453,7 +497,7 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       /* unreadable verdict file scores nothing, so any rubric criterion fails */
     }
     const finalUsage = usage ?? reviewUsage;
-    const l2Pass = (spec?.rubric ?? []).every((c) => {
+    const l2Pass = pre.rubric.every((c) => {
       const s = verdict.criteria.find((x) => x.id === c.id);
       return s !== undefined && s.score === 1 && typeof s.citation === "string" && s.citation.trim() !== "";
     });
@@ -484,6 +528,11 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
     const blockedStatus = t.tier === "HUMAN" ? "blocked_human" : "blocked_founder";
     tx.emit({ event: "requeued", ...base(t), status: t.attempt - t.attempt_base >= 2 ? blockedStatus : "queued" });
     return { pass };
+  }, {
+    onDuplicate: (events) => {
+      const hit = [...events].reverse().find((e) => e.op_id === ctx.opId && (e.event === "verified_pass" || e.event === "verified_fail"));
+      return { pass: hit?.event === "verified_pass" };
+    },
   });
 }
 

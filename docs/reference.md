@@ -7,9 +7,11 @@ Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, and `unblock` when `approval: chat` is enabled.
 `efk apply <draft>` applies changes to a running factory without wiping the board; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`.
 Rejection: `efk reject <plan_id|run_id> --reason "<text>"` records why a human said no to a plan or release. In chat mode, add `--by-chat --quote "<words>" --confirm <token>`.
-Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved.
+Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved. Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 ms).
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
+
+Checks run outside the board lock; long-running L1 checks do not hold `acquireLock`.
 
 `efk audit` scans FACTORY.md, role prompts, and plan descriptions for prompt debt findings. `efk introspect` summarizes run-level outcomes and failure clusters from event logs and verdict files, using check-signature cluster keys (`check:<id>: <signature>`) and excluding stale clusters by default after 3 later passing runs (`STALE_AFTER = 3`). `efk improve` turns hot clusters plus audit findings into a draft plan under `.factory/proposals/` and never auto-approves it; pass `--all` on either command to include stale clusters.
 
