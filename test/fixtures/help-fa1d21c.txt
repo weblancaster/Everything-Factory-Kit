@@ -1,0 +1,45 @@
+efk <verb> [args] [flags]
+  guide
+  validate  <draft>
+  init  (--from <draft> | --example <name>)
+  apply  <draft>
+  import-workflows  <workflows.md>
+  workflows  gaps [<id>]
+  plan  add <file>
+  plan  review <plan_id>
+  approve  <plan>
+  reject  <plan_id|run_id>
+  pending [--json]        decisions waiting on a human, with confirm tokens (read-only)
+  skills  suggest [--role <id>] [--query <text>] [--candidate skills.sh:o/r/name ...] [--wide]
+  skills  audit <source>
+  skills  show <source>
+  skills  ref <source> --role <id> [--note <text>]
+  skills  unref <source> --role <id>
+  skills  list
+  roles  diff <id>
+  roles  approve <id>
+  next  --role <role>
+  submit  <run>
+  verify  <run> --verdict <file>
+  release  <run>
+  board
+  resume
+  stats
+  history
+  audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt
+  introspect [--since ISO] [--all]  per-run metrics and failure clusters (read-only; --all keeps stale clusters)
+  improve [--since ISO] [--all]     write a draft improvement plan to .factory/proposals/ (never approves)
+  migrate
+  unblock  <task_id>
+  unlock  --force
+  watch
+  run-loop  --role <role>
+  doctor
+  exec  <file> [args...]
+  daemon [--once] [--interval <sec>]   run supervised factory loop
+  daemon status          show daemon status and heartbeat (read-only)
+  render
+  score  plan  [--since <ISO>]
+  score  record  <scorer_id> <run_id> <score.json>
+  -v/--version, -h/--help, --expect-version N, --op-id <id>
+Errors: JSON {error_code,message,remediation} on stderr; exit 75 = BOARD_LOCKED. Docs: START-HERE.md

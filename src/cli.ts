@@ -1,48 +1,48 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import { randomUUID } from "node:crypto";
-import { isAbsolute, join, relative, resolve } from "node:path";
-import { parseArgs } from "node:util";
-import { EfkError } from "./errors";
-import { ttyPrompter } from "./prompter";
-import { fpath, type Ctx } from "./ctx";
-import { validateDraft } from "./commands/validate";
-import { init, initExample } from "./commands/init";
+import pkg from "../package.json";
+import { auditFactory } from "./audit";
 import { apply } from "./commands/apply";
+import { approve } from "./commands/approve";
+import { daemon, daemonStatus } from "./commands/daemon";
+import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
+import { execScript } from "./commands/exec";
+import { guide } from "./commands/guide";
+import { history, historyText } from "./commands/history";
+import { importWorkflows } from "./commands/import-workflows";
+import { init, initExample } from "./commands/init";
+import { migrate } from "./commands/migrate";
+import { formatPending, pending } from "./commands/pending";
 import { planAdd } from "./commands/plan";
 import { planReview } from "./commands/plan-review";
-import { approve } from "./commands/approve";
-import { formatPending, pending } from "./commands/pending";
+import { COMMANDS } from "./commands/registry";
+import { reject } from "./commands/reject";
+import { roles } from "./commands/roles";
 import { runLoop } from "./commands/run-loop";
-import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
-import { renderAgents } from "./render";
-import { execScript } from "./commands/exec";
+import { scorePlan, scoreRecord } from "./commands/score";
+import { skills } from "./commands/skills";
+import { unblock } from "./commands/unblock";
+import { unlockForce } from "./commands/unlock";
+import { validateDraft } from "./commands/validate";
 import { board, next, release, resume, submit, verify } from "./commands/work";
-import { canonicalJson } from "./replay";
-import { readEvents, readEventsAt } from "./events";
-import { stats, type StatsSource } from "./stats";
+import { workflows } from "./commands/workflows";
 import { loadConfig } from "./config";
+import { fpath, type Ctx } from "./ctx";
+import { EfkError } from "./errors";
+import { readEvents, readEventsAt } from "./events";
+import type { Actor } from "./events";
+import { extractRejections, proposal } from "./improve";
+import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
+import { ttyPrompter } from "./prompter";
+import { renderAgents } from "./render";
+import { canonicalJson } from "./replay";
+import { stats, type StatsSource } from "./stats";
 import { buildView } from "./watch/model";
 import { watch } from "./watch/server";
-import pkg from "../package.json";
-import { guide } from "./commands/guide";
-import { importWorkflows } from "./commands/import-workflows";
-import { COMMANDS } from "./commands/registry";
-import { history, historyText } from "./commands/history";
-import { migrate } from "./commands/migrate";
-import { unlockForce } from "./commands/unlock";
-import { unblock } from "./commands/unblock";
-import { auditFactory } from "./audit";
-import { skills } from "./commands/skills";
-import { roles } from "./commands/roles";
-import { workflows } from "./commands/workflows";
-import { scorePlan, scoreRecord } from "./commands/score";
-import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
-import { extractRejections, proposal } from "./improve";
-import { reject } from "./commands/reject";
-import { daemon, daemonStatus } from "./commands/daemon";
-import type { Actor } from "./events";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
 
 if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
 
@@ -182,20 +182,6 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
 
     const out = (x: unknown) => process.stdout.write(typeof x === "string" ? x : `${JSON.stringify(x)}\n`);
     switch (verb) {
-      case "guide": {
-        const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false) + Number(values["plan-template"] ?? false);
-        if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
-        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"] }));
-        break;
-      }
-      case "validate": validateDraft(need(a, "draft path")); out({ ok: true }); break;
-      case "init": {
-        if (values.from && values.example) throw new EfkError("USAGE", "use either --from or --example", "Run `efk --help`.");
-        if (values.example) initExample(c, values.example);
-        else init(c, resolve(need(values.from, "--from <draft>")));
-        out({ ok: true });
-        break;
-      }
       case "apply": {
         const res = await apply(c, resolve(need(a, "draft path")), {
           byChat: values["by-chat"] ?? false,
@@ -205,149 +191,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(res);
         break;
       }
-      case "import-workflows": out(importWorkflows(c, resolve(need(a, "workflows.md path")))); break;
-      case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"], quote: values.quote, confirm: values.confirm })); break;
-      case "workflows": out(await workflows(c, positionals.slice(1), {
-        byChat: values["by-chat"],
-        quote: values.quote,
-        confirm: values.confirm,
-        json: values.json,
-      })); break;
-      case "plan":
-        if (a === "add") {
-          out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
-          break;
-        }
-        if (a === "review") {
-          out(await planReview(c, need(b, "plan id"), { allowUnknownAuthor: values["allow-unknown-author"] }));
-          break;
-        }
-        throw new EfkError("USAGE", "usage: efk plan add <file> | efk plan review <plan_id>", "Run `efk --help`.");
       case "approve": out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm })); break;
-      case "pending": {
-        const r = pending(c);
-        out(values.json ? r : formatPending(r));
-        break;
-      }
-      case "next": out(next(c, need(values.role, "--role <role>"))); break;
-      case "submit": submit(c, need(a, "run id")); out({ ok: true }); break;
-      case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
-      case "release": await release(c, need(a, "run id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm }); out({ ok: true }); break;
-      case "run-loop": {
-        const runs = await runLoop(c, need(values.role, "--role <role>"), { once: values.once });
-        out({ runs });
-        break;
-      }
-      case "skills": out(await skills(c, positionals.slice(1), {
-        role: values.role,
-        query: values.query,
-        note: values.note,
-        json: values.json,
-        byChat: values["by-chat"],
-        wide: values.wide,
-        candidate: values.candidate,
-      })); break;
-
-      case "doctor": {
-        const findings = doctor(c);
-        const skills_audit = skillsAuditStatus(c);
-        if (values.json) {
-          const canaryOut = values.canary ? { canary: "pass", ...(await canary(c, values.adapter)) } : {};
-          out({ skills_audit, findings, ...canaryOut });
-        } else {
-          out(findings.map((f) => `${f.level} ${f.code} ${f.message}\n`).join(""));
-        }
-        if (findings.some((f) => f.level === "ERROR")) return 1;
-        if (values.canary && !values.json) out({ canary: "pass", ...(await canary(c, values.adapter)) });
-        break;
-      }
-      case "exec": return await execScript(need(a, "script file"), positionals.slice(2));
-      case "render": renderAgents(c); out({ ok: true }); break;
-      case "board": out(board(c)); break;
-      case "resume": out(resume(c)); break;
-      case "stats": {
-        const { sources, missing } = loadStatsSources(c, values.history ?? false);
-        out(canonicalJson(stats(sources, missing)));
-        break;
-      }
-      case "score": {
-        if (a === "plan") {
-          out(canonicalJson(scorePlan(c, { since: values.since })));
-          break;
-        }
-        if (a === "record") {
-          out(scoreRecord(c, need(b, "scorer id"), need(positionals[3], "run id"), resolve(need(positionals[4], "score.json path"))));
-          break;
-        }
-        throw new EfkError("USAGE", "usage: efk score plan [--since ISO] | efk score record <scorer_id> <run_id> <score.json>", "Run `efk --help`.");
-      }
-      case "history": {
-        const rows = history(c, { taskId: values.task, planId: values.plan });
-        if (values.json) out(rows);
-        else out(historyText(rows));
-        break;
-      }
       case "audit": {
         const findings = auditFactory(c);
         out({ ok: findings.length === 0, findings });
         break;
       }
-      case "introspect": {
-        const { rows, allRows, events } = loadIntrospectRows(c, { since: values.since, history: values.history });
-        const combined = [...clusters(rows, { includeStale: values.all, allRows }), ...scorerClusters(events)]
-          .sort((x, y) => y.count - x.count || x.key.localeCompare(y.key));
-        out(canonicalJson({ runs: rows.length, clusters: combined, rows }));
-        break;
-      }
-      case "improve": {
-        const cfg = loadConfig(c);
-        const role = cfg.roles.find((r) => r.stage === "PRODUCE");
-        if (!role) throw new EfkError("USAGE", "no PRODUCE role in this factory", "Add one to efk.yaml.");
-        const { rows, allRows, events } = loadIntrospectRows(c, { since: values.since, history: values.history });
-        const combined = [...clusters(rows, { includeStale: values.all, allRows }), ...scorerClusters(events)]
-          .sort((x, y) => y.count - x.count || x.key.localeCompare(y.key));
-        const sinceMs = values.since === undefined ? null : parseIsoMs(values.since);
-        const rejections = extractRejections(events, sinceMs);
-        const p = proposal(c.now().toISOString(), role.id, combined, auditFactory(c), rejections);
-        if (!p) {
-          out({ ok: true, proposal: null });
-          break;
-        }
-        const path = fpath(c, "proposals", `${p.id}.plan.yaml`);
-        if (existsSync(path)) throw new EfkError("PROPOSAL_EXISTS", `${relative(c.root, path)} already exists`, "Wait a minute or delete the old proposal.");
-        mkdirSync(fpath(c, "proposals"), { recursive: true });
-        writeFileSync(path, p.yaml);
-        const rel = relative(c.root, path);
-        out({ ok: true, proposal: rel, next: `review and edit it, then: efk plan add ${rel} && efk approve ${p.id}` });
-        break;
-      }
-      case "reject": {
-        out(await reject(c, need(a, "plan_id or run_id"), {
-          reason: values.reason,
-          byChat: values["by-chat"] ?? false,
-          quote: values.quote,
-          confirm: values.confirm,
-        }));
-        break;
-      }
-      case "migrate": out(migrate(c)); break;
-      case "unblock": {
-        out(await unblock(c, need(a, "task id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm }));
-        break;
-      }
-      case "unlock": {
-        if (!values.force) throw new EfkError("USAGE", "usage: efk unlock --force", "Pass `--force` to unlock.");
-        out(await unlockForce(c, { byChat: values["by-chat"] ?? false, quote: values.quote }));
-        break;
-      }
-      case "watch": {
-        if (values.once) {
-          out(buildView(loadConfig(c), readEvents(c)));
-          break;
-        }
-        await watch(c, Number(values.port ?? 4747));
-        break;
-      }
+      case "board": out(board(c)); break;
       case "daemon": {
         if (a === "status") {
           out(daemonStatus(c));
@@ -371,6 +221,155 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out({ ok: true });
         break;
       }
+      case "doctor": {
+        const findings = doctor(c);
+        const skills_audit = skillsAuditStatus(c);
+        if (values.json) {
+          const canaryOut = values.canary ? { canary: "pass", ...(await canary(c, values.adapter)) } : {};
+          out({ skills_audit, findings, ...canaryOut });
+        } else {
+          out(findings.map((f) => `${f.level} ${f.code} ${f.message}\n`).join(""));
+        }
+        if (findings.some((f) => f.level === "ERROR")) return 1;
+        if (values.canary && !values.json) out({ canary: "pass", ...(await canary(c, values.adapter)) });
+        break;
+      }
+      case "exec": return await execScript(need(a, "script file"), positionals.slice(2));
+      case "guide": {
+        const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false) + Number(values["plan-template"] ?? false);
+        if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
+        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"] }));
+        break;
+      }
+      case "history": {
+        const rows = history(c, { taskId: values.task, planId: values.plan });
+        if (values.json) out(rows);
+        else out(historyText(rows));
+        break;
+      }
+      case "import-workflows": out(importWorkflows(c, resolve(need(a, "workflows.md path")))); break;
+      case "improve": {
+        const cfg = loadConfig(c);
+        const role = cfg.roles.find((r) => r.stage === "PRODUCE");
+        if (!role) throw new EfkError("USAGE", "no PRODUCE role in this factory", "Add one to efk.yaml.");
+        const { rows, allRows, events } = loadIntrospectRows(c, { since: values.since, history: values.history });
+        const combined = [...clusters(rows, { includeStale: values.all, allRows }), ...scorerClusters(events)]
+          .sort((x, y) => y.count - x.count || x.key.localeCompare(y.key));
+        const sinceMs = values.since === undefined ? null : parseIsoMs(values.since);
+        const rejections = extractRejections(events, sinceMs);
+        const p = proposal(c.now().toISOString(), role.id, combined, auditFactory(c), rejections);
+        if (!p) {
+          out({ ok: true, proposal: null });
+          break;
+        }
+        const path = fpath(c, "proposals", `${p.id}.plan.yaml`);
+        if (existsSync(path)) throw new EfkError("PROPOSAL_EXISTS", `${relative(c.root, path)} already exists`, "Wait a minute or delete the old proposal.");
+        mkdirSync(fpath(c, "proposals"), { recursive: true });
+        writeFileSync(path, p.yaml);
+        const rel = relative(c.root, path);
+        out({ ok: true, proposal: rel, next: `review and edit it, then: efk plan add ${rel} && efk approve ${p.id}` });
+        break;
+      }
+      case "init": {
+        if (values.from && values.example) throw new EfkError("USAGE", "use either --from or --example", "Run `efk --help`.");
+        if (values.example) initExample(c, values.example);
+        else init(c, resolve(need(values.from, "--from <draft>")));
+        out({ ok: true });
+        break;
+      }
+      case "introspect": {
+        const { rows, allRows, events } = loadIntrospectRows(c, { since: values.since, history: values.history });
+        const combined = [...clusters(rows, { includeStale: values.all, allRows }), ...scorerClusters(events)]
+          .sort((x, y) => y.count - x.count || x.key.localeCompare(y.key));
+        out(canonicalJson({ runs: rows.length, clusters: combined, rows }));
+        break;
+      }
+      case "migrate": out(migrate(c)); break;
+      case "next": out(next(c, need(values.role, "--role <role>"))); break;
+      case "pending": {
+        const r = pending(c);
+        out(values.json ? r : formatPending(r));
+        break;
+      }
+      case "plan":
+        if (a === "add") {
+          out({ plan_id: planAdd(c, resolve(need(b, "plan file"))) });
+          break;
+        }
+        if (a === "review") {
+          out(await planReview(c, need(b, "plan id"), { allowUnknownAuthor: values["allow-unknown-author"] }));
+          break;
+        }
+        throw new EfkError("USAGE", "usage: efk plan add <file> | efk plan review <plan_id>", "Run `efk --help`.");
+      case "reject": {
+        out(await reject(c, need(a, "plan_id or run_id"), {
+          reason: values.reason,
+          byChat: values["by-chat"] ?? false,
+          quote: values.quote,
+          confirm: values.confirm,
+        }));
+        break;
+      }
+      case "release": await release(c, need(a, "run id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm }); out({ ok: true }); break;
+      case "render": renderAgents(c); out({ ok: true }); break;
+      case "resume": out(resume(c)); break;
+      case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"], quote: values.quote, confirm: values.confirm })); break;
+      case "run-loop": {
+        const runs = await runLoop(c, need(values.role, "--role <role>"), { once: values.once });
+        out({ runs });
+        break;
+      }
+      case "score": {
+        if (a === "plan") {
+          out(canonicalJson(scorePlan(c, { since: values.since })));
+          break;
+        }
+        if (a === "record") {
+          out(scoreRecord(c, need(b, "scorer id"), need(positionals[3], "run id"), resolve(need(positionals[4], "score.json path"))));
+          break;
+        }
+        throw new EfkError("USAGE", "usage: efk score plan [--since ISO] | efk score record <scorer_id> <run_id> <score.json>", "Run `efk --help`.");
+      }
+      case "skills": out(await skills(c, positionals.slice(1), {
+        role: values.role,
+        query: values.query,
+        note: values.note,
+        json: values.json,
+        byChat: values["by-chat"],
+        wide: values.wide,
+        candidate: values.candidate,
+      })); break;
+      case "stats": {
+        const { sources, missing } = loadStatsSources(c, values.history ?? false);
+        out(canonicalJson(stats(sources, missing)));
+        break;
+      }
+      case "submit": submit(c, need(a, "run id")); out({ ok: true }); break;
+      case "unblock": {
+        out(await unblock(c, need(a, "task id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm }));
+        break;
+      }
+      case "unlock": {
+        if (!values.force) throw new EfkError("USAGE", "usage: efk unlock --force", "Pass `--force` to unlock.");
+        out(await unlockForce(c, { byChat: values["by-chat"] ?? false, quote: values.quote }));
+        break;
+      }
+      case "validate": validateDraft(need(a, "draft path")); out({ ok: true }); break;
+      case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
+      case "watch": {
+        if (values.once) {
+          out(buildView(loadConfig(c), readEvents(c)));
+          break;
+        }
+        await watch(c, Number(values.port ?? 4747));
+        break;
+      }
+      case "workflows": out(await workflows(c, positionals.slice(1), {
+        byChat: values["by-chat"],
+        quote: values.quote,
+        confirm: values.confirm,
+        json: values.json,
+      })); break;
       default: throw new EfkError("USAGE", `unknown verb ${verb ?? "(none)"}`, "Run `efk --help`.");
     }
     return 0;
