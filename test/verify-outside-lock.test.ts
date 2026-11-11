@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
@@ -95,14 +95,27 @@ tasks:
   const verdictPath = join(ctx.root, "verdict.json");
   writeFileSync(verdictPath, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "c" }] }));
 
-  // Start verify on t1 (slow-check will sleep 2s without holding the lock)
-  const verifyPromise = cli(ctx, "verify", c1Json.run_id, "--verdict", verdictPath);
+  // Start verify on t1 via subprocess so slow-check (synchronous spawnSync) runs in an isolated process
+  const verifyPromise = runSubprocess(ctx.root, ["verify", c1Json.run_id, "--verdict", verdictPath]);
 
-  // While verify is sleeping in phase 2, wait 400ms so verify enters check phase,
-  // then claim t2 without BOARD_LOCKED.
-  await new Promise((r) => setTimeout(r, 400));
+  // Wait for the slow check script to start by polling for marker file
+  const marker = join(ctx.root, "checks", "slow-check.started");
+  const checkScript = `import { writeFileSync } from "node:fs";
+writeFileSync("${marker}", "started");
+await new Promise((r) => setTimeout(r, 2000));
+process.exit(0);
+`;
+  writeFileSync(join(ctx.root, "checks", "slow-check.ts"), checkScript);
 
-  const claim2 = await cli(ctx, "next", "--role", "engineer", "--json");
+  // Poll until marker file exists (meaning verify has entered the slow check outside lock)
+  for (let i = 0; i < 100; i++) {
+    if (existsSync(marker)) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  expect(existsSync(marker)).toBe(true);
+
+  // Second process claims t2 concurrently without BOARD_LOCKED
+  const claim2 = await runSubprocess(ctx.root, ["next", "--role", "engineer", "--json"]);
   expect(claim2.code).toBe(0);
   const c2Json = JSON.parse(claim2.out) as { task: string; run_id: string };
   expect(c2Json.task).toBe("p1.t2");
