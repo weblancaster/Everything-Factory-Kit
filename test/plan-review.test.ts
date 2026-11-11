@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cli, env, errCode, mkCtx } from "./helpers";
+import { cli, env, errCode, fakePrompter, mkCtx } from "./helpers";
 import { readEvents, type Envelope } from "../src/events";
 import { replay } from "../src/replay";
 import { sha256 } from "../src/hash";
@@ -9,6 +9,8 @@ import { buildView } from "../src/watch/model";
 import { validateConfig } from "../src/config";
 
 type Obj = Record<string, unknown>;
+
+const errMessage = (r: { err: string }): string => (JSON.parse(r.err) as { message: string }).message;
 
 function writeDraft(
   ctxRoot: string,
@@ -299,50 +301,79 @@ describe("plan review", () => {
     expect(errCode(await cli(ctxBadBuiltin, "validate", badDraft))).toBe("CONFIG_INVALID");
   });
 
-  test("AC-3/AC-24: configured lenses prefix ids and invalid lens files are rejected", async () => {
+  test("AC-3: configured lenses replace default and prefix criterion ids", async () => {
     const ctx = mkCtx({ model: "github-copilot/o3" });
-    const lensDir = join(ctx.root, "plan-review");
-    mkdirSync(lensDir, { recursive: true });
+    mkdirSync(join(ctx.root, "plan-review"), { recursive: true });
     writeFileSync(join(ctx.root, "plan-review", "software.yaml"), "criteria:\n  - id: SW-1\n    criterion: software-only check\n");
     const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"readiness/PR-1","score":1,"citation":"x"},{"id":"readiness/PR-2","score":1,"citation":"x"},{"id":"readiness/PR-3","score":1,"citation":"x"},{"id":"readiness/PR-4","score":1,"citation":"x"},{"id":"readiness/PR-5","score":1,"citation":"x"},{"id":"readiness/PR-6","score":1,"citation":"x"},{"id":"readiness/PR-7","score":1,"citation":"x"},{"id":"readiness/PR-8","score":1,"citation":"x"},{"id":"software/SW-1","score":1,"citation":"x"}],"findings":[]}\nJSON`;
     const draftPath = writeDraft(ctx.root, cmd);
     const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
-    const pr = raw.plan_review as Record<string, unknown>;
-    pr.lenses = [
+    (raw.plan_review as Record<string, unknown>).lenses = [
       { id: "readiness", standard: "builtin:readiness" },
       { id: "software", standard: "plan-review/software.yaml" },
     ];
     writeFileSync(draftPath, Bun.YAML.stringify(raw));
+
     expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
     expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
     const ok = JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string; capsule: string };
     expect(ok.verdict).toBe("pass");
     expect(readFileSync(ok.capsule, "utf8")).toContain("software/SW-1");
-
-    const ctxBad = mkCtx();
-    const badDraft = writeDraft(ctxBad.root, cmd);
-    const badRaw = Bun.YAML.parse(readFileSync(badDraft, "utf8")) as Record<string, unknown>;
-    const badPr = badRaw.plan_review as Record<string, unknown>;
-    badPr.lenses = [{ id: "dup", standard: "plan-review/missing.yaml" }, { id: "dup", standard: "plan-review/missing.yaml" }];
-    writeFileSync(badDraft, Bun.YAML.stringify(badRaw));
-    expect(errCode(await cli(ctxBad, "validate", badDraft))).toBe("CONFIG_INVALID");
   });
 
-  test("AC-4/AC-5/AC-20: round caps and bad path/round config are enforced", async () => {
-    const ctxBad = mkCtx();
-    const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`;
-    const badDraft = writeDraft(ctxBad.root, cmd);
-    const badRaw = Bun.YAML.parse(readFileSync(badDraft, "utf8")) as Record<string, unknown>;
-    (badRaw.plan_review as Record<string, unknown>).lenses = [{ id: "readiness", standard: "../x.md" }];
-    writeFileSync(badDraft, Bun.YAML.stringify(badRaw));
-    expect(errCode(await cli(ctxBad, "validate", badDraft))).toBe("CONFIG_INVALID");
+  test("AC-4: missing lens file is CONFIG_INVALID", async () => {
+    const ctx = mkCtx();
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).lenses = [{ id: "readiness", standard: "plan-review/missing.yaml" }];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+    expect(errCode(await cli(ctx, "validate", draftPath))).toBe("CONFIG_INVALID");
+  });
 
+  test("AC-4: lens path escaping config dir is CONFIG_INVALID", async () => {
+    const ctx = mkCtx();
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).lenses = [{ id: "readiness", standard: "../x.md" }];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+    expect(errCode(await cli(ctx, "validate", draftPath))).toBe("CONFIG_INVALID");
+  });
+
+  test("AC-4: absolute lens path is CONFIG_INVALID", async () => {
+    const ctx = mkCtx();
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).lenses = [{ id: "readiness", standard: join(ctx.root, "plan-review", "abs.yaml") }];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+    expect(errCode(await cli(ctx, "validate", draftPath))).toBe("CONFIG_INVALID");
+  });
+
+  test("AC-4: max_rounds 0 is CONFIG_INVALID", async () => {
+    const ctx = mkCtx();
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).max_rounds = 0;
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+    expect(errCode(await cli(ctx, "validate", draftPath))).toBe("CONFIG_INVALID");
+  });
+
+  test("AC-4: max_rounds as string is CONFIG_INVALID", async () => {
+    const ctx = mkCtx();
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).max_rounds = "2";
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+    expect(errCode(await cli(ctx, "validate", draftPath))).toBe("CONFIG_INVALID");
+  });
+
+  test("AC-5: max_rounds caps after two non-timeout fail reviews", async () => {
     const capCtx = mkCtx({ model: "github-copilot/o3" });
     const failCmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"severity":"blocker","text":"nope"}]}\nJSON`;
     const capDraft = writeDraft(capCtx.root, failCmd);
     const capRaw = Bun.YAML.parse(readFileSync(capDraft, "utf8")) as Record<string, unknown>;
     (capRaw.plan_review as Record<string, unknown>).max_rounds = 2;
     writeFileSync(capDraft, Bun.YAML.stringify(capRaw));
+
     expect((await cli(capCtx, "init", "--from", capDraft)).code).toBe(0);
     expect((await cli(capCtx, "plan", "add", writePlan(capCtx.root))).code).toBe(0);
     expect((JSON.parse((await cli(capCtx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string }).verdict).toBe("fail");
@@ -350,8 +381,138 @@ describe("plan review", () => {
     const capped = await cli(capCtx, "plan", "review", "p1", "--allow-unknown-author");
     expect(capped.code).toBe(1);
     expect(errCode(capped)).toBe("PLAN_REVIEW_ROUNDS_EXCEEDED");
+
     const pending = JSON.parse((await cli(capCtx, "pending", "--json")).out) as { items: { kind: string; id: string; summary: string }[] };
     expect(pending.items.find((i) => i.kind === "plan" && i.id === "p1")?.summary).toContain("review cap reached");
+  });
+
+  test("AC-5: REVIEW_TIMEOUT does not count toward max_rounds", async () => {
+    const ctx = mkCtx({ model: "github-copilot/o3" });
+    const firstTimeoutThenFailCmd = `if [ -f {root}/switch-to-fail ]; then cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"x"},{"id":"PR-2","score":1,"citation":"x"},{"id":"PR-3","score":1,"citation":"x"},{"id":"PR-4","score":1,"citation":"x"},{"id":"PR-5","score":1,"citation":"x"},{"id":"PR-6","score":1,"citation":"x"},{"id":"PR-7","score":1,"citation":"x"},{"id":"PR-8","score":1,"citation":"x"}],"findings":[{"severity":"blocker","text":"still failing"}]}\nJSON\nelse sleep 2; fi`;
+    const timeoutDraft = writeDraft(ctx.root, firstTimeoutThenFailCmd);
+    const timeoutRaw = Bun.YAML.parse(readFileSync(timeoutDraft, "utf8")) as Record<string, unknown>;
+    timeoutRaw.budgets = { wall_sec: 1 };
+    (timeoutRaw.plan_review as Record<string, unknown>).max_rounds = 2;
+    writeFileSync(timeoutDraft, Bun.YAML.stringify(timeoutRaw));
+
+    expect((await cli(ctx, "init", "--from", timeoutDraft)).code).toBe(0);
+    expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
+
+    const timedOut = JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string; error_code: string };
+    expect(timedOut.verdict).toBe("fail");
+    expect(timedOut.error_code).toBe("REVIEW_TIMEOUT");
+
+    writeFileSync(join(ctx.root, "switch-to-fail"), "1\n");
+    expect((JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string }).verdict).toBe("fail");
+    expect((JSON.parse((await cli(ctx, "plan", "review", "p1", "--allow-unknown-author")).out) as { verdict: string }).verdict).toBe("fail");
+    const capped = await cli(ctx, "plan", "review", "p1", "--allow-unknown-author");
+    expect(capped.code).toBe(1);
+    expect(errCode(capped)).toBe("PLAN_REVIEW_ROUNDS_EXCEEDED");
+  });
+
+  test("AC-20: doctor names configured lens ids and apply preview shows lens-standard diff", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+    mkdirSync(join(ctx.root, "plan-review"), { recursive: true });
+    writeFileSync(join(ctx.root, "plan-review", "software-a.yaml"), "criteria:\n  - id: SW-1\n    criterion: software check a\n");
+    writeFileSync(join(ctx.root, "plan-review", "software-b.yaml"), "criteria:\n  - id: SW-1\n    criterion: software check b\n");
+
+    const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"readiness/PR-1","score":1,"citation":"x"},{"id":"readiness/PR-2","score":1,"citation":"x"},{"id":"readiness/PR-3","score":1,"citation":"x"},{"id":"readiness/PR-4","score":1,"citation":"x"},{"id":"readiness/PR-5","score":1,"citation":"x"},{"id":"readiness/PR-6","score":1,"citation":"x"},{"id":"readiness/PR-7","score":1,"citation":"x"},{"id":"readiness/PR-8","score":1,"citation":"x"},{"id":"software/SW-1","score":1,"citation":"x"}],"findings":[]}\nJSON`;
+    const draftA = writeDraft(ctx.root, cmd);
+    const rawA = Bun.YAML.parse(readFileSync(draftA, "utf8")) as Record<string, unknown>;
+    (rawA.plan_review as Record<string, unknown>).lenses = [
+      { id: "readiness", standard: "builtin:readiness" },
+      { id: "software", standard: "plan-review/software-a.yaml" },
+    ];
+    writeFileSync(draftA, Bun.YAML.stringify(rawA));
+    expect((await cli(ctx, "init", "--from", draftA)).code).toBe(0);
+
+    const doctor = await cli(ctx, "doctor");
+    expect(doctor.out).toContain("PLAN_REVIEW_LENSES");
+    expect(doctor.out).toContain("readiness, software");
+
+    const draftB = writeDraft(ctx.root, cmd);
+    const rawB = Bun.YAML.parse(readFileSync(draftB, "utf8")) as Record<string, unknown>;
+    (rawB.plan_review as Record<string, unknown>).lenses = [
+      { id: "readiness", standard: "builtin:readiness" },
+      { id: "software", standard: "plan-review/software-b.yaml" },
+    ];
+    writeFileSync(draftB, Bun.YAML.stringify(rawB));
+    const preview = JSON.parse((await cli(ctx, "apply", draftB)).out) as { changes: { plan_review?: { from: unknown; to: unknown } } };
+    expect(preview.changes.plan_review).toBeDefined();
+    expect(JSON.stringify(preview.changes.plan_review)).toContain("software-a.yaml");
+    expect(JSON.stringify(preview.changes.plan_review)).toContain("software-b.yaml");
+  });
+
+  test("AC-24: empty criteria list in lens file is CONFIG_INVALID naming file", async () => {
+    const ctx = mkCtx();
+    mkdirSync(join(ctx.root, "plan-review"), { recursive: true });
+    writeFileSync(join(ctx.root, "plan-review", "empty.yaml"), "criteria: []\n");
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).lenses = [{ id: "x", standard: "plan-review/empty.yaml" }];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+
+    const res = await cli(ctx, "validate", draftPath);
+    expect(errCode(res)).toBe("CONFIG_INVALID");
+    expect(errMessage(res)).toContain("plan-review/empty.yaml");
+  });
+
+  test("AC-24: missing criterion text is CONFIG_INVALID naming file and id", async () => {
+    const ctx = mkCtx();
+    mkdirSync(join(ctx.root, "plan-review"), { recursive: true });
+    writeFileSync(join(ctx.root, "plan-review", "missing-text.yaml"), "criteria:\n  - id: X1\n");
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).lenses = [{ id: "x", standard: "plan-review/missing-text.yaml" }];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+
+    const res = await cli(ctx, "validate", draftPath);
+    expect(errCode(res)).toBe("CONFIG_INVALID");
+    expect(errMessage(res)).toContain("plan-review/missing-text.yaml");
+    expect(errMessage(res)).toContain("X1");
+  });
+
+  test("AC-24: invalid criterion id is CONFIG_INVALID naming file and id", async () => {
+    const ctx = mkCtx();
+    mkdirSync(join(ctx.root, "plan-review"), { recursive: true });
+    writeFileSync(join(ctx.root, "plan-review", "bad-id.yaml"), "criteria:\n  - id: bad id\n    criterion: x\n");
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).lenses = [{ id: "x", standard: "plan-review/bad-id.yaml" }];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+
+    const res = await cli(ctx, "validate", draftPath);
+    expect(errCode(res)).toBe("CONFIG_INVALID");
+    expect(errMessage(res)).toContain("plan-review/bad-id.yaml");
+    expect(errMessage(res)).toContain("bad id");
+  });
+
+  test("AC-24: duplicate criterion id is CONFIG_INVALID naming file and id", async () => {
+    const ctx = mkCtx();
+    mkdirSync(join(ctx.root, "plan-review"), { recursive: true });
+    writeFileSync(join(ctx.root, "plan-review", "dup-id.yaml"), "criteria:\n  - id: DUP\n    criterion: one\n  - id: DUP\n    criterion: two\n");
+    const draftPath = writeDraft(ctx.root, `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).lenses = [{ id: "x", standard: "plan-review/dup-id.yaml" }];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+
+    const res = await cli(ctx, "validate", draftPath);
+    expect(errCode(res)).toBe("CONFIG_INVALID");
+    expect(errMessage(res)).toContain("plan-review/dup-id.yaml");
+    expect(errMessage(res)).toContain("DUP");
+  });
+
+  test("AC-24: duplicate lens ids are CONFIG_INVALID", async () => {
+    const ctx = mkCtx();
+    const cmd = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[],"findings":[]}\nJSON`;
+    const draftPath = writeDraft(ctx.root, cmd);
+    const raw = Bun.YAML.parse(readFileSync(draftPath, "utf8")) as Record<string, unknown>;
+    (raw.plan_review as Record<string, unknown>).lenses = [
+      { id: "dup", standard: "builtin:readiness" },
+      { id: "dup", standard: "builtin:readiness" },
+    ];
+    writeFileSync(draftPath, Bun.YAML.stringify(raw));
+    expect(errCode(await cli(ctx, "validate", draftPath))).toBe("CONFIG_INVALID");
   });
 
   test("watch planning row shows in review/review failed/reviewed labels", () => {
