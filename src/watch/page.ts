@@ -215,6 +215,7 @@ export const PAGE = String.raw`<!doctype html>
         <span id="health" class="pill">Idle</span>
         <span id="mode" class="pill run">Live</span>
         <span id="fresh" class="muted mono">Last event never</span>
+        <span id="daemon-status" class="muted mono">Daemon off</span>
       </div>
       <div class="right">
         <span id="counts" class="mono"></span>
@@ -567,6 +568,17 @@ export const PAGE = String.raw`<!doctype html>
     byId("health").textContent = health;
     byId("health").className = "pill " + (view.health === "needs_you" ? "bad" : (view.health === "running" ? "warn" : "ok"));
     byId("fresh").textContent = "Last event " + fmtAgo(view.last_event_ts);
+    if (view.daemon) {
+      if (view.daemon.running) {
+        byId("daemon-status").textContent = "Daemon running (tick " + fmtAgo(view.daemon.last_tick_at) + ")";
+      } else if (view.daemon.last_tick_at) {
+        byId("daemon-status").textContent = "Daemon stopped (last tick " + fmtAgo(view.daemon.last_tick_at) + ")";
+      } else {
+        byId("daemon-status").textContent = "Daemon off";
+      }
+    } else {
+      byId("daemon-status").textContent = "Daemon off";
+    }
     byId("counts").textContent = view.counts.planning + " planning · " + view.counts.producing + " producing · " + view.counts.verifying + " verifying · " + view.counts.releasing + " releasing · " + view.counts.released + " released";
 
     var scrub = byId("scrub");
