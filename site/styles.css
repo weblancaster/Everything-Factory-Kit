@@ -184,3 +184,8 @@ background:linear-gradient(var(--grid) 1px,transparent 1px) 0 0/100% 40px,linear
 opacity:.55;animation:drive 6s linear infinite}
 @keyframes drive{to{background-position:0 40px,0 0}}
 .navlink{color:var(--neon-cyan);text-decoration:none;font:600 14px var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.three li{background:var(--panel);border:1px solid var(--rule)}
+.stations{list-style:none;padding:0;margin:36px 0 0;display:grid;gap:12px}
+.stations li{border:1px solid var(--neon-cyan);box-shadow:0 0 12px rgba(34,228,255,.35) inset;padding:20px;background:var(--panel)}
+.stations h3{font-family:var(--mono);letter-spacing:.14em;color:var(--neon-cyan)}
+@media (min-width:900px){.stations{grid-template-columns:repeat(4,1fr)}}
