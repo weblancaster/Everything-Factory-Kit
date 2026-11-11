@@ -2,27 +2,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
-import { loadConfig } from "../config";
+import { loadConfig, type ResolvedPlanReviewLens } from "../config";
 import { readEvents } from "../events";
 import { replay } from "../replay";
 import { filterEnv, interpolate, runWorker } from "../spawn";
 import { modelFamily } from "./doctor";
 import { mutate } from "../state";
 import { planReviewEnvRole } from "../plan-review-role";
-
-const PLAN_REVIEW_RUBRIC = [
-  { id: "PR-1", criterion: "scope is stated with IN and OUT" },
-  { id: "PR-2", criterion: "every acceptance criterion is checkable from a diff, a named test or file:line" },
-  { id: "PR-3", criterion: "the blast radius covers every file the scope implies" },
-  { id: "PR-4", criterion: "one task per sequenced task, and the PR base and prerequisites are stated" },
-  { id: "PR-5", criterion: "the plan matches the current code (cites paths that exist, does not duplicate shipped behaviour)" },
-  { id: "PR-6", criterion: "no secrets or out-of-scope work" },
-  {
-    id: "PR-7",
-    criterion:
-      "each acceptance criterion names one checkable behaviour or lists its sub-cases explicitly, and none requires evidence that only exists after the verifier runs (for example efk's own L1 check output)",
-  },
-] as const;
 
 type ReviewCriterion = { id: string; score: 0 | 1; citation: string };
 type ReviewFinding = { severity: "blocker" | "note"; text: string };
@@ -61,6 +47,34 @@ function findAuthorModel(ctx: Ctx, planId: string): string | null {
   return latest.author_model ?? latest.model ?? null;
 }
 
+export function countPlanReviewFailRounds(ctx: Ctx, planId: string): number {
+  return readEvents(ctx).filter((e) =>
+    e.event === "plan_reviewed" &&
+    e.plan_id === planId &&
+    e.review_verdict === "fail" &&
+    !e.error_code,
+  ).length;
+}
+
+export function planReviewRoundsCapped(ctx: Ctx, planId: string): { capped: boolean; count: number; max: number | null } {
+  const cfg = loadConfig(ctx);
+  const max = cfg.plan_review?.max_rounds ?? null;
+  const count = countPlanReviewFailRounds(ctx, planId);
+  return { capped: max !== null ? count >= max : false, count, max };
+}
+
+function renderRubric(lenses: ResolvedPlanReviewLens[]): { rubricText: string; requiredIds: string[] } {
+  const prefix = lenses.length > 1;
+  const entries = lenses.flatMap((lens) => lens.criteria.map((c) => ({
+    id: prefix ? `${lens.id}/${c.id}` : c.id,
+    criterion: c.criterion,
+  })));
+  return {
+    rubricText: entries.map((r) => `- ${r.id}: ${r.criterion}`).join("\n"),
+    requiredIds: entries.map((r) => r.id),
+  };
+}
+
 export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownAuthor?: boolean } = {}): Promise<{
   plan_id: string;
   plan_sha256: string;
@@ -84,6 +98,15 @@ export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownA
   const plan = board.plans[planId];
   if (!plan?.plan_body || !plan.latest_sha256) throw new EfkError("PLAN_NOT_FOUND", `No plan ${planId}.`, "Run `efk plan add <file>` first.");
 
+  const roundCount = countPlanReviewFailRounds(ctx, planId);
+  if (typeof gate.max_rounds === "number" && roundCount >= gate.max_rounds) {
+    throw new EfkError(
+      "PLAN_REVIEW_ROUNDS_EXCEEDED",
+      `Plan ${planId} reached plan_review.max_rounds (${gate.max_rounds}).`,
+      `Run \`efk reject ${planId}\`, or raise plan_review.max_rounds, then retry.`,
+    );
+  }
+
   const reviewerModel = adapter.model ?? null;
   const authorModel = findAuthorModel(ctx, planId);
   const allowUnknownAuthor = opts.allowUnknownAuthor === true;
@@ -95,6 +118,9 @@ export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownA
     throw new EfkError("PLAN_REVIEW_NOT_INDEPENDENT", `author (${authorModel}) and reviewer (${reviewerModel}) are in the same model family.`, "Choose a reviewer adapter with a different model family.");
   }
 
+  const lenses = cfg.plan_review_resolved?.lenses ?? [];
+  const { rubricText, requiredIds } = renderRubric(lenses);
+
   const sha8 = plan.latest_sha256.slice(0, 8);
   const reviewDir = abs(ctx, "plan-reviews", planId, sha8);
   mkdirSync(reviewDir, { recursive: true });
@@ -104,8 +130,7 @@ export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownA
   const planRole = cfg.roles.find((r) => r.stage === "PLAN");
   const adapterRole = planReviewEnvRole(cfg);
   const roleBody = planRole ? (existsSync(fpath(ctx, "roles", `${planRole.id}.md`)) ? readFileSync(fpath(ctx, "roles", `${planRole.id}.md`), "utf8") : "") : "";
-  const rubricText = PLAN_REVIEW_RUBRIC.map((r) => `- ${r.id}: ${r.criterion}`).join("\n");
-  writeFileSync(capsulePath, `# Plan review: ${planId} @ ${sha8}\n\nReview this plan against the fixed rubric.\n\nWrite ${reviewPath} as:\n{\"criteria\":[{\"id\",\"score\":0|1,\"citation\"}],\"findings\":[{\"severity\":\"blocker\"|\"note\",\"text\"}]}\n\n## Plan body\n\n${plan.plan_body}\n\n## Fixed plan rubric\n\n${rubricText}\n\n## PLAN role body\n\n${roleBody}\n\n## FACTORY.md\n\n${factoryMd}\n`);
+  writeFileSync(capsulePath, `# Plan review: ${planId} @ ${sha8}\n\nReview this plan against the configured rubric lenses.\n\nWrite ${reviewPath} as:\n{"criteria":[{"id","score":0|1,"citation"}],"findings":[{"severity":"blocker"|"note","text"}]}\n\n## Plan body\n\n${plan.plan_body}\n\n## Plan review rubric\n\n${rubricText}\n\n## PLAN role body\n\n${roleBody}\n\n## FACTORY.md\n\n${factoryMd}\n`);
 
   const cmd = interpolate(adapter.worker_cmd, {
     capsule_path: capsulePath,
@@ -137,7 +162,7 @@ export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownA
 
   const blockers = parsed.findings.filter((f) => f.severity === "blocker").length;
   const notes = parsed.findings.filter((f) => f.severity === "note").length;
-  const passRubric = PLAN_REVIEW_RUBRIC.every((req) => parsed.criteria.some((c) => c.id === req.id && c.score === 1 && c.citation.trim() !== ""));
+  const passRubric = requiredIds.every((id) => parsed!.criteria.some((c) => c.id === id && c.score === 1 && c.citation.trim() !== ""));
   const verdict: "pass" | "fail" = !error_code && passRubric && blockers === 0 ? "pass" : "fail";
 
   mutate({ ...ctx, model: reviewerModel, harness: gate.adapter }, (tx) => {

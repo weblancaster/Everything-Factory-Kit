@@ -6,7 +6,7 @@ import { loadConfig } from "../config";
 import { pidAlive } from "../lock";
 import { readEvents } from "../events";
 import { replay } from "../replay";
-import { planReview } from "./plan-review";
+import { planReview, countPlanReviewFailRounds } from "./plan-review";
 import { runLoop, type LoopRun } from "./run-loop";
 import { release } from "./work";
 import { getDaemonServiceStatus, type DaemonServiceOptions, type DaemonServiceStatus } from "./daemon-service";
@@ -117,6 +117,10 @@ export async function runDaemonTick(ctx: Ctx): Promise<DaemonHeartbeat["last_tic
         planState.reviewed_sha256 !== planState.latest_sha256 &&
         planState.review_verdict === null
       ) {
+        const maxRounds = cfg.plan_review?.max_rounds;
+        if (typeof maxRounds === "number" && countPlanReviewFailRounds(ctx, planId) >= maxRounds) {
+          continue;
+        }
         try {
           await planReview(ctx, planId);
           planReviewsCount += 1;

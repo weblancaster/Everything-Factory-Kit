@@ -21,7 +21,11 @@ Retries are attempt-aware: attempt 2 capsules include a scrubbed summary of the 
 
 Producer capsules include an `## Acceptance criteria (graded)` section listing every rubric criterion in plan order with instructions to cite tests and supply an optional `evidence` map in `result.json`. Verifier capsules include producer-claimed evidence when present. Evidence is optional and advisory. `result.json` accepts an optional `evidence` object mapping rubric ids to strings (<= 300 chars); unknown ids, non-string, or empty values are dropped, and values over 300 characters are truncated with trailing `...`. When malformed evidence entries or unknown ids are encountered, submit records them in `.factory/runs/<run>/evidence-warnings.json` without failing with `RESULT_INVALID`.
 
-Plan review checks `PR-7`: each acceptance criterion names one checkable behaviour or lists sub-cases explicitly, and none requires evidence that only exists after the verifier runs.
+Plan review uses configurable lenses under `plan_review.lenses` (default: `[{id: readiness, standard: builtin:readiness}]`). Lens standards are YAML files with `criteria: [{id, criterion}]`; each criterion id must match `^[A-Za-z0-9][A-Za-z0-9_-]*$`. Built-ins currently support `builtin:readiness` (`PR-1..PR-8`).
+
+When more than one lens is configured, review criterion ids are namespaced as `<lens>/<id>` and all must be scored `1` with non-empty citations. `plan_review.max_rounds` (integer >= 1) caps fail verdict rounds per plan (timeouts/invalid output do not count); once reached, `efk plan review` returns `PLAN_REVIEW_ROUNDS_EXCEEDED`, daemon skips further reviews for that plan, and `efk pending --json` shows `review cap reached` in the plan summary.
+
+Plan review readiness includes `PR-7`: each acceptance criterion names one checkable behaviour or lists sub-cases explicitly, and none requires evidence that only exists after the verifier runs.
 
 Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifacts/<run>/pr.json` ({number>0, branch≠main, head_sha 40 lowercase hex}) in result.json or `submit` ends the attempt `RESULT_INVALID`; the check is offline, remote PR verification belongs in an L1 check.
 
@@ -81,7 +85,7 @@ Workflows define user intent and require human approval before being executed by
 `efk daemon [--once] [--interval <sec>]` (default interval 30s, minimum 5s) runs one supervised loop that keeps the factory moving.
 
 Each tick runs in this sequence:
-1. **Plan review**: for each plan with `plan_review` configured where the latest sha256 has no review verdict, runs `planReview(ctx, id)`. Errors are recorded in the tick log rather than thrown.
+1. **Plan review**: for each plan with `plan_review` configured where the latest sha256 has no review verdict, runs `planReview(ctx, id)`. Plans at `plan_review.max_rounds` cap are skipped silently. Other errors are recorded in the tick log rather than thrown.
 2. **Workers**: runs in two sequential phases:
    - Phase 1: concurrently invokes `runLoop(ctx, role, {once: true})` (`Promise.allSettled`) across all PRODUCE roles with a `mode: run` adapter.
    - Phase 2: then does the same for all VERIFY roles with a `mode: run` adapter. Work submitted in phase 1 can thus be verified in the same tick. `MAX_ACTIVE_RUNS` is respected and not treated as an error; rejected promises are logged in `last_tick.errors`.
