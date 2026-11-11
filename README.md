@@ -92,7 +92,7 @@ See [docs/dogfood.md](docs/dogfood.md).
 
 ## Reference
 
-Command verbs, error codes, retries, `requires_pr`, release outcomes, env warnings, and known limits are in [docs/reference.md](docs/reference.md).
+Command verbs (`init`, `apply`, `approve`, `release`, etc.), error codes, retries, `requires_pr`, release outcomes, env warnings, and known limits are in [docs/reference.md](docs/reference.md).
 
 ## Contributing
 

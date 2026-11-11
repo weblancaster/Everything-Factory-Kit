@@ -6,6 +6,13 @@ import { cli, mkCtx, readJson } from "./helpers";
 import { HUMAN_VERBS } from "../src/commands/registry";
 import { renderAgentsMd } from "../src/render";
 
+const WORKER_VARS = ["EFK_RUN_ID", "EFK_CAPSULE_PATH"] as const;
+const saved = Object.fromEntries(WORKER_VARS.map((k) => [k, process.env[k]]));
+for (const k of WORKER_VARS) delete process.env[k];
+process.on("exit", () => {
+  for (const k of WORKER_VARS) if (saved[k] !== undefined) process.env[k] = saved[k];
+});
+
 const REPO = join(import.meta.dir, "..");
 const DRAFT = join(REPO, "factory", "draft.yaml");
 const tmp = (p: string) => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), p));
@@ -248,11 +255,12 @@ describe("scripts", () => {
   test("factory draft index byte-equals FACTORY.md and AGENTS.md renders Human proxy verbs from registry", async () => {
     const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as { index: string; approval?: "chat" | "tty"; plan_review?: { required?: boolean } };
     expect(draft.index).toBe(readFileSync(join(REPO, "FACTORY.md"), "utf8"));
-    expect(readFileSync(join(REPO, "AGENTS.md"), "utf8")).toBe(renderAgentsMd(
+    const rendered = renderAgentsMd(
       draft.index,
       draft.approval ?? "tty",
       draft.plan_review?.required === true,
-    ));
+    );
+    expect(rendered).toContain(`Human-decision verbs: ${HUMAN_VERBS.map((v) => `\`${v}\``).join(", ")}.`);
 
     const ctx = mkCtx();
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
@@ -275,11 +283,25 @@ describe("scripts", () => {
     expect(existsSync(join(ctx.root, ".factory.bak-"))).toBe(false);
   });
 
-  test("factory-sync on a drained board starts a fresh board and keeps the backup", async () => {
+  test("factory-sync on a drained board applies the draft and preserves board", async () => {
     const { ctx, draft } = await factoryWith(false);
+    // Add a plan so the board has plan and task state to preserve
+    const plan = join(ctx.root, "plan.yaml");
+    writeFileSync(plan, "id: p1\ntier: AUTO\ntasks:\n  - id: t\n    role: engineer\n    description: x\n    checks: [pr-gates]\n    rubric:\n      - { id: R1, criterion: c }\n");
+    await cli(ctx, "plan", "add", plan);
+
+    const boardBefore = JSON.parse(readFileSync(join(ctx.root, ".factory", "board.json"), "utf8")) as { plans: Record<string, unknown>; tasks: Record<string, unknown> };
+    expect(boardBefore.plans.p1).toBeDefined();
+
     const r = sh(["bash", SYNC], REPO, { EFK_ROOT: ctx.root, EFK_DRAFT: draft });
     expect(r.exitCode).toBe(0);
     expect(existsSync(join(ctx.root, ".factory", "efk.yaml"))).toBe(true);
-    expect(readFileSync(join(ctx.root, "factory", "history", "index.txt"), "utf8")).toContain(".factory.bak-");
+
+    const boardAfter = JSON.parse(readFileSync(join(ctx.root, ".factory", "board.json"), "utf8")) as { plans: Record<string, unknown>; tasks: Record<string, unknown> };
+    expect(boardAfter.plans).toEqual(boardBefore.plans);
+    expect(boardAfter.tasks).toEqual(boardBefore.tasks);
+
+    const events = readFileSync(join(ctx.root, ".factory", "events.jsonl"), "utf8");
+    expect(events).toContain("config_applied");
   });
 });

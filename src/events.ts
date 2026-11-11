@@ -15,6 +15,7 @@ export const EVENT_NAMES = [
   "review_failed", "review_claimed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
   "skill_proposed", "skill_approved", "skill_removed",
   "skill_referenced", "skill_unreferenced", "skill_audited", "role_prompt_approved", "plan_reviewed",
+  "config_applied",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
@@ -34,6 +35,7 @@ export const OPTIONAL_STRING_FIELDS = [
   "skill_name", "skill_source", "skill_sha", "skill_dir_sha256", "skill_url", "skill_note", "skill_tier", "skill_audit_verdict",
   "prompt_sha256", "prompt_body", "usage_source", "scorer_id", "citation_sha256", "lease_expires_at",
   "author_model", "review_verdict", "reviewed_sha256", "reviewer_model",
+  "config_sha256",
 ] as const;
 export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
 export const OPTIONAL_NUMBER_FIELDS = ["input_tokens", "output_tokens", "cost_usd", "blocker_count", "note_count"] as const;
@@ -82,6 +84,7 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     prompt_sha256: null, prompt_body: null, references: null,
     scorer_id: null, citation_sha256: null, lease_expires_at: null,
     author_model: null, review_verdict: null, reviewed_sha256: null, reviewer_model: null,
+    config_sha256: null,
     merged_externally: null, head_matches: null, flagged: null, allow_unknown_author: null,
   };
   return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version, v: 2, actor: ctx.actor, op_id: ctx.opId, parent_version: parentVersion });
@@ -166,6 +169,7 @@ export function upcastV1Event(e: Record<string, unknown>, opId: string): Envelop
     citation_sha256: null,
     lease_expires_at: null,
     flagged: null,
+    config_sha256: null,
     reason: null,
   } as Envelope;
   return out;

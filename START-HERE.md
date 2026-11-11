@@ -157,6 +157,12 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - JSON output: {"ok":true}
 - Supports --op-id: yes
 
+### apply
+- Usage: `efk apply <draft>`
+- Flags: --by-chat, --quote <text>, --confirm <token>
+- JSON output: {"changes":{...},"confirm":"..."} or {"ok":true}
+- Supports --op-id: yes
+
 ### import-workflows
 - Usage: `efk import-workflows <workflows.md>`
 - Flags: (none)
@@ -360,7 +366,8 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `ADAPTER_INVALID`: Fix the adapter entry and run `efk validate` again.
 - `ADAPTER_UNKNOWN`: Use an adapter name that exists under `adapters:`.
 - `AGENTS_MD_NOT_GENERATED`: Run `efk render` to regenerate AGENTS.md.
-- `ALREADY_INITIALIZED`: Delete `.factory/` deliberately if you want to start over.
+- `ALREADY_INITIALIZED`: Run `efk apply <draft>` to update configuration, or delete `.factory/` deliberately if you want to start over.
+- `APPLY_BUSY`: Wait for active tasks to complete or drain them before applying config changes.
 - `APPROVAL_CHALLENGE_FAILED`: Ask for approval again and type the exact challenge phrase.
 - `APPROVAL_CHAT_DISABLED`: This factory uses terminal approval. Remove `--by-chat`.
 - `APPROVAL_CONFIRM_REQUIRED`: Run `efk pending --json` and pass the item's `--confirm <token>`.
@@ -444,7 +451,7 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 
 ### Approval rules
 - Approval words must come from the user.
-- Human-decision verbs: `approve <plan>`, `reject <plan_id|run_id>`, `roles approve <id>`, `release <run>`, `unblock <task_id>`, `unlock --force`.
+- Human-decision verbs: `apply <draft>`, `approve <plan>`, `reject <plan_id|run_id>`, `roles approve <id>`, `release <run>`, `unblock <task_id>`, `unlock --force`.
 - `--by-chat` is only for factories set to chat approval.
 - In chat mode, run `efk pending --json`, show the human each item's summary (plan summaries include review notes after independent plan review passes), then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).
 - Workers never perform chat approvals.

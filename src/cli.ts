@@ -9,6 +9,7 @@ import { ttyPrompter } from "./prompter";
 import { fpath, type Ctx } from "./ctx";
 import { validateDraft } from "./commands/validate";
 import { init, initExample } from "./commands/init";
+import { apply } from "./commands/apply";
 import { planAdd } from "./commands/plan";
 import { planReview } from "./commands/plan-review";
 import { approve } from "./commands/approve";
@@ -159,6 +160,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
 
     const interactive =
       (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
+      (positionals[0] === "apply" && !(values["by-chat"] ?? false) && (Boolean(values.confirm) || ctx.prompter.isInteractive())) ||
       (positionals[0] === "reject" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "roles" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "unblock" && !(values["by-chat"] ?? false)) ||
@@ -189,6 +191,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (values.example) initExample(c, values.example);
         else init(c, resolve(need(values.from, "--from <draft>")));
         out({ ok: true });
+        break;
+      }
+      case "apply": {
+        const res = await apply(c, resolve(need(a, "draft path")), {
+          byChat: values["by-chat"] ?? false,
+          quote: values.quote,
+          confirm: values.confirm,
+        });
+        out(res);
         break;
       }
       case "import-workflows": out(importWorkflows(c, resolve(need(a, "workflows.md path")))); break;
