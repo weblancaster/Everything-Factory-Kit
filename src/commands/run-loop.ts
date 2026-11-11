@@ -12,6 +12,26 @@ import { scrubValue } from "../scrub";
 import { usageFromPiLog } from "../usage";
 
 export type ReviewFailureReason = "timeout" | "exit_nonzero" | "review_missing" | "review_not_json" | "criteria_not_array";
+
+const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 15000, 15000, 15000, 15000, 15000];
+const MAX_LOCK_RETRIES = 10;
+
+async function retryOnBoardLocked<T>(fn: () => T | Promise<T>): Promise<T> {
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof EfkError && e.code === "BOARD_LOCKED" && attempt < MAX_LOCK_RETRIES) {
+        const delay = BACKOFF_MS[attempt] ?? 15000;
+        attempt++;
+        await new Promise((r) => setTimeout(r, delay));
+        continue;
+      }
+      throw e;
+    }
+  }
+}
 export type LoopRun = {
   run_id: string;
   outcome: "submitted" | "verified" | "review_failed" | "blocked" | "timeout" | "worker_failed" | "invalid";
@@ -41,12 +61,13 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
       .filter((t) => t.status === "queued" && t.role === roleId)
       .sort((a, b) => a.queued_seq - b.queued_seq)[0];
     const nextRunId = queued ? `${queued.task_id}-a${queued.attempt + 1}` : "run-loop";
+    const opId = `${ctx.opId || "run-loop"}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const runCtx = {
       ...ctx,
       harness: role.adapter ?? null,
       model: adapter.model ?? null,
       actor: { kind: "agent" as const, id: role.adapter ?? "unknown", session: nextRunId },
-      opId: `${ctx.opId || "run-loop"}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      opId,
     };
     const n = next(runCtx, roleId) as { task: string | null; run_id?: string; capsule?: string };
     if (!n.task || !n.run_id || !n.capsule) return results;
@@ -78,6 +99,7 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
       const review = join(dir, "review.json");
       const reason = reviewFailureReason(review, w.timedOut, w.code);
       const bad = reason === "timeout" ? "REVIEW_TIMEOUT" : reason ? "REVIEW_INVALID" : null;
+      const verifyOpCtx = { ...runCtx, opId: `${opId}-verify` };
       if (bad && reason) {
         writeReviewFailureFile(dir, {
           reason,
@@ -85,22 +107,56 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
           error_code: bad,
           worker_log: workerLogPath,
         });
-        const { blocked } = reviewFailed(runCtx, n.run_id, bad, durationMs, usage);
-        results.push({ run_id: n.run_id, outcome: blocked ? "blocked" : "review_failed", exit_code: w.code, error_code: blocked ? "REVIEW_FAILED_TWICE" : bad, reason });
+        try {
+          const runId = n.run_id;
+          const { blocked } = await retryOnBoardLocked(() => reviewFailed(verifyOpCtx, runId, bad, durationMs, usage));
+          results.push({ run_id: runId, outcome: blocked ? "blocked" : "review_failed", exit_code: w.code, error_code: blocked ? "REVIEW_FAILED_TWICE" : bad, reason });
+        } catch (e) {
+          if (e instanceof EfkError && e.code === "BOARD_LOCKED") {
+            results.push({ run_id: n.run_id, outcome: "review_failed", exit_code: w.code, error_code: "BOARD_LOCKED", reason });
+          } else {
+            throw e;
+          }
+        }
       } else {
-        verify(runCtx, n.run_id, review, durationMs, usage);
-        results.push({ run_id: n.run_id, outcome: "verified", exit_code: w.code });
+        try {
+          const runId = n.run_id;
+          await retryOnBoardLocked(() => verify(verifyOpCtx, runId, review, durationMs, usage));
+          results.push({ run_id: runId, outcome: "verified", exit_code: w.code });
+        } catch (e) {
+          if (e instanceof EfkError && e.code === "BOARD_LOCKED") {
+            results.push({ run_id: n.run_id, outcome: "verified", exit_code: w.code, error_code: "BOARD_LOCKED" });
+          } else {
+            throw e;
+          }
+        }
       }
     } else if (w.timedOut) {
-      expireAttempt(runCtx, n.run_id, durationMs, usage);
-      results.push({ run_id: n.run_id, outcome: "timeout", exit_code: w.code, error_code: "CLAIM_EXPIRED" });
+      try {
+        const runId = n.run_id;
+        const expireOpCtx = { ...runCtx, opId: `${opId}-expire` };
+        await retryOnBoardLocked(() => expireAttempt(expireOpCtx, runId, durationMs, usage));
+        results.push({ run_id: runId, outcome: "timeout", exit_code: w.code, error_code: "CLAIM_EXPIRED" });
+      } catch (e) {
+        if (e instanceof EfkError && e.code === "BOARD_LOCKED") {
+          results.push({ run_id: n.run_id, outcome: "timeout", exit_code: w.code, error_code: "BOARD_LOCKED" });
+        } else {
+          throw e;
+        }
+      }
     } else {
       try {
-        submit(runCtx, n.run_id, durationMs, usage);
-        results.push({ run_id: n.run_id, outcome: "submitted", exit_code: w.code });
-      } catch (e) {
+        const runId = n.run_id;
+        const submitOpCtx = { ...runCtx, opId: `${opId}-submit` };
+        await retryOnBoardLocked(() => submit(submitOpCtx, runId, durationMs, usage));
+        results.push({ run_id: runId, outcome: "submitted", exit_code: w.code });
+      } catch (e: any) {
         if (!(e instanceof EfkError)) throw e;
-        results.push({ run_id: n.run_id, outcome: w.code === 0 ? "invalid" : "worker_failed", exit_code: w.code, error_code: e.code });
+        if (e.code === "BOARD_LOCKED") {
+          results.push({ run_id: n.run_id, outcome: "submitted", exit_code: w.code, error_code: "BOARD_LOCKED" });
+        } else {
+          results.push({ run_id: n.run_id, outcome: w.code === 0 ? "invalid" : "worker_failed", exit_code: w.code, error_code: e.code });
+        }
       }
     }
     if (opts.once) return results;
