@@ -13,6 +13,10 @@ function readAdaptersReadme(): string {
   return readFileSync(join(ROOT, "adapters", "README.md"), "utf8");
 }
 
+function readModelFamilySource(): string {
+  return readFileSync(join(ROOT, "src", "model-family.ts"), "utf8");
+}
+
 async function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
   const prev = new Map<string, string | undefined>();
   for (const [k, v] of Object.entries(overrides)) {
@@ -51,7 +55,7 @@ describe("pi harness adapter", () => {
     });
   });
 
-  test("H-3: EFK_HARNESS_ADAPTER=pi reports model_env capability only and no integrations", async () => {
+  test("H-3: EFK_HARNESS_ADAPTER=pi reports model_env capability only, harness install --dry-run lists zero files, and PI_MODEL fallback remains in src/model-family.ts", async () => {
     await withEnv({ EFK_HARNESS_ADAPTER: "pi", PI_MODEL: undefined, PI_CODING_AGENT: undefined, AI_AGENT: undefined }, async () => {
       const out = await cli(mkCtx(), "harness", "--json");
       expect(out.code).toBe(0);
@@ -60,7 +64,18 @@ describe("pi harness adapter", () => {
       expect(body.source).toBe("override");
       expect(body.capabilities).toEqual(["model_env"]);
       expect(body.integrations).toEqual([]);
+
+      const dryRun = await cli(mkCtx(), "harness", "install", "--dry-run", "--harness", "pi");
+      expect(dryRun.code).toBe(0);
+      const dryRunBody = JSON.parse(dryRun.out) as { harness: string; dry_run: boolean; files: unknown[] };
+      expect(dryRunBody.harness).toBe("pi");
+      expect(dryRunBody.dry_run).toBe(true);
+      expect(dryRunBody.files).toEqual([]);
     });
+
+    const modelFamilySource = readModelFamilySource();
+    expect(modelFamilySource).toContain("const fromPi = process.env.PI_MODEL?.trim();");
+    expect(modelFamilySource).toContain("if (fromPi) return fromPi;");
   });
 
   test("H-2: adapters README documents every Pi env marker used by detection", () => {
