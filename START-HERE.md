@@ -247,6 +247,18 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - JSON output: {ok:true}
 - Supports --op-id: yes
 
+### workflows
+- Usage: `efk workflows diff <id>`
+- Flags: (none)
+- JSON output: unified diff text
+- Supports --op-id: no
+
+### workflows
+- Usage: `efk workflows approve <id>`
+- Flags: --by-chat, --quote <text>, --confirm <token>
+- JSON output: {ok:true}
+- Supports --op-id: yes
+
 ### next
 - Usage: `efk next --role <role>`
 - Flags: --json
@@ -447,11 +459,12 @@ All mutation retries should reuse the same `--op-id`; duplicate operations are t
 - `WATCH_ERROR`: Check watch server logs and retry.
 - `WORKFLOW_INVALID`: Fix `workflows.md` format and retry.
 - `WORKFLOW_PII`: Remove private details (email, phone, tokens, street addresses) and retry.
+- `WORKFLOW_UNAPPROVED`: Run `efk workflows diff <id>`, then approve via `efk pending --json` (chat) or `efk workflows approve <id>` (terminal).
 - `YAML_INVALID`: Fix YAML syntax and retry.
 
 ### Approval rules
 - Approval words must come from the user.
-- Human-decision verbs: `apply <draft>`, `approve <plan>`, `reject <plan_id|run_id>`, `roles approve <id>`, `release <run>`, `unblock <task_id>`, `unlock --force`.
+- Human-decision verbs: `apply <draft>`, `approve <plan>`, `reject <plan_id|run_id>`, `roles approve <id>`, `workflows approve <id>`, `release <run>`, `unblock <task_id>`, `unlock --force`.
 - `--by-chat` is only for factories set to chat approval.
 - In chat mode, run `efk pending --json`, show the human each item's summary (plan summaries include review notes after independent plan review passes), then run its `command` with `--quote` set to the human's exact words and `--confirm <token>` (required; `APPROVAL_STALE` means re-show and re-ask).
 - Workers never perform chat approvals.

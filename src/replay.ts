@@ -31,11 +31,18 @@ export type RoleBoardEntry = {
   references: Record<string, RoleReference>;
 };
 
+export type WorkflowBoardEntry = {
+  approved_sha256: string | null;
+  approved_body: string | null;
+  version: number;
+};
+
 export type Board = {
   state_version: number;
   plans: Record<string, PlanState>;
   tasks: Record<string, TaskState>;
   roles: Record<string, RoleBoardEntry>;
+  workflows: Record<string, WorkflowBoardEntry>;
 };
 
 const STATUSES: readonly string[] = [
@@ -44,7 +51,7 @@ const STATUSES: readonly string[] = [
 
 /** Pure fold: the board is nothing but a function of the event log. */
 export function replay(events: readonly Envelope[]): Board {
-  const board: Board = { state_version: 0, plans: {}, tasks: {}, roles: {} };
+  const board: Board = { state_version: 0, plans: {}, tasks: {}, roles: {}, workflows: {} };
   const roleEntry = (roleId: string): RoleBoardEntry => {
     const existing = board.roles[roleId];
     if (existing) return existing;
@@ -139,6 +146,18 @@ export function replay(events: readonly Envelope[]): Board {
         const slash = source.split("/").slice(0, 2).join("/");
         const dir = source.split("/").slice(2).join("/");
         ref.url = `https://github.com/${slash}/tree/${ref.sha}${dir ? `/${dir}` : ""}`;
+      }
+    }
+    if (e.event === "workflow_approved" && (e.workflow_id || e.workflow_title)) {
+      const id = e.workflow_id ?? e.workflow_title ?? "";
+      if (id) {
+        const prev = board.workflows[id];
+        const prevVersion = prev?.version ?? 0;
+        board.workflows[id] = {
+          approved_sha256: e.workflow_sha256 ?? prev?.approved_sha256 ?? null,
+          approved_body: e.workflow_body ?? e.prompt_body ?? prev?.approved_body ?? null,
+          version: prevVersion + 1,
+        };
       }
     }
 

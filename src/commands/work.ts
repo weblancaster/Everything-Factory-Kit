@@ -193,6 +193,11 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
         throw new EfkError("PLAN_INVALID", `task ${t.task_id}: missing workflow ${spec.workflow}`, "Import workflows first.");
       }
       intentContent = readFileSync(wfPath, "utf8");
+      const currentWfSha = sha256(intentContent);
+      const approvedWf = tx.board().workflows[spec.workflow];
+      if (!approvedWf || approvedWf.approved_sha256 !== currentWfSha) {
+        throw new EfkError("WORKFLOW_UNAPPROVED", `workflow ${spec.workflow} is not approved for its current content.`, "Run `efk workflows diff <id>`, then approve via `efk pending --json` (chat) or `efk workflows approve <id>` (terminal).");
+      }
     }
     const run_id = `${t.task_id}-a${attempt}`;
     mkdirSync(rd(ctx, run_id), { recursive: true });
