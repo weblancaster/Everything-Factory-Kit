@@ -36,6 +36,7 @@ import { unblock } from "./commands/unblock";
 import { auditFactory } from "./audit";
 import { skills } from "./commands/skills";
 import { roles } from "./commands/roles";
+import { workflows } from "./commands/workflows";
 import { scorePlan, scoreRecord } from "./commands/score";
 import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
 import { extractRejections, proposal } from "./improve";
@@ -238,6 +239,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         candidate: values.candidate,
       })); break;
       case "roles": out(await roles(c, positionals.slice(1), { byChat: values["by-chat"], quote: values.quote, confirm: values.confirm })); break;
+      case "workflows": out(await workflows(c, positionals.slice(1), { byChat: values["by-chat"], quote: values.quote, confirm: values.confirm })); break;
       case "doctor": {
         const findings = doctor(c);
         const skills_audit = skillsAuditStatus(c);

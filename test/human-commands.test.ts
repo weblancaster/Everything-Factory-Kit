@@ -195,6 +195,7 @@ describe("self-40 human command registry", () => {
       "roles approve <id>",
       "unblock <task_id>",
       "unlock --force",
+      "workflows approve <id>",
     ]);
 
     for (const c of COMMANDS.filter((x) => x.human)) {
