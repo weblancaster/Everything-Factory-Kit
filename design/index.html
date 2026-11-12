@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EFK design tokens</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <style>
+    *{box-sizing:border-box}html,body{margin:0;background:var(--basalt);color:var(--bone);font-family:var(--sans)}
+    main{max-width:980px;margin:0 auto;padding:24px}
+    table{width:100%;border-collapse:collapse}th,td{border-top:1px solid var(--hair-2);padding:10px;text-align:left;vertical-align:middle}
+    .swatch{width:52px;height:20px;border:1px solid var(--hair-2);background:var(--v)}
+    code{font-family:var(--mono)}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Design tokens</h1>
+    <table>
+      <thead><tr><th>Token</th><th>Value</th><th>Swatch</th><th>Status contrast</th></tr></thead>
+      <tbody>
+        <tr><td><code>--basalt</code></td><td><code>#050608</code></td><td><div class="swatch" style="--v:var(--basalt)"></div></td><td>—</td></tr>
+        <tr><td><code>--concrete</code></td><td><code>#0d0f13</code></td><td><div class="swatch" style="--v:var(--concrete)"></div></td><td>—</td></tr>
+        <tr><td><code>--amber</code></td><td><code>#d99036</code></td><td><div class="swatch" style="--v:var(--amber)"></div></td><td>—</td></tr>
+        <tr><td><code>--bone</code></td><td><code>#e4dfd3</code></td><td><div class="swatch" style="--v:var(--bone)"></div></td><td>—</td></tr>
+        <tr><td><code>--bone-2</code></td><td><code>rgba(228,223,211,.72)</code></td><td><div class="swatch" style="--v:var(--bone-2)"></div></td><td>—</td></tr>
+        <tr><td><code>--hair</code></td><td><code>rgba(228,223,211,.1)</code></td><td><div class="swatch" style="--v:var(--hair)"></div></td><td>—</td></tr>
+        <tr><td><code>--hair-2</code></td><td><code>rgba(228,223,211,.18)</code></td><td><div class="swatch" style="--v:var(--hair-2)"></div></td><td>—</td></tr>
+        <tr><td><code>--glow</code></td><td><code>rgba(217,144,54,.14)</code></td><td><div class="swatch" style="--v:var(--glow)"></div></td><td>—</td></tr>
+        <tr><td><code>--sans</code></td><td><code>"Helvetica Neue",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif</code></td><td><div class="swatch" style="--v:var(--bone)"></div></td><td>—</td></tr>
+        <tr><td><code>--mono</code></td><td><code>ui-monospace,"SF Mono",Menlo,monospace</code></td><td><div class="swatch" style="--v:var(--bone)"></div></td><td>—</td></tr>
+        <tr><td><code>--ok</code></td><td><code>#6fce8d</code></td><td><div class="swatch" style="--v:var(--ok)"></div></td><td>10.51 on basalt · 9.95 on concrete</td></tr>
+        <tr><td><code>--warn</code></td><td><code>#efe15a</code></td><td><div class="swatch" style="--v:var(--warn)"></div></td><td>15.05 on basalt · 14.24 on concrete</td></tr>
+        <tr><td><code>--bad</code></td><td><code>#ff7a8a</code></td><td><div class="swatch" style="--v:var(--bad)"></div></td><td>8.11 on basalt · 7.67 on concrete</td></tr>
+        <tr><td><code>--running</code></td><td><code>#7ab6ff</code></td><td><div class="swatch" style="--v:var(--running)"></div></td><td>9.62 on basalt · 9.10 on concrete</td></tr>
+        <tr><td><code>--human</code></td><td><code>#c0a8ff</code></td><td><div class="swatch" style="--v:var(--human)"></div></td><td>9.93 on basalt · 9.40 on concrete</td></tr>
+        <tr><td><code>--radius</code></td><td><code>0</code></td><td><div class="swatch" style="--v:var(--hair-2)"></div></td><td>—</td></tr>
+        <tr><td><code>--motion</code></td><td><code>.24s / 0s reduced</code></td><td><div class="swatch" style="--v:var(--hair-2)"></div></td><td>—</td></tr>
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>
