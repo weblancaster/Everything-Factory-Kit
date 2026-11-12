@@ -20,13 +20,19 @@ export type View =
   | { name: "waiting-timeout"; prompt: string; folderHint: string; doctor: string }
   | { name: "factory-not-running"; root: string }
   | { name: "factories-empty" }
-  | { name: "factories-list"; rows: Array<{ name: string; root: string; pill: string; openDisabled: boolean; id: string }> }
+  | { name: "factories-list"; rows: Array<{ name: string; root: string; pill: string; openDisabled: boolean; id: string; restartPending?: boolean }> }
   | { name: "dashboard-loading" }
   | { name: "dashboard-live"; nameText: string }
   | { name: "dashboard-port-conflict"; port: number }
   | { name: "dashboard-watch-failed"; error: string }
   | { name: "dashboard-daemon-down" }
   | { name: "noop" };
+
+export type UpdateBannerState = {
+  availableBuild: number | null;
+  applying: boolean;
+  error: string | null;
+};
 
 const header = `<header class="header"><strong>EFK</strong> · <button class="btn" data-action="show-factories">Factories</button></header>`;
 
@@ -58,9 +64,7 @@ export function render(view: View): string {
       return `${header}<section class="panel empty"><p>No factories yet.</p><button class="btn" data-action="setup-factory">Set up a factory</button></section>`;
     case "factories-list":
       return `${header}<section class="panel">${view.rows
-        .map(
-          (row) => `<div class="row"><strong>${escapeHtml(row.name)}</strong><div>${escapeHtml(row.root)}</div><span class="pill">${escapeHtml(row.pill)}</span><button class="btn" data-action="open-${escapeHtml(row.id)}" ${row.openDisabled ? "disabled" : ""}>Open</button></div>`,
-        )
+        .map((row) => `<div class="row"><strong>${escapeHtml(row.name)}</strong><div>${escapeHtml(row.root)}</div><span class="pill">${escapeHtml(row.pill)}</span>${row.restartPending ? '<div class="restart-pending">Restart pending: a build is running.</div>' : ""}<button class="btn" data-action="open-${escapeHtml(row.id)}" ${row.openDisabled ? "disabled" : ""}>Open</button></div>`)
         .join("")}</section>`;
     case "dashboard-loading":
       return `${header}<section class="panel"><p>Opening dashboard…</p></section>`;
@@ -75,4 +79,18 @@ export function render(view: View): string {
     case "noop":
       return `${header}<section class="panel"></section>`;
   }
+}
+
+export function withUpdateBanner(view: View, update: UpdateBannerState): string {
+  const content = render(view);
+  if (update.availableBuild === null && !update.applying && !update.error) return content;
+  const label = update.error
+    ? `Update failed: ${escapeHtml(update.error)}`
+    : update.applying
+      ? "Updating…"
+      : `Update available (build ${update.availableBuild}).`;
+  const button = update.error
+    ? `<button class="btn" data-action="update-now">Retry</button>`
+    : `<button class="btn btn-primary" data-action="update-now" ${update.applying ? "disabled" : ""}>${update.applying ? "Updating…" : "Update now"}</button>`;
+  return `${content}<section class="panel update-banner"><p>${label}</p>${button}</section>`;
 }

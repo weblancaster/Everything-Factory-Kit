@@ -1,5 +1,6 @@
 mod paths;
 mod runner;
+mod update;
 mod watch;
 
 use paths::{capture_login_shell_path, child_path_for, installed_efk_path_for, sidecar_path_from_current_exe};
@@ -11,8 +12,13 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::Manager;
+use update::{
+    current_build_from_env, resolve_feed_dir, retry_pending_restarts, update_apply as run_update_apply,
+    update_check as run_update_check, ApplyHooks, CurrentBuild,
+};
 use watch::{load_watchers, poll_identity, reap_watchers, save_watchers, ProcessTable, RealProcessTable, WatchRecord};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -59,7 +65,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 8] = [
+pub const ALLOW_LIST: [&str; 10] = [
     "install_self",
     "guide",
     "factories",
@@ -68,6 +74,8 @@ pub const ALLOW_LIST: [&str; 8] = [
     "watch_start",
     "watch_stop",
     "reassign_port",
+    "update_check",
+    "update_apply",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -186,6 +194,9 @@ struct AppCtx {
     runner: Arc<dyn CommandRunner>,
     watchers_file: PathBuf,
     watch_log_dir: PathBuf,
+    pending_restart_file: PathBuf,
+    restart_retry_running: AtomicBool,
+    current_build: CurrentBuild,
     watches: Mutex<WatchState>,
     shell_path: Mutex<Option<String>>,
 }
@@ -354,10 +365,69 @@ mod app_commands {
         let ctx = state.inner().clone();
         let runner = ctx.runner.clone();
         let env = base_env(&ctx);
-        tauri::async_runtime::spawn_blocking(move || {
+        let out = tauri::async_runtime::spawn_blocking(move || {
             let installed = check_installed_exists()?;
             let out = run_with_mapping(runner, &build_factories(&installed), &env)?;
-            parse_json_stdout(&out.stdout)
+            let parsed: FactoriesResponse = serde_json::from_str(&out.stdout)
+                .map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse factories JSON"))?;
+            Ok::<_, ApiError>((installed, parsed))
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))??;
+
+        if !ctx.restart_retry_running.swap(true, Ordering::SeqCst) {
+            let retry_ctx = ctx.clone();
+            let installed = out.0.clone();
+            let rows = out.1.factories.clone();
+            let env = base_env(&ctx);
+            tauri::async_runtime::spawn(async move {
+                let runner = retry_ctx.runner.clone();
+                let pending_file = retry_ctx.pending_restart_file.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    retry_pending_restarts(runner, &installed, &env, &rows, &pending_file);
+                })
+                .await;
+                retry_ctx.restart_retry_running.store(false, Ordering::SeqCst);
+            });
+        }
+
+        serde_json::to_value(&out.1).map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse factories JSON"))
+    }
+
+    #[tauri::command]
+    pub async fn update_check(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let home = std::env::var("HOME").unwrap_or_default();
+            let feed = resolve_feed_dir(&home);
+            let out = run_update_check(&ctx.current_build, &feed)?;
+            serde_json::to_value(out).map_err(|_| ApiError::new("PARSE_FAILED", "Failed to encode update_check"))
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn update_apply(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let env = base_env(&ctx);
+        let runner = ctx.runner.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let out = run_with_mapping(runner.clone(), &build_factories(&installed), &env)?;
+            let parsed: FactoriesResponse = serde_json::from_str(&out.stdout)
+                .map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse factories JSON"))?;
+            let home = std::env::var("HOME").unwrap_or_default();
+            let applied = run_update_apply(
+                runner,
+                &ctx.current_build,
+                &home,
+                &env,
+                &parsed.factories,
+                &ctx.pending_restart_file,
+                &ApplyHooks::default(),
+            )?;
+            serde_json::to_value(applied).map_err(|_| ApiError::new("PARSE_FAILED", "Failed to encode update_apply"))
         })
         .await
         .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
@@ -530,6 +600,7 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("efk-desktop"));
             let watchers_file = app_data.join("watchers.json");
             let watch_log_dir = app_data.join("logs");
+            let pending_restart_file = app_data.join("pending_restart.json");
 
             let mut table = RealProcessTable;
             reap_startup_watchers(&watchers_file, &mut table);
@@ -538,6 +609,9 @@ pub fn run() {
                 runner: Arc::new(StdCommandRunner),
                 watchers_file,
                 watch_log_dir,
+                pending_restart_file,
+                restart_retry_running: AtomicBool::new(false),
+                current_build: current_build_from_env(),
                 watches: Mutex::new(WatchState::default()),
                 shell_path: Mutex::new(None),
             });
@@ -552,7 +626,9 @@ pub fn run() {
             app_commands::daemon_install,
             app_commands::watch_start,
             app_commands::watch_stop,
-            app_commands::reassign_port
+            app_commands::reassign_port,
+            app_commands::update_check,
+            app_commands::update_apply
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -586,8 +662,8 @@ mod tests {
     }
 
     #[test]
-    fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 8);
+    fn ac1_allow_list_has_exact_10_commands() {
+        assert_eq!(ALLOW_LIST.len(), 10);
     }
 
     #[test]
@@ -618,6 +694,9 @@ mod tests {
                 runner: runner.clone(),
                 watchers_file: PathBuf::new(),
                 watch_log_dir: PathBuf::new(),
+                pending_restart_file: PathBuf::new(),
+                restart_retry_running: AtomicBool::new(false),
+                current_build: CurrentBuild { build_num: 0, sha: String::new() },
                 watches: Mutex::new(WatchState::default()),
                 shell_path: Mutex::new(None),
             },
@@ -756,6 +835,9 @@ mod tests {
             runner: runner_dyn,
             watchers_file: watchers_file.clone(),
             watch_log_dir: std::env::temp_dir(),
+            pending_restart_file: std::env::temp_dir().join("pending.json"),
+            restart_retry_running: AtomicBool::new(false),
+            current_build: CurrentBuild { build_num: 0, sha: String::new() },
             watches: Mutex::new(WatchState {
                 by_id: HashMap::from([
                     (

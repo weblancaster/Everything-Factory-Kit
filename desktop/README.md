@@ -19,3 +19,12 @@ This creates a macOS `.app` and `.dmg` under `desktop/src-tauri/target/release/b
 - Tauri bundles that sidecar via `bundle.externalBin: ["binaries/efk"]`; at runtime the app resolves it as `<current_exe_dir>/efk[.exe]`.
 - `design/tokens.css` is copied into `desktop/ui/tokens.css` at build time.
 - CI does not build/test `desktop/`; Linux/Windows desktop builds are unverified in this PR.
+
+## Local update feed bootstrap
+
+After merging the local-update publisher hook, bootstrap once on the owner machine:
+
+1. `bun desktop/scripts/publish-local.ts --init`
+2. `bun desktop/scripts/publish-local.ts`
+
+This creates `~/.efk/updates/enabled`, publishes `EFK.app` into the local feed, and writes `latest.json`.

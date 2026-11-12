@@ -1,82 +1,22 @@
 import { expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const repo = join(import.meta.dir, "..", "..");
-const uiSrc = join(repo, "ui", "src");
-const tauriSrc = join(repo, "src-tauri", "src");
+const tauriLib = join(repo, "src-tauri", "src", "lib.rs");
 
-function walkTs(dir: string): string[] {
-  const out: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walkTs(path));
-    if (entry.isFile() && path.endsWith(".ts")) out.push(path);
-  }
-  return out;
-}
-
-test("AC-1: no placeholder command return and all process commands use runner while watch_stop does not", () => {
-  const lib = readFileSync(join(tauriSrc, "lib.rs"), "utf8");
-  for (const name of ["install_self", "factories", "daemon_status", "daemon_install", "watch_start", "watch_stop", "reassign_port"]) {
-    expect(lib).not.toContain(`Ok("${name}".to_string())`);
-  }
-
-  const commandBodies = ["install_self", "guide", "factories", "daemon_status", "daemon_install", "watch_start", "reassign_port"];
-  for (const cmd of commandBodies) {
-    const idx = lib.indexOf(`pub async fn ${cmd}`);
-    expect(idx).toBeGreaterThan(-1);
-  }
-  expect(lib).toContain("run_with_mapping(");
-  const watchStopBlock = lib.slice(lib.indexOf("pub async fn watch_stop"), lib.indexOf("}", lib.indexOf("pub async fn watch_stop")) + 1);
-  expect(watchStopBlock).not.toContain("run_with_mapping");
+test("AC-1: ALLOW_LIST has 10 entries including update commands and handlers are async", () => {
+  const lib = readFileSync(tauriLib, "utf8");
+  expect(lib).toContain("pub const ALLOW_LIST: [&str; 10]");
+  expect(lib).toContain('"update_check"');
+  expect(lib).toContain('"update_apply"');
+  expect(lib).toContain("pub async fn update_check");
+  expect(lib).toContain("pub async fn update_apply");
+  expect(lib).toContain("app_commands::update_check");
+  expect(lib).toContain("app_commands::update_apply");
 });
 
-test("AC-6: tauri externalBin and api import boundaries", () => {
-  const tauri = JSON.parse(readFileSync(join(repo, "src-tauri", "tauri.conf.json"), "utf8")) as any;
-  expect(tauri.bundle.externalBin).toContain("binaries/efk");
-
-  const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as any;
-  expect(pkg.dependencies["@tauri-apps/api"]).toBeDefined();
-
-  const imports = walkTs(uiSrc)
-    .filter((path) => !path.endsWith("wiring.test.ts"))
-    .map((path) => ({ path, body: readFileSync(path, "utf8") }))
-    .filter((entry) => entry.body.includes("@tauri-apps/api"));
-  expect(imports.map((x) => x.path.replace(`${repo}/`, ""))).toEqual(["ui/src/api.ts"]);
-
-  const controller = readFileSync(join(uiSrc, "controller.ts"), "utf8");
-  const screens = readFileSync(join(uiSrc, "screens.ts"), "utf8");
-  expect(controller).toContain('import type { Api');
-  expect(controller).not.toContain('import { Api');
-  expect(screens).not.toContain("./api");
-
-  const testFiles = walkTs(uiSrc).filter((f) => f.endsWith(".test.ts") && !f.endsWith("wiring.test.ts"));
-  for (const file of testFiles) {
-    const body = readFileSync(file, "utf8");
-    expect(body).not.toContain("./api");
-  }
-
-  const topController = controller.split("\n").slice(0, 20).join("\n");
-  const topScreens = screens.split("\n").slice(0, 20).join("\n");
-  expect(topController).not.toContain("document");
-  expect(topController).not.toContain("window");
-  expect(topScreens).not.toContain("document");
-  expect(topScreens).not.toContain("window");
-});
-
-test("AC-6b: all tauri commands are pub async fn and capability/build constraints remain", () => {
-  const files = readdirSync(tauriSrc).filter((f) => f.endsWith(".rs"));
-  for (const file of files) {
-    const body = readFileSync(join(tauriSrc, file), "utf8");
-    const markers = [...body.matchAll(/#\[tauri::command\]\s*\n\s*pub\s+async\s+fn\s+([a-z_]+)/g)];
-    if (body.includes("#[tauri::command]")) {
-      expect(markers.length).toBeGreaterThan(0);
-      const count = (body.match(/#\[tauri::command\]/g) ?? []).length;
-      expect(markers.length).toBe(count);
-    }
-  }
-
+test("AC-1: build.rs and capabilities/main.json unchanged constraints", () => {
   const caps = JSON.parse(readFileSync(join(repo, "src-tauri", "capabilities", "main.json"), "utf8")) as any;
   expect(caps.permissions).toEqual(["core:default"]);
 

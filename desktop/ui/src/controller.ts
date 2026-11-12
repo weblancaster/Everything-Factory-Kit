@@ -1,6 +1,6 @@
-import { DEFAULT_INTERVAL_SEC, isDaemonStale, WAIT_TIMEOUT_MS, type FactoryRow } from "./state";
-import { render, type View } from "./screens";
-import type { Api, ApiError, DaemonStatus } from "./api";
+import { isDaemonStale, WAIT_TIMEOUT_MS, type FactoryRow } from "./state";
+import { render, withUpdateBanner, type UpdateBannerState, type View } from "./screens";
+import type { Api, ApiError } from "./api";
 
 export type Clock = {
   now(): number;
@@ -24,29 +24,65 @@ function mmss(ms: number): string {
   return `${m}:${s}`;
 }
 
-function pill(row: FactoryRow, daemon: DaemonStatus | null, now: number): string {
-  if (row.missing) return "Missing";
-  if (!row.valid) return "Invalid";
-  if (!daemon || !daemon.running) return "Stopped";
-  if (isDaemonStale(now, daemon)) return "Stale";
-  return "Running";
-}
-
-export function createController(api: Api, clock: Clock, root: HTMLElement): Controller {
+export function createController(api: Api, clock: Clock, root: HTMLElement, restartApp: () => void = () => {}): Controller {
   let startedAt = clock.now();
   let pollId: unknown = null;
+  let factoriesPollId: unknown = null;
+  let updatePollId: unknown = null;
   let selected: FactoryRow | null = null;
   let promptText = "";
   let lastFactories: FactoryRow[] = [];
+  let lastView: View = { name: "noop" };
+  let applyingUpdate = false;
+  let updateError: string | null = null;
+  let updateBuild: number | null = null;
+  const pendingRestart = new Set<string>();
+
+  function updateState(): UpdateBannerState {
+    return { availableBuild: updateBuild, applying: applyingUpdate, error: updateError };
+  }
 
   function show(view: View): void {
-    root.innerHTML = render(view);
+    lastView = view;
+    root.innerHTML = withUpdateBanner(view, updateState());
+  }
+
+  function refreshCurrentView(): void {
+    root.innerHTML = withUpdateBanner(lastView, updateState());
   }
 
   async function loadFactories(): Promise<FactoryRow[]> {
     const out = await api.factories();
     lastFactories = out.factories;
     return out.factories;
+  }
+
+  async function checkUpdates(): Promise<void> {
+    try {
+      const out = await api.update_check();
+      updateBuild = out.available?.build_num ?? null;
+      if (!applyingUpdate) updateError = null;
+      refreshCurrentView();
+    } catch {
+      // Keep current UI stable if check fails.
+    }
+  }
+
+  async function applyUpdate(): Promise<void> {
+    if (applyingUpdate) return;
+    applyingUpdate = true;
+    updateError = null;
+    refreshCurrentView();
+    try {
+      const out = await api.update_apply();
+      for (const id of out.deferred) pendingRestart.add(id);
+      restartApp();
+    } catch (err) {
+      updateError = asApiError(err).message;
+    } finally {
+      applyingUpdate = false;
+      refreshCurrentView();
+    }
   }
 
   async function openDashboard(id: string): Promise<void> {
@@ -90,6 +126,7 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
         root: row.root,
         pill: row.missing ? "Missing" : row.valid ? "Running" : "Invalid",
         openDisabled: row.missing || !row.valid,
+        restartPending: pendingRestart.has(row.id),
       })),
     });
   }
@@ -100,6 +137,10 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
     const action = target.getAttribute("data-action");
     if (!action) return;
 
+    if (action === "update-now") {
+      await applyUpdate();
+      return;
+    }
     if (action === "show-factories") {
       renderFactoriesList(lastFactories);
       return;
@@ -159,6 +200,7 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
   });
 
   async function start(): Promise<void> {
+    await checkUpdates();
     try {
       const rows = await loadFactories();
       if (rows.length === 0) {
@@ -200,6 +242,24 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
         }
       }
     }, 2_000);
+
+    if (updatePollId) clock.clearInterval(updatePollId);
+    updatePollId = clock.setInterval(() => {
+      void checkUpdates();
+    }, 30 * 60 * 1000);
+
+    if (factoriesPollId) clock.clearInterval(factoriesPollId);
+    factoriesPollId = clock.setInterval(async () => {
+      const rows = await loadFactories();
+      for (const row of rows) {
+        if (!pendingRestart.has(row.id)) continue;
+        const status = await api.daemon_status(row.id);
+        if (status.running && !isDaemonStale(clock.now(), status)) {
+          pendingRestart.delete(row.id);
+        }
+      }
+      if (lastView.name === "factories-list") renderFactoriesList(rows);
+    }, 60_000);
   }
 
   return { start };
