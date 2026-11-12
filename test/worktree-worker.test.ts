@@ -336,7 +336,7 @@ fi
 });
 
 describe("pi adapters (AC-5, AC-6)", () => {
-  const d = Bun.YAML.parse(readFileSync(join(REPO, "factory", "draft.yaml"), "utf8")) as {
+  const d = Bun.YAML.parse(readFileSync(join(REPO, ".factory", "config", "factory.yaml"), "utf8")) as {
     roles: { id: string; adapter?: string; env_allow?: string[] }[];
     adapters: Record<string, { mode: string; model: string; worker_cmd: string }>;
   };
@@ -353,7 +353,7 @@ describe("pi adapters (AC-5, AC-6)", () => {
     expect(d.adapters["pi-review"]?.worker_cmd.startsWith("{root}/factory/workers/worktree.sh ")).toBe(true);
     expect(d.adapters["pi-review"]?.worker_cmd).toContain("--model {model}");
 
-    expect(sh(["bun", join(REPO, "src", "cli.ts"), "validate", join(REPO, "factory", "draft.yaml")], REPO).code).toBe(0);
+    expect(sh(["bun", join(REPO, "src", "cli.ts"), "validate", join(REPO, ".factory", "config", "factory.yaml")], REPO).code).toBe(0);
   });
   test("AC-6 builder and reviewer models are different families", () => {
     expect(modelFamily(d.adapters["pi-build"]?.model ?? "")).toBe("gpt");

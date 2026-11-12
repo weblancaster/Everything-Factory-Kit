@@ -1,6 +1,6 @@
 # Dogfood: EFK builds itself
 
-EFK's own work runs through an efk factory. The factory source is `factory/draft.yaml`; `FACTORY.md` and `AGENTS.md` are generated from it and committed. Runtime state (`.factory/`) is never committed.
+EFK's own work runs through an efk factory. The factory source is `.factory/config/factory.yaml`; `FACTORY.md` and `AGENTS.md` are generated from it and committed. Runtime state under `.factory/` is ignored except `.factory/config/`.
 
 ## One board, one place
 
@@ -14,7 +14,7 @@ Runtime state lives only in the main checkout, `/Users/michaellancaster/Code/Eve
 | Approve the plan | Founder says yes; PM runs it | `scripts/efk-tty.py approve <plan> --answer-from-prompt` |
 | Claim a task | Engineer | `efk next --role engineer --json` |
 | Build, draft PR, `pr.json`, `gh pr ready` | Engineer | `efk submit <run>` |
-| Check the PR | efk | L1 `factory/checks/pr-gates.ts` runs inside `verify` |
+| Check the PR | efk | L1 `.factory/config/checks/pr-gates.ts` runs inside `verify` |
 | Score the rubric | Reviewer (QA) | `efk verify <run> --verdict <file>` |
 | Merge | Founder says yes; PM runs it | `scripts/efk-tty.py release <run> --answer-from-prompt` |
 
@@ -37,5 +37,5 @@ After a successful release (exit 0 `MERGED` or exit 10 `ALREADY_MERGED`), `facto
 
 ## Changing the factory
 
-Edit `factory/draft.yaml`, merge it, then in the main checkout run `scripts/factory-sync.sh`. It refuses while any task is `claimed` or `submitted`. It runs `efk apply` to update `.factory/efk.yaml`, role prompts, check files, and generated docs without resetting the board or wiping history.
+Edit `.factory/config/factory.yaml` in a PR, merge it, `git pull` in the main checkout, then run `efk apply`. It updates `.factory/efk.yaml`, role prompts, check files, and generated docs without resetting the board or wiping history.
 

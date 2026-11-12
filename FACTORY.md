@@ -2,7 +2,7 @@
 EFK builds itself through its own gates. Pipeline: PLAN -> PRODUCE -> VERIFY -> RELEASE.
 Runtime state lives in `.factory/` in the main checkout only (ignored by git). Worktrees never run efk.
 PM status view is `efk watch` (read-only, localhost), not a hand-written HTML file.
-Source of truth for this factory: `factory/draft.yaml`. Change it, then run `scripts/factory-sync.sh`.
+Source of truth for this factory: `.factory/config/factory.yaml`. Change it, merge, then run `efk apply` in the main checkout.
 
 ## Roles
 - `tech-lead` (PLAN): writes the plan file. One task per sequenced task, one rubric criterion per plan AC.
@@ -29,8 +29,8 @@ On attempt 2, the producer capsule now includes a scrubbed `Previous attempt` su
 A stacked PR (base is not `main`) is refused with `BASE_NOT_MAIN` until the PM retargets it.
 Every refusal and merge outcome is written to `.factory/runs/<run>/release.log`.
 
-Release outcomes reserve exit codes for every `release.command`: `0` = merged now; `10` = already merged (`released`, `merged_externally=true`); `11` = head moved (`reverify`, task goes back to `submitted`); any other non-zero = `blocked` with `RELEASE_HOOK_FAILED`.
+Release outcomes reserve exit codes for every `release.command`: `0` = merged now; `10` = already merged (`released`, `merged_externally=true`); `11` = head moved (`reverify`, task goes back to `submitted`); `12` = conflicts with base; rebuild; any other non-zero = `blocked` with `RELEASE_HOOK_FAILED`.
 
 ## Rules
-- Never edit `.factory/` by hand. Never merge outside `efk release`.
+- Never edit `.factory/` by hand outside `.factory/config/`. Never merge outside `efk release`.
 - Scope stays inside the plan. Work the plan did not name is a new plan.

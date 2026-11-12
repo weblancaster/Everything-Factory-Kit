@@ -5,5 +5,5 @@
     "noEmit": true, "skipLibCheck": true, "allowImportingTsExtensions": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "test", "factory/checks/pr-gates.ts"]
+  "include": ["src", "test", ".factory/config/checks/pr-gates.ts"]
 }
