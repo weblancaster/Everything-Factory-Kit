@@ -28,11 +28,11 @@ import { scorePlan, scoreRecord } from "./commands/score";
 import { skills } from "./commands/skills";
 import { unblock } from "./commands/unblock";
 import { unlockForce } from "./commands/unlock";
-import { validateDraft } from "./commands/validate";
+import { validate } from "./commands/validate";
 import { board, next, release, resume, submit, verify } from "./commands/work";
 import { workflows } from "./commands/workflows";
 import { loadConfig } from "./config";
-import { fpath, type Ctx } from "./ctx";
+import { configFile, fpath, type Ctx } from "./ctx";
 import { EfkError } from "./errors";
 import { readEvents, readEventsAt } from "./events";
 import type { Actor } from "./events";
@@ -198,7 +198,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     const out = (x: unknown) => process.stdout.write(typeof x === "string" ? x : `${JSON.stringify(x)}\n`);
     switch (verb) {
       case "apply": {
-        const res = await apply(c, resolve(need(a, "draft path")), {
+        const res = await apply(c, resolve(a ?? configFile(c)), {
           byChat: values["by-chat"] ?? false,
           quote: values.quote,
           confirm: values.confirm,
@@ -335,8 +335,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "init": {
         if (values.from && values.example) throw new EfkError("USAGE", "use either --from or --example", "Run `efk --help`.");
-        if (values.example) initExample(c, values.example);
-        else init(c, resolve(need(values.from, "--from <draft>")));
+        if (values.example) {
+          initExample(c, values.example);
+        } else if (values.from) {
+          init(c, resolve(values.from));
+        } else if (existsSync(configFile(c))) {
+          init(c, configFile(c));
+        } else {
+          throw new EfkError("USAGE", "missing init source", "Run `efk init --from <draft>` or create `.factory/config/factory.yaml`, then run `efk init`." );
+        }
         out({ ok: true });
         break;
       }
@@ -422,7 +429,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(await unlockForce(c, { byChat: values["by-chat"] ?? false, quote: values.quote }));
         break;
       }
-      case "validate": validateDraft(need(a, "draft path")); out({ ok: true }); break;
+      case "validate": validate(c, a); out({ ok: true }); break;
       case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
       case "watch": {
         if (values.once) {

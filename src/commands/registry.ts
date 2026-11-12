@@ -9,7 +9,7 @@ export type CommandSpec = {
 };
 
 export const COMMANDS: readonly CommandSpec[] = [
-  { verb: "apply", args: "<draft>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"changes\":{...},\"confirm\":\"...\"} or {\"ok\":true}", supportsOpId: true, human: true },
+  { verb: "apply", args: "[draft]", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"changes\":{...},\"confirm\":\"...\"} or {\"ok\":true}", supportsOpId: true, human: true },
   { verb: "approve", args: "<plan>", flags: ["--autonomous", "--no-autonomous", "--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
   { verb: "audit", args: "", flags: [], json: "findings JSON", supportsOpId: false, help: "audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt" },
   { verb: "autonomy", args: "off <plan>", flags: ["--reason <text>"], json: "{\"ok\":true}", supportsOpId: true },
@@ -27,7 +27,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "history", args: "", flags: ["--task <id>", "--plan <id>", "--json"], json: "rows JSON or text", supportsOpId: false },
   { verb: "import-workflows", args: "<workflows.md>", flags: [], json: "{\"ok\":true,\"imported\":N,\"duplicate\":N,\"incomplete\":[{id,missing}]}", supportsOpId: true },
   { verb: "improve", args: "", flags: ["--since <ISO>", "--all"], json: "draft plan path in .factory/proposals/ (never approves)", supportsOpId: false, help: "improve [--since ISO] [--all]     write a draft improvement plan to .factory/proposals/ (never approves)" },
-  { verb: "init", args: "(--from <draft> | --example <name>)", flags: [], json: "{\"ok\":true}", supportsOpId: true },
+  { verb: "init", args: "([--from <draft>] | --example <name>)", flags: [], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "introspect", args: "", flags: ["--since <ISO>", "--all"], json: "metrics JSON (read-only)", supportsOpId: false, help: "introspect [--since ISO] [--all]  per-run metrics and failure clusters (read-only; --all keeps stale clusters)" },
   { verb: "migrate", args: "", flags: [], json: "{ok:true,...}", supportsOpId: true },
   { verb: "next", args: "--role <role>", flags: ["--json"], json: "{task,run_id,...}", supportsOpId: true },
@@ -52,7 +52,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "submit", args: "<run>", flags: [], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "unblock", args: "<task_id>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
   { verb: "unlock", args: "--force", flags: ["--by-chat", "--quote <text>"], json: "{\"ok\":true,...}", supportsOpId: true, human: true },
-  { verb: "validate", args: "<draft>", flags: [], json: "{\"ok\":true}", supportsOpId: false },
+  { verb: "validate", args: "[draft]", flags: [], json: "{\"ok\":true}", supportsOpId: false },
   { verb: "verify", args: "<run> --verdict <file>", flags: [], json: "{\"pass\":true|false}", supportsOpId: true },
   { verb: "watch", args: "", flags: ["--port <n>", "--once"], json: "view text with --once", supportsOpId: false },
   { verb: "workflows", args: "gaps [<id>]", flags: ["--json"], json: "[{id,only_stated,only_observed,order_differs}] (read-only)", supportsOpId: false },

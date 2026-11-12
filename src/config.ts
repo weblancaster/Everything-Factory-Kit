@@ -509,7 +509,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
 
 export function loadConfig(ctx: Ctx): Config {
   const p = fpath(ctx, "efk.yaml");
-  if (!existsSync(p)) throw new EfkError("NOT_INITIALIZED", `${p} not found`, "Run `efk init --from <draft>` first.");
+  if (!existsSync(p)) throw new EfkError("NOT_INITIALIZED", `${p} not found`, "Run `efk init --from <draft>` or create `.factory/config/factory.yaml`, then run `efk init`.");
   const { problems, config } = validateConfig(parseYaml(readFileSync(p, "utf8"), "efk.yaml"));
   if (!config) throw new EfkError(problems[0]?.code ?? "CONFIG_INVALID", problems.map((x) => x.message).join("; "), "Fix .factory/efk.yaml.");
   if (config.plan_review) {

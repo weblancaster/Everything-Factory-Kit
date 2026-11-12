@@ -1,8 +1,8 @@
 efk <verb> [args] [flags]
   guide
-  validate  <draft>
-  init  (--from <draft> | --example <name>)
-  apply  <draft>
+  validate  [draft]
+  init  ([--from <draft>] | --example <name>)
+  apply  [draft]
   import-workflows  <workflows.md>
   workflows  gaps [<id>]
   plan  add <file>
