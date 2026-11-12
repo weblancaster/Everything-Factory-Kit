@@ -525,7 +525,9 @@ export async function runDaemonTick(
 
   const boardAfter = replay(readEvents(ctx));
   for (const task of Object.values(boardAfter.tasks)) {
-    if (task.status === "verified_pass" && (task.tier === "AUTO" || task.tier === "REVIEWED") && task.run_id) {
+    const plan = boardAfter.plans[task.plan_id];
+    const autonomousEligible = plan?.autonomous === true && plan.approved_sha256 !== null && plan.approved_sha256 === plan.latest_sha256;
+    if (task.status === "verified_pass" && (task.tier === "AUTO" || task.tier === "REVIEWED" || autonomousEligible) && task.run_id) {
       try {
         await release(ctx, task.run_id);
         releasesCount += 1;
