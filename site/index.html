@@ -3,27 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Everything Factory: turn your AI into a team that finishes the job</title>
-<meta name="description" content="Everything Factory takes big, many-step work off your plate. Your AI does every part, each part is checked, and you approve what matters. Coming soon.">
+<title>Everything Factory: turn your AI into a factory</title>
+<meta name="description" content="Every job is planned, built, checked by a separate checker, and shipped only with your yes.">
 <link rel="canonical" href="https://everythingfactory.io/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/styles.css">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Everything Factory">
 <meta property="og:url" content="https://everythingfactory.io/">
-<meta property="og:title" content="Everything Factory: turn your AI into a team that finishes the job">
-<meta property="og:description" content="Everything Factory takes big, many-step work off your plate. Your AI does every part, each part is checked, and you approve what matters. Coming soon.">
+<meta property="og:title" content="Everything Factory: Turn your AI into a factory">
+<meta property="og:description" content="Every job is planned, built, checked by a separate checker, and shipped only with your yes.">
 <meta property="og:image" content="https://everythingfactory.io/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Everything Factory. Your AI, with a team that checks its work. Coming soon.">
+<meta property="og:image:alt" content="Everything Factory. Turn your AI into a factory. Coming soon.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Everything Factory: turn your AI into a team that finishes the job">
-<meta name="twitter:description" content="Everything Factory takes big, many-step work off your plate. Your AI does every part, each part is checked, and you approve what matters. Coming soon.">
+<meta name="twitter:title" content="Everything Factory: Turn your AI into a factory">
+<meta name="twitter:description" content="Every job is planned, built, checked by a separate checker, and shipped only with your yes.">
 <meta name="twitter:image" content="https://everythingfactory.io/og.png">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","name":"Everything Factory","url":"https://everythingfactory.io/"},{"@type":"WebSite","name":"Everything Factory","url":"https://everythingfactory.io/"}]}</script>
 </head>
 <body>
+<canvas class="atmos" id="atmos" aria-hidden="true"></canvas>
 <svg class="sprite" aria-hidden="true">
   <symbol id="i-logo" viewBox="0 0 24 24"><path d="M3 21V10l5 3V10l5 3V6l8 4v11z"/><path d="M3 21h18"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></symbol>
@@ -43,79 +44,107 @@
   <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></symbol>
-  <symbol id="i-plane" viewBox="0 0 24 24"><path d="M2 16l20-7-3-3-7 3-5-4-2 1 3 5-4 2-2-1-1 1z"/><path d="M3 21h18"/></symbol>
-  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
-  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
 </svg>
 
 <nav class="nav"><div class="wrap">
   <span class="brand"><svg class="ico" aria-hidden="true"><use href="#i-logo"/></svg>Everything Factory</span>
   <span class="soon">Coming soon</span>
 </div></nav>
-
 <main>
 <section class="hero"><div class="wrap hero-grid">
-  <div>
-    <h1>Turn your AI into a team that finishes the job.</h1>
-    <p class="lede">Everything Factory takes big, many-step work off your plate. Your AI does every part, each part is checked, and you approve what matters.</p>
-    <ul class="chips">
-      <li><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg>Checked first</li>
-      <li><svg class="ico" aria-hidden="true"><use href="#i-thumb"/></svg>You approve</li>
-      <li><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg>No coding</li>
-    </ul>
+  <div class="hero-copy">
+  <p class="coord" aria-hidden="true"><span>N 33.6411 / W 117.9187</span><span>EAST</span><span>ELEV 0030M</span></p>
+  <p class="eyebrow">Everything Factory</p>
+  <h1>Turn your AI into a factory.</h1>
+  <p class="lede">Every job is planned up front, built by your AI, checked by a separate checker, and shipped only with your yes.</p>
+  <p class="ctas"><span class="btn soon-badge">Coming soon</span><a class="btn ghost" href="#decisions">See what's under the hood</a></p>
+  <p class="coord foot" aria-hidden="true"><span>4 STATIONS</span><span>2 AI FAMILIES</span><span>1 YES TO SHIP</span></p>
   </div>
+  <figure class="plant"><canvas id="factory" width="560" height="460" role="img" aria-label="Animated wireframe factory: a conveyor carries work items through four gates, plan, build, check and ship. A scanning beam checks each item, about one in five is sent back to build, and passing items wait at ship for an approved tick before leaving."></canvas></figure>
+</div></section>
 
-  <figure class="demo" id="demo" aria-label="Example: one job going through the factory">
-    <div class="bar">
-      <div class="picks" role="group" aria-label="Choose an example">
-        <button class="pick" aria-pressed="true" data-ex="launch"><svg class="ico" aria-hidden="true"><use href="#i-sparkle"/></svg>Launch</button>
-        <button class="pick" aria-pressed="false" data-ex="onboard"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg>New hire</button>
-        <button class="pick" aria-pressed="false" data-ex="trip"><svg class="ico" aria-hidden="true"><use href="#i-plane"/></svg>Trip</button>
-      </div>
-      <button class="pause" id="pause" aria-label="Pause the example" aria-pressed="false"><svg class="ico p1" aria-hidden="true"><use href="#i-pause"/></svg><svg class="ico p2" aria-hidden="true"><use href="#i-play"/></svg></button>
+<section id="problem"><div class="wrap">
+  <p class="eyebrow rv">The problem</p>
+  <h2 class="rv" data-d="1">One chat can't run a whole job.</h2>
+  <ul class="three four">
+    <li class="rv" data-d="2"><h3>Endless back-and-forth.</h3><p>You fix, it breaks, you ask again. The same chat goes round and round.</p></li>
+    <li class="rv" data-d="3"><h3>Context bleeds.</h3><p>One session, ten unrelated subjects. Details blur together and get lost.</p></li>
+    <li class="rv" data-d="4"><h3>No plan up front.</h3><p>It starts typing before anyone agrees what done means, so quality slips.</p></li>
+    <li class="rv" data-d="5"><h3>It grades its own work.</h3><p>No independent checker. The AI that made the mistake says it's done.</p></li>
+  </ul>
+</div></section>
+
+<section id="line"><div class="wrap">
+  <p class="eyebrow rv">The line</p>
+  <h2 class="rv" data-d="1">Four stations. Nothing skips one.</h2>
+  <ol class="stations">
+    <li class="rv" data-d="2"><svg class="ico" aria-hidden="true"><use href="#i-doc"/></svg><h3>PLAN</h3><p>A plan you approve before work starts.</p></li>
+    <li class="rv" data-d="3"><svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg><h3>BUILD</h3><p>Your AI does the work.</p></li>
+    <li class="rv" data-d="4"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><h3>CHECK</h3><p>Hard checks, then a separate reviewer.</p></li>
+    <li class="rv" data-d="5"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><h3>SHIP</h3><p>Out the door only with your yes.</p></li>
+  </ol>
+</div></section>
+
+<section id="features"><div class="wrap">
+  <p class="eyebrow rv">What you get</p>
+  <h2 class="rv" data-d="1">Everything on the dash.</h2>
+  <ul class="feats">
+    <li class="feat"><h3>You hold the keys</h3><p>Nothing starts or ships without your yes.</p></li>
+    <li class="feat"><h3>Fresh eyes</h3><p>The checker never sees the maker's notes.</p></li>
+    <li class="feat"><h3>On the record</h3><p>Every step is logged. Replay any job.</p></li>
+    <li class="feat"><h3>Runs while you sleep</h3><p>Backs off when stuck. Stops at your budget.</p></li>
+    <li class="feat"><h3>Know the cost</h3><p>See what every finished job cost.</p></li>
+    <li class="feat"><h3>Watch it live</h3><p>A live view of the line, on your own machine.</p></li>
+    <li class="feat"><h3>Bring your AI</h3><p>Works with Claude Code, Codex, Pi and Antigravity.</p></li>
+    <li class="feat"><h3>Approve from chat</h3><p>Say yes in the conversation you're already in.</p></li>
+    <li class="feat"><h3>Learns from misses</h3><p>A failed try briefs the next one.</p></li>
+  </ul>
+</div></section>
+
+<section class="lab"><div class="wrap">
+  <p class="eyebrow rv">The core</p>
+  <h2 class="rv" data-d="1">Built to be inspected.</h2>
+  <div class="lab-grid">
+    <figure class="viz">
+      <canvas id="stack" tabindex="0" width="520" height="520" aria-label="Rotating wireframe artifact. Drag, or use the arrow keys, to turn it."></canvas>
+      <figcaption class="coord"><span>ARTIFACT 2049-K</span><span>DRAG / ARROW KEYS</span></figcaption>
+    </figure>
+    <div class="diag" id="diag">
+      <p class="coord diag-h"><b>+ FACTORY DIAGNOSTICS</b><span>EFK-01</span></p>
+      <p class="cap">Snapshot from our own factory</p>
+      <dl class="tele">
+        <div><dt>Plans reviewed</dt><dd><span data-value="74">74</span></dd></div>
+        <div><dt>Plans approved</dt><dd><span data-value="45">45</span></dd></div>
+        <div><dt>Checks passed</dt><dd><span data-value="54">54</span></dd></div>
+        <div><dt>Sent back</dt><dd><span data-value="52">52</span></dd></div>
+        <div><dt>Released</dt><dd><span data-value="32">32</span></dd></div>
+        <div><dt>Model family split</dt><dd><span>OK</span></dd></div>
+        <div><dt>First-pass rate</dt><dd><span data-value="13">13</span> / 101</dd></div>
+      </dl>
+      <p class="cap note">Split OK: builder and checker use different AI families.</p>
+      <div class="meter" aria-hidden="true"><span></span></div>
+      <button class="drone" id="drone" type="button" aria-pressed="false">Drone: off</button>
     </div>
-    <ol class="line">
-      <div class="rail" aria-hidden="true"></div>
-      <li class="st you"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg></span><span><h3>You ask</h3><p data-t="ask">Launch the new product</p></span></li>
-      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg></span><span><h3>It's made</h3><p data-t="make">Page, emails, ads, help answers</p></span></li>
-      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg></span><span><h3>It's checked<span class="flag b">Sent back</span><span class="flag f">Passed</span></h3><p data-t="check">Price mismatch caught</p></span></li>
-      <li class="st you"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-thumb"/></svg></span><span><h3>You say yes</h3><p data-t="yes">Price approved</p></span></li>
-      <li class="st"><span class="box"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg></span><span><h3>Ready</h3><p data-t="done">Everything goes live together</p></span></li>
-    </ol>
-    <p class="caption" aria-live="polite"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg><span id="cap">You ask your AI to launch the new product.</span></p>
-  </figure>
+  </div>
+</div></section>
+
+<section id="decisions"><div class="wrap">
+  <p class="eyebrow rv">Under the hood</p>
+  <h2 class="rv" data-d="1">Decisions we made so you don't have to trust us.</h2>
+  <dl class="decisions">
+    <div><dt>Separate maker and checker.</dt><dd>An AI reviewing its own work agrees with itself.</dd></div>
+    <div><dt>Deterministic checks before judgement.</dt><dd>Facts first. Opinions only after the facts pass.</dd></div>
+    <div><dt>An append-only record.</dt><dd>What happened can't be quietly rewritten.</dd></div>
+    <div><dt>Human gates that can't be skipped.</dt><dd>Plans and risky releases wait for a person.</dd></div>
+    <div><dt>Local-first.</dt><dd>Your factory, your machine, your files.</dd></div>
+    <div><dt>Bring-your-own model.</dt><dd>No lock-in to one AI vendor.</dd></div>
+    <div><dt>Built by itself.</dt><dd>Every change to the factory went through the factory.</dd></div>
+  </dl>
 </div></section>
 
 <section><div class="wrap">
-  <p class="eyebrow rv">Today</p>
-  <h2 class="rv" data-d="1">A real job means a chat for every piece, and your whole afternoon.</h2>
-  <p class="job rv" data-d="1"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span><b>The job:</b> launch a spring sale. A new web page, an email to every customer, three social posts and updated help answers.</span></p>
-  <ol class="flow">
-    <li class="rv" data-d="2"><span class="ic mute"><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg></span><span><h3>You split the job yourself</h3><p>Page, email, posts, help answers. A separate chat for each.</p></span></li>
-    <li class="rv" data-d="3"><span class="ic mute"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg></span><span><h3>You copy and paste between chats</h3><p>Each chat forgets what the others said.</p></span></li>
-    <li class="rv" data-d="4"><span class="ic mute"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg></span><span><h3>You check every piece by hand</h3><p>Is the price the same everywhere? Do the dates match?</p></span></li>
-    <li class="rv" data-d="5"><span class="ic bad"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></span><span><h3>Something slips through</h3><p>The email says 20% off. The page says 25%.</p></span></li>
-    <li class="rv" data-d="6"><span class="ic bad"><svg class="ico" aria-hidden="true"><use href="#i-mail"/></svg></span><span><h3>Your customers find it first</h3><p>Now you are fixing it in public.</p></span></li>
-  </ol>
-</div></section>
-
-<section><div class="wrap">
-  <p class="eyebrow rv">With Everything Factory</p>
-  <h2 class="rv" data-d="1">Ask once. Get it all back, checked.</h2>
-  <p class="job rv" data-d="1"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span><b>Same job:</b> launch a spring sale. A new web page, an email to every customer, three social posts and updated help answers.</span></p>
-  <ol class="flow">
-    <li class="rv" data-d="2"><span class="ic mute"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg></span><span><h3>You ask once</h3><p>“Launch our spring sale.”</p></span></li>
-    <li class="rv" data-d="3"><span class="ic mute"><svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg></span><span><h3>Every part gets made</h3><p>Page, email, posts and help answers, all from one brief.</p></span></li>
-    <li class="rv" data-d="4"><span class="ic good"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg></span><span><h3>Every part gets checked, together</h3><p>The 20% vs 25% mismatch is caught and fixed before you see it.</p></span></li>
-    <li class="rv" data-d="5"><span class="ic you"><svg class="ico" aria-hidden="true"><use href="#i-thumb"/></svg></span><span><h3>You approve what matters</h3><p>The discount, and the moment it goes to customers.</p></span></li>
-    <li class="rv" data-d="6"><span class="ic good"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg></span><span><h3>It all goes out together</h3><p>Consistent, checked, and signed off by you.</p></span></li>
-  </ol>
-</div></section>
-
-<section><div class="wrap">
-  <p class="eyebrow rv">Build a factory for</p>
-  <h2 class="rv" data-d="1">Whatever you do.</h2>
+  <p class="eyebrow rv">Not just code</p>
+  <h2 class="rv" data-d="1">Build a factory for whatever you do.</h2>
   <ul class="uses" id="uses">
     <li class="rv" data-d="1"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg><h3>Support</h3><p>Replies, on policy</p><span class="tick" aria-hidden="true"><svg class="ico"><use href="#i-check"/></svg></span></li>
     <li class="rv" data-d="2"><svg class="ico" aria-hidden="true"><use href="#i-doc"/></svg><h3>Research</h3><p>Every claim sourced</p><span class="tick" aria-hidden="true"><svg class="ico"><use href="#i-check"/></svg></span></li>
@@ -126,43 +155,12 @@
   </ul>
 </div></section>
 
-<section class="setup"><div class="wrap setup-grid">
-  <div>
-    <p class="eyebrow rv">Setup</p>
-    <h2 class="rv" data-d="1">Your AI sets it up. Then it learns how you work.</h2>
-    <ol class="steps">
-      <li class="rv" data-d="2"><svg class="ico" aria-hidden="true"><use href="#i-doc"/></svg><span><b>Paste one set of instructions</b> into the AI you already use.</span></li>
-      <li class="rv" data-d="3"><svg class="ico" aria-hidden="true"><use href="#i-gear"/></svg><span><b>Your AI installs the factory.</b> You don’t touch a thing.</span></li>
-      <li class="rv" data-d="4"><svg class="ico" aria-hidden="true"><use href="#i-chat"/></svg><span><b>It interviews you</b> about the work you already do.</span></li>
-      <li class="rv" data-d="5"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span><b>Your workflow becomes a factory.</b> Ready to run.</span></li>
-    </ol>
-  </div>
-  <div class="chat" id="chat" aria-label="Example setup conversation">
-    <p class="phase" data-p="1"><span>1</span>Paste the setup instructions</p>
-    <p class="msg me"><span class="av"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg></span><span class="t"><span class="paste"><svg class="ico" aria-hidden="true"><use href="#i-doc"/></svg>Everything Factory setup instructions</span></span></p>
-    <p class="phase" data-p="2"><span>2</span>Your AI installs it</p>
-    <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-    <p class="msg ai"><span class="av"><svg class="ico" aria-hidden="true"><use href="#i-sparkle"/></svg></span><span class="t"><span class="prog" aria-hidden="true"><i></i></span>Setting up your factory… Done.</span></p>
-    <p class="phase" data-p="3"><span>3</span>A short interview</p>
-    <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-    <p class="msg ai"><span class="av"><svg class="ico" aria-hidden="true"><use href="#i-sparkle"/></svg></span><span class="t">Let’s build your first factory. What work do you repeat that takes too long?</span></p>
-    <p class="msg me"><span class="av"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg></span><span class="t">Our monthly sale. Page, emails, social posts and help answers.</span></p>
-    <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-    <p class="msg ai"><span class="av"><svg class="ico" aria-hidden="true"><use href="#i-sparkle"/></svg></span><span class="t">Who signs it off today, and what has gone wrong before?</span></p>
-    <p class="msg me"><span class="av"><svg class="ico" aria-hidden="true"><use href="#i-user"/></svg></span><span class="t">Me. Last time the email and the page showed different prices.</span></p>
-    <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-    <p class="msg ai"><span class="av"><svg class="ico" aria-hidden="true"><use href="#i-sparkle"/></svg></span><span class="t">Got it. Prices and dates get checked across every piece. Nothing goes to customers without your yes.</span></p>
-    <p class="phase" data-p="4"><span>4</span>Your factory is ready</p>
-    <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-    <p class="msg ai"><span class="av"><svg class="ico" aria-hidden="true"><use href="#i-sparkle"/></svg></span><span class="t">Your “Monthly sale” factory is ready. Want to run this month’s now?</span></p>
-  </div>
-</div></section>
-
-<section class="finale center" id="finale"><div class="wrap"><h2>Coming soon.</h2></div></section>
+<section class="finale center" id="finale"><div class="wrap"><h2>Get in. Drive.</h2><span class="btn soon-badge">Coming soon</span></div></section>
 </main>
-<footer><div class="wrap">Everything Factory · Coming soon</div></footer>
+<footer><div class="wrap">Everything Factory · Built by its own factory</div></footer>
 
 <script src="/main.js" defer></script>
+<script src="/atmos.js" defer></script>
   <script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>
