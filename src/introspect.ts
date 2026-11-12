@@ -29,7 +29,7 @@ export type RunRow = {
 };
 export type Cluster = { key: string; count: number; runs: string[]; last_ts: string; stale: boolean };
 
-const OUTCOMES = new Set(["verified_pass", "verified_fail", "RESULT_INVALID", "CLAIM_EXPIRED", "review_failed", "TAMPER_DETECTED"]);
+const OUTCOMES = new Set(["checkpoint_passed", "verified_pass", "verified_fail", "RESULT_INVALID", "CLAIM_EXPIRED", "review_failed", "TAMPER_DETECTED"]);
 const ERROR_LINE = /^(\w*Error|error): /;
 const ANSI = /\x1b\[[0-9;]*m/g;
 const STALE_AFTER = 3;
@@ -73,8 +73,8 @@ export function runRows(events: readonly Envelope[], files: Readonly<Record<stri
     }
 
     if (OUTCOMES.has(e.event)) {
-      row.outcome = e.event;
-      if (e.event === "verified_pass") row.error_code = null;
+      row.outcome = e.event === "checkpoint_passed" ? "checkpoint_pass" : e.event;
+      if (e.event === "verified_pass" || e.event === "checkpoint_passed") row.error_code = null;
       else row.error_code = e.error_code ?? row.error_code;
     }
   }
@@ -123,7 +123,7 @@ export function clusters(rows: readonly RunRow[], opts?: { includeStale?: boolea
   };
 
   for (const row of rows) {
-    if (row.outcome === "verified_pass" || row.outcome === null) continue;
+    if (row.outcome === "verified_pass" || row.outcome === "checkpoint_pass" || row.outcome === null) continue;
 
     const checks = new Set(row.failed_checks);
     const criteria = new Set(row.failed_criteria);
@@ -139,7 +139,7 @@ export function clusters(rows: readonly RunRow[], opts?: { includeStale?: boolea
 
   const allRows = opts?.allRows ?? rows;
   const passTimes = allRows
-    .filter((r) => r.outcome === "verified_pass")
+    .filter((r) => r.outcome === "verified_pass" || r.outcome === "checkpoint_pass")
     .map((r) => Date.parse(r.claimed_ts))
     .filter((n) => !Number.isNaN(n));
 

@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import { join, resolve } from "node:path";
-import { parseYaml } from "./config";
+import { type Config, parseYaml } from "./config";
 import { EfkError } from "./errors";
 
 export type UserAutonomyDefault = "on" | "off";
+
+export type UserCheckpointsEnabled = "on" | "off";
 
 export type EffectiveUserConfig = {
   path: string;
@@ -12,6 +14,8 @@ export type EffectiveUserConfig = {
   modelSource: "env" | `user:${string}` | "default";
   autonomyDefault: UserAutonomyDefault;
   autonomyDefaultSource: `user:${string}` | "default";
+  checkpointsEnabled: UserCheckpointsEnabled | null;
+  checkpointsEnabledSource: `user:${string}` | "default";
 };
 
 function trimEnv(name: string): string | null {
@@ -33,15 +37,15 @@ export function resolveUserConfigPath(): string {
 }
 
 function invalid(path: string, message: string): never {
-  throw new EfkError("CONFIG_INVALID", `user config ${path}: ${message}`, `Fix ${path}. Allowed keys: model, autonomy.default.`);
+  throw new EfkError("CONFIG_INVALID", `user config ${path}: ${message}`, `Fix ${path}. Allowed keys: model, autonomy.default, checkpoints.enabled.`);
 }
 
-function parseUserConfig(path: string, text: string): { model?: string; autonomyDefault?: UserAutonomyDefault } {
+function parseUserConfig(path: string, text: string): { model?: string; autonomyDefault?: UserAutonomyDefault; checkpointsEnabled?: UserCheckpointsEnabled } {
   const raw = parseYaml(text, path);
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) invalid(path, "must be a YAML mapping");
 
   const rec = raw as Record<string, unknown>;
-  const topLevel = new Set(["model", "autonomy"]);
+  const topLevel = new Set(["model", "autonomy", "checkpoints"]);
   for (const key of Object.keys(rec)) {
     if (!topLevel.has(key)) invalid(path, `unknown key ${key}`);
   }
@@ -66,7 +70,21 @@ function parseUserConfig(path: string, text: string): { model?: string; autonomy
     }
   }
 
-  return { model, autonomyDefault };
+  let checkpointsEnabled: UserCheckpointsEnabled | undefined;
+  if ("checkpoints" in rec) {
+    if (typeof rec.checkpoints !== "object" || rec.checkpoints === null || Array.isArray(rec.checkpoints)) invalid(path, "checkpoints must be a mapping");
+    const checkpoints = rec.checkpoints as Record<string, unknown>;
+    const allowed = new Set(["enabled"]);
+    for (const key of Object.keys(checkpoints)) {
+      if (!allowed.has(key)) invalid(path, `unknown key checkpoints.${key}`);
+    }
+    if ("enabled" in checkpoints) {
+      if (checkpoints.enabled !== "on" && checkpoints.enabled !== "off") invalid(path, "checkpoints.enabled must be on or off");
+      checkpointsEnabled = checkpoints.enabled;
+    }
+  }
+
+  return { model, autonomyDefault, checkpointsEnabled };
 }
 
 export function loadEffectiveUserConfig(): EffectiveUserConfig {
@@ -81,6 +99,8 @@ export function loadEffectiveUserConfig(): EffectiveUserConfig {
 
   const autonomyDefault = parsed.autonomyDefault ?? "off";
   const autonomyDefaultSource: EffectiveUserConfig["autonomyDefaultSource"] = parsed.autonomyDefault ? userSource : "default";
+  const checkpointsEnabled = parsed.checkpointsEnabled ?? null;
+  const checkpointsEnabledSource: EffectiveUserConfig["checkpointsEnabledSource"] = parsed.checkpointsEnabled ? userSource : "default";
 
   return {
     path,
@@ -88,6 +108,8 @@ export function loadEffectiveUserConfig(): EffectiveUserConfig {
     modelSource,
     autonomyDefault,
     autonomyDefaultSource,
+    checkpointsEnabled,
+    checkpointsEnabledSource,
   };
 }
 
@@ -95,4 +117,11 @@ export function loadUserModelDefault(): string | null {
   const path = resolveUserConfigPath();
   if (!existsSync(path)) return null;
   return parseUserConfig(path, readFileSync(path, "utf8")).model ?? null;
+}
+
+export function checkpointsEnabled(cfg: Config): boolean {
+  const user = loadEffectiveUserConfig();
+  if (user.checkpointsEnabled === "on") return true;
+  if (user.checkpointsEnabled === "off") return false;
+  return cfg.verify.checkpoints === "on";
 }
