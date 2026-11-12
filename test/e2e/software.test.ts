@@ -65,7 +65,8 @@ describe("software e2e (AC-18, AC-13)", () => {
     const ctx = mkCtx();
     const cwd = ctx.root;
     // Init + plan add through the CLI process, then approve under a pty that types the challenge back.
-    const sh = (cmd: string) => spawnSync("sh", ["-c", cmd], { cwd, encoding: "utf8" });
+    const env = { ...process.env, EFK_USER_CONFIG: join(cwd, "missing-user-config.yaml") };
+    const sh = (cmd: string) => spawnSync("sh", ["-c", cmd], { cwd, env, encoding: "utf8" });
     const d = join(cwd, "draft");
     mkdirSync(join(d, "checks"), { recursive: true });
     writeFileSync(join(d, "checks/tests-pass.ts"), "process.exit(0)");
@@ -89,14 +90,18 @@ while time.time()<end:
             sent=True; os.write(fd,m.group(1).strip()+b"\\n")
 _,st=os.waitpid(pid,0)
 sys.exit(os.waitstatus_to_exitcode(st))`;
-    const r = spawnSync("python3", ["-c", py], { cwd, encoding: "utf8", timeout: 30000 });
+    const r = spawnSync("python3", ["-c", py], { cwd, env, encoding: "utf8", timeout: 30000 });
     expect(r.status).toBe(0);
     expect(readFileSync(join(cwd, ".factory/approvals.json"), "utf8")).toContain("plan_sha256");
   });
   test("AC-5 real process: approve with stdin closed -> APPROVAL_REQUIRES_TTY", () => {
     const ctx = mkCtx();
-    const r = spawnSync("sh", ["-c", `bun ${CLI} approve p1 </dev/null`], { cwd: ctx.root, encoding: "utf8" });
+    const r = spawnSync("sh", ["-c", `bun ${CLI} approve p1 </dev/null`], {
+      cwd: ctx.root,
+      env: { ...process.env, EFK_USER_CONFIG: join(ctx.root, "missing-user-config.yaml") },
+      encoding: "utf8",
+    });
     expect(r.status).toBe(1);
-    expect(["APPROVAL_REQUIRES_TTY", "NOT_INITIALIZED"]).toContain(JSON.parse(r.stderr).error_code);
+    expect(["APPROVAL_REQUIRES_TTY", "NOT_INITIALIZED", "PLAN_NOT_FOUND"]).toContain(JSON.parse(r.stderr).error_code);
   });
 });

@@ -67,6 +67,54 @@ exit 0
     expect(log).not.toContain("gh:pr close 22");
     expect(log).toContain("git:push origin --delete old");
     expect(log.match(/git:push origin --delete old/g)?.length ?? 0).toBe(1);
+    expect(log).not.toContain(" main");
+  });
+
+  test("AC-10: shared-branch protection and delete-at-most-once rules", () => {
+    const root = tmp("efk-cancel-hook-shared-");
+    const artifacts = join(root, ".factory", "artifacts");
+    for (const [run, number, branch] of [["a1", 101, "shared"], ["a2", 102, "shared"], ["a3", 103, "shared"]] as const) {
+      const dir = join(artifacts, run);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "pr.json"), JSON.stringify({ number, branch, head_sha: "a".repeat(40) }));
+    }
+
+    const calls = join(root, "calls.log");
+    const bin = tmp("fake-bin-shared-");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh
+echo gh:$* >> ${calls}
+if [ "$1" = "auth" ] && [ "$2" = "status" ]; then exit 0; fi
+if [ "$1" = "pr" ] && [ "$2" = "list" ]; then echo '[]'; exit 0; fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  case "$3" in
+    101) echo '{"state":"MERGED","headRefName":"shared"}' ;;
+    102) echo '{"state":"CLOSED","headRefName":"shared"}' ;;
+    103) echo '{"state":"OPEN","headRefName":"shared"}' ;;
+  esac
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "close" ]; then exit 0; fi
+exit 0
+`);
+    writeFileSync(join(bin, "git"), `#!/bin/sh
+echo git:$* >> ${calls}
+if [ "$1" = "ls-remote" ]; then echo 'abc\trefs/heads/shared'; exit 0; fi
+if [ "$1" = "push" ] && [ "$2" = "origin" ] && [ "$3" = "--delete" ]; then exit 0; fi
+exit 0
+`);
+    chmodSync(join(bin, "gh"), 0o755);
+    chmodSync(join(bin, "git"), 0o755);
+
+    const r = runScript(root, {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      EFK_RUN_IDS: "a1 a2 a3",
+      EFK_ARTIFACTS_ROOT: artifacts,
+      EFK_CANCEL_REASON: "dup",
+    });
+    expect(r.exitCode).toBe(0);
+    const log = readFileSync(calls, "utf8");
+    expect(log).toContain("gh:pr close 103 --comment Cancelled by efk: dup --delete-branch");
+    expect(log).not.toContain("git:push origin --delete shared");
   });
 
   test("AC-10: --dry-run and auth failure do not mutate", () => {

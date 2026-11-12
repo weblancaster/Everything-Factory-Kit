@@ -50,7 +50,8 @@ function waitForWorkerPidToSettle(ctx: Ctx, runId: string, timeoutMs = 30_000): 
 
 function readDuplicate(ctx: Ctx): CancelResult | null {
   const events = readEvents(ctx);
-  const hit = [...events].reverse().find((e) => e.op_id === ctx.opId && e.event === "cancel_cleanup");
+  const cleanupOpId = ctx.opId ? `${ctx.opId}-cleanup` : ctx.opId;
+  const hit = [...events].reverse().find((e) => (e.op_id === ctx.opId || e.op_id === cleanupOpId) && e.event === "cancel_cleanup");
   if (!hit) return null;
   const cancelled = [...events].reverse().find((e) => e.op_id === ctx.opId && e.event === "task_cancelled");
   const cleanup = (hit.cleanup === "done" || hit.cleanup === "failed" || hit.cleanup === "none") ? hit.cleanup : "none";
