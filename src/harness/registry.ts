@@ -1,8 +1,9 @@
 import { claudeCodeAdapter } from "./adapters/claude-code";
 import { hermesAdapter } from "./adapters/hermes";
+import { piAdapter } from "./adapters/pi";
 import type { HarnessAdapter } from "./types";
 
-const PRODUCTION_ADAPTERS: readonly HarnessAdapter[] = [claudeCodeAdapter, hermesAdapter];
+const PRODUCTION_ADAPTERS: readonly HarnessAdapter[] = [claudeCodeAdapter, hermesAdapter, piAdapter];
 
 const fakeHarnessAdapter: HarnessAdapter = {
   id: "fake",
@@ -14,7 +15,7 @@ const fakeHarnessAdapter: HarnessAdapter = {
 const includeTestAdapters = (env: NodeJS.ProcessEnv): boolean => env.BUN_TEST === "1" || env.NODE_ENV === "test";
 
 export function harnessAdapters(env: NodeJS.ProcessEnv = process.env): readonly HarnessAdapter[] {
-  return includeTestAdapters(env) ? [...PRODUCTION_ADAPTERS, fakeHarnessAdapter] : PRODUCTION_ADAPTERS;
+  return includeTestAdapters(env) ? [fakeHarnessAdapter, ...PRODUCTION_ADAPTERS] : PRODUCTION_ADAPTERS;
 }
 
 export function harnessAdapterById(id: string, env: NodeJS.ProcessEnv = process.env): HarnessAdapter | null {
