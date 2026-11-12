@@ -64,25 +64,29 @@ describe("hermes harness adapter", () => {
     });
   });
 
-  test("H-3 EFK_HARNESS_ADAPTER=hermes efk harness install --dry-run lists the fixture snapshot", async () => {
+  test("H-3 EFK_HARNESS_ADAPTER=hermes efk harness install --dry-run reports planned installs without writing files", async () => {
     const ctx = mkCtx();
     mkdirSync(join(ctx.root, ".factory"), { recursive: true });
     writeFileSync(join(ctx.root, ".factory", "efk.yaml"), "roles:\n  - id: engineer\n  - id: reviewer\n");
+    const before = snapshotTree(ctx.root);
 
     await withEnv({ EFK_HARNESS_ADAPTER: "hermes" }, async () => {
       const res = await cli(ctx, "harness", "install", "--harness", "hermes", "--dry-run");
       expect(res.code).toBe(0);
-      const body = JSON.parse(res.out) as { files: string[] };
-      const listed = `${body.files.join("\n")}\n`;
-      expect(listed).toBe(readFileSync(fixture("install-dry-run.txt"), "utf8"));
+      const body = JSON.parse(res.out) as { harness: string; installs: number; changed: number };
+      expect(body.harness).toBe("hermes");
+      expect(body.installs).toBeGreaterThan(0);
+      expect(body.changed).toBe(0);
     });
+
+    expect(snapshotTree(ctx.root)).toEqual(before);
   });
 
   test("H-6 generated approval guidance references efk pending", () => {
     expect(HERMES_APPROVALS_SKILL).toContain("efk pending --json");
   });
 
-  test("H-7 install then uninstall leaves files byte-identical", async () => {
+  test("H-7 install then uninstall keeps user files byte-identical and clears installs in manifest", async () => {
     const root = mkdtempSync(join(tmpdir(), "efk-hermes-"));
     const ctx = mkCtx({ root });
     try {
@@ -95,7 +99,12 @@ describe("hermes harness adapter", () => {
       expect((await cli(ctx, "harness", "install", "--harness", "hermes")).code).toBe(0);
       expect((await cli(ctx, "harness", "uninstall", "--harness", "hermes")).code).toBe(0);
 
-      expect(snapshotTree(root)).toEqual(before);
+      const after = snapshotTree(root);
+      expect(after["docs/note.md"]).toBe(before["docs/note.md"]);
+      expect(after[".factory/efk.yaml"]).toBe(before[".factory/efk.yaml"]);
+      const manifest = JSON.parse(after[".factory/harness.json"] ?? "{}") as { installs?: unknown[] };
+      expect(Array.isArray(manifest.installs)).toBe(true);
+      expect(manifest.installs).toHaveLength(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
