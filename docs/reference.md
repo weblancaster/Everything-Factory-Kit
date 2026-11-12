@@ -44,6 +44,8 @@ Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifa
 
 Optional `limits.max_producers` configures the maximum allowed PRODUCE roles (integer 1..12, default 3).
 
+Optional `autonomy: { allow: true|false }` controls whether humans may approve plans with `--autonomous`. Default is false. Non-boolean `autonomy.allow` is `CONFIG_INVALID`. With `autonomy.allow: true`, `efk pending --json` includes plan `autonomous_command`, daemon may auto-release HUMAN/FOUNDER tasks after `verified_pass` when the plan is still unchanged, and `efk autonomy off <plan> [--reason <text>]` revokes that mode for the plan.
+
 Release outcomes reserve exit codes for every `release.command`: `0` = merged now (`released`), `10` = already merged externally (`released` with `merged_externally=true`; `MERGED_UNVERIFIED_HEAD` if verified head differs), `11` = head moved (`reverify`, task returns to `submitted`), `12` = conflicts with base (`rebuild`, task requeued with `MERGE_CONFLICT`), any other non-zero = blocked with `RELEASE_HOOK_FAILED`.
 
 ## Harness adapters (v1-B)

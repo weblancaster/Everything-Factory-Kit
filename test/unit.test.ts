@@ -217,7 +217,7 @@ const verdictFile = (ctx: Ctx, score: number, citation: string) => {
 const events = (ctx: Ctx) => readEvents(ctx);
 const task = (ctx: Ctx) => replay(events(ctx)).tasks["p1.build"]!;
 
-const VERBS = ["guide", "validate", "init", "import-workflows", "plan", "approve", "next", "submit", "verify", "release", "run-loop", "doctor", "exec", "render", "board", "resume", "stats", "score", "history", "migrate", "unlock", "watch", "pending"];
+const VERBS = ["guide", "validate", "init", "import-workflows", "plan", "approve", "autonomy", "next", "submit", "verify", "release", "run-loop", "doctor", "exec", "render", "board", "resume", "stats", "score", "history", "migrate", "unlock", "watch", "pending"];
 for (const flag of ["--version", "-v"]) test(`${flag} prints package version`, async () => {
   const r = await cli(mkCtx(), flag);
   expect(r.code).toBe(0);

@@ -15,6 +15,7 @@ export type PendingItem = {
   summary: string;
   confirm: string;
   command: string;
+  autonomous_command?: string;
   reject_command?: string;
 };
 
@@ -204,12 +205,14 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
       summary: planSummary(p.plan_body, { required: reviewRequired, passed: reviewPassed, reviewer: p.reviewer_model, notes: p.review_note_count, capReached }),
       confirm,
       command: `efk approve ${id}${tail(confirm)}`,
+      ...(cfg.autonomy.allow ? { autonomous_command: `efk approve ${id} --autonomous${tail(confirm)}` } : {}),
       reject_command: `efk reject ${id}${tail(confirm)}`,
     });
   }
 
   for (const t of Object.values(board.tasks).sort((a, b) => a.task_id.localeCompare(b.task_id))) {
     if (t.status !== "verified_pass" || !t.run_id || (t.tier !== "HUMAN" && t.tier !== "FOUNDER")) continue;
+    if (board.plans[t.plan_id]?.autonomous === true) continue;
     const confirm = releaseConfirm(ctx, t.run_id);
     items.push({
       kind: "release",
