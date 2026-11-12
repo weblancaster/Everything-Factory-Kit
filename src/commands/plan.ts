@@ -10,6 +10,7 @@ import { scrubString } from "../scrub";
 import { resolveCurrentModel } from "../model-family";
 import { readEvents } from "../events";
 import { replay } from "../replay";
+import { loadUserModelDefault } from "../user-config";
 import { readPriorFindings } from "./plan-review";
 
 type RevisionResponse = { id: string; action: "FIX" | "CONTEST"; note: string; citation?: string };
@@ -141,7 +142,7 @@ export function planAdd(ctx: Ctx, file: string, opts: { responsesFile?: string }
       tier: plan.tier,
       plan_body: scrubbed,
       plan_sha256: planSha,
-      author_model: resolveCurrentModel(ctx.model),
+      author_model: resolveCurrentModel(ctx.model, loadUserModelDefault()),
     });
 
     // After revision, re-approval should enqueue/cancel unstarted tasks based on the new plan.

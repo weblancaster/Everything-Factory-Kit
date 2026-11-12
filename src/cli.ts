@@ -5,6 +5,7 @@ import { apply } from "./commands/apply";
 import { approve } from "./commands/approve";
 import { autonomyOff } from "./commands/autonomy";
 import { compileWorkflows } from "./commands/compile-workflows";
+import { configText, configView } from "./commands/config";
 import { daemon, daemonResume, daemonStatus } from "./commands/daemon";
 import { installDaemonService, uninstallDaemonService } from "./commands/daemon-service";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
@@ -41,6 +42,7 @@ import { ttyPrompter } from "./prompter";
 import { renderAgents } from "./render";
 import { canonicalJson } from "./replay";
 import { stats, type StatsSource } from "./stats";
+import { loadEffectiveUserConfig } from "./user-config";
 import { buildView } from "./watch/model";
 import { watch } from "./watch/server";
 import { randomUUID } from "node:crypto";
@@ -147,6 +149,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
           autonomous: { type: "boolean" },
+          "no-autonomous": { type: "boolean" },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
@@ -203,7 +206,14 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(res);
         break;
       }
-      case "approve": out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm, autonomous: values.autonomous })); break;
+      case "approve": {
+        if (values.autonomous && values["no-autonomous"]) throw new EfkError("USAGE", "cannot use --autonomous and --no-autonomous together", "Choose one mode.");
+        const userCfg = loadEffectiveUserConfig();
+        const autonomous = values["no-autonomous"] ? false : (values.autonomous ?? (userCfg.autonomyDefault === "on"));
+        const autonomousSource = values["no-autonomous"] || values.autonomous ? "flag" : "default";
+        out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm, autonomous, autonomousSource }));
+        break;
+      }
       case "audit": {
         const findings = auditFactory(c);
         out({ ok: findings.length === 0, findings });
@@ -221,6 +231,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           name: values.name,
         }));
         break;
+      case "config": {
+        const view = configView();
+        out(values.json ? view : configText(view));
+        break;
+      }
       case "daemon": {
         if (a === "install") {
           out(installDaemonService(c, { dryRun: values["dry-run"] }));

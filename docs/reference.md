@@ -5,6 +5,7 @@ Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory
 The canonical CLI reference is `efk guide --reference`.
 
 Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
+Also available: `config [--json]`.
 Additional harness verb: `harness [--json]` prints detected harness adapter id/source/signals plus capability/integration status. `harness install [--harness <id>] [--dry-run]` and `harness uninstall [--harness <id>] [--dry-run]` write/remove harness-managed files.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
 `efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` compiles workflows into a draft factory configuration deterministically. Without `--out` it prints YAML to stdout; with `--out` it writes the draft and generates `checks/check-nonempty.ts` next to it if not present, refusing to overwrite an existing `--out` file.
@@ -48,6 +49,25 @@ Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifa
 Optional `limits.max_producers` configures the maximum allowed PRODUCE roles (integer 1..12, default 3).
 
 Optional `autonomy: { allow: true|false }` controls whether humans may approve plans with `--autonomous`. Default is false. Non-boolean `autonomy.allow` is `CONFIG_INVALID`. With `autonomy.allow: true`, `efk pending --json` includes plan `autonomous_command`, daemon may auto-release HUMAN/FOUNDER tasks after `verified_pass` when the plan is still unchanged, and `efk autonomy off <plan> [--reason <text>]` revokes that mode for the plan.
+
+## User config
+
+EFK reads optional per-user settings from this path order:
+1. `$EFK_USER_CONFIG`
+2. `$XDG_CONFIG_HOME/efk/config.yaml`
+3. `~/.config/efk/config.yaml`
+
+Missing file means no user settings (not an error).
+
+Supported keys (all optional):
+- `model: <string>` — default author model for `plan add`
+- `autonomy: { default: on|off }` — default for `efk approve` (`--no-autonomous` forces off)
+
+Model precedence is `EFK_MODEL` env > user `model` > none.
+
+User config never widens factory policy: if user `autonomy.default: on` but factory `autonomy.allow` is not true, plain `efk approve` falls back to non-autonomous approval and prints a one-line notice; explicit `--autonomous` still fails `AUTONOMY_NOT_ALLOWED`.
+
+`efk config [--json]` prints effective user settings, each value's source (`env`, `user:<path>`, `default`), and the resolved user config path.
 
 Release outcomes reserve exit codes for every `release.command`: `0` = merged now (`released`), `10` = already merged externally (`released` with `merged_externally=true`; `MERGED_UNVERIFIED_HEAD` if verified head differs), `11` = head moved (`reverify`, task returns to `submitted`), `12` = conflicts with base (`rebuild`, task requeued with `MERGE_CONFLICT`), any other non-zero = blocked with `RELEASE_HOOK_FAILED`.
 
