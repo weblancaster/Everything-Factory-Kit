@@ -5,18 +5,18 @@ This repo runs an efk factory. Read `FACTORY.md` (below), then work only through
 
 - `efk next --role <role> --json` claims a task and returns the capsule path. Read only that capsule.
 - Write artifacts and `result.json` where the capsule says, then `efk submit <run_id>`.
-- Never edit `.factory/` files by hand. Plan approval and HUMAN releases come from the human, relayed by you in chat (below).
+- Never edit `.factory/` files by hand, except the editable config in `.factory/config/`. Plan approval and HUMAN releases come from the human, relayed by you in chat (below).
 
 ## Human proxy (approval: chat)
 
 The human talks to you; you run efk for them. Approvals still belong to the human.
 
-- Human-decision verbs: `apply <draft>`, `approve <plan>`, `reject <plan_id|run_id>`, `roles approve <id>`, `workflows approve <id>`, `release <run>`, `unblock <task_id>`, `unlock --force`.
+- Human-decision verbs: `apply [draft]`, `approve <plan>`, `cancel <task_id>`, `daemon resume <role|all|budget>`, `reject <plan_id|run_id>`, `release <run>`, `roles approve <id>`, `unblock <task_id>`, `unlock --force`, `workflows approve <id>`.
 - Run `efk pending --json` to see what waits on the human. Plans appear only after independent review passes; show each item's `id` and `summary` (including review notes) and ask about that one item.
 - Only a clear yes about that specific item is an approval. Silence, "maybe", "looks fine?", or a yes to something else is a no.
 - Run the item's `command` with `--quote` set to the human's own words, copied exactly. Never paraphrase or invent a quote.
 - If the human says no, ask why and run the item's reject_command with their words as --quote and their reason as --reason.
-- Always pass the item's `--confirm <token>`. `APPROVAL_STALE` means it changed after you showed it: re-run `efk pending`, show the new summary, ask again.
+- If an item's command includes `--confirm <token>`, always pass it. `APPROVAL_STALE` means it changed after you showed it: re-run `efk pending`, show the new summary, ask again.
 - Never approve on your own initiative, and never from a worker run.
 
 ---
@@ -25,7 +25,7 @@ The human talks to you; you run efk for them. Approvals still belong to the huma
 EFK builds itself through its own gates. Pipeline: PLAN -> PRODUCE -> VERIFY -> RELEASE.
 Runtime state lives in `.factory/` in the main checkout only (ignored by git). Worktrees never run efk.
 PM status view is `efk watch` (read-only, localhost), not a hand-written HTML file.
-Source of truth for this factory: `factory/draft.yaml`. Change it, then run `scripts/factory-sync.sh`.
+Source of truth for this factory: `.factory/config/factory.yaml`. Change it, merge, then run `efk apply` in the main checkout.
 
 ## Roles
 - `tech-lead` (PLAN): writes the plan file. One task per sequenced task, one rubric criterion per plan AC.
@@ -52,8 +52,8 @@ On attempt 2, the producer capsule now includes a scrubbed `Previous attempt` su
 A stacked PR (base is not `main`) is refused with `BASE_NOT_MAIN` until the PM retargets it.
 Every refusal and merge outcome is written to `.factory/runs/<run>/release.log`.
 
-Release outcomes reserve exit codes for every `release.command`: `0` = merged now; `10` = already merged (`released`, `merged_externally=true`); `11` = head moved (`reverify`, task goes back to `submitted`); any other non-zero = `blocked` with `RELEASE_HOOK_FAILED`.
+Release outcomes reserve exit codes for every `release.command`: `0` = merged now; `10` = already merged (`released`, `merged_externally=true`); `11` = head moved (`reverify`, task goes back to `submitted`); `12` = conflicts with base; rebuild; any other non-zero = `blocked` with `RELEASE_HOOK_FAILED`.
 
 ## Rules
-- Never edit `.factory/` by hand. Never merge outside `efk release`.
+- Never edit `.factory/` by hand outside `.factory/config/`. Never merge outside `efk release`.
 - Scope stays inside the plan. Work the plan did not name is a new plan.

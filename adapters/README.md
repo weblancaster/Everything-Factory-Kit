@@ -162,7 +162,7 @@ None of these presets has been run end to end by an agent on this capture machin
 
 ## Pi with a worktree wrapper and per-role models (dogfood 2b)
 
-`factory/draft.yaml` runs Pi for both PRODUCE and VERIFY, each through `factory/workers/worktree.sh`:
+`.factory/config/factory.yaml` runs Pi for both PRODUCE and VERIFY, each through `factory/workers/worktree.sh`:
 
 - `build`: `git fetch`, then a fresh worktree `<root>/.worktrees/$EFK_RUN_ID` on branch `efk/run-$EFK_RUN_ID` off `origin/main`.
 - `review`: a detached worktree of `origin/<branch>`, with `branch` read from `<artifacts_dir>/pr.json`.

@@ -331,8 +331,8 @@ describe("rubric in capsule (self-61)", () => {
     });
   });
 
-  test("AC-7: factory/draft.yaml tech-lead body and docs/reference.md contain the new guidance; shown by file:line", () => {
-    const draftYaml = readFileSync("factory/draft.yaml", "utf8");
+  test("AC-7: .factory/config/factory.yaml tech-lead body and docs/reference.md contain the new guidance; shown by file:line", () => {
+    const draftYaml = readFileSync(".factory/config/factory.yaml", "utf8");
     expect(draftYaml).toContain("One checkable behaviour per criterion (list sub-cases explicitly). Never ask for efk's L1 pr-gates output; cite the PR CI check instead.");
 
     const referenceMd = readFileSync("docs/reference.md", "utf8");

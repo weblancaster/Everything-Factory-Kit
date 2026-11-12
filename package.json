@@ -13,7 +13,7 @@
     "efk": "src/cli.ts"
   },
   "scripts": {
-    "lint": "oxlint src test factory/checks/pr-gates.ts",
+    "lint": "oxlint src test .factory/config/checks/pr-gates.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "build": "bun build src/cli.ts --target bun --outdir dist",

@@ -1040,8 +1040,8 @@ describe("telemetry", () => {
   });
 
   test("telemetry AC-7: factory draft worker_cmds use --model {model} (single source)", () => {
-    const text = readFileSync(join(ROOT, "factory", "draft.yaml"), "utf8");
-    const { config, problems } = validateConfig(parseYaml(text, "factory/draft.yaml"));
+    const text = readFileSync(join(ROOT, ".factory", "config", "factory.yaml"), "utf8");
+    const { config, problems } = validateConfig(parseYaml(text, ".factory/config/factory.yaml"));
     expect(problems).toEqual([]);
 
     const cfg = config!;

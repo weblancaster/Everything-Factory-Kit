@@ -37,7 +37,7 @@ This repo runs an efk factory. Read \`FACTORY.md\` (below), then work only throu
 
 - \`efk next --role <role> --json\` claims a task and returns the capsule path. Read only that capsule.
 - Write artifacts and \`result.json\` where the capsule says, then \`efk submit <run_id>\`.
-- Never edit \`.factory/\` files by hand. Plan approval and HUMAN releases come from the human, relayed by you in chat (below).
+- Never edit \`.factory/\` files by hand, except the editable config in \`.factory/config/\`. Plan approval and HUMAN releases come from the human, relayed by you in chat (below).
 ${humanProxySection(planReviewRequired)}
 ---
 
@@ -49,7 +49,7 @@ This repo runs an efk factory. Read \`FACTORY.md\` (below), then work only throu
 
 - \`efk next --role <role> --json\` claims a task and returns the capsule path. Read only that capsule.
 - Write artifacts and \`result.json\` where the capsule says, then \`efk submit <run_id>\`.
-- Never edit \`.factory/\` files by hand. Plan approval and HUMAN releases are typed by a human in a terminal.
+- Never edit \`.factory/\` files by hand, except the editable config in \`.factory/config/\`. Plan approval and HUMAN releases are typed by a human in a terminal.
 
 ---
 

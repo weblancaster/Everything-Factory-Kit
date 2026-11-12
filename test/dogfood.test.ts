@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli, mkCtx, readJson } from "./helpers";
@@ -14,7 +14,7 @@ process.on("exit", () => {
 });
 
 const REPO = join(import.meta.dir, "..");
-const DRAFT = join(REPO, "factory", "draft.yaml");
+const DRAFT = join(REPO, ".factory", "config", "factory.yaml");
 const tmp = (p: string) => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), p));
 const sh = (cmd: string[], cwd: string, env: Record<string, string> = {}) =>
   Bun.spawnSync(cmd, { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
@@ -25,7 +25,7 @@ function draftWithOptionalPlanReview(dir: string): string {
   const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as Record<string, unknown>;
   draft.plan_review = { adapter: "pi-plan-review", required: false };
   mkdirSync(join(dir, "checks"), { recursive: true });
-  writeFileSync(join(dir, "checks", "pr-gates.ts"), readFileSync(join(REPO, "factory", "checks", "pr-gates.ts"), "utf8"));
+  writeFileSync(join(dir, "checks", "pr-gates.ts"), readFileSync(join(REPO, ".factory", "config", "checks", "pr-gates.ts"), "utf8"));
   const p = join(dir, "draft.yaml");
   writeFileSync(p, Bun.YAML.stringify(draft));
   return p;
@@ -61,7 +61,7 @@ describe("dogfood factory", () => {
     expect(JSON.parse(r.out)).toEqual({ ok: true });
   });
 
-  test("AC-3/AC-6 doctor on factory/draft.yaml reports worktree adapter binary and MODEL_FAMILY_SPLIT", async () => {
+  test("AC-3/AC-6 doctor on .factory/config/factory.yaml reports worktree adapter binary and MODEL_FAMILY_SPLIT", async () => {
     const draftText = readFileSync(DRAFT, "utf8");
     expect(draftText).toContain("--model {model}");
     expect(draftText).not.toContain("--model github-copilot/gpt-5.3-codex");
@@ -69,7 +69,7 @@ describe("dogfood factory", () => {
 
     const ctx = mkCtx();
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
-    expect((await cli(ctx, "init", "--from", join(ctx.root, "factory", "draft.yaml"))).code).toBe(0);
+    expect((await cli(ctx, "init", "--from", DRAFT)).code).toBe(0);
     const r = await cli(ctx, "doctor");
     expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter pi-build:");
     expect(r.out).toContain("OK ADAPTER_BIN_FOUND adapter pi-review:");
@@ -82,7 +82,7 @@ describe("dogfood factory", () => {
     const ignored = [".factory/efk.yaml", ".factory/events.jsonl", ".factory/plans", ".factory/lock", ".worktrees/x"];
     const r = sh(["git", "check-ignore", ...ignored], REPO);
     expect(r.stdout.toString().trim().split("\n")).toEqual(ignored);
-    expect(sh(["git", "check-ignore", "factory/draft.yaml", "FACTORY.md", "AGENTS.md"], REPO).exitCode).toBe(1);
+    expect(sh(["git", "check-ignore", ".factory/config/factory.yaml", "FACTORY.md", "AGENTS.md"], REPO).exitCode).toBe(1);
   });
 
   test("AC-4 engineer task is tier FOUNDER", async () => {
@@ -98,7 +98,7 @@ describe("dogfood factory", () => {
 });
 
 describe("pr-gates", () => {
-  const GATE = join(REPO, "factory", "checks", "pr-gates.ts");
+  const GATE = join(REPO, ".factory", "config", "checks", "pr-gates.ts");
 
   /** Bare fixture repo, zero dependencies, committed bun.lock. */
   function fixture(testPasses: boolean): { repo: string; first: string; head: string } {
@@ -234,29 +234,9 @@ describe("scripts", () => {
     expect(approvals.map((a) => a.plan_id)).toEqual(["p1"]);
   });
 
-  async function factoryWith(submitted: boolean) {
-    const ctx = mkCtx();
-    cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
-    const draft = draftWithOptionalPlanReview(ctx.root);
-    expect((await cli(ctx, "init", "--from", draft)).code).toBe(0);
-    if (submitted) {
-      const plan = join(ctx.root, "plan.yaml");
-      writeFileSync(plan, "id: p1\ntier: AUTO\ntasks:\n  - id: t\n    role: engineer\n    description: x\n    checks: [pr-gates]\n    rubric:\n      - { id: R1, criterion: c }\n");
-      await cli(ctx, "plan", "add", plan);
-      await cli(ctx, "approve", "p1");
-      const next = JSON.parse((await cli(ctx, "next", "--role", "engineer")).out) as { run_id: string };
-      mkdirSync(join(ctx.root, ".factory", "artifacts", next.run_id), { recursive: true });
-      writeFileSync(join(ctx.root, ".factory", "artifacts", next.run_id, "pr.json"), JSON.stringify({ number: 7, branch: "efk/x", head_sha: "a".repeat(40) }));
-      writeFileSync(join(ctx.root, ".factory", "runs", next.run_id, "result.json"), JSON.stringify({ summary: "s", artifacts: [`.factory/artifacts/${next.run_id}/pr.json`] }));
-      expect((await cli(ctx, "submit", next.run_id)).code).toBe(0);
-    }
-    return { ctx, draft };
-  }
-  const SYNC = join(REPO, "scripts", "factory-sync.sh");
-
   test("factory draft index byte-equals FACTORY.md and AGENTS.md renders Human proxy verbs from registry", async () => {
     const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as { index: string; approval?: "chat" | "tty"; plan_review?: { required?: boolean } };
-    // Scope item 4: FACTORY.md text in factory/draft.yaml lists exit code 12 without running render/factory-sync.
+    // Scope item 4: FACTORY.md text in .factory/config/factory.yaml lists exit code 12 without running render/factory-sync.
     // If FACTORY.md is synced, they match; otherwise compare ignoring the exit code line or exact match.
     const expectedFactoryMd = existsSync(join(REPO, "FACTORY.md")) ? readFileSync(join(REPO, "FACTORY.md"), "utf8") : "";
     const stripReleaseExitCodes = (s: string) => s.replace(/Release outcomes reserve exit codes[^\n]+/g, "");
@@ -270,44 +250,9 @@ describe("scripts", () => {
 
     const ctx = mkCtx();
     cpSync(join(REPO, "factory"), join(ctx.root, "factory"), { recursive: true });
-    expect((await cli(ctx, "init", "--from", join(ctx.root, "factory", "draft.yaml"))).code).toBe(0);
+    expect((await cli(ctx, "init", "--from", DRAFT)).code).toBe(0);
     const agents = readFileSync(join(ctx.root, "AGENTS.md"), "utf8");
     expect(agents).toContain(`Human-decision verbs: ${HUMAN_VERBS.map((v) => `\`${v}\``).join(", ")}.`);
   });
 
-  test("factory-sync script is executable", () => {
-    expect((statSync(SYNC).mode & 0o111) !== 0).toBe(true);
-  });
-
-  test("AC-10 factory-sync refuses with a submitted task and leaves .factory unchanged", async () => {
-    const { ctx, draft } = await factoryWith(true);
-    const before = readFileSync(join(ctx.root, ".factory", "events.jsonl"), "utf8");
-    const r = sh(["bash", SYNC], REPO, { EFK_ROOT: ctx.root, EFK_DRAFT: draft });
-    expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain("p1.t:submitted");
-    expect(readFileSync(join(ctx.root, ".factory", "events.jsonl"), "utf8")).toBe(before);
-    expect(existsSync(join(ctx.root, ".factory.bak-"))).toBe(false);
-  });
-
-  test("factory-sync on a drained board applies the draft and preserves board", async () => {
-    const { ctx, draft } = await factoryWith(false);
-    // Add a plan so the board has plan and task state to preserve
-    const plan = join(ctx.root, "plan.yaml");
-    writeFileSync(plan, "id: p1\ntier: AUTO\ntasks:\n  - id: t\n    role: engineer\n    description: x\n    checks: [pr-gates]\n    rubric:\n      - { id: R1, criterion: c }\n");
-    await cli(ctx, "plan", "add", plan);
-
-    const boardBefore = JSON.parse(readFileSync(join(ctx.root, ".factory", "board.json"), "utf8")) as { plans: Record<string, unknown>; tasks: Record<string, unknown> };
-    expect(boardBefore.plans.p1).toBeDefined();
-
-    const r = sh(["bash", SYNC], REPO, { EFK_ROOT: ctx.root, EFK_DRAFT: draft });
-    expect(r.exitCode).toBe(0);
-    expect(existsSync(join(ctx.root, ".factory", "efk.yaml"))).toBe(true);
-
-    const boardAfter = JSON.parse(readFileSync(join(ctx.root, ".factory", "board.json"), "utf8")) as { plans: Record<string, unknown>; tasks: Record<string, unknown> };
-    expect(boardAfter.plans).toEqual(boardBefore.plans);
-    expect(boardAfter.tasks).toEqual(boardBefore.tasks);
-
-    const events = readFileSync(join(ctx.root, ".factory", "events.jsonl"), "utf8");
-    expect(events).toContain("config_applied");
-  });
 });

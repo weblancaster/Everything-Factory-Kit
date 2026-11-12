@@ -598,7 +598,7 @@ describe("pr-gates L1 readPr (offline rejection, no gh call)", () => {
       const bin = join(ctx.root, "bin"); mkdirSync(bin, { recursive: true });
       const marker = join(ctx.root, "gh-called");
       writeFileSync(join(bin, "gh"), `#!/bin/sh\ntouch ${marker}\nexit 97\n`, { mode: 0o755 });
-      const r = spawnSync("bun", [join(import.meta.dir, "../factory/checks/pr-gates.ts")], {
+      const r = spawnSync("bun", [join(import.meta.dir, "../.factory/config/checks/pr-gates.ts")], {
         cwd: ctx.root, encoding: "utf8",
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EFK_ARTIFACTS_DIR: dir, EFK_RUN_DIR: run, EFK_RUN_ID: "r1" },
       });
@@ -616,7 +616,7 @@ describe("pr-gates L1 readPr (offline rejection, no gh call)", () => {
     const gitMarker = join(ctx.root, "git-called");
     writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '{"headRefOid":"${SHA}","headRefName":"efk/x","baseRefName":"efk/parent","state":"OPEN","isDraft":false}'\nexit 0\n`, { mode: 0o755 });
     writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch ${gitMarker}\nexit 98\n`, { mode: 0o755 });
-    const r = spawnSync("bun", [join(import.meta.dir, "../factory/checks/pr-gates.ts")], {
+    const r = spawnSync("bun", [join(import.meta.dir, "../.factory/config/checks/pr-gates.ts")], {
       cwd: ctx.root, encoding: "utf8",
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EFK_ARTIFACTS_DIR: dir, EFK_RUN_DIR: run, EFK_RUN_ID: "r1" },
     });
@@ -634,7 +634,7 @@ describe("pr-gates L1 readPr (offline rejection, no gh call)", () => {
     const gitMarker = join(ctx.root, "git-called");
     writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '{"headRefOid":"${SHA}","headRefName":"other","state":"OPEN","isDraft":false}'\nexit 0\n`, { mode: 0o755 });
     writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch ${gitMarker}\nexit 98\n`, { mode: 0o755 });
-    const r = spawnSync("bun", [join(import.meta.dir, "../factory/checks/pr-gates.ts")], {
+    const r = spawnSync("bun", [join(import.meta.dir, "../.factory/config/checks/pr-gates.ts")], {
       cwd: ctx.root, encoding: "utf8",
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EFK_ARTIFACTS_DIR: dir, EFK_RUN_DIR: run, EFK_RUN_ID: "r1" },
     });

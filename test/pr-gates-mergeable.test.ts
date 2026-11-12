@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const REPO = join(import.meta.dir, "..");
-const GATE = join(REPO, "factory", "checks", "pr-gates.ts");
+const GATE = join(REPO, ".factory", "config", "checks", "pr-gates.ts");
 
 const tmp = (prefix: string) => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), prefix));
 const sh = (cmd: string[], cwd: string, env: Record<string, string> = {}) =>

@@ -356,11 +356,11 @@ describe("self-63 merge conflict rebuild", () => {
     }
   });
 
-  test("AC-6: docs/reference.md and factory/draft.yaml list exit code 12", () => {
-    const draftText = readFileSync(join(REPO, "factory", "draft.yaml"), "utf8");
+  test("AC-6: docs/reference.md and .factory/config/factory.yaml list exit code 12", () => {
+    const draftText = readFileSync(join(REPO, ".factory", "config", "factory.yaml"), "utf8");
     const refText = readFileSync(join(REPO, "docs", "reference.md"), "utf8");
 
-    // factory/draft.yaml lists exit code 12
+    // .factory/config/factory.yaml lists exit code 12
     expect(draftText).toContain("`12` = conflicts with base; rebuild");
     // docs/reference.md lists exit code 12
     expect(refText).toContain("`12` = conflicts with base");
