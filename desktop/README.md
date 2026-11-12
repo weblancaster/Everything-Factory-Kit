@@ -16,5 +16,6 @@ This creates a macOS `.app` and `.dmg` under `desktop/src-tauri/target/release/b
 ## Notes
 
 - Sidecar prepare script copies `dist/efk-<os>-<arch>[.exe]` into `desktop/src-tauri/binaries/efk-<triple>[.exe]`.
+- Tauri bundles that sidecar via `bundle.externalBin: ["binaries/efk"]`; at runtime the app resolves it as `<current_exe_dir>/efk[.exe]`.
 - `design/tokens.css` is copied into `desktop/ui/tokens.css` at build time.
 - CI does not build/test `desktop/`; Linux/Windows desktop builds are unverified in this PR.

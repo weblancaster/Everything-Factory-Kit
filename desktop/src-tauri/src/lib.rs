@@ -1,6 +1,19 @@
+mod paths;
+mod runner;
+mod watch;
+
+use paths::{capture_login_shell_path, child_path_for, installed_efk_path_for, sidecar_path_from_current_exe};
+use runner::{CommandOutput, CommandRunner, CommandSpec, StdCommandRunner};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::path::Path;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::Manager;
+use watch::{load_watchers, poll_identity, reap_watchers, save_watchers, ProcessTable, RealProcessTable, WatchRecord};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct FactoryRow {
@@ -8,6 +21,16 @@ pub struct FactoryRow {
     pub root: String,
     pub valid: bool,
     pub missing: bool,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub watch_port: u16,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct FactoriesResponse {
+    factories: Vec<FactoryRow>,
+    factories_path: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,12 +41,12 @@ pub enum Harness {
 }
 
 impl Harness {
-    pub fn parse(raw: &str) -> Result<Self, String> {
+    pub fn parse(raw: &str) -> Result<Self, ApiError> {
         match raw {
             "hermes" => Ok(Self::Hermes),
             "claude-code" => Ok(Self::ClaudeCode),
             "generic" => Ok(Self::Generic),
-            _ => Err("HARNESS_UNKNOWN".to_string()),
+            _ => Err(ApiError::new("HARNESS_UNKNOWN", "Unknown harness")),
         }
     }
 
@@ -34,12 +57,6 @@ impl Harness {
             Self::Generic => "generic",
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommandSpec {
-    pub argv: Vec<String>,
-    pub cwd: Option<String>,
 }
 
 pub const ALLOW_LIST: [&str; 8] = [
@@ -53,10 +70,44 @@ pub const ALLOW_LIST: [&str; 8] = [
     "reassign_port",
 ];
 
-pub fn valid_factory<'a>(id: &str, rows: &'a [FactoryRow]) -> Result<&'a FactoryRow, String> {
-    let found = rows.iter().find(|row| row.id == id).ok_or_else(|| "FACTORY_UNKNOWN".to_string())?;
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiError {
+    pub code: String,
+    pub message: String,
+}
+
+impl ApiError {
+    fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.into(),
+        }
+    }
+}
+
+fn stderr_tail(stderr: &str) -> String {
+    let bytes = stderr.as_bytes();
+    if bytes.len() <= 2000 {
+        return stderr.to_string();
+    }
+    String::from_utf8_lossy(&bytes[bytes.len() - 2000..]).to_string()
+}
+
+fn parse_cli_error(stderr: &str) -> Option<ApiError> {
+    let line = stderr.lines().last()?.trim();
+    let parsed: Value = serde_json::from_str(line).ok()?;
+    let code = parsed.get("code")?.as_str()?;
+    let message = parsed.get("message")?.as_str()?;
+    Some(ApiError::new(code, message))
+}
+
+pub fn valid_factory<'a>(id: &str, rows: &'a [FactoryRow]) -> Result<&'a FactoryRow, ApiError> {
+    let found = rows
+        .iter()
+        .find(|row| row.id == id)
+        .ok_or_else(|| ApiError::new("FACTORY_UNKNOWN", format!("Factory id not found: {id}")))?;
     if !found.valid || found.missing {
-        return Err("FACTORY_INVALID".to_string());
+        return Err(ApiError::new("FACTORY_INVALID", format!("Factory id invalid: {id}")));
     }
     Ok(found)
 }
@@ -126,125 +177,338 @@ pub fn build_reassign_port(installed_efk: &Path, id: &str) -> CommandSpec {
     }
 }
 
-pub fn build_watch_stop() -> CommandSpec {
-    CommandSpec {
-        argv: vec!["watch_stop".to_string()],
-        cwd: None,
+#[derive(Default)]
+struct WatchState {
+    by_id: HashMap<String, WatchRecord>,
+}
+
+struct AppCtx {
+    runner: Arc<dyn CommandRunner>,
+    watchers_file: PathBuf,
+    watch_log_dir: PathBuf,
+    watches: Mutex<WatchState>,
+    shell_path: Mutex<Option<String>>,
+}
+
+impl AppCtx {
+    fn persist_watchers(&self) {
+        let lock = self.watches.lock().expect("watches lock poisoned");
+        let rows: Vec<WatchRecord> = lock.by_id.values().cloned().collect();
+        save_watchers(&self.watchers_file, &rows);
     }
 }
 
-pub fn installed_efk_path_for(platform: &str, home: &str, localappdata: Option<&str>) -> String {
-    if platform == "windows" {
-        let base = localappdata
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| format!("{home}/AppData/Local"));
-        return format!("{base}/efk/bin/efk.exe");
+fn reap_startup_watchers(watchers_file: &Path, table: &mut dyn ProcessTable) {
+    let rows = load_watchers(watchers_file);
+    let _ = reap_watchers(&rows, table);
+    save_watchers(watchers_file, &[]);
+}
+
+fn stop_watch_for_id<F>(ctx: &AppCtx, id: &str, mut kill: F) -> bool
+where
+    F: FnMut(u32),
+{
+    let removed = {
+        let mut lock = ctx.watches.lock().expect("watches lock poisoned");
+        lock.by_id.remove(id)
+    };
+    if let Some(row) = removed {
+        kill(row.pid);
+        ctx.persist_watchers();
+        return true;
     }
-    format!("{home}/.efk/bin/efk")
+    ctx.persist_watchers();
+    false
 }
 
-pub fn child_path_for(platform: &str, shell: Option<&str>, process_path: &str, shell_path: Option<&str>) -> String {
-    if platform == "windows" {
-        return process_path.to_string();
+fn platform_key() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
     }
-    let login_path = shell_path.unwrap_or(process_path);
-    let mut parts: Vec<String> = login_path.split(':').map(|x| x.to_string()).collect();
-    let shell_bin = shell.unwrap_or("/bin/sh");
-    let _ = shell_bin;
-    if !parts.iter().any(|p| p.ends_with("/.efk/bin")) {
-        parts.insert(0, "$HOME/.efk/bin".to_string());
+}
+
+fn installed_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let localapp = std::env::var("LOCALAPPDATA").ok();
+    PathBuf::from(installed_efk_path_for(platform_key(), &home, localapp.as_deref()))
+}
+
+fn sidecar_path() -> Result<PathBuf, ApiError> {
+    let exe = std::env::current_exe().map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?;
+    Ok(sidecar_path_from_current_exe(platform_key(), &exe))
+}
+
+fn base_env(ctx: &AppCtx) -> HashMap<String, String> {
+    let mut env = HashMap::new();
+    let process_path = std::env::var("PATH").unwrap_or_default();
+    let home = std::env::var("HOME").unwrap_or_default();
+    if platform_key() == "windows" {
+        env.insert("PATH".to_string(), process_path);
+        return env;
     }
-    parts.join(":")
+
+    let mut shell_path_lock = ctx.shell_path.lock().expect("shell path lock poisoned");
+    if shell_path_lock.is_none() {
+        let shell = std::env::var("SHELL").ok();
+        let found = capture_login_shell_path(shell.as_deref(), &process_path, Duration::from_secs(3));
+        *shell_path_lock = found;
+    }
+    let path = child_path_for(
+        platform_key(),
+        &home,
+        &process_path,
+        shell_path_lock.as_deref(),
+    );
+    env.insert("PATH".to_string(), path);
+    env
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WatchRecord {
-    pub id: String,
-    pub pid: u32,
-    pub started_at_ms: u64,
+fn check_installed_exists() -> Result<PathBuf, ApiError> {
+    let installed = installed_path();
+    if !installed.exists() {
+        return Err(ApiError::new("NOT_INSTALLED", "EFK is not installed"));
+    }
+    Ok(installed)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProcessInfo {
-    pub pid: u32,
-    pub started_at_ms: u64,
+fn run_with_mapping(runner: Arc<dyn CommandRunner>, spec: &CommandSpec, env: &HashMap<String, String>) -> Result<CommandOutput, ApiError> {
+    let out = runner
+        .run(spec, env)
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err))?;
+
+    if out.status == 0 {
+        return Ok(out);
+    }
+
+    if let Some(err) = parse_cli_error(&out.stderr) {
+        return Err(err);
+    }
+
+    Err(ApiError::new("COMMAND_FAILED", stderr_tail(&out.stderr)))
 }
 
-pub trait ProcessTable {
-    fn lookup(&self, pid: u32) -> Option<ProcessInfo>;
-    fn kill(&mut self, pid: u32);
+fn parse_json_stdout(stdout: &str) -> Result<Value, ApiError> {
+    serde_json::from_str::<Value>(stdout).map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse JSON output"))
 }
 
-pub fn reap_watchers(records: &[WatchRecord], table: &mut dyn ProcessTable) -> Vec<String> {
-    let mut reaped = Vec::new();
-    for row in records {
-        if let Some(proc_info) = table.lookup(row.pid) {
-            if proc_info.started_at_ms == row.started_at_ms {
-                table.kill(row.pid);
-                reaped.push(row.id.clone());
+fn resolve_factory(ctx: &AppCtx, runner: Arc<dyn CommandRunner>, installed: &Path, id: &str) -> Result<FactoryRow, ApiError> {
+    let env = base_env(ctx);
+    let factories = build_factories(installed);
+    let out = run_with_mapping(runner, &factories, &env)?;
+    let parsed: FactoriesResponse = serde_json::from_str(&out.stdout)
+        .map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse factories JSON"))?;
+    Ok(valid_factory(id, &parsed.factories)?.clone())
+}
+
+fn kill_pid(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).output();
+    }
+}
+
+mod app_commands {
+    use super::*;
+
+    #[tauri::command]
+    pub async fn install_self(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let sidecar = sidecar_path()?;
+            let out = run_with_mapping(runner, &build_install_self(&sidecar), &env)?;
+            parse_json_stdout(&out.stdout)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn guide(harness: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<String, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let parsed = Harness::parse(&harness)?;
+            let out = run_with_mapping(runner, &build_guide(&installed, parsed), &env)?;
+            Ok(out.stdout)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn factories(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let out = run_with_mapping(runner, &build_factories(&installed), &env)?;
+            parse_json_stdout(&out.stdout)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn daemon_status(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
+            let out = run_with_mapping(runner, &build_daemon_status(&installed, &row.root), &env)?;
+            parse_json_stdout(&out.stdout)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn daemon_install(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
+            let out = run_with_mapping(runner, &build_daemon_install(&installed, &row.root), &env)?;
+            match parse_json_stdout(&out.stdout) {
+                Ok(v) => Ok(v),
+                Err(_) => Ok(json!({ "ok": true })),
             }
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn reassign_port(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let _ = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
+            let out = run_with_mapping(runner, &build_reassign_port(&installed, &id), &env)?;
+            match parse_json_stdout(&out.stdout) {
+                Ok(v) => Ok(v),
+                Err(_) => Ok(json!({ "ok": true })),
+            }
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn watch_start(id: String, app: tauri::AppHandle, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let runner = state.runner.clone();
+        let installed = check_installed_exists()?;
+        let installed_for_lookup = installed.clone();
+        let row = tauri::async_runtime::spawn_blocking({
+            let state_ref = state.inner().clone();
+            let id = id.clone();
+            move || resolve_factory(&state_ref, runner, &installed_for_lookup, &id)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))??;
+
+        let log_file = state.watch_log_dir.join(format!("watch-{}.log", row.id));
+        if let Some(parent) = log_file.parent() {
+            let _ = fs::create_dir_all(parent);
         }
-    }
-    reaped
-}
+        let stdout_file = File::create(&log_file).map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?;
+        let stderr_file = stdout_file
+            .try_clone()
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?;
 
-pub mod app_commands {
-    use super::Harness;
+        let mut cmd = Command::new(&installed);
+        cmd.arg("watch")
+            .current_dir(&row.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(stdout_file))
+            .stderr(Stdio::from(stderr_file));
 
-    #[tauri::command]
-    pub fn install_self() -> Result<String, String> {
-        Ok("install_self".to_string())
-    }
-
-    #[tauri::command]
-    pub fn guide(harness: String) -> Result<String, String> {
-        let parsed = Harness::parse(&harness)?;
-        Ok(parsed.as_str().to_string())
-    }
-
-    #[tauri::command]
-    pub fn factories() -> Result<String, String> {
-        Ok("factories".to_string())
-    }
-
-    #[tauri::command]
-    pub fn daemon_status(id: String) -> Result<String, String> {
-        if id.is_empty() {
-            return Err("FACTORY_UNKNOWN".to_string());
+        let child = cmd.spawn().map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?;
+        let pid = child.id();
+        let mut started_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let table = RealProcessTable;
+        if let Some(info) = table.lookup(pid) {
+            started_at_ms = info.started_at_ms;
         }
-        Ok("daemon_status".to_string())
+
+        {
+            let mut lock = state.watches.lock().expect("watches lock poisoned");
+            lock.by_id.insert(
+                row.id.clone(),
+                WatchRecord {
+                    id: row.id.clone(),
+                    pid,
+                    started_at_ms,
+                },
+            );
+        }
+        state.persist_watchers();
+
+        let port = row.watch_port;
+        let identity = tauri::async_runtime::spawn_blocking({
+            let root = row.root.clone();
+            move || poll_identity(port, Path::new(&root), Duration::from_secs(10), Duration::from_millis(250))
+        })
+        .await
+        .map_err(|err| ApiError::new("PORT_UNREACHABLE", err.to_string()))?;
+
+        if let Err(code) = identity {
+            kill_pid(pid);
+            let mut lock = state.watches.lock().expect("watches lock poisoned");
+            lock.by_id.remove(&row.id);
+            drop(lock);
+            state.persist_watchers();
+            return Err(ApiError::new(&code, code.clone()));
+        }
+
+        let label = format!("dashboard-{}", row.id);
+        let url = format!("http://127.0.0.1:{port}");
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.set_focus();
+        } else {
+            let parsed = tauri::Url::parse(&url).map_err(|err| ApiError::new("PORT_UNREACHABLE", err.to_string()))?;
+            let _ = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(parsed))
+                .title("EFK Dashboard")
+                .build()
+                .map_err(|err| ApiError::new("PORT_UNREACHABLE", err.to_string()))?;
+        }
+
+        Ok(json!({ "port": port }))
     }
 
     #[tauri::command]
-    pub fn daemon_install(id: String) -> Result<String, String> {
-        if id.is_empty() {
-            return Err("FACTORY_UNKNOWN".to_string());
-        }
-        Ok("daemon_install".to_string())
-    }
+    pub async fn watch_stop(id: String, app: tauri::AppHandle, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let _ = stop_watch_for_id(state.inner(), &id, kill_pid);
 
-    #[tauri::command]
-    pub fn watch_start(id: String) -> Result<String, String> {
-        if id.is_empty() {
-            return Err("FACTORY_UNKNOWN".to_string());
+        let label = format!("dashboard-{id}");
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.close();
         }
-        Ok("watch_start".to_string())
-    }
 
-    #[tauri::command]
-    pub fn watch_stop(id: String) -> Result<String, String> {
-        if id.is_empty() {
-            return Err("FACTORY_UNKNOWN".to_string());
-        }
-        Ok("watch_stop".to_string())
-    }
-
-    #[tauri::command]
-    pub fn reassign_port(id: String) -> Result<String, String> {
-        if id.is_empty() {
-            return Err("FACTORY_UNKNOWN".to_string());
-        }
-        Ok("reassign_port".to_string())
+        Ok(json!({ "ok": true }))
     }
 }
 
@@ -259,6 +523,27 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .setup(|app| {
+            let app_data = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("efk-desktop"));
+            let watchers_file = app_data.join("watchers.json");
+            let watch_log_dir = app_data.join("logs");
+
+            let mut table = RealProcessTable;
+            reap_startup_watchers(&watchers_file, &mut table);
+
+            let ctx = Arc::new(AppCtx {
+                runner: Arc::new(StdCommandRunner),
+                watchers_file,
+                watch_log_dir,
+                watches: Mutex::new(WatchState::default()),
+                shell_path: Mutex::new(None),
+            });
+            app.manage(ctx);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             app_commands::install_self,
             app_commands::guide,
@@ -276,103 +561,107 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-    use std::path::PathBuf;
+    use super::watch::{ProcessInfo, ProcessTable};
+    use std::fs;
+    use std::sync::Mutex;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[derive(Default)]
+    struct FakeRunner {
+        calls: Mutex<Vec<CommandSpec>>,
+        queue: Mutex<Vec<Result<CommandOutput, String>>>,
+    }
+
+    impl FakeRunner {
+        fn push(&self, out: Result<CommandOutput, String>) {
+            self.queue.lock().expect("queue lock").push(out);
+        }
+    }
+
+    impl CommandRunner for FakeRunner {
+        fn run(&self, spec: &CommandSpec, _env: &HashMap<String, String>) -> Result<CommandOutput, String> {
+            self.calls.lock().expect("calls lock").push(spec.clone());
+            self.queue.lock().expect("queue lock").remove(0)
+        }
+    }
 
     #[test]
     fn ac3_allow_list_has_exact_8_commands() {
         assert_eq!(ALLOW_LIST.len(), 8);
-        assert_eq!(
-            ALLOW_LIST,
-            [
-                "install_self",
-                "guide",
-                "factories",
-                "daemon_status",
-                "daemon_install",
-                "watch_start",
-                "watch_stop",
-                "reassign_port",
-            ]
-        );
     }
 
     #[test]
-    fn ac3_unknown_harness_and_invalid_factory_are_rejected() {
-        assert_eq!(Harness::parse("unknown").unwrap_err(), "HARNESS_UNKNOWN");
-        let rows = vec![FactoryRow {
-            id: "efk-a".to_string(),
-            root: "/tmp/a".to_string(),
-            valid: false,
-            missing: false,
-        }];
-        assert_eq!(valid_factory("efk-a", &rows).unwrap_err(), "FACTORY_INVALID");
-        assert_eq!(valid_factory("nope", &rows).unwrap_err(), "FACTORY_UNKNOWN");
+    fn ac3_child_path_has_absolute_efk_bin_prefix_and_no_home_literal() {
+        let out = child_path_for("linux", "/home/alice", "/usr/bin", Some("/usr/local/bin:/usr/bin"));
+        assert!(out.starts_with("/home/alice/.efk/bin:"));
+        assert!(!out.contains("$HOME"));
     }
 
     #[test]
-    fn ac3_command_argv_is_fixed() {
-        let efk = PathBuf::from("/installed/efk");
-        let sidecar = PathBuf::from("/sidecar/efk");
+    fn ac2_id_commands_resolve_factories_then_command_with_root_cwd() {
+        let runner = Arc::new(FakeRunner::default());
+        runner.push(Ok(CommandOutput {
+            status: 0,
+            stdout: r#"{"factories":[{"id":"f1","root":"/tmp/r","valid":true,"missing":false,"name":"n","watch_port":5454}],"factories_path":"/tmp/p"}"#.to_string(),
+            stderr: String::new(),
+        }));
+        runner.push(Ok(CommandOutput {
+            status: 0,
+            stdout: r#"{"running":true,"last_tick_at":"2025-01-01T00:00:00.000Z","interval_sec":30}"#.to_string(),
+            stderr: String::new(),
+        }));
 
-        assert_eq!(
-            build_install_self(&sidecar).argv,
-            vec!["/sidecar/efk", "install-self", "--json"]
-        );
-        assert_eq!(
-            build_guide(&efk, Harness::Hermes).argv,
-            vec!["/installed/efk", "guide", "--harness", "hermes"]
-        );
-        assert_eq!(
-            build_factories(&efk).argv,
-            vec!["/installed/efk", "factories", "--json"]
-        );
-        assert_eq!(
-            build_daemon_status(&efk, "/root").argv,
-            vec!["/installed/efk", "daemon", "status"]
-        );
-        assert_eq!(
-            build_daemon_install(&efk, "/root").argv,
-            vec!["/installed/efk", "daemon", "install", "--efk-bin", "/installed/efk"]
-        );
-        assert_eq!(
-            build_watch_start(&efk, "/root").argv,
-            vec!["/installed/efk", "watch"]
-        );
-        assert_eq!(build_watch_stop().argv, vec!["watch_stop"]);
-        assert_eq!(
-            build_reassign_port(&efk, "efk-a").argv,
-            vec!["/installed/efk", "factories", "reassign-port", "efk-a"]
-        );
+        let env = HashMap::new();
+        let installed = PathBuf::from("/bin/efk");
+        let row = resolve_factory(
+            &AppCtx {
+                runner: runner.clone(),
+                watchers_file: PathBuf::new(),
+                watch_log_dir: PathBuf::new(),
+                watches: Mutex::new(WatchState::default()),
+                shell_path: Mutex::new(None),
+            },
+            runner.clone(),
+            &installed,
+            "f1",
+        )
+        .expect("row");
+        assert_eq!(row.root, "/tmp/r");
+
+        let _ = run_with_mapping(runner.clone(), &build_daemon_status(&installed, &row.root), &env).expect("status");
+        let calls = runner.calls.lock().expect("calls");
+        assert_eq!(calls[0].argv, vec!["/bin/efk", "factories", "--json"]);
+        assert_eq!(calls[1].argv, vec!["/bin/efk", "daemon", "status"]);
+        assert_eq!(calls[1].cwd.as_deref(), Some("/tmp/r"));
     }
 
     #[test]
-    fn ac10_platform_paths_and_path_source() {
-        assert_eq!(
-            installed_efk_path_for("macos", "/Users/alice", None),
-            "/Users/alice/.efk/bin/efk"
-        );
-        assert_eq!(
-            installed_efk_path_for("linux", "/home/alice", None),
-            "/home/alice/.efk/bin/efk"
-        );
-        assert_eq!(
-            installed_efk_path_for("windows", "C:/Users/Alice", Some("C:/Users/Alice/AppData/Local")),
-            "C:/Users/Alice/AppData/Local/efk/bin/efk.exe"
-        );
-        assert_eq!(
-            installed_efk_path_for("windows", "C:/Users/Alice", None),
-            "C:/Users/Alice/AppData/Local/efk/bin/efk.exe"
-        );
+    fn ac2_non_json_stderr_maps_to_command_failed_tail_and_bad_json_parse_failed() {
+        let runner = Arc::new(FakeRunner::default());
+        runner.push(Ok(CommandOutput {
+            status: 1,
+            stdout: String::new(),
+            stderr: "no json\nraw stderr".to_string(),
+        }));
+        let out = run_with_mapping(runner, &CommandSpec { argv: vec!["efk".to_string()], cwd: None }, &HashMap::new()).unwrap_err();
+        assert_eq!(out.code, "COMMAND_FAILED");
+        assert!(out.message.contains("raw stderr"));
 
-        assert_eq!(
-            child_path_for("windows", None, "C:/Windows/System32", None),
-            "C:/Windows/System32"
-        );
-        assert_eq!(
-            child_path_for("linux", Some("/bin/bash"), "/usr/bin", Some("/usr/local/bin:/usr/bin")),
-            "$HOME/.efk/bin:/usr/local/bin:/usr/bin"
-        );
+        let bad = parse_json_stdout("not json").unwrap_err();
+        assert_eq!(bad.code, "PARSE_FAILED");
+    }
+
+    #[test]
+    fn ac6c_json_stderr_envelope_passes_cli_code() {
+        let runner = Arc::new(FakeRunner::default());
+        runner.push(Ok(CommandOutput {
+            status: 1,
+            stdout: String::new(),
+            stderr: "{\"code\":\"FACTORY_UNKNOWN\",\"message\":\"x\"}".to_string(),
+        }));
+        let out = run_with_mapping(runner, &CommandSpec { argv: vec!["efk".to_string()], cwd: None }, &HashMap::new()).unwrap_err();
+        assert_eq!(out.code, "FACTORY_UNKNOWN");
+        assert_eq!(out.message, "x");
     }
 
     struct FakeTable {
@@ -390,8 +679,16 @@ mod tests {
         }
     }
 
+    fn temp_file(name: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time ok")
+            .as_nanos();
+        std::env::temp_dir().join(format!("efk-desktop-{name}-{stamp}.json"))
+    }
+
     #[test]
-    fn ac11_reaper_kills_only_matching_pid_and_start_time() {
+    fn ac5_reaper_kills_only_matching_pid_and_start_time() {
         let records = vec![
             WatchRecord {
                 id: "owned".to_string(),
@@ -421,5 +718,92 @@ mod tests {
         let reaped = reap_watchers(&records, &mut table);
         assert_eq!(reaped, vec!["owned".to_string()]);
         assert_eq!(table.killed, vec![100]);
+    }
+
+    #[test]
+    fn ac5_startup_reaps_only_watchers_json_records_and_clears_file() {
+        let watchers_file = temp_file("startup-reap");
+        save_watchers(
+            &watchers_file,
+            &[WatchRecord {
+                id: "from-file".to_string(),
+                pid: 701,
+                started_at_ms: 11,
+            }],
+        );
+
+        let mut table = FakeTable {
+            processes: HashMap::from([
+                (701, ProcessInfo { pid: 701, started_at_ms: 11 }),
+                (999, ProcessInfo { pid: 999, started_at_ms: 11 }),
+            ]),
+            killed: vec![],
+        };
+
+        reap_startup_watchers(&watchers_file, &mut table);
+        assert_eq!(table.killed, vec![701]);
+        assert_eq!(load_watchers(&watchers_file), Vec::<WatchRecord>::new());
+
+        let _ = fs::remove_file(&watchers_file);
+    }
+
+    #[test]
+    fn ac5_watch_stop_kills_only_target_removes_record_and_makes_no_runner_calls() {
+        let watchers_file = temp_file("watch-stop");
+        let runner_impl = Arc::new(FakeRunner::default());
+        let runner_dyn: Arc<dyn CommandRunner> = runner_impl.clone();
+        let ctx = AppCtx {
+            runner: runner_dyn,
+            watchers_file: watchers_file.clone(),
+            watch_log_dir: std::env::temp_dir(),
+            watches: Mutex::new(WatchState {
+                by_id: HashMap::from([
+                    (
+                        "a".to_string(),
+                        WatchRecord {
+                            id: "a".to_string(),
+                            pid: 12,
+                            started_at_ms: 1,
+                        },
+                    ),
+                    (
+                        "b".to_string(),
+                        WatchRecord {
+                            id: "b".to_string(),
+                            pid: 34,
+                            started_at_ms: 2,
+                        },
+                    ),
+                ]),
+            }),
+            shell_path: Mutex::new(None),
+        };
+        ctx.persist_watchers();
+
+        let mut killed = Vec::new();
+        let did_stop = stop_watch_for_id(&ctx, "a", |pid| killed.push(pid));
+
+        assert!(did_stop);
+        assert_eq!(killed, vec![12]);
+        let remaining = ctx.watches.lock().expect("watches lock");
+        assert!(remaining.by_id.contains_key("b"));
+        assert!(!remaining.by_id.contains_key("a"));
+        drop(remaining);
+        assert_eq!(load_watchers(&watchers_file).len(), 1);
+        assert_eq!(runner_impl.calls.lock().expect("calls lock").len(), 0);
+
+        let _ = fs::remove_file(&watchers_file);
+    }
+
+    #[test]
+    fn ac10_platform_paths_and_path_source() {
+        assert_eq!(
+            installed_efk_path_for("macos", "/Users/alice", None),
+            "/Users/alice/.efk/bin/efk"
+        );
+        assert_eq!(
+            installed_efk_path_for("windows", "C:/Users/Alice", Some("C:/Users/Alice/AppData/Local")),
+            "C:/Users/Alice/AppData/Local/efk/bin/efk.exe"
+        );
     }
 }

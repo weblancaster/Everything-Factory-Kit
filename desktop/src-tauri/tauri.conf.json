@@ -25,6 +25,7 @@
   },
   "bundle": {
     "active": true,
+    "externalBin": ["binaries/efk"],
     "targets": ["app", "dmg"],
     "icon": []
   }
