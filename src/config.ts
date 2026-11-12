@@ -27,6 +27,7 @@ export type LimitsConfig = {
 export type CitationMode = "free" | "artifact";
 export type VerifyConfig = {
   citations: CitationMode;
+  checkpoints: "on" | "off";
 };
 
 export type NotifyConfig = {
@@ -342,14 +343,27 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
   }
 
   let citations: CitationMode = "free";
+  let checkpoints: "on" | "off" = "off";
   if (raw.verify !== undefined) {
     if (!isObj(raw.verify)) {
       bad("CONFIG_INVALID", "verify must be a YAML mapping");
-    } else if (raw.verify.citations !== undefined) {
-      if (raw.verify.citations !== "free" && raw.verify.citations !== "artifact") {
-        bad("CONFIG_INVALID", 'verify.citations must be "free" or "artifact"');
-      } else {
-        citations = raw.verify.citations;
+    } else {
+      if (raw.verify.max_checkpoints !== undefined) {
+        bad("CONFIG_INVALID", "verify.max_checkpoints is not supported: no checkpoint count setting; the rubric bounds it");
+      }
+      if (raw.verify.citations !== undefined) {
+        if (raw.verify.citations !== "free" && raw.verify.citations !== "artifact") {
+          bad("CONFIG_INVALID", 'verify.citations must be "free" or "artifact"');
+        } else {
+          citations = raw.verify.citations;
+        }
+      }
+      if (raw.verify.checkpoints !== undefined) {
+        if (raw.verify.checkpoints !== "on" && raw.verify.checkpoints !== "off") {
+          bad("CONFIG_INVALID", 'verify.checkpoints must be "on" or "off"');
+        } else {
+          checkpoints = raw.verify.checkpoints;
+        }
       }
     }
   }
@@ -487,7 +501,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
         audit_cmd,
         audit_model,
       },
-      verify: { citations },
+      verify: { citations, checkpoints },
       notify: notifyConfig,
     },
   };
