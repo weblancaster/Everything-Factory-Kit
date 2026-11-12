@@ -198,6 +198,29 @@ impl AppCtx {
     }
 }
 
+fn reap_startup_watchers(watchers_file: &Path, table: &mut dyn ProcessTable) {
+    let rows = load_watchers(watchers_file);
+    let _ = reap_watchers(&rows, table);
+    save_watchers(watchers_file, &[]);
+}
+
+fn stop_watch_for_id<F>(ctx: &AppCtx, id: &str, mut kill: F) -> bool
+where
+    F: FnMut(u32),
+{
+    let removed = {
+        let mut lock = ctx.watches.lock().expect("watches lock poisoned");
+        lock.by_id.remove(id)
+    };
+    if let Some(row) = removed {
+        kill(row.pid);
+        ctx.persist_watchers();
+        return true;
+    }
+    ctx.persist_watchers();
+    false
+}
+
 fn platform_key() -> &'static str {
     if cfg!(target_os = "windows") {
         "windows"
@@ -478,14 +501,7 @@ mod app_commands {
 
     #[tauri::command]
     pub async fn watch_stop(id: String, app: tauri::AppHandle, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
-        let removed = {
-            let mut lock = state.watches.lock().expect("watches lock poisoned");
-            lock.by_id.remove(&id)
-        };
-        if let Some(row) = removed {
-            kill_pid(row.pid);
-        }
-        state.persist_watchers();
+        let _ = stop_watch_for_id(state.inner(), &id, kill_pid);
 
         let label = format!("dashboard-{id}");
         if let Some(window) = app.get_webview_window(&label) {
@@ -515,10 +531,8 @@ pub fn run() {
             let watchers_file = app_data.join("watchers.json");
             let watch_log_dir = app_data.join("logs");
 
-            let rows = load_watchers(&watchers_file);
             let mut table = RealProcessTable;
-            let _ = reap_watchers(&rows, &mut table);
-            save_watchers(&watchers_file, &[]);
+            reap_startup_watchers(&watchers_file, &mut table);
 
             let ctx = Arc::new(AppCtx {
                 runner: Arc::new(StdCommandRunner),
@@ -548,7 +562,9 @@ pub fn run() {
 mod tests {
     use super::*;
     use super::watch::{ProcessInfo, ProcessTable};
+    use std::fs;
     use std::sync::Mutex;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[derive(Default)]
     struct FakeRunner {
@@ -663,6 +679,14 @@ mod tests {
         }
     }
 
+    fn temp_file(name: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time ok")
+            .as_nanos();
+        std::env::temp_dir().join(format!("efk-desktop-{name}-{stamp}.json"))
+    }
+
     #[test]
     fn ac5_reaper_kills_only_matching_pid_and_start_time() {
         let records = vec![
@@ -694,6 +718,81 @@ mod tests {
         let reaped = reap_watchers(&records, &mut table);
         assert_eq!(reaped, vec!["owned".to_string()]);
         assert_eq!(table.killed, vec![100]);
+    }
+
+    #[test]
+    fn ac5_startup_reaps_only_watchers_json_records_and_clears_file() {
+        let watchers_file = temp_file("startup-reap");
+        save_watchers(
+            &watchers_file,
+            &[WatchRecord {
+                id: "from-file".to_string(),
+                pid: 701,
+                started_at_ms: 11,
+            }],
+        );
+
+        let mut table = FakeTable {
+            processes: HashMap::from([
+                (701, ProcessInfo { pid: 701, started_at_ms: 11 }),
+                (999, ProcessInfo { pid: 999, started_at_ms: 11 }),
+            ]),
+            killed: vec![],
+        };
+
+        reap_startup_watchers(&watchers_file, &mut table);
+        assert_eq!(table.killed, vec![701]);
+        assert_eq!(load_watchers(&watchers_file), Vec::<WatchRecord>::new());
+
+        let _ = fs::remove_file(&watchers_file);
+    }
+
+    #[test]
+    fn ac5_watch_stop_kills_only_target_removes_record_and_makes_no_runner_calls() {
+        let watchers_file = temp_file("watch-stop");
+        let runner_impl = Arc::new(FakeRunner::default());
+        let runner_dyn: Arc<dyn CommandRunner> = runner_impl.clone();
+        let ctx = AppCtx {
+            runner: runner_dyn,
+            watchers_file: watchers_file.clone(),
+            watch_log_dir: std::env::temp_dir(),
+            watches: Mutex::new(WatchState {
+                by_id: HashMap::from([
+                    (
+                        "a".to_string(),
+                        WatchRecord {
+                            id: "a".to_string(),
+                            pid: 12,
+                            started_at_ms: 1,
+                        },
+                    ),
+                    (
+                        "b".to_string(),
+                        WatchRecord {
+                            id: "b".to_string(),
+                            pid: 34,
+                            started_at_ms: 2,
+                        },
+                    ),
+                ]),
+            }),
+            shell_path: Mutex::new(None),
+        };
+        ctx.persist_watchers();
+
+        let mut killed = Vec::new();
+        let did_stop = stop_watch_for_id(&ctx, "a", |pid| killed.push(pid));
+
+        assert!(did_stop);
+        assert_eq!(killed, vec![12]);
+        let remaining = ctx.watches.lock().expect("watches lock");
+        assert!(remaining.by_id.contains_key("b"));
+        assert!(!remaining.by_id.contains_key("a"));
+        drop(remaining);
+        assert_eq!(load_watchers(&watchers_file).len(), 1);
+        assert_eq!(runner_impl.calls.lock().expect("calls lock").len(), 0);
+
+        let _ = fs::remove_file(&watchers_file);
     }
 
     #[test]

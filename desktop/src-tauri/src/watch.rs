@@ -151,3 +151,110 @@ pub fn poll_identity(port: u16, expected_root: &Path, timeout: Duration, interva
 
     Err("PORT_UNREACHABLE".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time ok")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("efk-watch-{name}-{stamp}"));
+        fs::create_dir_all(&path).expect("create temp dir");
+        path
+    }
+
+    fn spawn_identity_server(root: &str) -> (u16, mpsc::Receiver<String>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+        let port = listener.local_addr().expect("local addr").port();
+        let (tx, rx) = mpsc::channel();
+        let root_text = root.to_string();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut req = [0_u8; 2048];
+            let n = stream.read(&mut req).unwrap_or(0);
+            let request = String::from_utf8_lossy(&req[..n]).to_string();
+            let _ = tx.send(request);
+
+            let body = format!("{{\"root\":\"{}\"}}", root_text.replace('\\', "\\\\"));
+            let response = format!(
+                "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (port, rx, handle)
+    }
+
+    #[test]
+    fn ac4_poll_identity_sends_host_header_and_accepts_matching_root() {
+        let root = temp_dir("host-ok");
+        let root_str = root.to_string_lossy().to_string();
+        let (port, rx, handle) = spawn_identity_server(&root_str);
+
+        let result = poll_identity(port, &root, Duration::from_secs(1), Duration::from_millis(25));
+        assert_eq!(result, Ok(()));
+
+        let request = rx.recv_timeout(Duration::from_secs(1)).expect("request captured");
+        assert!(request.contains(&format!("Host: 127.0.0.1:{port}")));
+        handle.join().expect("server joined");
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ac4_poll_identity_returns_identity_mismatch_for_different_root() {
+        let expected = temp_dir("expected");
+        let served = temp_dir("served");
+        let served_str = served.to_string_lossy().to_string();
+        let (port, _rx, handle) = spawn_identity_server(&served_str);
+
+        let result = poll_identity(port, &expected, Duration::from_secs(1), Duration::from_millis(25));
+        assert_eq!(result, Err("IDENTITY_MISMATCH".to_string()));
+        handle.join().expect("server joined");
+
+        let _ = fs::remove_dir_all(expected);
+        let _ = fs::remove_dir_all(served);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn ac4_poll_identity_accepts_symlinked_expected_root() {
+        let real_root = temp_dir("real-root");
+        let parent = temp_dir("symlink-parent");
+        let expected = parent.join("root-link");
+        std::os::unix::fs::symlink(&real_root, &expected).expect("create symlink");
+
+        let real_root_str = real_root.to_string_lossy().to_string();
+        let (port, _rx, handle) = spawn_identity_server(&real_root_str);
+        let result = poll_identity(port, &expected, Duration::from_secs(1), Duration::from_millis(25));
+
+        assert_eq!(result, Ok(()));
+        handle.join().expect("server joined");
+
+        let _ = fs::remove_dir_all(real_root);
+        let _ = fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn ac4_poll_identity_times_out_as_port_unreachable() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+        let port = listener.local_addr().expect("local addr").port();
+        drop(listener);
+
+        let root = temp_dir("timeout-root");
+        let result = poll_identity(port, &root, Duration::from_millis(200), Duration::from_millis(25));
+        assert_eq!(result, Err("PORT_UNREACHABLE".to_string()));
+
+        let _ = fs::remove_dir_all(root);
+    }
+}
