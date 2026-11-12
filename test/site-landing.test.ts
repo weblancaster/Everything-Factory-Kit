@@ -98,4 +98,66 @@ describe("luxury landing", () => {
     expect(drone.indexOf("AudioContext")).toBeGreaterThan(click);
     expect(js.slice(0, start)).not.toContain("AudioContext");
   });
+  test("hero: factory headline, metadata, telemetry", () => {
+    expect(body).toContain("<h1>Turn your AI into a factory.</h1>");
+    const lede = body.match(/<p class="lede">([^<]+)<\/p>/)?.[1] ?? "";
+    for (const w of [/plan/i, /buil/i, /check/i, /ship/i, /yes/i]) expect(lede).toMatch(w);
+    expect(html).not.toMatch(/crew that checks/i);
+    for (const re of [/<title>[^<]*factory/i, /name="description" content="[^"]+"/, /og:title" content="[^"]*Turn your AI into a factory/, /twitter:title" content="[^"]*Turn your AI into a factory/, /og:image:alt" content="[^"]*Turn your AI into a factory/]) expect(html).toMatch(re);
+    expect(body).toContain("N 33.6411 / W 117.9187");
+    expect(body).toContain("ELEV 0030M");
+    expect(body).toContain("<span>EAST</span>");
+    expect(body).not.toContain("SECTOR 07");
+  });
+
+  test("hero factory canvas", () => {
+    const c = body.match(/<canvas[^>]*id="factory"[^>]*>/)?.[0] ?? "";
+    expect(c).toContain('role="img"');
+    expect(c).toMatch(/aria-label="[^"]*conveyor[^"]*"/i);
+    expect(body.indexOf('id="factory"')).toBeLessThan(body.indexOf('id="problem"'));
+    const js = readFileSync(join(SITE, "atmos.js"), "utf8");
+    for (const g of ["PLAN", "BUILD", "CHECK", "SHIP", "APPROVED"]) expect(js).toContain(`"${g}"`);
+    expect(js).toContain("document.hidden");
+  });
+
+  test("problem: four sharp cards", () => {
+    const sec = body.slice(body.indexOf('id="problem"'), body.indexOf('id="line"'));
+    const cards = sec.match(/<li[^>]*><h3>[^<]+<\/h3><p>[^<]+<\/p><\/li>/g) ?? [];
+    expect(cards.length).toBe(4);
+    for (const re of [/back-and-forth|round and round/i, /subject|topic/i, /plan/i, /grades its own|own work/i]) expect(sec).toMatch(re);
+  });
+
+  test("factory diagnostics show exact snapshot values", () => {
+    expect(body).toContain("+ FACTORY DIAGNOSTICS");
+    expect(body).toContain("Snapshot from our own factory");
+    const rows: [string, string][] = [["Plans reviewed", "74"], ["Plans approved", "45"], ["Checks passed", "54"], ["Sent back", "52"], ["Released", "32"]];
+    for (const [l, v] of rows) {
+      const re = new RegExp(`<dt>${l}</dt>\\s*<dd><span data-value="(\\d+)">(\\d+)</span></dd>`, "i");
+      const m = body.match(re);
+      expect(m?.[1]).toBe(v);
+      expect(m?.[2]).toBe(v);
+    }
+    expect(body).toMatch(/<dt>Model family split<\/dt>\s*<dd><span>OK<\/span><\/dd>/i);
+    expect(body).toMatch(/different AI families/);
+    expect(body).toMatch(/<dt>First-pass rate<\/dt>\s*<dd><span data-value="13">13<\/span> \/ 101<\/dd>/i);
+    expect(body).not.toMatch(/data-amp|data-base|Heart rate|Neural sync/);
+  });
+
+  test("CTAs say coming soon, nothing links to /start", () => {
+    expect(html).not.toContain('href="/start"');
+    expect((body.match(/Coming soon/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect(body).not.toContain("Start your factory");
+  });
+
+  test("footer drops license", () => {
+    for (const f of ["index.html", "404.html"]) {
+      const h = readFileSync(join(SITE, f), "utf8");
+      expect(h).not.toMatch(/MIT licensed/);
+      expect(h).toContain("Everything Factory · Built by its own factory");
+    }
+  });
+
+  test("motion layer present", () => {
+    for (const re of [/\.js \.rv[^{]*\{[^}]*letter-spacing/, /scaleX\(0\)/, /\.feat:hover[^{]*\{[^}]*translateY/, /\.decisions div:hover/, /@keyframes sweep/, /@keyframes focus/]) expect(css).toMatch(re);
+  });
 });
