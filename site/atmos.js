@@ -85,6 +85,7 @@
       var f = 3.2 / (3.2 + z);
       return [S / 2 + x * f * 150, S / 2 + y * f * 150, z];
     };
+    var tt = 0;
     var draw = function () {
       sx.setTransform(DPR, 0, 0, DPR, 0, 0);
       sx.clearRect(0, 0, S, S);
@@ -94,6 +95,8 @@
         for (var j = 0; j < sides; j++) {
           var a = P[i][j], b = P[i][(j + 1) % sides];
           var al = 0.25 + 0.6 * (1 - (a[2] + 0.6) / 1.2);
+          var lit = R ? 0 : Math.max(0, 1 - Math.abs(((tt * 3) % (P.length + 4)) - i) / 1.5);
+          if (lit > 0 && !(i % 2)) { sx.lineWidth = 0.8 + lit * 1.2; al = Math.min(1, al + lit * 0.6); } else sx.lineWidth = 0.8;
           sx.strokeStyle = i % 2 ? "rgba(228,223,211," + (al * 0.5).toFixed(2) + ")" : "rgba(217,144,54," + al.toFixed(2) + ")";
           sx.beginPath(); sx.moveTo(a[0], a[1]); sx.lineTo(b[0], b[1]);
           if (i + 1 < P.length) { var c = P[i + 1][j]; sx.moveTo(a[0], a[1]); sx.lineTo(c[0], c[1]); }
@@ -103,6 +106,13 @@
       var top = proj([0, -1.7, 0]), bot = proj([0, 1.7, 0]);
       sx.strokeStyle = "rgba(217,144,54,0.5)";
       sx.beginPath(); sx.moveTo(top[0], top[1]); sx.lineTo(bot[0], bot[1]); sx.stroke();
+      if (!R) for (var q = 0; q < 3; q++) {
+        var ph = ((tt * 0.45 + q / 3) % 1), pp = proj([0, 1.7 - ph * 3.4, 0]);
+        sx.fillStyle = "rgba(217,144,54," + (0.9 * Math.sin(ph * 3.14)).toFixed(2) + ")";
+        sx.fillRect(pp[0] - 2.5, pp[1] - 2.5, 5, 5);
+        sx.strokeStyle = "rgba(228,223,211," + (0.35 * Math.sin(ph * 3.14)).toFixed(2) + ")";
+        sx.strokeRect(pp[0] - 6, pp[1] - 6, 12, 12);
+      }
       sx.fillStyle = "rgba(228,223,211,0.72)";
       sx.font = "10px ui-monospace, Menlo, monospace";
       sx.fillText("ROT " + ((ry * 57.3) % 360).toFixed(1) + "\u00b0", 16, S - 18);
@@ -124,21 +134,155 @@
     });
     draw();
     if (!R) {
-      var spin = function () { if (!document.hidden && !drag) { ry += 0.004; draw(); } requestAnimationFrame(spin); };
+      var spin = function (t) { if (!document.hidden) { tt = t / 1000; if (!drag) ry += 0.006; draw(); } requestAnimationFrame(spin); };
       requestAnimationFrame(spin);
     }
   }
 
-  /* telemetry */
-  var tel = [].slice.call(document.querySelectorAll("[data-t]"));
-  if (tel.length && !R) {
-    setInterval(function () {
-      if (document.hidden) return;
-      tel.forEach(function (el) {
-        var b = parseFloat(el.getAttribute("data-base")), a = parseFloat(el.getAttribute("data-amp"));
-        el.textContent = (b + (Math.random() * 2 - 1) * a).toFixed(parseInt(el.getAttribute("data-fix"), 10));
-      });
-    }, 1400);
+
+  /* hero factory: isometric wireframe plant */
+  var fc = document.getElementById("factory");
+  var fx = fc && fc.getContext ? fc.getContext("2d") : null;
+  if (fx) {
+    var FW = 560, FH = 460;
+    fc.width = FW * DPR; fc.height = FH * DPR;
+    var AM = "217,144,54", BO = "228,223,211";
+    var C30 = Math.cos(Math.PI / 6), S30 = 0.5, U = 12.5;
+    var iso = function (x, y, z) { return [FW * 0.5 + (x - y) * C30 * U, FH * 0.56 + (x + y) * S30 * U - z * U]; };
+    var line = function (pts, col, w) {
+      fx.strokeStyle = col; fx.lineWidth = w || 1; fx.beginPath();
+      for (var i = 0; i < pts.length; i++) { var p = iso(pts[i][0], pts[i][1], pts[i][2]); if (i) fx.lineTo(p[0], p[1]); else fx.moveTo(p[0], p[1]); }
+      fx.stroke();
+    };
+    var box = function (x, y, z, w, d, h, col, lw) {
+      var X = x + w, Y = y + d, Z = z + h;
+      line([[x, y, z], [X, y, z], [X, Y, z], [x, Y, z], [x, y, z]], col, lw);
+      line([[x, y, Z], [X, y, Z], [X, Y, Z], [x, Y, Z], [x, y, Z]], col, lw);
+      line([[x, y, z], [x, y, Z]], col, lw); line([[X, y, z], [X, y, Z]], col, lw);
+      line([[X, Y, z], [X, Y, Z]], col, lw); line([[x, Y, z], [x, Y, Z]], col, lw);
+    };
+    var label = function (txt, x, y, z, col) {
+      var p = iso(x, y, z); fx.fillStyle = col; fx.font = "10px ui-monospace, Menlo, monospace";
+      fx.fillText(txt, p[0] - txt.length * 3.1, p[1]);
+    };
+    /* conveyor runs along +x at y=6; gates at x positions */
+    var GATES = [["PLAN", -9], ["BUILD", -3], ["CHECK", 3], ["SHIP", 9]];
+    var X0 = -14, X1 = 15, BY = 6;
+    var smoke = [];
+    for (var m = 0; m < 40; m++) smoke.push({ p: Math.random(), o: Math.random() * 6.28, s: 0.6 + Math.random() * 0.8 });
+    var items = [], nextId = 0, seed = 7;
+    var rnd = function () { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    var spawn = function (x) { items.push({ x: x, st: "move", wait: 0, rej: false, back: 0, id: nextId++, fl: 0, ok: 0 }); };
+    var ftime = 0;
+    var drawPlant = function (t) {
+      fx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      fx.clearRect(0, 0, FW, FH);
+      var hair = "rgba(" + BO + ",0.22)", bone = "rgba(" + BO + ",0.55)";
+      /* ground grid */
+      for (var g = -16; g <= 16; g += 4) { line([[g, -12, 0], [g, 12, 0]], "rgba(" + BO + ",0.06)"); line([[-16, g * 0.75, 0], [16, g * 0.75, 0]], "rgba(" + BO + ",0.06)"); }
+      /* stepped monolith */
+      box(-12, -9, 0, 22, 9, 5, bone, 1);
+      box(-9, -8, 5, 15, 7, 4, bone, 1);
+      box(-6, -7, 9, 8, 5, 4, "rgba(" + AM + ",0.75)", 1);
+      for (var w = -11; w < 10; w += 2) line([[w, 0, 1.2], [w, 0, 3.8]], "rgba(" + BO + ",0.16)");
+      /* stack */
+      box(6, -7, 5, 2.4, 2.4, 11, "rgba(" + AM + ",0.85)", 1);
+      for (var r = 7; r < 16; r += 3) line([[6, -4.6, r], [8.4, -4.6, r], [8.4, -7, r]], "rgba(" + AM + ",0.3)");
+      /* smoke / particles */
+      for (var k = 0; k < smoke.length; k++) {
+        var sm = smoke[k], ph = (sm.p + t * 0.06 * sm.s) % 1;
+        var sp = iso(7.2 + Math.sin(ph * 4 + sm.o) * ph * 2 - ph * 3, -5.8 - ph * 2, 16 + ph * 9);
+        var al = Math.min(1, (1 - ph) * 1.1);
+        fx.fillStyle = k % 3 ? "rgba(" + AM + "," + al.toFixed(2) + ")" : "rgba(" + BO + "," + (al * 0.6).toFixed(2) + ")";
+        var sz = 2 + ph * 3; fx.fillRect(sp[0] - sz / 2, sp[1] - sz / 2, sz, sz);
+      }
+      /* conveyor */
+      line([[X0, BY - 1, 1], [X1, BY - 1, 1]], bone, 1);
+      line([[X0, BY + 1, 1], [X1, BY + 1, 1]], bone, 1);
+      line([[X0, BY - 1, 0], [X0, BY - 1, 1]], hair); line([[X1, BY + 1, 0], [X1, BY + 1, 1]], hair);
+      var off = (t * 2) % 1.5;
+      for (var s2 = X0 + off; s2 < X1; s2 += 1.5) line([[s2, BY - 1, 1], [s2, BY + 1, 1]], "rgba(" + BO + ",0.14)");
+      /* return loop CHECK -> BUILD (behind belt) */
+      line([[3, BY + 2.6, 1], [-3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
+      line([[3, BY + 1, 1], [3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
+      line([[-3, BY + 1, 1], [-3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
+      label("RETURN", 0, BY + 4.2, 1, "rgba(" + AM + ",0.8)");
+      /* gates */
+      for (var q = 0; q < GATES.length; q++) {
+        var gx = GATES[q][1], col = "rgba(" + AM + ",0.9)";
+        line([[gx, BY - 1.6, 1], [gx, BY - 1.6, 5.2], [gx, BY + 1.6, 5.2], [gx, BY + 1.6, 1]], col, 1.1);
+        label(GATES[q][0], gx, BY + 1.6, 6.4, "rgba(" + BO + ",0.85)");
+      }
+      /* items: sort by depth so back-loop draws first */
+      items.sort(function (a, b) { return a.back - b.back; });
+      for (var n = 0; n < items.length; n++) {
+        var it = items[n], yy = BY + it.back * 1.6;
+        var hot = it.fl > 0 && Math.floor(it.fl * 8) % 2 === 0;
+        box(it.x - 0.5, yy - 0.5, 1, 1, 1, 1, hot ? "rgba(" + AM + ",1)" : "rgba(" + BO + ",0.9)", hot ? 1.6 : 1);
+        if (it.st === "scan") {
+          var sweep = 1.1 + (1 - it.wait / 1.2) * 1.4;
+          if (sweep > 2.5) sweep = 2.5;
+          line([[3 - 0.2, BY - 1.6, sweep], [3 - 0.2, BY + 1.6, sweep]], "rgba(" + AM + ",0.95)", 1.6);
+          line([[3, BY - 1.6, 5.2], [it.x, yy, sweep]], "rgba(" + AM + ",0.25)");
+        }
+      }
+      /* approved tick at SHIP */
+      var waiting = items.filter(function (i) { return i.st === "hold"; })[0];
+      var on = waiting && waiting.ok > 0, tp = iso(9, BY - 1.6, 7.6);
+      fx.strokeStyle = on ? "rgba(" + AM + ",1)" : "rgba(" + BO + ",0.3)"; fx.lineWidth = 1;
+      fx.strokeRect(tp[0] - 6, tp[1] - 6, 12, 12);
+      if (on) { fx.beginPath(); fx.moveTo(tp[0] - 3, tp[1]); fx.lineTo(tp[0] - 1, tp[1] + 3); fx.lineTo(tp[0] + 4, tp[1] - 3); fx.stroke(); }
+      fx.fillStyle = on ? "rgba(" + AM + ",1)" : "rgba(" + BO + ",0.5)"; fx.font = "10px ui-monospace, Menlo, monospace";
+      fx.fillText("APPROVED", tp[0] + 10, tp[1] + 4);
+      /* telemetry */
+      fx.fillStyle = "rgba(" + BO + ",0.6)";
+      fx.fillText("PLANT EAST / LINE 01", 16, 22);
+      fx.fillText("ISO 30\u00b0", FW - 70, 22);
+    };
+    var tick = function (dt) {
+      for (var i = items.length - 1; i >= 0; i--) {
+        var it = items[i];
+        if (it.fl > 0) it.fl = Math.max(0, it.fl - dt);
+        if (it.st === "move") {
+          var lim = 99;
+          for (var j = 0; j < items.length; j++) { var o = items[j]; if (o !== it && !o.back && o.x > it.x - 0.01) lim = Math.min(lim, o.x - 2.4); }
+          it.x = Math.min(it.x + dt * 2.6, Math.max(it.x, lim));
+          if (!it.done3 && it.x >= 3) { it.x = 3; it.st = "scan"; it.wait = 1.2; it.rej = rnd() < 0.2; }
+          if (!it.done9 && it.x >= 9) { it.x = 9; it.st = "hold"; it.wait = 1.6; }
+          if (it.x > X1 + 1) items.splice(i, 1);
+        } else if (it.st === "scan") {
+          it.wait -= dt;
+          if (it.wait <= 0) { if (it.rej) { it.st = "back"; it.fl = 0.9; it.back = 1; } else { it.st = "move"; it.done3 = true; } }
+        } else if (it.st === "back") {
+          if (it.fl > 0) continue;
+          it.x -= dt * 3.2;
+          if (it.x <= -3) { it.x = -3; it.back = 0; it.st = "move"; it.rej = false; }
+        } else if (it.st === "hold") {
+          it.wait -= dt;
+          if (it.wait < 0.8) it.ok = 1;
+          if (it.wait <= 0) { it.st = "move"; it.done9 = true; it.ok = 0; }
+        }
+      }
+      var minx = Math.min.apply(null, items.filter(function (i) { return !i.back; }).map(function (i) { return i.x; }).concat([99]));
+      if (minx > X0 + 4.5) spawn(X0);
+    };
+    if (R) {
+      items = [{ x: -9, st: "move", back: 0, fl: 0, ok: 0 }, { x: -3, st: "move", back: 0, fl: 0, ok: 0 }, { x: 3, st: "scan", wait: 0.6, back: 0, fl: 0, ok: 0 }, { x: 0, st: "back", back: 1, fl: 0, ok: 0 }, { x: 9, st: "hold", back: 0, fl: 0, ok: 1 }];
+      drawPlant(3);
+    } else {
+      for (var pre = -12; pre < 14; pre += 5) spawn(pre);
+      items.forEach(function (i) { if (i.x > 3) i.done3 = true; if (i.x > 9) i.done9 = true; });
+      var last = 0;
+      var loop = function (t) {
+        if (!document.hidden) {
+          var dt = last ? Math.min(0.05, (t - last) / 1000) : 0;
+          ftime += dt; tick(dt); drawPlant(ftime);
+        }
+        last = document.hidden ? 0 : t;
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(loop);
+    }
   }
 
   /* drone */
