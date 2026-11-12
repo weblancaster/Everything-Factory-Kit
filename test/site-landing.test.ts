@@ -160,4 +160,9 @@ describe("luxury landing", () => {
   test("motion layer present", () => {
     for (const re of [/\.js \.rv[^{]*\{[^}]*letter-spacing/, /scaleX\(0\)/, /\.feat:hover[^{]*\{[^}]*translateY/, /\.decisions div:hover/, /@keyframes sweep/, /@keyframes focus/]) expect(css).toMatch(re);
   });
+
+  test("hero telemetry is factual", () => {
+    for (const s of ["SYNC 98", "LUMEN", "T+00"]) expect(html).not.toContain(s);
+    for (const s of ["4 STATIONS", "2 AI FAMILIES", "1 YES TO SHIP"]) expect(html).toContain(`<span>${s}</span>`);
+  });
 });
