@@ -15,7 +15,7 @@ export type Integration = {
 export type HarnessAdapter = {
   id: string;
   capabilities(): Capability[];
-  integrations: Integration[];
+  integrations: readonly Integration[];
 };
 
 type OwnedMarkerFile = {
