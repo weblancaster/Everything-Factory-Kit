@@ -14,5 +14,5 @@ checks:
 budgets: { wall_sec: 900, claim_ttl_sec: 3600, max_active_runs: 1 }
 tiers:
   rules:
-    - { match: { artifact: "**/migrations/**" }, min_tier: FOUNDER }
+    - { match: { artifact: "**/migrations/**" }, min_tier: HUMAN }
 release: { command: "git push origin HEAD" }

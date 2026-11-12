@@ -223,7 +223,7 @@ fi
     expect(board.tasks[`${planId1}.build`]?.status).toBe("verified_pass");
     expect(board.tasks[`${planId1}.build`]?.tier).toBe("HUMAN");
     expect(board.tasks[`${planId2}.build`]?.status).toBe("verified_pass");
-    expect(board.tasks[`${planId2}.build`]?.tier).toBe("FOUNDER");
+    expect(board.tasks[`${planId2}.build`]?.tier).toBe("HUMAN");
 
     const hb = readDaemonHeartbeat(ctx);
     expect(hb?.last_tick.releases).toBe(0);

@@ -2,8 +2,8 @@
 """Run efk under a pty and type back the printed challenge phrase.
 
 Usage: scripts/efk-tty.py <efk args...> --answer-from-prompt
-Run from the factory root. The PM uses this ONLY after the founder's explicit yes.
-Accepted limit (founder 2026-11-06): an agent can pass the challenge. efk still emits the normal events.
+Run from the factory root. The PM uses this ONLY after the human's explicit yes.
+Accepted limit (owner 2026-11-06): an agent can pass the challenge. efk still emits the normal events.
 Override the CLI path with EFK_CLI=<path to cli.ts>.
 """
 import os

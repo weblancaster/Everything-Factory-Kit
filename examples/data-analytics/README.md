@@ -10,11 +10,11 @@ What the check proves (exit 0 = pass):
   every number under `## Key numbers` in report.md appears in metrics.csv.
   expected_columns.json is an artifact, not a file the check owns.
 
-What needs FOUNDER:
-  Nothing. Add a FOUNDER tier rule on the publisher if the readout is external.
+What needs HUMAN:
+  Nothing. Add a HUMAN tier rule on the publisher if the readout is external.
 
 Release is `true` (draft-only): replace it with a real publish/send command only after
-you have reviewed the factory with the founder.
+you have reviewed the factory with the owner.
 
 Run it:
   efk validate examples/<dir>/factory.yaml

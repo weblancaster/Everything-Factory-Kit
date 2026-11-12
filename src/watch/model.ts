@@ -7,7 +7,7 @@ import { replay, type TaskStatus } from "../replay";
 import { parseActivityLine, readLastBytes, tailLines } from "./tail";
 import { pidAlive } from "../lock";
 
-export type GateId = "approve_plan" | "founder_release";
+export type GateId = "approve_plan" | "human_release" | "founder_release";
 export type TokenPos =
   | { at: "stage_inbox"; stage: Stage }
   | { at: "role"; role: string }
@@ -61,7 +61,7 @@ export type View = {
   tokens: Token[];
   now: { task_id: string; run_id: string | null; role: string; since: string; stuck: boolean }[];
   needs_you: {
-    kind: "approve_plan" | "founder_release" | "attention";
+    kind: "approve_plan" | "human_release" | "attention";
     id: string;
     command: string;
     since: string;
@@ -142,7 +142,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   requeued: (e) => `${e.task_id ?? "(task)"} requeued as ${e.status ?? "queued"}`,
   reverify: (e) => `${e.task_id ?? "(task)"} queued for reverify`,
   blocked_human: (e) => `${e.task_id ?? "(task)"} waiting on human`,
-  blocked_founder: (e) => `${e.task_id ?? "(task)"} waiting on founder`,
+  blocked_founder: (e) => `${e.task_id ?? "(task)"} waiting on you`,
   blocked: (e) => `${e.task_id ?? "(task)"} blocked${e.error_code ? ` (${e.error_code})` : ""}`,
   unblocked: (e) => `${e.task_id ?? "(task)"} unblocked -> ${e.status ?? "queued"}${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
   released: (e) => `${e.task_id ?? "(task)"} released${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
@@ -206,7 +206,7 @@ const posFromStatus = (status: TaskStatus, role: string | null, verifyRole: stri
       return { at: "stage_inbox", stage: "PRODUCE" };
     case "blocked_human":
     case "blocked_founder":
-      return { at: "gate", gate: "founder_release" };
+      return { at: "gate", gate: "human_release" };
     case "blocked":
       return { at: "role", role: role ?? "unknown" };
     case "released":
@@ -456,7 +456,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     if (hit) supersededByTask.set(t.task_id, hit.task_id);
   }
 
-  const founderWaiting = tokens
+  const humanWaiting = tokens
     .filter((t) => (t.status === "blocked_founder" || t.status === "blocked_human") && !supersededByTask.has(t.task_id))
     .map((t) => t.task_id);
 
@@ -504,7 +504,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     ...tokens
       .filter((t) => t.status === "verified_pass" && releaseTier.has(t.tier) && !supersededByTask.has(t.task_id))
       .map((t) => ({
-        kind: "founder_release" as const,
+        kind: "human_release" as const,
         id: t.task_id,
         command: `efk release ${(taskMeta.get(t.task_id)?.run_id ?? t.task_id)}`,
         since: t.since,
@@ -916,7 +916,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     stages,
     gates: [
       { id: "approve_plan", waiting: approveWaiting },
-      { id: "founder_release", waiting: founderWaiting },
+      { id: "human_release", waiting: humanWaiting },
     ],
     tokens,
     now: nowItems,

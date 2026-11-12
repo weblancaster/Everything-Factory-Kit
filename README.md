@@ -7,7 +7,7 @@ Website: https://everythingfactory.io
 
 ## Why
 
-- Plan approval and high-risk (tier FOUNDER) releases use typed terminal approval by default; chat approval is allowed only where a factory opts in (`approval: chat`).
+- Plan approval and high-risk (tier HUMAN) releases use typed terminal approval by default; chat approval is allowed only where a factory opts in (`approval: chat`).
   [Known limit: approval gate](docs/reference.md#known-limit-the-approval-gate-is-not-adversary-proof)
 - Every result is checked by deterministic checks, then by a separate reviewer role that never sees the builder's notes.
 - Every step is appended to one event log you can replay.
@@ -21,7 +21,7 @@ Website: https://everythingfactory.io
 | VERIFY | Reviewer | Rubric verdict and citations |
 | RELEASE | Releaser | Release log and final task outcome |
 
-Human approval happens before work starts (`efk approve`) and again for tier FOUNDER releases (`efk release`). In chat-opt-in factories, either command can use `--by-chat --quote "..."`.
+Human approval happens before work starts (`efk approve`) and again for tier HUMAN releases (`efk release`). In chat-opt-in factories, either command can use `--by-chat --quote "..."`.
 
 ## Quick start
 

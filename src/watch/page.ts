@@ -43,6 +43,10 @@ const fmtAgo = (ts: string): string => {
 
 const rowNeedsYou = (row: PipelineRow): boolean => row.state_label.toLowerCase().includes("waiting for you");
 
+export function releaseGateWaiting(gates: Array<{ id: string; waiting: string[] }>): string[] {
+  return gates.find((g) => g.id === "human_release")?.waiting ?? gates.find((g) => g.id === "founder_release")?.waiting ?? [];
+}
+
 export function defaultTab(view: Pick<View, "pipeline">): TabId {
   for (const tab of TAB_ORDER) {
     const rows = view.pipeline[tab];

@@ -9,7 +9,7 @@ Human cancellation verb: `cancel <task_id> --reason <text>`.
 Also available: `config [--json]`.
 Also available: `install-self [--json] [--dir <path>]`, `guide --harness <id> [--name <factory name>]`.
 Additional harness verbs: `harness [--json]`, `harness install [--harness <id>] [--only <integration>] [--dry-run]`, `harness uninstall [--harness <id>] [--only <integration>] [--dry-run]`.
-`pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
+`pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
 Blocked pending items also include `cancel_command`.
 `efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` compiles workflows into a draft factory configuration deterministically. Without `--out` it prints YAML to stdout; with `--out` it writes the draft and generates `checks/check-nonempty.ts` next to it if not present, refusing to overwrite an existing `--out` file.
 `harness guard [--worktree-dir <rel>]` reads one JSON action from stdin and exits 0 on allow or 2 on deny.
@@ -72,7 +72,7 @@ Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifa
 
 Optional `limits.max_producers` configures the maximum allowed PRODUCE roles (integer 1..12, default 3).
 
-Optional `autonomy: { allow: true|false }` controls whether humans may approve plans with `--autonomous`. Default is false. Non-boolean `autonomy.allow` is `CONFIG_INVALID`. With `autonomy.allow: true`, `efk pending --json` includes plan `autonomous_command`, daemon may auto-release HUMAN/FOUNDER tasks after `verified_pass` when the plan is still unchanged, and `efk autonomy off <plan> [--reason <text>]` revokes that mode for the plan.
+Optional `autonomy: { allow: true|false }` controls whether humans may approve plans with `--autonomous`. Default is false. Non-boolean `autonomy.allow` is `CONFIG_INVALID`. With `autonomy.allow: true`, `efk pending --json` includes plan `autonomous_command`, daemon may auto-release HUMAN tasks after `verified_pass` when the plan is still unchanged, and `efk autonomy off <plan> [--reason <text>]` revokes that mode for the plan.
 
 ## User config
 
@@ -116,11 +116,11 @@ Claude Code harness evidence for detection + guard + role-skill + notify wiring 
 
 ## Known limit: the approval gate is not adversary-proof
 
-`efk approve` (and `efk release` for tier FOUNDER) requires stdin and stdout to be TTYs and a typed-back random 6-word phrase. It stops accidental self-approval. An agent that can open a pty and read the challenge can pass it. Accepted by the founder 2026-11-06; stronger approval (keychain) is not planned.
+`efk approve` (and `efk release` for tier HUMAN) requires stdin and stdout to be TTYs and a typed-back random 6-word phrase. It stops accidental self-approval. An agent that can open a pty and read the challenge can pass it. Accepted by the owner 2026-11-06; stronger approval (keychain) is not planned.
 
 Default mode is `approval: tty`.
 
-Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk reject <plan_id|run_id> --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk workflows approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (founder decision 2026-11-07).
+Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk reject <plan_id|run_id> --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk workflows approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (owner decision 2026-11-07).
 
 ## AI session as the human interface (approval: chat)
 
@@ -174,7 +174,7 @@ Each tick runs in this sequence:
    - VERIFY: starts one `runLoop(ctx, role, {once: true})` worker per submitted task without a live review lease, capped at `budgets.max_active_runs` live VERIFY workers.
    - Settled workers are removed from the in-flight set; their outcomes/errors are folded into a later heartbeat's `last_tick.errors`.
    - Per-role self-recovery: if a role tick ends `worker_failed`, `timeout`, or `invalid`, that role is skipped for `min(60 * 2^(n-1), 3600)` seconds (`n` = consecutive failing ticks), tracked in `daemon.json.roles.<id>.{failures,next_at}`. A successful run resets `n`. At `n >= 5`, `roles.<id>.paused` is set to `REPEATED_FAILURES` until resumed.
-3. **Budgets + release**: optional `budgets.daily_usd` and `budgets.weekly_usd` caps pause daemon plan review + workers once current local day / ISO-week spend (`sum(cost_usd)`) is at or above cap. While paused, `daemon.json.paused` is `BUDGET_EXCEEDED` and only release continues (`release(ctx, run)` for `verified_pass` tasks with tier `AUTO` or `REVIEWED`). Tasks with `HUMAN` or `FOUNDER` tiers are never released automatically.
+3. **Budgets + release**: optional `budgets.daily_usd` and `budgets.weekly_usd` caps pause daemon plan review + workers once current local day / ISO-week spend (`sum(cost_usd)`) is at or above cap. While paused, `daemon.json.paused` is `BUDGET_EXCEEDED` and only release continues (`release(ctx, run)` for `verified_pass` tasks with tier `AUTO` or `REVIEWED`). Tasks with `HUMAN` or `HUMAN` tiers are never released automatically.
 4. **Notify**: calls the notify step last to alert the user via OS notifications when decisions wait on them or daily digests are due.
 
 Daemon properties and lifecycle:

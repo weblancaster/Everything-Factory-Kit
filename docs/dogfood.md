@@ -11,22 +11,22 @@ Runtime state lives only in the main checkout, `/Users/michaellancaster/Code/Eve
 | Step | Who | Verb |
 | :-- | :-- | :-- |
 | Write the plan | PM (tech-lead) | `efk plan add <plan.yaml>` |
-| Approve the plan | Founder says yes; PM runs it | `scripts/efk-tty.py approve <plan> --answer-from-prompt` |
+| Approve the plan | Human says yes; PM runs it | `scripts/efk-tty.py approve <plan> --answer-from-prompt` |
 | Claim a task | Engineer | `efk next --role engineer --json` |
 | Build, draft PR, `pr.json`, `gh pr ready` | Engineer | `efk submit <run>` |
 | Check the PR | efk | L1 `.factory/config/checks/pr-gates.ts` runs inside `verify` |
 | Score the rubric | Reviewer (QA) | `efk verify <run> --verdict <file>` |
-| Merge | Founder says yes; PM runs it | `scripts/efk-tty.py release <run> --answer-from-prompt` |
+| Merge | Human says yes; PM runs it | `scripts/efk-tty.py release <run> --answer-from-prompt` |
 
 `pr.json` is `{"number", "branch", "head_sha"}` in `.factory/artifacts/<run>/`. A push after it is written changes the PR head and fails both the gate and the release.
 
-## Where the founder's yes is recorded
+## Where the human's yes is recorded
 
-The founder answers yes/no ("start this?", "ship this?"). Approval is TTY by default; chat approval is only where a factory opts in (`approval: chat`, founder 2026-11-07). In TTY mode, each yes is a typed challenge, so it lands in `.factory/events.jsonl` as `plan_approved` and `released`, and `approvals.json` keeps the challenge hash. In chat mode, events record `approved_via: "chat"` and the quote hash, and `approvals.json` stores the quote text. The PM quotes the founder's message in the plan file's `APPROVAL:` line.
+The human answers yes/no ("start this?", "ship this?"). Approval is TTY by default; chat approval is only where a factory opts in (`approval: chat`, owner 2026-11-07). In TTY mode, each yes is a typed challenge, so it lands in `.factory/events.jsonl` as `plan_approved` and `released`, and `approvals.json` keeps the challenge hash. In chat mode, events record `approved_via: "chat"` and the quote hash, and `approvals.json` stores the quote text. The PM quotes the human's message in the plan file's `APPROVAL:` line.
 
 ## Known limit
 
-`scripts/efk-tty.py` types the challenge back for whoever runs it, so an agent can pass the approval gate. The founder accepted this on 2026-11-06. The record of the yes is therefore the PM's `APPROVAL:` line plus the events, not the phrase itself. Use the helper only after an explicit yes.
+`scripts/efk-tty.py` types the challenge back for whoever runs it, so an agent can pass the approval gate. The owner accepted this on 2026-11-06. The record of the yes is therefore the PM's `APPROVAL:` line plus the events, not the phrase itself. Use the helper only after an explicit yes.
 
 ## Release
 

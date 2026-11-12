@@ -11,7 +11,7 @@ import { planConfirm } from "./pending";
 import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
 
 export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string; confirm?: string; autonomous?: boolean; autonomousSource?: "flag" | "default" } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
-  // Preflight before founder challenge.
+  // Preflight before human challenge.
   if (needsMigrate(ctx)) throw new EfkError("LOG_NEEDS_MIGRATE", "This log is v1.", "Run `efk migrate` before mutating commands.");
   const cfg = loadConfig(ctx);
   const requestedByDefault = opts.autonomous === true && opts.autonomousSource === "default";

@@ -6,6 +6,8 @@ import { scrubValue } from "./scrub";
 
 export const TIERS = ["AUTO", "REVIEWED", "HUMAN", "FOUNDER"] as const;
 export type Tier = (typeof TIERS)[number];
+
+export const normalizeTier = (tier: Tier): Tier => (tier === "FOUNDER" ? "HUMAN" : tier);
 export const STAGES = ["PLAN", "PRODUCE", "VERIFY", "RELEASE"] as const;
 export type Stage = (typeof STAGES)[number];
 
@@ -64,10 +66,11 @@ export type EmitInput = { event: EventName } & Partial<Omit<Envelope, "ts" | "se
 
 export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): Envelope {
   const seq = (prev?.seq ?? 0) + 1;
-  const mutating = !NON_MUTATING.includes(p.event);
+  const event = p.event === "blocked_founder" ? "blocked_human" : p.event;
+  const mutating = !NON_MUTATING.includes(event);
   const parentVersion = ctx.expectVersion ?? (prev?.state_version ?? 0);
   const base: Envelope = {
-    ts: ctx.now().toISOString(), seq, event: p.event,
+    ts: ctx.now().toISOString(), seq, event,
     state_version: mutating ? seq : (prev?.state_version ?? 0),
     v: 2,
     actor: ctx.actor,
@@ -87,7 +90,10 @@ export function buildEvent(prev: Envelope | undefined, ctx: Ctx, p: EmitInput): 
     config_sha256: null, was: null, cleanup: null,
     merged_externally: null, head_matches: null, flagged: null, allow_unknown_author: null, autonomous: null,
   };
-  return scrubValue({ ...base, ...p, ts: base.ts, seq, state_version: base.state_version, v: 2, actor: ctx.actor, op_id: ctx.opId, parent_version: parentVersion });
+  const merged = { ...base, ...p, event, ts: base.ts, seq, state_version: base.state_version, v: 2 as const, actor: ctx.actor, op_id: ctx.opId, parent_version: parentVersion } as Envelope;
+  if (merged.tier === "FOUNDER") merged.tier = "HUMAN";
+  if (merged.status === "blocked_founder") merged.status = "blocked_human";
+  return scrubValue(merged);
 }
 
 /** Returns an error message, or null when the event is a valid envelope. */

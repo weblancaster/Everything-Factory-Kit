@@ -37,10 +37,10 @@ describe("buildView", () => {
     expect(v.needs_you[0]!.command).toBe(`efk approve ${first.plan_id}`);
   });
 
-  test("fail loop ends at founder gate, attempt 2, first-pass 0", () => {
+  test("fail loop ends at human gate, attempt 2, first-pass 0", () => {
     const v = buildView(cfg, ev("fail-loop.events.jsonl"));
     const t = v.tokens.find((x) => !x.task_id.startsWith("plan:"))!;
-    expect(t.pos).toEqual({ at: "gate", gate: "founder_release" });
+    expect(t.pos).toEqual({ at: "gate", gate: "human_release" });
     expect(t.attempt).toBe(2);
     expect(v.stats.first_pass_rate).toBe(0);
     const blockedAction = v.needs_you.find((n) => n.id === t.task_id);

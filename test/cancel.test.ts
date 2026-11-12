@@ -94,8 +94,8 @@ describe("efk cancel", () => {
     expect(replay(after).tasks["p1.build"]?.status).toBe("cancelled");
   });
 
-  test("AC-2: supports queued/claimed/submitted/verified_pass/verified_fail/blocked/blocked_founder and removes cancelled verified_pass from pending releases", async () => {
-    const statuses = ["queued", "claimed", "submitted", "verified_pass", "verified_fail", "blocked", "blocked_founder"] as const;
+  test("AC-2: supports queued/claimed/submitted/verified_pass/verified_fail/blocked/blocked_human and removes cancelled verified_pass from pending releases", async () => {
+    const statuses = ["queued", "claimed", "submitted", "verified_pass", "verified_fail", "blocked", "blocked_human"] as const;
     for (const status of statuses) {
       const ctx = await factory();
       if (status !== "queued") {
@@ -103,7 +103,7 @@ describe("efk cancel", () => {
           const b = taskBase(ctx);
           const run = `${b.task_id}-a1`;
           tx.emit({ event: "claimed", ...b, run_id: run, attempt: 1, status: "claimed", contract_sha256: "a".repeat(64) });
-          if (status === "submitted" || status === "verified_pass" || status === "verified_fail" || status === "blocked" || status === "blocked_founder") {
+          if (status === "submitted" || status === "verified_pass" || status === "verified_fail" || status === "blocked" || status === "blocked_human") {
             tx.emit({ event: "submitted", ...b, run_id: run, attempt: 1, status: "submitted", artifacts_sha256: "b".repeat(64) });
             mkdirSync(join(ctx.root, ".factory", "runs", run), { recursive: true });
             mkdirSync(join(ctx.root, ".factory", "artifacts", run), { recursive: true });
@@ -113,7 +113,7 @@ describe("efk cancel", () => {
           if (status === "verified_pass") tx.emit({ event: "verified_pass", ...b, run_id: run, attempt: 1, status: "verified_pass" });
           if (status === "verified_fail") tx.emit({ event: "verified_fail", ...b, run_id: run, attempt: 1, status: "verified_fail" });
           if (status === "blocked") tx.emit({ event: "blocked", ...b, run_id: run, attempt: 1, status: "blocked" });
-          if (status === "blocked_founder") tx.emit({ event: "blocked_founder", ...b, run_id: run, attempt: 1, status: "blocked_founder" });
+          if (status === "blocked_human") tx.emit({ event: "blocked_human", ...b, run_id: run, attempt: 1, status: "blocked_human" });
         });
       }
       const pendingBefore = JSON.parse((await cli(ctx, "pending", "--json")).out) as { items: Array<{ kind: string; id: string }> };

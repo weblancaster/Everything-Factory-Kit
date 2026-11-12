@@ -118,7 +118,7 @@ export async function reject(ctx: Ctx, targetId: string, opts: RejectOpts): Prom
   const run = targetId;
   const humanTier = task!.tier === "FOUNDER" || task!.tier === "HUMAN";
   if (!humanTier || task!.status !== "verified_pass") {
-    throw new EfkError("INVALID_STATE", `Task for run ${run} is ${task!.status} (tier ${task!.tier}), expected verified_pass with HUMAN/FOUNDER tier.`, "Check `efk board`.");
+    throw new EfkError("INVALID_STATE", `Task for run ${run} is ${task!.status} (tier ${task!.tier}), expected verified_pass with HUMAN tier.`, "Check `efk board`.");
   }
 
   assertPlanIntact(ctx, task!.plan_id);

@@ -10,12 +10,12 @@ What the check proves (exit 0 = pass):
   every [n] cite resolves to a source with a URL; no banned phrase (game-changer,
   revolutionary, guaranteed results, act now).
 
-What needs FOUNDER:
-  Nothing is FOUNDER by default. Tasks by role `writer` are floored at REVIEWED.
-  Raise the floor to FOUNDER on the publisher once release is a real publish.
+What needs HUMAN:
+  Nothing is HUMAN by default. Tasks by role `writer` are floored at REVIEWED.
+  Raise the floor to HUMAN on the publisher once release is a real publish.
 
 Release is `true` (draft-only): replace it with a real publish/send command only after
-you have reviewed the factory with the founder.
+you have reviewed the factory with the owner.
 
 Run it:
   efk validate examples/<dir>/factory.yaml

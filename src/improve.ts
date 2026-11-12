@@ -81,7 +81,7 @@ export function proposal(
 
   const yaml = [
     `id: ${id}`,
-    "tier: FOUNDER",
+    "tier: HUMAN",
     "tasks:",
     "  - id: build",
     `    role: ${produceRole}`,

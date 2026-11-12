@@ -85,7 +85,7 @@ describe("dogfood factory", () => {
     expect(sh(["git", "check-ignore", ".factory/config/factory.yaml", "FACTORY.md", "AGENTS.md"], REPO).exitCode).toBe(1);
   });
 
-  test("AC-4 engineer task is tier FOUNDER", async () => {
+  test("AC-4 engineer task is tier HUMAN", async () => {
     const ctx = mkCtx();
     expect((await cli(ctx, "init", "--from", draftWithOptionalPlanReview(ctx.root))).code).toBe(0);
     const plan = join(ctx.root, "plan.yaml");
@@ -93,7 +93,7 @@ describe("dogfood factory", () => {
     expect((await cli(ctx, "plan", "add", plan)).code).toBe(0);
     expect((await cli(ctx, "approve", "p1")).code).toBe(0);
     const board = readJson(join(ctx.root, ".factory", "board.json")) as { tasks: Record<string, { tier: string }> };
-    expect(board.tasks["p1.t"]?.tier).toBe("FOUNDER");
+    expect(board.tasks["p1.t"]?.tier).toBe("HUMAN");
   });
 });
 

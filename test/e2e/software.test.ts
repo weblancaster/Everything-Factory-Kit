@@ -51,12 +51,12 @@ describe("software e2e (AC-18, AC-13)", () => {
     expect(ev.every((e) => validateEvent(e) === null)).toBe(true);
     expect(ev.every((e, i) => i === 0 || e.seq > ev[i - 1]!.seq)).toBe(true);
   });
-  test("tests 1 failing twice -> verified_fail x2 -> blocked_founder", async () => {
+  test("tests 1 failing twice -> verified_fail x2 -> blocked_human", async () => {
     const ctx = await setup();
     expect((await attempt(ctx, { passed: 3, failed: 1 })).pass).toBe(false);
     expect(status(ctx)).toBe("queued");
     expect((await attempt(ctx, { passed: 3, failed: 1 })).pass).toBe(false);
-    expect(status(ctx)).toBe("blocked_founder");
+    expect(status(ctx)).toBe("blocked_human");
     expect(readEvents(ctx).filter((e) => e.event === "verified_fail")).toHaveLength(2);
     const resumed = (await cli(ctx, "resume")).out;
     expect(resumed).toBe(readFileSync(join(ctx.root, ".factory/board.json"), "utf8"));

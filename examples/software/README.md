@@ -9,12 +9,12 @@ What the check proves (exit 0 = pass):
   tests-pass: test-report.json has failed == 0 and passed >= 1, and patch.diff
   adds no file whose `+++ b/` path matches .env.
 
-What needs FOUNDER:
+What needs HUMAN:
   Any artifact matching **/migration*.sql (for example a migration.sql in the run's
   artifacts). Rules match artifact paths, not diff contents.
 
 Release is `true` (draft-only): replace it with a real publish/send command only after
-you have reviewed the factory with the founder.
+you have reviewed the factory with the owner.
 
 Run it:
   efk validate examples/<dir>/factory.yaml

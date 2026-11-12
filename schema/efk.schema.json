@@ -184,6 +184,7 @@
                 }
               },
               "min_tier": {
+                "description": "Minimum release tier. Use HUMAN for human approvals; legacy FOUNDER is deprecated but still accepted.",
                 "enum": [
                   "AUTO",
                   "REVIEWED",

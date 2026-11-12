@@ -82,18 +82,18 @@ describe("examples", () => {
     });
   }
 
-  test("AC-5 software migration.sql -> FOUNDER; plain patch stays AUTO", async () => {
+  test("AC-5 software migration.sql -> HUMAN; plain patch stays AUTO", async () => {
     const a = await start("software");
     await submitAndVerify(a.ctx, a.run, "software", "pass", { "migration.sql": "ALTER TABLE t ADD COLUMN c int;\n" });
-    expect(submittedTier(a.ctx)).toBe("FOUNDER");
+    expect(submittedTier(a.ctx)).toBe("HUMAN");
     const b = await start("software");
     await submitAndVerify(b.ctx, b.run, "software", "pass");
     expect(submittedTier(b.ctx)).toBe("AUTO");
   });
-  test("AC-5 customer-support refund-agent task -> FOUNDER", async () => {
+  test("AC-5 customer-support refund-agent task -> HUMAN", async () => {
     const { ctx, run } = await start("customer-support");
     await submitAndVerify(ctx, run, "customer-support", "pass");
-    expect(submittedTier(ctx)).toBe("FOUNDER");
+    expect(submittedTier(ctx)).toBe("HUMAN");
   });
   test("AC-5 content-marketing writer -> REVIEWED", async () => {
     const { ctx, run } = await start("content-marketing");

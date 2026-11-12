@@ -20,5 +20,5 @@ plan_review:
 budgets: { claim_ttl_sec: 3600 }
 tiers:
   rules:
-    - { match: { artifact: "**/migration*.sql" }, min_tier: FOUNDER }
+    - { match: { artifact: "**/migration*.sql" }, min_tier: HUMAN }
 release: {}

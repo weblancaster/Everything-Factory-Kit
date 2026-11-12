@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { EfkError } from "./errors";
 import { fpath, type Ctx } from "./ctx";
 import { loadConfig, tierMax, type Config } from "./config";
-import { appendLine, buildEvent, readEvents, type EmitInput, type Envelope, type Tier } from "./events";
+import { appendLine, buildEvent, normalizeTier, readEvents, type EmitInput, type Envelope, type Tier } from "./events";
 import { acquireLock } from "./lock";
 import { canonicalJson, replay, type Board, type TaskState } from "./replay";
 import { sha256 } from "./hash";
@@ -137,7 +137,7 @@ export function mutate<T>(ctx: Ctx, fn: (tx: Tx) => T, opts: MutateOptions<T> = 
         emit({
           event: code, task_id: t.task_id, plan_id: t.plan_id, run_id: t.run_id, lineage_id: t.lineage_id, role: t.role,
           tier: t.tier, attempt: t.attempt, error_code: code,
-          status: t.attempt - t.attempt_base >= MAX_ATTEMPTS ? (t.tier === "HUMAN" ? "blocked_human" : "blocked_founder") : "queued",
+          status: t.attempt - t.attempt_base >= MAX_ATTEMPTS ? (normalizeTier(t.tier as Tier) === "HUMAN" ? "blocked_human" : "blocked_founder") : "queued",
           duration_ms: durationMs ?? null,
           ...(usage ? {
             input_tokens: usage.input_tokens,
@@ -179,5 +179,5 @@ export function effectiveTier(cfg: Config, planTier: Tier, role: string, checkId
       (m.artifact !== undefined && artifacts.some((a) => new Bun.Glob(m.artifact as string).match(a)));
     if (hit) tier = tierMax(tier, r.min_tier);
   }
-  return tier;
+  return normalizeTier(tier);
 }

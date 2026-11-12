@@ -372,7 +372,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
   const rules: TierRule[] = [];
   for (const r of isObj(raw.tiers) && Array.isArray(raw.tiers.rules) ? raw.tiers.rules : []) {
     if (!isObj(r) || !isObj(r.match) || !(TIERS as readonly string[]).includes(String(r.min_tier))) {
-      bad("TIER_RULE_INVALID", "tiers.rules[] needs match {role|artifact|check} and min_tier AUTO|REVIEWED|HUMAN|FOUNDER");
+      bad("TIER_RULE_INVALID", "tiers.rules[] needs match {role|artifact|check} and min_tier AUTO|REVIEWED|HUMAN");
       continue;
     }
     const m = r.match;
