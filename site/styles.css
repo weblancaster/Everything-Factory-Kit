@@ -5,7 +5,8 @@
 *{box-sizing:border-box;border-radius:0}
 html{background:var(--basalt)}
 body{margin:0;background:transparent;color:var(--bone);font:300 17px/1.65 var(--sans);overflow-x:hidden}
-:focus-visible{outline:1px solid var(--amber);outline-offset:4px}
+:focus-visible{outline:1px solid var(--amber);outline-offset:4px;animation:focus .5s cubic-bezier(.2,.7,.2,1)}
+@keyframes focus{from{outline-offset:12px;outline-color:rgba(217,144,54,0)}to{outline-offset:4px;outline-color:var(--amber)}}
 .atmos{position:fixed;inset:0;width:100%;height:100%;z-index:-1;display:block;pointer-events:none;background:var(--basalt)}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
 .wrap{max-width:1180px;margin:0 auto;padding:0 22px}
@@ -19,7 +20,11 @@ p{margin:0}
 .eyebrow::before{content:"";width:40px;height:1px;background:currentColor}
 .coord{display:flex;flex-wrap:wrap;gap:6px 22px;font:400 10px/1.4 var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--bone-2);margin:0 0 40px}
 .coord span::before{content:"+ ";color:var(--amber)}
-section{border-top:1px solid var(--hair);padding:96px 0}
+section{position:relative;padding:96px 0}
+section::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:var(--hair);transform-origin:left;transition:transform 1.8s cubic-bezier(.6,0,.2,1)}
+.js section.drawn::before,html:not(.js) section::before{transform:none}
+.js section:not(.drawn)::before{transform:scaleX(0)}
+.hero::before{display:none}
 .center{text-align:center}.center h2{margin:0 auto}
 
 .nav{border-bottom:1px solid var(--hair)}
@@ -28,6 +33,11 @@ section{border-top:1px solid var(--hair);padding:96px 0}
 .brand .ico{color:var(--amber)}
 .navlink,.soon{font:400 10px/1 var(--mono);letter-spacing:.25em;text-transform:uppercase;color:var(--amber);text-decoration:none;border:1px solid rgba(217,144,54,.5);padding:10px 14px;white-space:nowrap}
 .navlink:hover{background:var(--amber);color:var(--basalt)}
+.btn.soon-badge,.btn.soon-badge:hover{background:transparent;color:var(--amber);border-color:rgba(217,144,54,.6);cursor:default}
+.hero-grid{display:grid;gap:56px;align-items:center}
+.hero-copy{min-width:0}
+.plant{margin:0;min-width:0;border:1px solid var(--hair);background:rgba(5,6,8,.55)}
+.plant canvas{display:block;width:100%;height:auto;aspect-ratio:56/46}
 
 .hero{border-top:0;padding:96px 0 120px;min-height:88vh;display:flex;align-items:center}
 .hero .wrap{width:100%}
@@ -46,7 +56,8 @@ section{border-top:1px solid var(--hair);padding:96px 0}
 .stations li{counter-increment:st;position:relative}
 .stations li::after{content:"0" counter(st);position:absolute;top:30px;right:24px;font:400 10px var(--mono);letter-spacing:.2em;color:var(--amber)}
 .stations .ico{color:var(--amber);margin-bottom:28px}
-.feat:hover{background:rgba(13,15,19,.92);box-shadow:inset 0 1px 0 var(--amber)}
+.feat,.three li{transition:transform .5s cubic-bezier(.2,.7,.2,1),background .5s,box-shadow .5s}
+.feat:hover,.three li:hover{background:rgba(13,15,19,.92);box-shadow:inset 0 1px 0 var(--amber);transform:translateY(-3px)}
 
 .lab-grid{display:grid;gap:1px;margin-top:56px;background:var(--hair);border:1px solid var(--hair)}
 .viz{margin:0;background:rgba(5,6,8,.85);padding:24px;position:relative;min-width:0}
@@ -60,6 +71,13 @@ section{border-top:1px solid var(--hair);padding:96px 0}
 .tele dt{font:400 10px/1.3 var(--mono);letter-spacing:.25em;text-transform:uppercase;color:var(--bone-2)}
 .tele dd{margin:0;font:200 24px/1 var(--sans);letter-spacing:.06em;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tele dd span{color:var(--amber)}
+.tele div{position:relative;overflow:hidden}
+.tele div::after{content:"";position:absolute;left:0;bottom:-1px;height:1px;width:24%;background:var(--amber);opacity:.7;animation:rowscan 6s linear infinite;animation-delay:calc(var(--i,0) * .7s)}
+.tele div:nth-child(2){--i:1}.tele div:nth-child(3){--i:2}.tele div:nth-child(4){--i:3}.tele div:nth-child(5){--i:4}.tele div:nth-child(6){--i:5}.tele div:nth-child(7){--i:6}
+@keyframes rowscan{from{transform:translateX(-100%)}to{transform:translateX(420%)}}
+.diag-h b{font-weight:400;color:var(--amber)}
+.cap{font:400 10px/1.5 var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--bone-2);margin:4px 0 8px}
+.cap.note{margin:20px 0 0}
 .meter{height:1px;background:var(--hair);margin:28px 0;overflow:hidden}
 .meter span{display:block;height:1px;width:30%;background:var(--amber);animation:scan 4.5s cubic-bezier(.6,0,.4,1) infinite alternate}
 @keyframes scan{from{transform:translateX(-100%)}to{transform:translateX(330%)}}
@@ -72,6 +90,9 @@ section{border-top:1px solid var(--hair);padding:96px 0}
 .decisions div{display:grid;gap:8px;padding:26px 0;border-bottom:1px solid var(--hair)}
 .decisions dt{font:400 13px/1.5 var(--sans);letter-spacing:.2em;text-transform:uppercase}
 .decisions dd{margin:0;color:var(--bone-2)}
+.decisions div{transition:box-shadow .5s,transform .5s cubic-bezier(.2,.7,.2,1),padding .5s}
+.decisions div:hover{box-shadow:inset 0 -1px 0 var(--amber);transform:translateY(-2px)}
+.decisions div:hover dt{color:var(--amber)}
 
 .uses{display:grid;grid-template-columns:1fr 1fr;margin-top:56px;padding:0;list-style:none;border-top:1px solid var(--hair);border-left:1px solid var(--hair)}
 .uses li{position:relative;padding:26px 18px;border-right:1px solid var(--hair);border-bottom:1px solid var(--hair);background:rgba(13,15,19,.72);transition:background .6s,box-shadow .6s}
@@ -84,7 +105,8 @@ section{border-top:1px solid var(--hair);padding:96px 0}
 .uses li.lit .tick{opacity:1}
 
 .finale{padding:160px 0;background:radial-gradient(ellipse at 50% 60%,var(--glow),transparent 65%)}
-.finale h2{display:inline-block;position:relative}
+.finale h2{display:inline-block;position:relative;background:linear-gradient(100deg,var(--bone) 40%,var(--amber) 50%,var(--bone) 60%) 0 0/300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sweep 7s ease-in-out infinite}
+@keyframes sweep{from{background-position:100% 0}to{background-position:0 0}}
 .finale .btn{display:flex;width:max-content;margin:56px auto 0}
 .finale h2::after{content:"";position:absolute;left:0;right:.35em;bottom:-18px;height:1px;background:var(--amber);transform:scaleX(0);transform-origin:left;transition:transform 1.6s cubic-bezier(.6,0,.2,1) .2s}
 .finale.in h2::after,html:not(.js) .finale h2::after{transform:scaleX(1)}
@@ -94,8 +116,13 @@ footer{border-top:1px solid var(--hair);padding:32px 0 48px;font:400 10px/1.6 va
 .nf .btn{margin-top:48px}
 
 [data-d="1"]{--d:1}[data-d="2"]{--d:2}[data-d="3"]{--d:3}[data-d="4"]{--d:4}[data-d="5"]{--d:5}[data-d="6"]{--d:6}
-.js .rv{opacity:0;transform:translateY(14px);transition:opacity 1s ease,transform 1s cubic-bezier(.2,.7,.2,1);transition-delay:calc(var(--d,0) * 110ms)}
+.js .rv{opacity:0;transform:translateY(22px);transition:opacity 1.2s ease,transform 1.2s cubic-bezier(.2,.7,.2,1),letter-spacing 1.6s cubic-bezier(.2,.7,.2,1);transition-delay:calc(var(--d,0) * 140ms)}
+.js h2.rv{letter-spacing:.5em}
 .js .rv.in{opacity:1;transform:none}
+.js h2.rv.in{letter-spacing:.35em}
+.uses .tick{transform:scale(.6)}
+.uses .tick{transition:opacity .5s,transform .5s}
+.uses li.lit .tick{transform:none}
 
 @media (min-width:600px){
   .wrap{padding:0 40px}
@@ -108,11 +135,17 @@ footer{border-top:1px solid var(--hair);padding:32px 0 48px;font:400 10px/1.6 va
   .three,.feats{grid-template-columns:repeat(3,1fr)}
   .stations{grid-template-columns:repeat(4,1fr)}
   .lab-grid{grid-template-columns:1.2fr 1fr}
+  .hero-grid{grid-template-columns:1fr 1.05fr;gap:48px}
+  h1{font-size:clamp(28px,3.8vw,54px)}
+  .four{grid-template-columns:repeat(2,1fr)}
   .diag{padding:40px}
   .decisions div{grid-template-columns:1fr 1fr;gap:40px}
 }
 @media (prefers-reduced-motion:reduce){
-  .meter span{animation:none}
-  .uses li,.uses .tick,.btn,.finale h2::after{transition:none}
+  .meter span,.tele div::after,:focus-visible,.finale h2{animation:none}
+  .uses li,.uses .tick,.btn,.finale h2::after,section::before,.feat,.three li,.decisions div{transition:none}
+  .js section:not(.drawn)::before{transform:none}
+  .feat:hover,.three li:hover,.decisions div:hover{transform:none}
   .js .rv{opacity:1;transform:none;transition:none}
+  .js h2.rv{letter-spacing:.35em}
 }

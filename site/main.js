@@ -80,12 +80,12 @@
   wireCopyButtons(document);
   wireTablists(document);
 
-  var rvs = qsa(".rv");
+  var rvs = qsa(".rv").concat(qsa("section"));
   function sweep() {
     var h = innerHeight * 0.92;
     rvs = rvs.filter(function (el) {
       if (el.getBoundingClientRect().top < h) {
-        el.classList.add("in");
+        el.classList.add(el.tagName === "SECTION" ? "drawn" : "in");
         return false;
       }
       return true;
@@ -106,6 +106,24 @@
         rows[u % rows.length].classList.add("lit");
         u++;
       }, 1300);
+    });
+  }
+
+  /* count-up: always lands on the exact data-value */
+  var nums = qsa("[data-value]");
+  if (nums.length && !R && typeof requestAnimationFrame === "function") {
+    onView(document.getElementById("diag"), function () {
+      var t0 = 0;
+      function step(t) {
+        if (!t0) t0 = t;
+        var k = Math.min(1, (t - t0) / 1600), e = 1 - Math.pow(1 - k, 3);
+        nums.forEach(function (el) {
+          var v = parseInt(el.getAttribute("data-value"), 10);
+          el.textContent = k >= 1 ? String(v) : String(Math.round(v * e));
+        });
+        if (k < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
     });
   }
 
