@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { execSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fpath } from "../src/ctx";
 import { startWatch } from "../src/watch/server";
@@ -9,6 +8,7 @@ const TOKENS_PATH = "design/tokens.css";
 const SITE_STYLES_PATH = "site/styles.css";
 const WATCH_PAGE_PATH = "src/watch/page.ts";
 const INDEX_PATH = "design/index.html";
+const SITE_BASE_FIXTURE_PATH = "test/fixtures/site-styles.base.css";
 
 const BASE_EXPECTED: Record<string, string> = {
   "--basalt": "#050608",
@@ -87,9 +87,10 @@ describe("design tokens", () => {
     }
   });
 
-  test("AC-2 site :root declarations match tokens.css site tokens and only token line differs from main", () => {
+  test("AC-2 site :root declarations match tokens.css site tokens and only token lines differ from base fixture", () => {
     const tokensCss = readFileSync(TOKENS_PATH, "utf8");
     const siteCss = readFileSync(SITE_STYLES_PATH, "utf8");
+    const baseCss = readFileSync(SITE_BASE_FIXTURE_PATH, "utf8");
     const tokenMap = declarations(baseRootBlock(tokensCss));
     const siteMap = declarations(baseRootBlock(siteCss));
 
@@ -98,9 +99,13 @@ describe("design tokens", () => {
       expect(norm(siteMap[token] ?? "")).toBe(norm(tokenMap[token] ?? ""));
     }
 
-    const base = execSync("git show main:site/styles.css", { encoding: "utf8" });
     const rootRe = /:root\{[^}]+\}/;
-    const normalized = base.replace(rootRe, siteCss.match(rootRe)?.[0] ?? "");
+    const baseRoot = baseCss.match(rootRe)?.[0];
+    const siteRoot = siteCss.match(rootRe)?.[0];
+    expect(baseRoot).toBeTruthy();
+    expect(siteRoot).toBeTruthy();
+
+    const normalized = baseCss.replace(rootRe, siteRoot ?? "");
     expect(siteCss).toBe(normalized);
   });
 
