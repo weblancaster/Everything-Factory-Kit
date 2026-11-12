@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { EfkError } from "../errors";
@@ -55,7 +55,7 @@ export function computeDraftHash(draftPath: string): { fullSha: string; token: s
 }
 
 /** Compute the preview changes between current config and draft config. */
-export function diffDraft(current: Config, draftCfg: Config): ApplyChanges {
+export function diffDraft(current: Config, draftCfg: Config, ctx: Ctx, draftDir: string): ApplyChanges {
   // Roles diff
   const curRoles = new Map(current.roles.map((r) => [r.id, r]));
   const draftRoles = new Map(draftCfg.roles.map((r) => [r.id, r]));
@@ -69,13 +69,18 @@ export function diffDraft(current: Config, draftCfg: Config): ApplyChanges {
     if (!prev) {
       rolesAdded.push(id);
     } else {
-      // Compare definition and body
+      const installedRolePath = resolve(ctx.root, ".factory", "roles", `${id}.md`);
+      const installedRoleBody = existsSync(installedRolePath) ? readFileSync(installedRolePath, "utf8") : null;
+      const draftRoleBody = r.body ?? `# ${id}\n`;
+
+      // Compare definition and rendered body bytes (missing installed prompt counts as changed)
       const changed =
         prev.stage !== r.stage ||
         prev.adapter !== r.adapter ||
         prev.requires_pr !== r.requires_pr ||
         JSON.stringify(prev.env_allow) !== JSON.stringify(r.env_allow) ||
-        (r.body !== undefined && prev.body !== r.body);
+        installedRoleBody === null ||
+        installedRoleBody !== draftRoleBody;
       if (changed) rolesChanged.push(id);
     }
   }
@@ -96,11 +101,30 @@ export function diffDraft(current: Config, draftCfg: Config): ApplyChanges {
     if (!prev) {
       checksAdded.push(id);
     } else {
-      const changed =
+      const definitionChanged =
         prev.command !== c.command ||
         prev.timeout_sec !== c.timeout_sec ||
-        prev.file !== c.file;
-      if (changed) checksChanged.push(id);
+        prev.kind !== c.kind;
+
+      let checkFileChanged = false;
+      if (c.file === undefined) {
+        checkFileChanged = prev.file !== undefined;
+      } else if (prev.file === undefined) {
+        checkFileChanged = true;
+      } else {
+        const draftCheckPath = resolve(draftDir, c.file);
+        const installedCheckPath = resolve(ctx.root, prev.file);
+        const installedExists = existsSync(installedCheckPath);
+        if (!installedExists) {
+          checkFileChanged = true;
+        } else {
+          const draftBytes = readFileSync(draftCheckPath);
+          const installedBytes = readFileSync(installedCheckPath);
+          checkFileChanged = !draftBytes.equals(installedBytes);
+        }
+      }
+
+      if (definitionChanged || checkFileChanged) checksChanged.push(id);
     }
   }
   for (const id of curChecks.keys()) {
@@ -219,7 +243,7 @@ export async function apply(
   const draftCfg = validateDraft(draftPath);
   const currentCfg = loadConfig(ctx);
   const { token } = computeDraftHash(draftPath);
-  const changes = diffDraft(currentCfg, draftCfg);
+  const changes = diffDraft(currentCfg, draftCfg, ctx, dirname(draftPath));
 
   const hasApprovalFlags = opts.byChat || Boolean(opts.quote) || Boolean(opts.confirm);
   const isTty = ctx.prompter.isInteractive();
