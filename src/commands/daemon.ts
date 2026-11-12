@@ -11,10 +11,11 @@ import { spendInCurrentWindows } from "../usage";
 import { getDaemonServiceStatus, type DaemonServiceOptions, type DaemonServiceStatus } from "./daemon-service";
 import { planReview, countPlanReviewFailRounds } from "./plan-review";
 import { runLoop, type LoopRun } from "./run-loop";
+import { runNotify } from "./notify";
 import { release } from "./work";
 
 export type DaemonTickError = {
-  step: "plan_review" | "workers_produce" | "workers_verify" | "release";
+  step: "plan_review" | "workers_produce" | "workers_verify" | "release" | "notify";
   code: string;
 };
 
@@ -533,6 +534,14 @@ export async function runDaemonTick(
         errors.push({ step: "release", code });
       }
     }
+  }
+
+  // Step d: Notify: notify user about pending decisions or digests
+  try {
+    await runNotify(ctx);
+  } catch (e) {
+    const code = e instanceof EfkError ? e.code : "EXEC_FAILED";
+    errors.push({ step: "notify", code });
   }
 
   const last_tick = {

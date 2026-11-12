@@ -259,7 +259,6 @@ describe("list order", () => {
     // (c) efk --help contains all lines from main 62b4a5f, order excepted (extra lines allowed)
     const helpFixture = readFileSync(join(ROOT, "test/fixtures/help-62b4a5f.txt"), "utf8").trim().split("\n");
     const currentHelp = (await cli(ctx, "--help")).out.trim().split("\n");
-
     const helpRes = checkHelpLinesContainBase(currentHelp, helpFixture);
     expect(helpRes.ok).toBe(true);
   });

@@ -117,15 +117,27 @@ Each tick runs in this sequence:
    - Settled workers are removed from the in-flight set; their outcomes/errors are folded into a later heartbeat's `last_tick.errors`.
    - Per-role self-recovery: if a role tick ends `worker_failed`, `timeout`, or `invalid`, that role is skipped for `min(60 * 2^(n-1), 3600)` seconds (`n` = consecutive failing ticks), tracked in `daemon.json.roles.<id>.{failures,next_at}`. A successful run resets `n`. At `n >= 5`, `roles.<id>.paused` is set to `REPEATED_FAILURES` until resumed.
 3. **Budgets + release**: optional `budgets.daily_usd` and `budgets.weekly_usd` caps pause daemon plan review + workers once current local day / ISO-week spend (`sum(cost_usd)`) is at or above cap. While paused, `daemon.json.paused` is `BUDGET_EXCEEDED` and only release continues (`release(ctx, run)` for `verified_pass` tasks with tier `AUTO` or `REVIEWED`). Tasks with `HUMAN` or `FOUNDER` tiers are never released automatically.
+4. **Notify**: calls the notify step last to alert the user via OS notifications when decisions wait on them or daily digests are due.
 
 Daemon properties and lifecycle:
 - **Agent actor**: daemon runs with actor `agent:daemon` (or the agent actor specified in `EFK_ACTOR`). Setting `EFK_ACTOR=human:...` is refused with USAGE "daemon runs as an agent".
-- **Safety**: never executes human verbs (`approve`, `roles approve`, `unblock`, `unlock`, or human-tier releases).
+- **Safety**: never executes human verbs (`approve`, `roles approve`, `unblock`, `unlock`, or human-tier releases). Approvals are never taken from notifications.
 - **Single instance**: writes `.factory/daemon.pid`; if a live pid is found, startup aborts with `DAEMON_RUNNING`. Stale pid files are automatically replaced.
 - **Heartbeat**: writes `.factory/daemon.json` after every tick via atomic rename (`{pid, started_at, last_tick_at, ticks, in_flight: {produce, verify}, last_tick: {plan_reviews, runs, releases, errors: [{step, code}]}, roles, paused, budget_resume}`). `last_tick.runs` is the number of workers started in that tick.
 - **Shutdown**: on `SIGINT` or `SIGTERM`, stops starting workers, waits (up to `budgets.wall_sec`) for in-flight workers to settle, removes `daemon.pid`, and exits 0. `--once` runs one tick, then waits for workers started by that tick before exiting.
 - **Resume controls**: `efk daemon resume <role|all|budget>` is a human approval verb. `role` clears `REPEATED_FAILURES` for one role; `all` clears every paused role; `budget` temporarily lifts `BUDGET_EXCEEDED` until the current day/week window rolls over (then caps apply again). Pending shows these as `kind: paused` with a confirm token derived from daemon paused state.
 - **Status & UI**: `efk daemon status` prints `daemon.json` plus `running: boolean` and `service: {installed: bool, path}`. `efk watch` includes daemon status in its view model and displays a status indicator in the header.
 - **Background OS service**: `efk daemon install [--dry-run]` and `efk daemon uninstall [--dry-run]` manage the daemon as an OS user service surviving logout and reboot (`launchd` on macOS, `systemd --user` on Linux, `schtasks` on Windows). Ask the user if the factory should keep running in the background; only on a clear yes run `efk daemon install`. Unit files only inherit `EFK_ACTOR=agent:daemon`, `PATH`, and `HOME`. `efk doctor` flags a finding when the service is installed but heartbeat is stale (> 3x interval).
+
+
+## OS notifications
+
+`efk notify [--test] [--json]` notifies the user via their operating system's built-in notification system when decisions wait on them in `efk pending`.
+Approvals are never taken from notifications: OS notifications cannot carry the human's words safely, so approvals stay in the AI session (chat) or terminal with `--quote`/`--confirm`.
+Configured under `notify:` in `efk.yaml`:
+- `enabled`: boolean (default `true`)
+- `quiet_hours`: `"HH-HH"` local time range (e.g. `"22-08"`) during which sending is suppressed (items remain unseen until after)
+- `digest`: `"off"` | `"daily"` (default `"off"`)
+- `digest_at`: `"HH:MM"` local time for daily digest (default `"09:00"`)
 
 

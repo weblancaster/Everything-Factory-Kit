@@ -29,6 +29,13 @@ export type VerifyConfig = {
   citations: CitationMode;
 };
 
+export type NotifyConfig = {
+  enabled: boolean;
+  quiet_hours?: string;
+  digest?: "off" | "daily";
+  digest_at?: string;
+};
+
 export type Config = {
   name: string;
   index?: string;
@@ -44,6 +51,7 @@ export type Config = {
   release: { command: string };
   skills: SkillsConfig;
   verify: VerifyConfig;
+  notify: NotifyConfig;
 };
 
 export const MAX_INDEX_LINES = 100;
@@ -360,6 +368,79 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
   if (raw.approval !== undefined && raw.approval !== "tty" && raw.approval !== "chat")
     bad("APPROVAL_INVALID", "approval must be tty or chat");
 
+  let notifyConfig: NotifyConfig = { enabled: true, digest: "off" };
+  if (raw.notify !== undefined) {
+    if (!isObj(raw.notify)) {
+      bad("CONFIG_INVALID", "notify must be a YAML mapping");
+    } else {
+      const n = raw.notify;
+      let enabled = true;
+      if (n.enabled !== undefined) {
+        if (typeof n.enabled !== "boolean") {
+          bad("CONFIG_INVALID", "notify.enabled must be a boolean");
+        } else {
+          enabled = n.enabled;
+        }
+      }
+
+      let quiet_hours: string | undefined;
+      if (n.quiet_hours !== undefined) {
+        if (typeof n.quiet_hours !== "string") {
+          bad("CONFIG_INVALID", "notify.quiet_hours must be a string in HH-HH format");
+        } else {
+          const match = /^(\d{2})-(\d{2})$/.exec(n.quiet_hours.trim());
+          if (!match) {
+            bad("CONFIG_INVALID", "notify.quiet_hours must match HH-HH format (e.g. 22-08)");
+          } else {
+            const start = parseInt(match[1]!, 10);
+            const end = parseInt(match[2]!, 10);
+            if (start < 0 || start > 23 || end < 0 || end > 23) {
+              bad("CONFIG_INVALID", "notify.quiet_hours hours must be between 00 and 23");
+            } else {
+              quiet_hours = n.quiet_hours.trim();
+            }
+          }
+        }
+      }
+
+      let digest: "off" | "daily" = "off";
+      if (n.digest !== undefined) {
+        if (n.digest !== "off" && n.digest !== "daily") {
+          bad("CONFIG_INVALID", "notify.digest must be 'off' or 'daily'");
+        } else {
+          digest = n.digest;
+        }
+      }
+
+      let digest_at: string | undefined;
+      if (n.digest_at !== undefined) {
+        if (typeof n.digest_at !== "string") {
+          bad("CONFIG_INVALID", "notify.digest_at must be a string in HH:MM format");
+        } else {
+          const match = /^(\d{2}):(\d{2})$/.exec(n.digest_at.trim());
+          if (!match) {
+            bad("CONFIG_INVALID", "notify.digest_at must match HH:MM format (e.g. 09:00)");
+          } else {
+            const hh = parseInt(match[1]!, 10);
+            const mm = parseInt(match[2]!, 10);
+            if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+              bad("CONFIG_INVALID", "notify.digest_at must have valid hour (00-23) and minute (00-59)");
+            } else {
+              digest_at = n.digest_at.trim();
+            }
+          }
+        }
+      }
+
+      notifyConfig = {
+        enabled,
+        ...(quiet_hours ? { quiet_hours } : {}),
+        digest,
+        ...(digest_at ? { digest_at } : {}),
+      };
+    }
+  }
+
   const release = isObj(raw.release) && typeof raw.release.command === "string" ? raw.release.command : "";
   if (problems.length) return { problems, config: null };
   return {
@@ -387,6 +468,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
         audit_model,
       },
       verify: { citations },
+      notify: notifyConfig,
     },
   };
 }

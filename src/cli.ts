@@ -14,6 +14,7 @@ import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
 import { migrate } from "./commands/migrate";
+import { runNotify } from "./commands/notify";
 import { formatPending, pending } from "./commands/pending";
 import { planAdd } from "./commands/plan";
 import { planReview } from "./commands/plan-review";
@@ -149,6 +150,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "dry-run": { type: "boolean" },
           harness: { type: "string" },
           interval: { type: "string" },
+          test: { type: "boolean" },
           out: { type: "string" }, name: { type: "string" },
           port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
@@ -330,6 +332,11 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "migrate": out(migrate(c)); break;
       case "next": out(next(c, need(values.role, "--role <role>"))); break;
+      case "notify": {
+        const res = await runNotify(c, { test: values.test });
+        out(values.json ? res : (res.test ? "EFK notifications work\n" : `Notified ${res.sent} item(s)\n`));
+        break;
+      }
       case "pending": {
         const r = pending(c);
         out(values.json ? r : formatPending(r));
