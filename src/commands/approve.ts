@@ -10,12 +10,19 @@ import { sha256 } from "../hash";
 import { planConfirm } from "./pending";
 import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
 
-export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string; confirm?: string; autonomous?: boolean } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
+export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string; confirm?: string; autonomous?: boolean; autonomousSource?: "flag" | "default" } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
   // Preflight before founder challenge.
   if (needsMigrate(ctx)) throw new EfkError("LOG_NEEDS_MIGRATE", "This log is v1.", "Run `efk migrate` before mutating commands.");
   const cfg = loadConfig(ctx);
-  if (opts.autonomous && !cfg.autonomy.allow)
-    throw new EfkError("AUTONOMY_NOT_ALLOWED", "Autonomous approval is not enabled in this factory config.", "Set `autonomy: { allow: true }` in efk.yaml, then retry.");
+  const requestedByDefault = opts.autonomous === true && opts.autonomousSource === "default";
+  if (opts.autonomous && !cfg.autonomy.allow) {
+    if (requestedByDefault) {
+      opts.autonomous = false;
+      process.stdout.write("notice: autonomy.default is on, but this factory disallows autonomous approval; approving non-autonomously.\n");
+    } else {
+      throw new EfkError("AUTONOMY_NOT_ALLOWED", "Autonomous approval is not enabled in this factory config.", "Set `autonomy: { allow: true }` in efk.yaml, then retry.");
+    }
+  }
   const events = readEvents(ctx);
   const board = replay(events);
   const planState = board.plans[planId];
