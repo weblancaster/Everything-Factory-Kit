@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli, draft, errCode, fakePrompter, mkCtx, writePlan } from "./helpers";
-import { computeDraftHash } from "../src/commands/apply";
+import { computeDraftHash, type DiffList } from "../src/commands/apply";
 import { loadConfig } from "../src/config";
 import { readEvents } from "../src/events";
 import { replay } from "../src/replay";
@@ -137,6 +137,115 @@ describe("efk apply", () => {
     expect(readFileSync(join(ctx.root, "AGENTS.md"), "utf8")).toBe(agentsMdBefore);
     expect(existsSync(join(ctx.root, ".factory/roles/to_add_role.md"))).toBe(false);
     expect(existsSync(join(ctx.root, ".factory/checks/check_to_add"))).toBe(false);
+  });
+
+  test("AC-1: preview after init with the same draft reports no changes", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+    const draftPath = makeDraftWithRoles(ctx, (d) => {
+      const roles = d.roles as Array<{ id: string; body?: string }>;
+      const techLead = roles.find((r) => r.id === "tech-lead");
+      const engineer = roles.find((r) => r.id === "engineer");
+      if (techLead) techLead.body = "# tech-lead\n\nPlan clearly.\n";
+      if (engineer) engineer.body = "# engineer\n\nBuild safely.\n";
+      d.checks = [{ id: "c", kind: "script", command: "bun .factory/checks/c.ts", timeout_sec: 20, file: "checks/c.ts" }];
+    });
+    writeFileSync(join(ctx.root, "draft", "checks", "c.ts"), "console.log('c')\n");
+
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+
+    const preview = await cli(ctx, "apply", draftPath);
+    expect(preview.code).toBe(0);
+    const parsed = JSON.parse(preview.out) as { changes: { roles: DiffList; checks: DiffList; adapters: DiffList } };
+    expect(parsed.changes.roles.changed).toEqual([]);
+    expect(parsed.changes.checks.changed).toEqual([]);
+    expect(parsed.changes.adapters.changed).toEqual([]);
+  });
+
+  test("AC-2: preview right after apply reports no changes", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+    const baseDraft = makeDraftWithRoles(ctx);
+    expect((await cli(ctx, "init", "--from", baseDraft)).code).toBe(0);
+
+    const changedDraft = makeDraftWithRoles(ctx, (d) => {
+      const engineer = (d.roles as Array<{ id: string; body?: string }>).find((r) => r.id === "engineer");
+      if (engineer) engineer.body = "# engineer\n\nUpdated instructions.\n";
+    });
+    writeFileSync(join(ctx.root, "draft", "checks", "tests-pass.ts"), "console.log('changed check content')\n");
+
+    const { token } = computeDraftHash(changedDraft);
+    expect((await cli(ctx, "apply", changedDraft, "--by-chat", "--quote", "apply", "--confirm", token)).code).toBe(0);
+
+    const preview = await cli(ctx, "apply", changedDraft);
+    expect(preview.code).toBe(0);
+    const parsed = JSON.parse(preview.out) as { changes: { roles: DiffList; checks: DiffList } };
+    expect(parsed.changes.roles.changed).toEqual([]);
+    expect(parsed.changes.checks.changed).toEqual([]);
+  });
+
+  test("AC-3: body-only role edit is reported", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+    const draftPath = makeDraftWithRoles(ctx);
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+
+    const editedDraft = makeDraftWithRoles(ctx, (d) => {
+      const engineer = (d.roles as Array<{ id: string; body?: string }>).find((r) => r.id === "engineer");
+      if (engineer) engineer.body = "# engineer\n\nBody only change.\n";
+    });
+
+    const preview = await cli(ctx, "apply", editedDraft);
+    expect(preview.code).toBe(0);
+    const parsed = JSON.parse(preview.out) as { changes: { roles: DiffList; checks: DiffList } };
+    expect(parsed.changes.roles.changed).toEqual(["engineer"]);
+    expect(parsed.changes.checks.changed).toEqual([]);
+  });
+
+  test("AC-4: check script content edit is reported", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+    const draftPath = makeDraftWithRoles(ctx);
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+
+    const editedDraft = makeDraftWithRoles(ctx);
+    writeFileSync(join(ctx.root, "draft", "checks", "tests-pass.ts"), "console.log('edited script bytes')\n");
+
+    const preview = await cli(ctx, "apply", editedDraft);
+    expect(preview.code).toBe(0);
+    const parsed = JSON.parse(preview.out) as { changes: { checks: DiffList } };
+    expect(parsed.changes.checks.changed).toEqual(["tests-pass"]);
+  });
+
+  test("AC-5: check command or timeout edit is reported", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+    const draftPath = makeDraftWithRoles(ctx);
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+
+    const commandDraft = makeDraftWithRoles(ctx, (d) => {
+      const check = d.checks as Array<{ id: string; command: string; timeout_sec: number }>;
+      check[0]!.command = "bun .factory/checks/tests-pass.ts --new";
+    });
+    const commandPreview = await cli(ctx, "apply", commandDraft);
+    expect(commandPreview.code).toBe(0);
+    expect((JSON.parse(commandPreview.out) as { changes: { checks: DiffList } }).changes.checks.changed).toEqual(["tests-pass"]);
+
+    const timeoutDraft = makeDraftWithRoles(ctx, (d) => {
+      const check = d.checks as Array<{ id: string; command: string; timeout_sec: number }>;
+      check[0]!.timeout_sec = 99;
+    });
+    const timeoutPreview = await cli(ctx, "apply", timeoutDraft);
+    expect(timeoutPreview.code).toBe(0);
+    expect((JSON.parse(timeoutPreview.out) as { changes: { checks: DiffList } }).changes.checks.changed).toEqual(["tests-pass"]);
+  });
+
+  test("AC-6: missing installed role prompt is reported", async () => {
+    const ctx = mkCtx({ prompter: fakePrompter(() => "", false) });
+    const draftPath = makeDraftWithRoles(ctx);
+    expect((await cli(ctx, "init", "--from", draftPath)).code).toBe(0);
+
+    unlinkSync(join(ctx.root, ".factory", "roles", "engineer.md"));
+
+    const preview = await cli(ctx, "apply", draftPath);
+    expect(preview.code).toBe(0);
+    const parsed = JSON.parse(preview.out) as { changes: { roles: DiffList } };
+    expect(parsed.changes.roles.changed).toEqual(["engineer"]);
   });
 
   test("confirm token equals first 8 hex of sha256(draft bytes + every referenced check file's bytes)", () => {
