@@ -13,6 +13,15 @@ From repo root:
 
 This creates a macOS `.app` and `.dmg` under `desktop/src-tauri/target/release/bundle/`.
 
+## Local update feed bootstrap (macOS)
+
+After the merge that introduces the release hook, bootstrap once from a main checkout:
+
+1. `bun desktop/scripts/publish-local.ts --init`
+2. `bun desktop/scripts/publish-local.ts`
+
+Install the published `EFK.app` and future merges will trigger detached local publish runs when `~/.efk/updates/enabled` exists.
+
 ## Notes
 
 - Sidecar prepare script copies `dist/efk-<os>-<arch>[.exe]` into `desktop/src-tauri/binaries/efk-<triple>[.exe]`.

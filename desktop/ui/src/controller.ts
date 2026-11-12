@@ -1,6 +1,6 @@
-import { DEFAULT_INTERVAL_SEC, isDaemonStale, WAIT_TIMEOUT_MS, type FactoryRow } from "./state";
-import { render, type View } from "./screens";
-import type { Api, ApiError, DaemonStatus } from "./api";
+import { isDaemonStale, WAIT_TIMEOUT_MS, type FactoryRow } from "./state";
+import { render, type UpdateBanner, type View, withUpdateBanner } from "./screens";
+import type { Api, ApiError } from "./api";
 
 export type Clock = {
   now(): number;
@@ -24,23 +24,60 @@ function mmss(ms: number): string {
   return `${m}:${s}`;
 }
 
-function pill(row: FactoryRow, daemon: DaemonStatus | null, now: number): string {
-  if (row.missing) return "Missing";
-  if (!row.valid) return "Invalid";
-  if (!daemon || !daemon.running) return "Stopped";
-  if (isDaemonStale(now, daemon)) return "Stale";
-  return "Running";
-}
-
 export function createController(api: Api, clock: Clock, root: HTMLElement): Controller {
   let startedAt = clock.now();
-  let pollId: unknown = null;
+  let waitPollId: unknown = null;
+  let daemonPollId: unknown = null;
+  let factoriesPollId: unknown = null;
+  let updatePollId: unknown = null;
   let selected: FactoryRow | null = null;
   let promptText = "";
   let lastFactories: FactoryRow[] = [];
+  let deferredIds = new Set<string>();
+  let update: UpdateBanner = { state: "none" };
+  let applyingUpdate = false;
+  let updateAvailableBuild: number | null = null;
 
   function show(view: View): void {
-    root.innerHTML = render(view);
+    root.innerHTML = withUpdateBanner(render(view), update);
+  }
+
+  async function refreshUpdateBanner(): Promise<void> {
+    if (!api.update_check) return;
+    try {
+      const out = await api.update_check();
+      if (out.available) {
+        updateAvailableBuild = out.available.build_num;
+        if (!applyingUpdate) update = { state: "available", buildNum: out.available.build_num };
+      } else if (!applyingUpdate) {
+        update = { state: "none" };
+        updateAvailableBuild = null;
+      }
+    } catch {
+      // keep prior banner state
+    }
+  }
+
+  async function applyUpdate(): Promise<void> {
+    if (!api.update_apply || applyingUpdate) return;
+    applyingUpdate = true;
+    update = { state: "applying", buildNum: updateAvailableBuild ?? 0 };
+    // Repaint the current screen with the banner state.
+    root.innerHTML = withUpdateBanner(root.innerHTML, update);
+    try {
+      const out = await api.update_apply();
+      deferredIds = new Set(out.deferred);
+      if ((globalThis as any).__efk_restart_app && typeof (globalThis as any).__efk_restart_app === "function") {
+        await (globalThis as any).__efk_restart_app();
+      }
+      update = { state: "none" };
+      applyingUpdate = false;
+    } catch (err) {
+      const e = asApiError(err);
+      update = { state: "failed", message: e.message, buildNum: updateAvailableBuild };
+      applyingUpdate = false;
+      root.innerHTML = withUpdateBanner(root.innerHTML, update);
+    }
   }
 
   async function loadFactories(): Promise<FactoryRow[]> {
@@ -68,8 +105,8 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
   }
 
   function pollDaemon(id: string): void {
-    if (pollId) clock.clearInterval(pollId);
-    pollId = clock.setInterval(async () => {
+    if (daemonPollId) clock.clearInterval(daemonPollId);
+    daemonPollId = clock.setInterval(async () => {
       const status = await api.daemon_status(id);
       if (!status.running || isDaemonStale(clock.now(), status)) {
         show({ name: "dashboard-daemon-down" });
@@ -90,6 +127,7 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
         root: row.root,
         pill: row.missing ? "Missing" : row.valid ? "Running" : "Invalid",
         openDisabled: row.missing || !row.valid,
+        restartPending: deferredIds.has(row.id),
       })),
     });
   }
@@ -102,6 +140,10 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
 
     if (action === "show-factories") {
       renderFactoriesList(lastFactories);
+      return;
+    }
+    if (action === "update-now") {
+      await applyUpdate();
       return;
     }
     if (action === "install") {
@@ -159,6 +201,8 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
   });
 
   async function start(): Promise<void> {
+    await refreshUpdateBanner();
+
     try {
       const rows = await loadFactories();
       if (rows.length === 0) {
@@ -173,8 +217,8 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
       }
     }
 
-    if (pollId) clock.clearInterval(pollId);
-    pollId = clock.setInterval(async () => {
+    if (waitPollId) clock.clearInterval(waitPollId);
+    waitPollId = clock.setInterval(async () => {
       const elapsed = clock.now() - startedAt;
       if (elapsed >= WAIT_TIMEOUT_MS) {
         show({
@@ -200,6 +244,20 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
         }
       }
     }, 2_000);
+
+    if (api.update_check) {
+      updatePollId = clock.setInterval(async () => {
+        await refreshUpdateBanner();
+      }, 30 * 60 * 1000);
+
+      factoriesPollId = clock.setInterval(async () => {
+        try {
+          await loadFactories();
+        } catch {
+          // ignore
+        }
+      }, 60 * 1000);
+    }
   }
 
   return { start };

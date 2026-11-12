@@ -1,7 +1,7 @@
 // Release hook: resolves release outcome for the PR in pr.json.
 // Exit codes: 0 merged now, 10 already merged, 11 head moved since verify, 12 conflicts with base, 1 refused/failed.
 // Runs from the main checkout with EFK_RUN_ID set (efk release does this). Writes .factory/runs/<run>/release.log.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -18,6 +18,47 @@ const refuse = (code: string, detail: string): never => {
   process.exit(1);
 };
 const gh = (...args: string[]) => spawnSync("gh", args, { encoding: "utf8" });
+
+const resolveFeedDir = (): string => {
+  const explicit = process.env.EFK_UPDATE_FEED;
+  if (explicit && explicit.trim() !== "") return explicit;
+  const home = process.env.HOME ?? "";
+  return join(home, ".efk", "updates");
+};
+
+const maybeSpawnPublisher = () => {
+  if (process.env.EFK_NO_PUBLISH) {
+    log("PUBLISH_SKIPPED NO_PUBLISH_ENV");
+    return;
+  }
+  const feed = resolveFeedDir();
+  if (!existsSync(join(feed, "enabled"))) {
+    log("PUBLISH_SKIPPED NOT_ENABLED");
+    return;
+  }
+  const script = join(process.cwd(), "desktop", "scripts", "publish-local.ts");
+  if (!existsSync(script)) {
+    log("PUBLISH_SKIPPED NO_SCRIPT");
+    return;
+  }
+
+  const childEnv = { ...process.env };
+  delete childEnv.EFK_NO_PUBLISH;
+  const outLog = join(feed, "publish.log");
+  try {
+    const child = spawn("bun", [script], {
+      cwd: process.cwd(),
+      detached: true,
+      stdio: ["ignore", "ignore", "ignore"],
+      env: childEnv,
+    });
+    child.unref();
+    log(`PUBLISH_SPAWNED pid=${child.pid}`);
+    appendFileSync(outLog, `${new Date().toISOString()} spawn pid=${child.pid}\n`);
+  } catch (err) {
+    log(`PUBLISH_SKIPPED SPAWN_FAILED ${String(err)}`);
+  }
+};
 const sleep = (ms: number) => {
   const sab = new SharedArrayBuffer(4);
   Atomics.wait(new Int32Array(sab), 0, 0, ms);
@@ -114,5 +155,6 @@ const merge = gh("pr", "merge", n, "--squash", "--delete-branch", "--match-head-
 const after = view<{ state?: string; mergeCommit?: { oid?: string } | null }>(n, "state,mergeCommit");
 if (after?.state !== "MERGED") refuse("NOT_MERGED", `merge exit ${merge.status}, state=${after?.state}`);
 log(`MERGED pr=${n} verified_head=${verifiedHead} mergeCommit=${after?.mergeCommit?.oid ?? "null"}${merge.status === 0 ? "" : ` (gh merge exit ${merge.status}, PR is MERGED)`}`);
+maybeSpawnPublisher();
 closeSuperseded();
 process.exit(0);
