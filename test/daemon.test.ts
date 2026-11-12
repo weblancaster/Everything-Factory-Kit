@@ -290,6 +290,27 @@ fi
     if (existsSync(pidPath)) writeFileSync(pidPath, "");
   });
 
+  test("AC-1: daemon status reports interval_sec", async () => {
+    const ctx = mkCtx();
+    const draftPath = draft(ctx);
+    await cli(ctx, "init", "--from", draftPath);
+
+    const neverRun = JSON.parse((await cli(ctx, "daemon", "status")).out) as ReturnType<typeof daemonStatus>;
+    expect(neverRun.interval_sec).toBe(30);
+
+    await cli(ctx, "daemon", "--once", "--interval", "9");
+    const st = JSON.parse((await cli(ctx, "daemon", "status")).out) as ReturnType<typeof daemonStatus>;
+    expect(st.interval_sec).toBe(9);
+
+    const hbPath = join(ctx.root, ".factory", "daemon.json");
+    const raw = JSON.parse(readFileSync(hbPath, "utf8")) as Record<string, unknown>;
+    delete raw.interval_sec;
+    writeFileSync(hbPath, `${JSON.stringify(raw, null, 2)}\n`);
+
+    const fallback = JSON.parse((await cli(ctx, "daemon", "status")).out) as ReturnType<typeof daemonStatus>;
+    expect(fallback.interval_sec).toBe(30);
+  });
+
   test("AC-7: Watch view model exposes daemon {running, last_tick_at}", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);

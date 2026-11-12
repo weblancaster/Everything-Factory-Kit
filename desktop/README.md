@@ -1,0 +1,20 @@
+# EFK Desktop (Tauri)
+
+Local desktop wrapper for EFK.
+
+## Build (local)
+
+From repo root:
+
+1. `bun run build:bin`
+2. `cd desktop && bun install`
+3. `bun run typecheck`
+4. `bun run tauri:build`
+
+This creates a macOS `.app` and `.dmg` under `desktop/src-tauri/target/release/bundle/`.
+
+## Notes
+
+- Sidecar prepare script copies `dist/efk-<os>-<arch>[.exe]` into `desktop/src-tauri/binaries/efk-<triple>[.exe]`.
+- `design/tokens.css` is copied into `desktop/ui/tokens.css` at build time.
+- CI does not build/test `desktop/`; Linux/Windows desktop builds are unverified in this PR.

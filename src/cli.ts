@@ -158,6 +158,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
+          "efk-bin": { type: "string" },
           dir: { type: "string" },
           interval: { type: "string" },
           test: { type: "boolean" },
@@ -245,7 +246,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "daemon": {
         if (a === "install") {
-          out(installDaemonService(c, { dryRun: values["dry-run"] }));
+          out(installDaemonService(c, { dryRun: values["dry-run"], efkBin: values["efk-bin"] }));
           break;
         }
         if (a === "uninstall") {
@@ -264,7 +265,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           out(daemonStatus(c));
           break;
         }
-        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status | efk daemon resume <role|all|budget> [--by-chat --quote <text> --confirm <token>] | efk daemon install [--dry-run] | efk daemon uninstall [--dry-run]", "Run `efk --help`.");
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk daemon [--once] [--interval <sec>] | efk daemon status | efk daemon resume <role|all|budget> [--by-chat --quote <text> --confirm <token>] | efk daemon install [--dry-run] [--efk-bin <path>] | efk daemon uninstall [--dry-run]", "Run `efk --help`.");
         const rawActor = process.env.EFK_ACTOR;
         if (rawActor) {
           const parsed = parseActor(rawActor);

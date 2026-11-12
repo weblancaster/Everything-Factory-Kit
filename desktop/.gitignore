@@ -1,0 +1,6 @@
+node_modules/
+dist/
+ui/dist/
+ui/tokens.css
+src-tauri/target/
+src-tauri/binaries/
