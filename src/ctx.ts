@@ -19,4 +19,6 @@ export type Ctx = {
 };
 
 export const factoryDir = (ctx: Ctx) => join(ctx.root, ".factory");
+export const configDir = (ctx: Ctx) => join(ctx.root, ".factory", "config");
+export const configFile = (ctx: Ctx) => join(configDir(ctx), "factory.yaml");
 export const fpath = (ctx: Ctx, ...p: string[]) => join(ctx.root, ".factory", ...p);
