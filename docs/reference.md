@@ -44,6 +44,18 @@ When present, the next plan-review capsule includes `## Prior findings and respo
 
 Citation policy is configured under `verify.citations` (`free` default, or `artifact`). `free` keeps current behaviour (any non-empty citation can support score 1). In `artifact` mode, a rubric criterion can score 1 only if its citation matches `<path>[:<line>[-<line>]]`, resolves to either a listed artifact path or a file under a listed artifact directory, and cited lines are within file bounds. Unresolved citations are forced to score 0 and recorded as `citation_unresolved: true` in `.factory/runs/<run>/verdict.json`. In `artifact` mode only, verifier capsules include the citation rule and the full list of citable artifact paths.
 
+## Checkpoint reviews
+
+`verify.checkpoints` controls checkpoint submits (`off` default, `on` to enable). There is no checkpoint count setting (`verify.max_checkpoints` is invalid): the rubric size bounds checkpoints to at most `N-1` for `N` criteria because every checkpoint must add at least one new criterion and cannot cover the full rubric.
+
+When checkpoints are enabled, producers may add optional checkpoint data to result.json:
+
+```json
+{"checkpoint":{"criteria":["AC-1","AC-2"]}}
+```
+
+Checkpoint grading is cumulative: each checkpoint grades `already passed ∪ newly claimed`, and those passed criteria are re-graded at each later checkpoint and on the final submit. A checkpoint pass emits `checkpoint_passed`, resets attempt budget base (`attempt_base = attempt`), and requeues the task without consuming attempt budget. A checkpoint fail behaves like any verify fail and consumes an attempt. Only final submits (no checkpoint that covers the full rubric) can emit `verified_pass` and proceed to release.
+
 Plan review checks `PR-7`: each acceptance criterion names one checkable behaviour or lists sub-cases explicitly, and none requires evidence that only exists after the verifier runs.
 
 Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifacts/<run>/pr.json` ({number>0, branch≠main, head_sha 40 lowercase hex}) in result.json or `submit` ends the attempt `RESULT_INVALID`; the check is offline, remote PR verification belongs in an L1 check.
@@ -64,12 +76,13 @@ Missing file means no user settings (not an error).
 Supported keys (all optional):
 - `model: <string>` — default author model for `plan add`
 - `autonomy: { default: on|off }` — default for `efk approve` (`--no-autonomous` forces off)
+- `checkpoints: { enabled: on|off }` — user override for checkpoint reviews (`on` can enable when factory is off; `off` can disable when factory is on)
 
 Model precedence is `EFK_MODEL` env > user `model` > none.
 
 User config never widens factory policy: if user `autonomy.default: on` but factory `autonomy.allow` is not true, plain `efk approve` falls back to non-autonomous approval and prints a one-line notice; explicit `--autonomous` still fails `AUTONOMY_NOT_ALLOWED`.
 
-`efk config [--json]` prints effective user settings, each value's source (`env`, `user:<path>`, `default`), and the resolved user config path.
+`efk config [--json]` prints effective user settings and sources. `checkpoints.enabled` source is `user:<path>` when set in user config, otherwise `default` (which follows factory `verify.checkpoints`). It also prints the resolved user config path.
 
 Release outcomes reserve exit codes for every `release.command`: `0` = merged now (`released`), `10` = already merged externally (`released` with `merged_externally=true`; `MERGED_UNVERIFIED_HEAD` if verified head differs), `11` = head moved (`reverify`, task returns to `submitted`), `12` = conflicts with base (`rebuild`, task requeued with `MERGE_CONFLICT`), any other non-zero = blocked with `RELEASE_HOOK_FAILED`.
 

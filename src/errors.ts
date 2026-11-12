@@ -21,6 +21,7 @@ export const ERROR_CODES = {
   CANARY_NO_ADAPTER: "Provide `--adapter <name>` for canary checks.",
   CAP_MISSING: "Re-claim the task to regenerate the capsule.",
   CHECK_TIMEOUT: "Increase check timeout_sec or speed up check commands.",
+  CHECKPOINT_INVALID: "Adjust result.json checkpoint criteria and retry submit.",
   CLAIM_EXPIRED: "Retry the run; the previous claim timed out.",
   CONFIG_INVALID: "Fix `.factory/efk.yaml` and retry.",
   DAEMON_RUNNING: "Wait for the active daemon to finish, or kill its pid and remove `.factory/daemon.pid`.",
