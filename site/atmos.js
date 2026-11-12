@@ -140,6 +140,69 @@
   }
 
 
+  /* hero factory: pure line simulation (DOM-free, exported for tests) */
+  var ST = [-9, -3, 3, 9], HOLD = [0.5, 0.9, 1.2, 1.6], LX0 = -14, LX1 = 15, SP = 2.2, CAP = 8;
+  /* iso projection shared with the canvas; return lane sits LANE units behind the belt so cubes never overlap on screen */
+  var ISO_C = Math.cos(Math.PI / 6), ISO_U = 12.5, BELT_Y = 6, LANE = 3.2;
+  var screenOf = function (c) { var y = BELT_Y + c.lane * LANE; return [(c.x - y) * ISO_C * ISO_U, (c.x + y) * 0.5 * ISO_U - 1.5 * ISO_U]; };
+  var createLine = function (rng) {
+    var cubes = [];
+    for (var i = 0; i < CAP; i++) cubes.push({ on: false, x: 0, lane: 0, k: 0, st: 0, wait: 0, fl: 0, ok: 0, a: 1 });
+    return { cubes: cubes, rng: rng, next: 0.2, shipped: 0, rejected: 0, active: 0, SP: SP, CAP: CAP };
+  };
+  var clearAt = function (L, lane, x, self) {
+    for (var i = 0; i < L.cubes.length; i++) { var o = L.cubes[i]; if (o.on && o !== self && o.lane === lane && Math.abs(o.x - x) < SP) return false; }
+    return true;
+  };
+  /* st: 0 move, 1 held at station k, 2 return lane, 3 waiting to merge */
+  var step = function (L, dt) {
+    var cs = L.cubes, i, j, c, o, n = 0, merging = false;
+    for (i = 0; i < cs.length; i++) if (cs[i].on && cs[i].st === 3) merging = true;
+    for (i = 0; i < cs.length; i++) {
+      c = cs[i];
+      if (!c.on) continue;
+      if (c.fl > 0) c.fl = Math.max(0, c.fl - dt);
+      if (c.st === 0) {
+        var lim = c.x + dt * 2.6;
+        for (j = 0; j < cs.length; j++) { o = cs[j]; if (o.on && o !== c && o.lane === 0 && o.x >= c.x && o.x - SP < lim) lim = o.x - SP; }
+        if (merging && c.x < ST[1] - SP && lim > ST[1] - SP) lim = ST[1] - SP;
+        if (c.k < 4 && lim >= ST[c.k]) { lim = ST[c.k]; c.st = 1; c.wait = HOLD[c.k] * (0.8 + L.rng() * 0.4); }
+        if (lim > c.x) c.x = lim;
+        if (c.x > LX1) { c.a -= dt * 1.4; if (c.a <= 0) c.on = false; }
+      } else if (c.st === 1) {
+        c.wait -= dt;
+        if (c.k === 3 && c.wait < 0.8) c.ok = 1;
+        if (c.wait <= 0) {
+          if (c.k === 2 && L.rng() < 0.2) {
+            if (clearAt(L, 1, ST[2], c)) { c.lane = 1; c.st = 2; c.fl = 0.9; L.rejected++; }
+            else c.wait = 0.1;
+            continue;
+          }
+          if (c.k === 3) { c.ok = 0; L.shipped++; }
+          c.k++; c.st = 0;
+        }
+      } else if (c.st === 2) {
+        if (c.fl > 0) continue;
+        var lo = c.x - dt * 3.2;
+        for (j = 0; j < cs.length; j++) { o = cs[j]; if (o.on && o !== c && o.lane === 1 && o.x <= c.x && o.x + SP > lo) lo = o.x + SP; }
+        if (lo <= ST[1]) { lo = ST[1]; c.st = 3; }
+        if (lo < c.x) c.x = lo;
+      } else if (c.st === 3) {
+        if (clearAt(L, 0, ST[1], c)) { c.lane = 0; c.k = 1; c.st = 1; c.wait = HOLD[1]; }
+      }
+    }
+    for (i = 0; i < cs.length; i++) if (cs[i].on) n++;
+    L.next -= dt;
+    if (L.next <= 0 && n < CAP && clearAt(L, 0, LX0, null)) {
+      for (i = 0; i < cs.length; i++) if (!cs[i].on) {
+        c = cs[i]; c.on = true; c.x = LX0; c.lane = 0; c.k = 0; c.st = 0; c.wait = 0; c.fl = 0; c.ok = 0; c.a = 1; n++;
+        L.next = 1.2 + L.rng() * 0.6; break;
+      }
+    }
+    L.active = n;
+  };
+  globalThis.__efFactory = { createLine: createLine, step: step, screenOf: screenOf, CUBE_PX: 2 * ISO_C * ISO_U };
+
   /* hero factory: isometric wireframe plant */
   var fc = document.getElementById("factory");
   var fx = fc && fc.getContext ? fc.getContext("2d") : null;
@@ -147,8 +210,10 @@
     var FW = 560, FH = 460;
     fc.width = FW * DPR; fc.height = FH * DPR;
     var AM = "217,144,54", BO = "228,223,211";
-    var C30 = Math.cos(Math.PI / 6), S30 = 0.5, U = 12.5;
-    var iso = function (x, y, z) { return [FW * 0.5 + (x - y) * C30 * U, FH * 0.56 + (x + y) * S30 * U - z * U]; };
+    var C30 = ISO_C, S30 = 0.5, U = ISO_U;
+    var P2 = [0, 0];
+    var iso = function (x, y, z) { P2[0] = FW * 0.5 + (x - y) * C30 * U; P2[1] = FH * 0.56 + (x + y) * S30 * U - z * U; return P2; };
+    var seg = function (x1, y1, z1, x2, y2, z2) { var p = iso(x1, y1, z1); fx.moveTo(p[0], p[1]); p = iso(x2, y2, z2); fx.lineTo(p[0], p[1]); };
     var line = function (pts, col, w) {
       fx.strokeStyle = col; fx.lineWidth = w || 1; fx.beginPath();
       for (var i = 0; i < pts.length; i++) { var p = iso(pts[i][0], pts[i][1], pts[i][2]); if (i) fx.lineTo(p[0], p[1]); else fx.moveTo(p[0], p[1]); }
@@ -156,10 +221,11 @@
     };
     var box = function (x, y, z, w, d, h, col, lw) {
       var X = x + w, Y = y + d, Z = z + h;
-      line([[x, y, z], [X, y, z], [X, Y, z], [x, Y, z], [x, y, z]], col, lw);
-      line([[x, y, Z], [X, y, Z], [X, Y, Z], [x, Y, Z], [x, y, Z]], col, lw);
-      line([[x, y, z], [x, y, Z]], col, lw); line([[X, y, z], [X, y, Z]], col, lw);
-      line([[X, Y, z], [X, Y, Z]], col, lw); line([[x, Y, z], [x, Y, Z]], col, lw);
+      fx.strokeStyle = col; fx.lineWidth = lw || 1; fx.beginPath();
+      seg(x, y, z, X, y, z); seg(X, y, z, X, Y, z); seg(X, Y, z, x, Y, z); seg(x, Y, z, x, y, z);
+      seg(x, y, Z, X, y, Z); seg(X, y, Z, X, Y, Z); seg(X, Y, Z, x, Y, Z); seg(x, Y, Z, x, y, Z);
+      seg(x, y, z, x, y, Z); seg(X, y, z, X, y, Z); seg(X, Y, z, X, Y, Z); seg(x, Y, z, x, Y, Z);
+      fx.stroke();
     };
     var label = function (txt, x, y, z, col) {
       var p = iso(x, y, z); fx.fillStyle = col; fx.font = "10px ui-monospace, Menlo, monospace";
@@ -167,28 +233,35 @@
     };
     /* conveyor runs along +x at y=6; gates at x positions */
     var GATES = [["PLAN", -9], ["BUILD", -3], ["CHECK", 3], ["SHIP", 9]];
-    var X0 = -14, X1 = 15, BY = 6;
+    var X0 = LX0, X1 = LX1, BY = BELT_Y;
     var smoke = [];
     for (var m = 0; m < 40; m++) smoke.push({ p: Math.random(), o: Math.random() * 6.28, s: 0.6 + Math.random() * 0.8 });
-    var items = [], nextId = 0, seed = 7;
-    var rnd = function () { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
-    var spawn = function (x) { items.push({ x: x, st: "move", wait: 0, rej: false, back: 0, id: nextId++, fl: 0, ok: 0 }); };
+    var seed = 7;
+    var FL = createLine(function () { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; });
     var ftime = 0;
+    var drawCube = function (c) {
+      var yy = BY + c.lane * LANE;
+      var hot = c.fl > 0 && Math.floor(c.fl * 8) % 2 === 0;
+      var al = c.a < 1 ? Math.max(0, c.a) : 1;
+      box(c.x - 0.5, yy - 0.5, 1, 1, 1, 1, hot ? "rgba(" + AM + "," + al + ")" : "rgba(" + BO + "," + (0.9 * al).toFixed(2) + ")", hot ? 1.6 : 1);
+      if (c.st === 1 && c.k === 2) {
+        var sweep = 1.1 + (1 - c.wait / 1.2) * 1.4;
+        if (sweep > 2.5) sweep = 2.5; if (sweep < 1.1) sweep = 1.1;
+        line([[3 - 0.2, BY - 1.6, sweep], [3 - 0.2, BY + 1.6, sweep]], "rgba(" + AM + ",0.95)", 1.6);
+        line([[3, BY - 1.6, 5.2], [c.x, yy, sweep]], "rgba(" + AM + ",0.25)");
+      }
+    };
     var drawPlant = function (t) {
       fx.setTransform(DPR, 0, 0, DPR, 0, 0);
       fx.clearRect(0, 0, FW, FH);
       var hair = "rgba(" + BO + ",0.22)", bone = "rgba(" + BO + ",0.55)";
-      /* ground grid */
       for (var g = -16; g <= 16; g += 4) { line([[g, -12, 0], [g, 12, 0]], "rgba(" + BO + ",0.06)"); line([[-16, g * 0.75, 0], [16, g * 0.75, 0]], "rgba(" + BO + ",0.06)"); }
-      /* stepped monolith */
       box(-12, -9, 0, 22, 9, 5, bone, 1);
       box(-9, -8, 5, 15, 7, 4, bone, 1);
       box(-6, -7, 9, 8, 5, 4, "rgba(" + AM + ",0.75)", 1);
       for (var w = -11; w < 10; w += 2) line([[w, 0, 1.2], [w, 0, 3.8]], "rgba(" + BO + ",0.16)");
-      /* stack */
       box(6, -7, 5, 2.4, 2.4, 11, "rgba(" + AM + ",0.85)", 1);
       for (var r = 7; r < 16; r += 3) line([[6, -4.6, r], [8.4, -4.6, r], [8.4, -7, r]], "rgba(" + AM + ",0.3)");
-      /* smoke / particles */
       for (var k = 0; k < smoke.length; k++) {
         var sm = smoke[k], ph = (sm.p + t * 0.06 * sm.s) % 1;
         var sp = iso(7.2 + Math.sin(ph * 4 + sm.o) * ph * 2 - ph * 3, -5.8 - ph * 2, 16 + ph * 9);
@@ -196,87 +269,50 @@
         fx.fillStyle = k % 3 ? "rgba(" + AM + "," + al.toFixed(2) + ")" : "rgba(" + BO + "," + (al * 0.6).toFixed(2) + ")";
         var sz = 2 + ph * 3; fx.fillRect(sp[0] - sz / 2, sp[1] - sz / 2, sz, sz);
       }
-      /* conveyor */
       line([[X0, BY - 1, 1], [X1, BY - 1, 1]], bone, 1);
       line([[X0, BY + 1, 1], [X1, BY + 1, 1]], bone, 1);
       line([[X0, BY - 1, 0], [X0, BY - 1, 1]], hair); line([[X1, BY + 1, 0], [X1, BY + 1, 1]], hair);
       var off = (t * 2) % 1.5;
       for (var s2 = X0 + off; s2 < X1; s2 += 1.5) line([[s2, BY - 1, 1], [s2, BY + 1, 1]], "rgba(" + BO + ",0.14)");
-      /* return loop CHECK -> BUILD (behind belt) */
-      line([[3, BY + 2.6, 1], [-3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
-      line([[3, BY + 1, 1], [3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
-      line([[-3, BY + 1, 1], [-3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
-      label("RETURN", 0, BY + 4.2, 1, "rgba(" + AM + ",0.8)");
-      /* gates */
+      line([[3, BY + LANE, 1], [-3, BY + LANE, 1]], "rgba(" + AM + ",0.35)");
+      line([[3, BY + 1, 1], [3, BY + LANE + 0.6, 1]], "rgba(" + AM + ",0.35)");
+      line([[-3, BY + 1, 1], [-3, BY + LANE + 0.6, 1]], "rgba(" + AM + ",0.35)");
+      label("RETURN", -1.5, BY + LANE + 2.4, 1, "rgba(" + AM + ",0.8)");
       for (var q = 0; q < GATES.length; q++) {
-        var gx = GATES[q][1], col = "rgba(" + AM + ",0.9)";
-        line([[gx, BY - 1.6, 1], [gx, BY - 1.6, 5.2], [gx, BY + 1.6, 5.2], [gx, BY + 1.6, 1]], col, 1.1);
+        var gx = GATES[q][1];
+        line([[gx, BY - 1.6, 1], [gx, BY - 1.6, 5.2], [gx, BY + 1.6, 5.2], [gx, BY + 1.6, 1]], "rgba(" + AM + ",0.9)", 1.1);
         label(GATES[q][0], gx, BY + 1.6, 6.4, "rgba(" + BO + ",0.85)");
       }
-      /* items: sort by depth so back-loop draws first */
-      items.sort(function (a, b) { return a.back - b.back; });
-      for (var n = 0; n < items.length; n++) {
-        var it = items[n], yy = BY + it.back * 1.6;
-        var hot = it.fl > 0 && Math.floor(it.fl * 8) % 2 === 0;
-        box(it.x - 0.5, yy - 0.5, 1, 1, 1, 1, hot ? "rgba(" + AM + ",1)" : "rgba(" + BO + ",0.9)", hot ? 1.6 : 1);
-        if (it.st === "scan") {
-          var sweep = 1.1 + (1 - it.wait / 1.2) * 1.4;
-          if (sweep > 2.5) sweep = 2.5;
-          line([[3 - 0.2, BY - 1.6, sweep], [3 - 0.2, BY + 1.6, sweep]], "rgba(" + AM + ",0.95)", 1.6);
-          line([[3, BY - 1.6, 5.2], [it.x, yy, sweep]], "rgba(" + AM + ",0.25)");
-        }
-      }
-      /* approved tick at SHIP */
-      var waiting = items.filter(function (i) { return i.st === "hold"; })[0];
-      var on = waiting && waiting.ok > 0, tp = iso(9, BY - 1.6, 7.6);
+      /* return lane first (behind), then main lane */
+      var cs = FL.cubes, on = false, i;
+      for (i = 0; i < cs.length; i++) if (cs[i].on && cs[i].lane === 1) drawCube(cs[i]);
+      for (i = 0; i < cs.length; i++) if (cs[i].on && cs[i].lane === 0) { drawCube(cs[i]); if (cs[i].ok) on = true; }
+      var tp = iso(9, BY - 1.6, 7.6), tx = tp[0], ty = tp[1];
       fx.strokeStyle = on ? "rgba(" + AM + ",1)" : "rgba(" + BO + ",0.3)"; fx.lineWidth = 1;
-      fx.strokeRect(tp[0] - 6, tp[1] - 6, 12, 12);
-      if (on) { fx.beginPath(); fx.moveTo(tp[0] - 3, tp[1]); fx.lineTo(tp[0] - 1, tp[1] + 3); fx.lineTo(tp[0] + 4, tp[1] - 3); fx.stroke(); }
+      fx.strokeRect(tx - 6, ty - 6, 12, 12);
+      if (on) { fx.beginPath(); fx.moveTo(tx - 3, ty); fx.lineTo(tx - 1, ty + 3); fx.lineTo(tx + 4, ty - 3); fx.stroke(); }
       fx.fillStyle = on ? "rgba(" + AM + ",1)" : "rgba(" + BO + ",0.5)"; fx.font = "10px ui-monospace, Menlo, monospace";
-      fx.fillText("APPROVED", tp[0] + 10, tp[1] + 4);
-      /* telemetry */
+      fx.fillText("APPROVED", tx + 10, ty + 4);
       fx.fillStyle = "rgba(" + BO + ",0.6)";
       fx.fillText("PLANT EAST / LINE 01", 16, 22);
       fx.fillText("ISO 30\u00b0", FW - 70, 22);
-    };
-    var tick = function (dt) {
-      for (var i = items.length - 1; i >= 0; i--) {
-        var it = items[i];
-        if (it.fl > 0) it.fl = Math.max(0, it.fl - dt);
-        if (it.st === "move") {
-          var lim = 99;
-          for (var j = 0; j < items.length; j++) { var o = items[j]; if (o !== it && !o.back && o.x > it.x - 0.01) lim = Math.min(lim, o.x - 2.4); }
-          it.x = Math.min(it.x + dt * 2.6, Math.max(it.x, lim));
-          if (!it.done3 && it.x >= 3) { it.x = 3; it.st = "scan"; it.wait = 1.2; it.rej = rnd() < 0.2; }
-          if (!it.done9 && it.x >= 9) { it.x = 9; it.st = "hold"; it.wait = 1.6; }
-          if (it.x > X1 + 1) items.splice(i, 1);
-        } else if (it.st === "scan") {
-          it.wait -= dt;
-          if (it.wait <= 0) { if (it.rej) { it.st = "back"; it.fl = 0.9; it.back = 1; } else { it.st = "move"; it.done3 = true; } }
-        } else if (it.st === "back") {
-          if (it.fl > 0) continue;
-          it.x -= dt * 3.2;
-          if (it.x <= -3) { it.x = -3; it.back = 0; it.st = "move"; it.rej = false; }
-        } else if (it.st === "hold") {
-          it.wait -= dt;
-          if (it.wait < 0.8) it.ok = 1;
-          if (it.wait <= 0) { it.st = "move"; it.done9 = true; it.ok = 0; }
-        }
-      }
-      var minx = Math.min.apply(null, items.filter(function (i) { return !i.back; }).map(function (i) { return i.x; }).concat([99]));
-      if (minx > X0 + 4.5) spawn(X0);
+      fx.fillText("IN LINE " + FL.active + " \u00b7 SHIPPED " + FL.shipped, 16, FH - 16);
     };
     if (R) {
-      items = [{ x: -9, st: "move", back: 0, fl: 0, ok: 0 }, { x: -3, st: "move", back: 0, fl: 0, ok: 0 }, { x: 3, st: "scan", wait: 0.6, back: 0, fl: 0, ok: 0 }, { x: 0, st: "back", back: 1, fl: 0, ok: 0 }, { x: 9, st: "hold", back: 0, fl: 0, ok: 1 }];
+      /* static frame: one cube per station, one in transit, one on the return lane */
+      var put = function (n, x, lane, k, st, wait, ok) { var c = FL.cubes[n]; c.on = true; c.x = x; c.lane = lane; c.k = k; c.st = st; c.wait = wait; c.ok = ok; };
+      put(0, -12, 0, 0, 0, 0, 0); put(1, -9, 0, 0, 1, 0.3, 0); put(2, -3, 0, 1, 1, 0.5, 0);
+      put(3, 3, 0, 2, 1, 0.6, 0); put(4, 9, 0, 3, 1, 0.5, 1); put(5, 0, 1, 2, 2, 0, 0); put(6, 13, 0, 4, 0, 0, 0);
+      FL.active = 7;
       drawPlant(3);
     } else {
-      for (var pre = -12; pre < 14; pre += 5) spawn(pre);
-      items.forEach(function (i) { if (i.x > 3) i.done3 = true; if (i.x > 9) i.done9 = true; });
+      for (var pre = 0; pre < 14 * 60; pre++) step(FL, 1 / 60);
+      FL.shipped = 0;
       var last = 0;
       var loop = function (t) {
         if (!document.hidden) {
           var dt = last ? Math.min(0.05, (t - last) / 1000) : 0;
-          ftime += dt; tick(dt); drawPlant(ftime);
+          ftime += dt; step(FL, dt); drawPlant(ftime);
         }
         last = document.hidden ? 0 : t;
         requestAnimationFrame(loop);

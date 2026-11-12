@@ -120,6 +120,70 @@ describe("luxury landing", () => {
     expect(js).toContain("document.hidden");
   });
 
+  test("hero factory runs several cubes concurrently", () => {
+    const js = readFileSync(join(SITE, "atmos.js"), "utf8");
+    const g = globalThis as unknown as { __efFactory?: unknown };
+    delete g.__efFactory;
+    const fakeDoc = { getElementById: () => null, hidden: false };
+    new Function("document", js)(fakeDoc);
+    type Cube = { on: boolean; x: number; lane: number };
+    type Line = { cubes: Cube[]; shipped: number; rejected: number; SP: number; CAP: number };
+    const api = g.__efFactory as { createLine: (rng: () => number) => Line; step: (l: Line, dt: number) => void };
+    expect(typeof api?.createLine).toBe("function");
+    let s = 42;
+    const rng = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+    const line = api.createLine(rng);
+    let maxActive = 0;
+    for (let i = 0; i < 60 * 90; i++) {
+      api.step(line, 1 / 60);
+      const act = line.cubes.filter((c) => c.on);
+      maxActive = Math.max(maxActive, act.length);
+      expect(act.length).toBeLessThanOrEqual(line.CAP);
+      for (const a of act) for (const b of act) if (a !== b && a.lane === b.lane) expect(Math.abs(a.x - b.x)).toBeGreaterThanOrEqual(line.SP - 1e-6);
+    }
+    expect(line.CAP).toBeLessThanOrEqual(8);
+    expect(maxActive).toBeGreaterThanOrEqual(4);
+    expect(line.rejected).toBeGreaterThanOrEqual(1);
+    expect(line.shipped).toBeGreaterThanOrEqual(1);
+    delete g.__efFactory;
+  });
+
+  test("hero factory cubes never overlap on screen, across lanes", () => {
+    const js = readFileSync(join(SITE, "atmos.js"), "utf8");
+    const g = globalThis as unknown as { __efFactory?: unknown };
+    delete g.__efFactory;
+    new Function("document", js)({ getElementById: () => null, hidden: false });
+    type Cube = { on: boolean; x: number; lane: number };
+    type Line = { cubes: Cube[]; rejected: number };
+    const api = g.__efFactory as {
+      createLine: (rng: () => number) => Line;
+      step: (l: Line, dt: number) => void;
+      screenOf: (c: Cube) => [number, number];
+      CUBE_PX: number;
+    };
+    const W = api.CUBE_PX, H = W / Math.cos(Math.PI / 6) / 2 + 12.5; // diamond height + one unit of z
+    for (const seed of [1, 7, 42, 1234]) {
+      let s = seed;
+      const rng = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
+      const line = api.createLine(rng);
+      let cross = 0;
+      for (let i = 0; i < 60 * 120; i++) {
+        api.step(line, 1 / 60);
+        const act = line.cubes.filter((c) => c.on);
+        for (let a = 0; a < act.length; a++) for (let b = a + 1; b < act.length; b++) {
+          const ca = act[a]!, cb = act[b]!;
+          const [ax, ay] = api.screenOf(ca), [bx, by] = api.screenOf(cb);
+          if (ca.lane !== cb.lane) cross++;
+          expect(Math.hypot(ax - bx, ay - by)).toBeGreaterThanOrEqual(W);
+          expect(Math.abs(ax - bx) < W && Math.abs(ay - by) < H).toBe(false);
+        }
+      }
+      expect(line.rejected).toBeGreaterThanOrEqual(1);
+      expect(cross).toBeGreaterThan(0);
+    }
+    delete g.__efFactory;
+  });
+
   test("problem: four sharp cards", () => {
     const sec = body.slice(body.indexOf('id="problem"'), body.indexOf('id="line"'));
     const cards = sec.match(/<li[^>]*><h3>[^<]+<\/h3><p>[^<]+<\/p><\/li>/g) ?? [];
