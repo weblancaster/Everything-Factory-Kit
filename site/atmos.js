@@ -142,6 +142,9 @@
 
   /* hero factory: pure line simulation (DOM-free, exported for tests) */
   var ST = [-9, -3, 3, 9], HOLD = [0.5, 0.9, 1.2, 1.6], LX0 = -14, LX1 = 15, SP = 2.2, CAP = 8;
+  /* iso projection shared with the canvas; return lane sits LANE units behind the belt so cubes never overlap on screen */
+  var ISO_C = Math.cos(Math.PI / 6), ISO_U = 12.5, BELT_Y = 6, LANE = 3.2;
+  var screenOf = function (c) { var y = BELT_Y + c.lane * LANE; return [(c.x - y) * ISO_C * ISO_U, (c.x + y) * 0.5 * ISO_U - 1.5 * ISO_U]; };
   var createLine = function (rng) {
     var cubes = [];
     for (var i = 0; i < CAP; i++) cubes.push({ on: false, x: 0, lane: 0, k: 0, st: 0, wait: 0, fl: 0, ok: 0, a: 1 });
@@ -198,7 +201,7 @@
     }
     L.active = n;
   };
-  globalThis.__efFactory = { createLine: createLine, step: step };
+  globalThis.__efFactory = { createLine: createLine, step: step, screenOf: screenOf, CUBE_PX: 2 * ISO_C * ISO_U };
 
   /* hero factory: isometric wireframe plant */
   var fc = document.getElementById("factory");
@@ -207,7 +210,7 @@
     var FW = 560, FH = 460;
     fc.width = FW * DPR; fc.height = FH * DPR;
     var AM = "217,144,54", BO = "228,223,211";
-    var C30 = Math.cos(Math.PI / 6), S30 = 0.5, U = 12.5;
+    var C30 = ISO_C, S30 = 0.5, U = ISO_U;
     var P2 = [0, 0];
     var iso = function (x, y, z) { P2[0] = FW * 0.5 + (x - y) * C30 * U; P2[1] = FH * 0.56 + (x + y) * S30 * U - z * U; return P2; };
     var seg = function (x1, y1, z1, x2, y2, z2) { var p = iso(x1, y1, z1); fx.moveTo(p[0], p[1]); p = iso(x2, y2, z2); fx.lineTo(p[0], p[1]); };
@@ -230,14 +233,14 @@
     };
     /* conveyor runs along +x at y=6; gates at x positions */
     var GATES = [["PLAN", -9], ["BUILD", -3], ["CHECK", 3], ["SHIP", 9]];
-    var X0 = LX0, X1 = LX1, BY = 6;
+    var X0 = LX0, X1 = LX1, BY = BELT_Y;
     var smoke = [];
     for (var m = 0; m < 40; m++) smoke.push({ p: Math.random(), o: Math.random() * 6.28, s: 0.6 + Math.random() * 0.8 });
     var seed = 7;
     var FL = createLine(function () { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; });
     var ftime = 0;
     var drawCube = function (c) {
-      var yy = BY + c.lane * 1.6;
+      var yy = BY + c.lane * LANE;
       var hot = c.fl > 0 && Math.floor(c.fl * 8) % 2 === 0;
       var al = c.a < 1 ? Math.max(0, c.a) : 1;
       box(c.x - 0.5, yy - 0.5, 1, 1, 1, 1, hot ? "rgba(" + AM + "," + al + ")" : "rgba(" + BO + "," + (0.9 * al).toFixed(2) + ")", hot ? 1.6 : 1);
@@ -271,10 +274,10 @@
       line([[X0, BY - 1, 0], [X0, BY - 1, 1]], hair); line([[X1, BY + 1, 0], [X1, BY + 1, 1]], hair);
       var off = (t * 2) % 1.5;
       for (var s2 = X0 + off; s2 < X1; s2 += 1.5) line([[s2, BY - 1, 1], [s2, BY + 1, 1]], "rgba(" + BO + ",0.14)");
-      line([[3, BY + 2.6, 1], [-3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
-      line([[3, BY + 1, 1], [3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
-      line([[-3, BY + 1, 1], [-3, BY + 2.6, 1]], "rgba(" + AM + ",0.35)");
-      label("RETURN", 0, BY + 4.2, 1, "rgba(" + AM + ",0.8)");
+      line([[3, BY + LANE, 1], [-3, BY + LANE, 1]], "rgba(" + AM + ",0.35)");
+      line([[3, BY + 1, 1], [3, BY + LANE + 0.6, 1]], "rgba(" + AM + ",0.35)");
+      line([[-3, BY + 1, 1], [-3, BY + LANE + 0.6, 1]], "rgba(" + AM + ",0.35)");
+      label("RETURN", -1.5, BY + LANE + 2.4, 1, "rgba(" + AM + ",0.8)");
       for (var q = 0; q < GATES.length; q++) {
         var gx = GATES[q][1];
         line([[gx, BY - 1.6, 1], [gx, BY - 1.6, 5.2], [gx, BY + 1.6, 5.2], [gx, BY + 1.6, 1]], "rgba(" + AM + ",0.9)", 1.1);
