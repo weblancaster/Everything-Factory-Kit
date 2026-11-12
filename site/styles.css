@@ -1,7 +1,5 @@
 /* Mobile-first. Monochrome basalt + concrete, tungsten amber, bone. Sharp corners only. */
-:root{--basalt:#050608;--concrete:#0d0f13;--amber:#d99036;--bone:#e4dfd3;--bone-2:rgba(228,223,211,.72);
---hair:rgba(228,223,211,.1);--hair-2:rgba(228,223,211,.18);--glow:rgba(217,144,54,.14);
---sans:"Helvetica Neue",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+:root{--basalt:#050608;--concrete:#0d0f13;--amber:#d99036;--bone:#e4dfd3;--bone-2:rgba(228,223,211,.72);--hair:rgba(228,223,211,.1);--hair-2:rgba(228,223,211,.18);--glow:rgba(217,144,54,.14);--sans:"Helvetica Neue",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
 *{box-sizing:border-box;border-radius:0}
 html{background:var(--basalt)}
 body{margin:0;background:transparent;color:var(--bone);font:300 17px/1.65 var(--sans);overflow-x:hidden}
