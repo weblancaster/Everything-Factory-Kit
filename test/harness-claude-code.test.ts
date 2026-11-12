@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { cli, mkCtx } from "./helpers";
-import { buildClaudeCodeInstallPlan, evaluateClaudePreToolUse, roleSkill } from "../src/harness/adapters/claude-code";
+import { buildClaudeCodeInstallPlan, claudeCodeAdapter, evaluateClaudePreToolUse, roleSkill } from "../src/harness/adapters/claude-code";
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "harness", "claude-code", name), "utf8")) as {
@@ -49,6 +49,29 @@ function snapshotTree(root: string): Record<string, string> {
   return out;
 }
 
+function claudeInstallTargets(root: string): string[] {
+  const out = new Set<string>();
+  for (const integration of claudeCodeAdapter.integrations) {
+    for (const file of integration.files(root)) {
+      if (file.path.endsWith(".json")) {
+        const parsed = JSON.parse(file.content) as Record<string, unknown>;
+        for (const [topKey, topVal] of Object.entries(parsed)) {
+          if (topVal && typeof topVal === "object" && !Array.isArray(topVal)) {
+            for (const childKey of Object.keys(topVal as Record<string, unknown>)) {
+              out.add(`${file.path}#${topKey}.${childKey}`);
+            }
+            continue;
+          }
+          out.add(`${file.path}#${topKey}`);
+        }
+        continue;
+      }
+      out.add(file.path);
+    }
+  }
+  return [...out].sort();
+}
+
 describe("claude-code harness adapter", () => {
   test("H-1: fixture env drives efk harness --json detection source env", async () => {
     await withEnv({ EFK_HARNESS_ADAPTER: undefined, CLAUDECODE: "1" }, async () => {
@@ -67,7 +90,7 @@ describe("claude-code harness adapter", () => {
     });
   });
 
-  test("H-3: EFK_HARNESS_ADAPTER=claude-code efk harness install --dry-run keeps tree unchanged and planned paths match snapshot", async () => {
+  test("H-3: EFK_HARNESS_ADAPTER=claude-code efk harness install --dry-run lists settings key paths and role agent files in snapshot", async () => {
     const ctx = mkCtx();
     mkdirSync(join(ctx.root, ".factory"), { recursive: true });
     writeFileSync(join(ctx.root, ".factory", "efk.yaml"), "roles:\n  - id: engineer\n  - id: reviewer\n");
@@ -76,15 +99,12 @@ describe("claude-code harness adapter", () => {
     await withEnv({ EFK_HARNESS_ADAPTER: "claude-code" }, async () => {
       const res = await cli(ctx, "harness", "install", "--harness", "claude-code", "--dry-run");
       expect(res.code).toBe(0);
-      const body = JSON.parse(res.out) as { harness: string; installs: number; changed: number };
-      expect(body.harness).toBe("claude-code");
-      expect(body.installs).toBe(3);
-      expect(body.changed).toBe(0);
+      expect(JSON.parse(res.out)).toEqual({ harness: "claude-code", changed: 0, installs: 3 });
     });
 
-    const planned = buildClaudeCodeInstallPlan(["engineer", "reviewer"]).map((f) => f.path).join("\n");
+    const listed = claudeInstallTargets(ctx.root).join("\n");
     const snapshot = readFileSync(join(import.meta.dir, "fixtures", "harness", "claude-code", "install-dry-run.snapshot"), "utf8").trim();
-    expect(planned).toBe(snapshot);
+    expect(listed).toBe(snapshot);
     expect(snapshotTree(ctx.root)).toEqual(before);
   });
 
