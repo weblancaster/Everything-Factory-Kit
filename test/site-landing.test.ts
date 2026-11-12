@@ -8,7 +8,7 @@ const css = readFileSync(join(SITE, "styles.css"), "utf8");
 const body = html.slice(html.indexOf("<body"));
 const text = body.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ");
 
-describe("synthwave landing", () => {
+describe("luxury landing", () => {
   test("sections in order", () => {
     const ids = ["problem", "line", "features", "decisions", "uses", "finale"];
     const pos = ids.map((id) => body.indexOf(`id="${id}"`));
@@ -48,20 +48,54 @@ describe("synthwave landing", () => {
   });
 
   test("contrast", () => {
-    const tok = (n: string) => css.match(new RegExp(`--${n}:(#[0-9a-f]{6})`, "i"))![1]!;
-    const lum = (hex: string) => {
-      const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-        .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-      return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+    const tok = (n: string) => css.match(new RegExp(`--${n}:\\s*(#[0-9a-f]{6}|rgba\\([^)]*\\))`, "i"))![1]!;
+    const rgb = (v: string): number[] => v.startsWith("#") ? [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16)) : v.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+    const over = (fg: string, bg: string) => {
+      const a = fg.startsWith("#") ? 1 : Number(fg.match(/[\d.]+/g)![3]);
+      const f = rgb(fg), b = rgb(bg);
+      return f.map((c, i) => c * a + b[i]! * (1 - a));
     };
-    const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
-    for (const fg of ["ink", "ink-2", "ink-3"]) {
-      expect(ratio(tok(fg), tok("night"))).toBeGreaterThanOrEqual(4.5);
-      expect(ratio(tok(fg), tok("panel"))).toBeGreaterThanOrEqual(4.5);
-    }
-    // button text (--night) on both gradient stops
-    for (const bg of ["neon-pink", "neon-violet"]) expect(ratio(tok("night"), tok(bg))).toBeGreaterThanOrEqual(4.5);
-    // ghost button + nav link
-    expect(ratio(tok("neon-cyan"), tok("night"))).toBeGreaterThanOrEqual(4.5);
+    const lum = (c: number[]) => {
+      const l = c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * l[0]! + 0.7152 * l[1]! + 0.0722 * l[2]!;
+    };
+    const ratio = (fg: string, bg: string) => { const [x, y] = [lum(over(fg, bg)), lum(rgb(bg))].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05); };
+    for (const fg of ["bone", "bone-2"]) for (const bg of ["basalt", "concrete"]) expect(ratio(tok(fg), tok(bg))).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(tok("basalt"), tok("amber"))).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(tok("amber"), tok("basalt"))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("palette guard: monochrome + amber only", () => {
+    const ok = new Set(["#050608", "#0d0f13", "#d99036", "#e4dfd3", "#000", "#fff", "#000000", "#ffffff"]);
+    const hexes = (css.match(/#[0-9a-f]{3,8}\b/gi) ?? []).map((h) => h.toLowerCase());
+    expect(hexes.filter((h) => !ok.has(h))).toEqual([]);
+    const triples = new Set(["5,6,8", "13,15,19", "217,144,54", "228,223,211", "0,0,0"]);
+    const rgbas = [...css.matchAll(/rgba?\(([^)]*)\)/gi)].map((m) => m[1]!.split(",").slice(0, 3).map((x) => x.trim()).join(","));
+    expect(rgbas.filter((t) => !triples.has(t))).toEqual([]);
+    expect(css).not.toMatch(/\b(hsla?|oklch|lab)\(/i);
+  });
+
+  test("sharp corners only", () => {
+    const radii = [...css.matchAll(/border-radius:\s*([^;}]+)/g)].map((m) => m[1]!.trim());
+    expect(radii.filter((r) => r !== "0")).toEqual([]);
+  });
+
+  test("canvases + drone markup", () => {
+    expect(body).toMatch(/<canvas[^>]*class="atmos"[^>]*aria-hidden="true"|<canvas[^>]*aria-hidden="true"[^>]*class="atmos"/);
+    const vis = body.match(/<canvas[^>]*id="stack"[^>]*>/)?.[0] ?? "";
+    expect(vis).toContain('tabindex="0"');
+    expect(vis).toMatch(/aria-label="[^"]+"/);
+    expect(body).toMatch(/<button[^>]*id="drone"[^>]*aria-pressed="false"/);
+  });
+
+  test("AudioContext only created inside the click handler", () => {
+    const js = readFileSync(join(SITE, "atmos.js"), "utf8");
+    const start = js.indexOf("/* drone */");
+    expect(start).toBeGreaterThan(-1);
+    const drone = js.slice(start);
+    const click = drone.indexOf('addEventListener("click"');
+    expect(click).toBeGreaterThan(-1);
+    expect(drone.indexOf("AudioContext")).toBeGreaterThan(click);
+    expect(js.slice(0, start)).not.toContain("AudioContext");
   });
 });
