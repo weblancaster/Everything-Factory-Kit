@@ -18,6 +18,8 @@ export type PlanState = {
   plan_body: string | null;
   challenge_sha256: string | null;
   quote: string | null;
+  quote_sha256: string | null;
+  autonomous: boolean;
   review_verdict: "pass" | "fail" | null;
   reviewed_sha256: string | null;
   reviewer_model: string | null;
@@ -68,6 +70,8 @@ export function replay(events: readonly Envelope[]): Board {
     plan_body: null,
     challenge_sha256: null,
     quote: null,
+    quote_sha256: null,
+    autonomous: false,
     review_verdict: null,
     reviewed_sha256: null,
     reviewer_model: null,
@@ -97,6 +101,15 @@ export function replay(events: readonly Envelope[]): Board {
         approved_sha256: e.plan_sha256 ?? prev.approved_sha256,
         challenge_sha256: e.challenge_sha256 ?? null,
         quote: e.quote ?? null,
+        quote_sha256: e.quote_sha256 ?? null,
+        autonomous: e.autonomous === true,
+      };
+    }
+    if (e.event === "plan_autonomy_revoked" && e.plan_id) {
+      const prev = board.plans[e.plan_id] ?? defaultPlanState();
+      board.plans[e.plan_id] = {
+        ...prev,
+        autonomous: false,
       };
     }
     if (e.event === "plan_rejected" && e.plan_id) {

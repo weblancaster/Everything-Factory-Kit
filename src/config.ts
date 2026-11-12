@@ -36,6 +36,10 @@ export type NotifyConfig = {
   digest_at?: string;
 };
 
+export type AutonomyConfig = {
+  allow: boolean;
+};
+
 export type Config = {
   name: string;
   index?: string;
@@ -49,6 +53,7 @@ export type Config = {
   plan_review_resolved?: { lenses: ResolvedPlanReviewLens[] };
   tiers: { rules: TierRule[] };
   release: { command: string };
+  autonomy: AutonomyConfig;
   skills: SkillsConfig;
   verify: VerifyConfig;
   notify: NotifyConfig;
@@ -442,6 +447,20 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
   }
 
   const release = isObj(raw.release) && typeof raw.release.command === "string" ? raw.release.command : "";
+
+  let autonomyAllow = false;
+  if (raw.autonomy !== undefined) {
+    if (!isObj(raw.autonomy)) {
+      bad("CONFIG_INVALID", "autonomy must be a YAML mapping");
+    } else if (raw.autonomy.allow !== undefined) {
+      if (typeof raw.autonomy.allow !== "boolean") {
+        bad("CONFIG_INVALID", "autonomy.allow must be a boolean");
+      } else {
+        autonomyAllow = raw.autonomy.allow;
+      }
+    }
+  }
+
   if (problems.length) return { problems, config: null };
   return {
     problems,
@@ -462,6 +481,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       ...(plan_review ? { plan_review } : {}),
       tiers: { rules },
       release: { command: release },
+      autonomy: { allow: autonomyAllow },
       skills: {
         official_orgs,
         audit_cmd,

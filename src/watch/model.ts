@@ -130,6 +130,7 @@ const approvalLabel = (e: Envelope): string => {
 const LABELS: Record<EventName, (e: Envelope) => string> = {
   plan_added: (e) => `Plan ${e.plan_id ?? "(unknown)"} added`,
   plan_approved: (e) => `Plan ${e.plan_id ?? "(unknown)"} approved ${approvalLabel(e)}`,
+  plan_autonomy_revoked: (e) => `Plan ${e.plan_id ?? "(unknown)"} autonomy revoked`,
   plan_rejected: (e) => `Plan ${e.plan_id ?? "(unknown)"} rejected ${approvalLabel(e)}`,
   plan_reviewed: (e) => `Plan ${e.plan_id ?? "(unknown)"} review ${e.review_verdict ?? "(unknown)"}`,
   task_queued: (e) => `${e.task_id ?? "(task)"} queued for ${e.role ?? "worker"}`,

@@ -3,6 +3,7 @@ import pkg from "../package.json";
 import { auditFactory } from "./audit";
 import { apply } from "./commands/apply";
 import { approve } from "./commands/approve";
+import { autonomyOff } from "./commands/autonomy";
 import { compileWorkflows } from "./commands/compile-workflows";
 import { daemon, daemonResume, daemonStatus } from "./commands/daemon";
 import { installDaemonService, uninstallDaemonService } from "./commands/daemon-service";
@@ -145,6 +146,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "expect-version": { type: "string" }, "op-id": { type: "string" }, canary: { type: "boolean" }, adapter: { type: "string" }, once: { type: "boolean" }, history: { type: "boolean" },
           task: { type: "string" }, plan: { type: "string" }, force: { type: "boolean" }, since: { type: "string" }, all: { type: "boolean" },
           query: { type: "string" }, note: { type: "string" }, wide: { type: "boolean" }, candidate: { type: "string", multiple: true },
+          autonomous: { type: "boolean" },
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
@@ -201,10 +203,15 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(res);
         break;
       }
-      case "approve": out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm })); break;
+      case "approve": out(await approve(c, need(a, "plan id"), { byChat: values["by-chat"] ?? false, quote: values.quote, confirm: values.confirm, autonomous: values.autonomous })); break;
       case "audit": {
         const findings = auditFactory(c);
         out({ ok: findings.length === 0, findings });
+        break;
+      }
+      case "autonomy": {
+        if (a !== "off") throw new EfkError("USAGE", "usage: efk autonomy off <plan> [--reason <text>]", "Run `efk --help`.");
+        out(autonomyOff(c, need(b, "plan id"), { reason: values.reason }));
         break;
       }
       case "board": out(board(c)); break;

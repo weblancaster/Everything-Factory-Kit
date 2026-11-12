@@ -760,13 +760,16 @@ export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; qu
     const t = findByRun(tx, run);
     requireStatus(t, "verified_pass");
     assertPlanIntact(ctx, t.plan_id);
-    return { tier: t.tier, cfg: tx.cfg };
+    const plan = tx.board().plans[t.plan_id];
+    const autonomous = plan?.autonomous === true && plan.approved_sha256 !== null && plan.approved_sha256 === plan.latest_sha256;
+    return { tier: t.tier, cfg: tx.cfg, autonomous, planQuoteSha256: plan?.quote_sha256 ?? null };
   });
 
   let proof: ApprovalProof | null = null;
   const humanTier = pre.tier === "FOUNDER" || pre.tier === "HUMAN";
+  const autonomousRelease = humanTier && pre.autonomous;
   const what = `Release ${run}`;
-  if (humanTier) {
+  if (humanTier && !autonomousRelease) {
     if (opts.byChat) {
       proof = await humanApprovalProof(ctx, pre.cfg, `Release ${run} (tier ${pre.tier})?`, opts);
       assertConfirm(opts, releaseConfirm(ctx, run), what);
@@ -780,7 +783,7 @@ export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; qu
     const t = findByRun(tx, run);
     requireStatus(t, "verified_pass");
     assertPlanIntact(ctx, t.plan_id);
-    if (humanTier) assertConfirm(opts, releaseConfirm(ctx, run), what);
+    if (humanTier && !autonomousRelease) assertConfirm(opts, releaseConfirm(ctx, run), what);
     const cmd = tx.cfg.release.command;
     // Reserved for every release.command: 10 = already merged externally, 11 = head moved (needs reverify).
     const code = cmd
@@ -790,6 +793,7 @@ export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; qu
           stdio: "ignore",
         }).status ?? 1)
       : 0;
+    const releaseMeta = autonomousRelease ? { released_via: "autonomous" as const, quote_sha256: pre.planQuoteSha256 } : { quote_sha256: proof?.quote_sha256 };
     if (code === 10) {
       const verifiedHead = readVerifiedHeadSha(ctx, run) ?? readPrHeadSha(ctx, run);
       const mergedHead = readPrHeadSha(ctx, run);
@@ -800,23 +804,23 @@ export async function release(ctx: Ctx, run: string, opts: { byChat: boolean; qu
         head_matches: headMatches,
         error_code: headMatches ? null : "MERGED_UNVERIFIED_HEAD",
         approved_via: proof?.approved_via,
-        quote_sha256: proof?.quote_sha256,
+        ...releaseMeta,
       });
       return;
     }
     if (code === 11) {
-      tx.emit({ event: "reverify", ...base(t), status: "submitted" });
+      tx.emit({ event: "reverify", ...base(t), status: "submitted", ...releaseMeta });
       return;
     }
     if (code === 12) {
-      tx.emit({ event: "requeued", ...base(t), status: "queued", error_code: "MERGE_CONFLICT" });
+      tx.emit({ event: "requeued", ...base(t), status: "queued", error_code: "MERGE_CONFLICT", ...releaseMeta });
       return;
     }
     if (code !== 0) {
-      tx.emit({ event: "blocked", ...base(t), status: "blocked", error_code: "RELEASE_HOOK_FAILED" });
+      tx.emit({ event: "blocked", ...base(t), status: "blocked", error_code: "RELEASE_HOOK_FAILED", ...releaseMeta });
       throw new EfkError("RELEASE_HOOK_FAILED", `Release hook exited ${code}.`, "Fix the hook, then run `efk pending --json` and `efk unblock <task_id>` with the listed `--confirm` token.");
     }
-    tx.emit({ event: "released", ...base(t), status: "released", approved_via: proof?.approved_via, quote_sha256: proof?.quote_sha256 });
+    tx.emit({ event: "released", ...base(t), status: "released", approved_via: proof?.approved_via, ...releaseMeta });
   });
 }
 
