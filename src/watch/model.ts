@@ -158,6 +158,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   conflict_rejected: () => "State-version conflict rejected",
   plan_revised: (e) => `Plan ${e.plan_id ?? "(unknown)"} revised`,
   task_cancelled: (e) => `${e.task_id ?? "(task)"} cancelled`,
+  cancel_cleanup: (e) => `${e.task_id ?? "(task)"} cancel cleanup ${e.cleanup ?? "none"}`,
   workflow_imported: (e) => `Workflow imported: ${e.workflow_title ?? "(workflow)"}`,
   skill_proposed: (e) => `Skill proposed: ${e.skill_name ?? "(skill)"} for ${e.role ?? "(role)"}`,
   skill_approved: (e) => `Skill approved: ${e.skill_name ?? "(skill)"} for ${e.role ?? "(role)"}`,

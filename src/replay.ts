@@ -193,6 +193,7 @@ export function replay(events: readonly Envelope[]): Board {
     }
     const t = board.tasks[e.task_id];
     if (!t) continue;
+    if (t.status === "cancelled" && e.event !== "task_cancelled") continue;
     const prevStatus = t.status;
     if (e.tier) t.tier = e.tier;
     if (e.role) t.role = e.role;

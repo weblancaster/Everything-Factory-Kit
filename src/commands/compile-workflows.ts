@@ -241,6 +241,7 @@ export function compileWorkflows(workflowsPath: string, opts: CompileOpts = {}):
     rules: tierRules,
   };
   draftObj.release = {};
+  draftObj.cancel = {};
 
   const { problems } = validateConfig(draftObj);
   if (problems.length > 0) {

@@ -58,6 +58,9 @@ export function skillsAuditStatus(ctx: Ctx): SkillsAuditStatus {
 export function doctor(ctx: Ctx, serviceOpts?: DaemonServiceOptions): Finding[] {
   const cfg = loadConfig(ctx);
   const out: Finding[] = [{ level: "OK", code: "CONFIG_VALID", message: `${cfg.name}: ${cfg.roles.length} roles, ${cfg.checks.length} checks` }];
+  if (cfg.release.command.trim() !== "" && cfg.cancel.command.trim() === "") {
+    out.push({ level: "WARN", code: "CANCEL_HOOK_MISSING", message: "release.command is set but cancel.command is empty" });
+  }
   for (const [name, a] of Object.entries(cfg.adapters)) {
     if (a.mode !== "run" || !a.worker_cmd) continue;
     const cmd = a.worker_cmd.replaceAll("{root}", resolve(ctx.root)).replaceAll("{model}", a.model ?? "");

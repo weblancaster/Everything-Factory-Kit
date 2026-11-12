@@ -595,6 +595,9 @@ export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?
 export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
+    if (t.status === "cancelled") {
+      throw new EfkError("INVALID_STATE", `Task ${t.task_id} is cancelled.`, `If this worker already pushed after cleanup, re-run the cancel hook manually: EFK_TASK_ID=${t.task_id} EFK_RUN_IDS=\"${t.run_id ?? ""}\" bun factory/cancel.ts`);
+    }
     requireStatus(t, "claimed");
     assertPlanIntact(ctx, t.plan_id);
     assertContract(ctx, tx, t);
