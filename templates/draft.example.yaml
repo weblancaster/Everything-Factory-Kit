@@ -20,3 +20,5 @@ tiers:
   rules: []
 # Optional command run on release; `{}` keeps the factory draft-only.
 release: {}
+# Optional opt-in for plan-level autonomous release (`efk approve <plan> --autonomous`).
+autonomy: { allow: false }

@@ -14,6 +14,7 @@ export const ERROR_CODES = {
   APPROVAL_REFUSED: "Use chat approval (`--by-chat --quote ...`) when enabled, or run in a human terminal with `EFK_ACTOR=human:<you>`.",
   APPROVAL_REQUIRES_TTY: "Run the command in a real terminal session.",
   APPROVAL_STALE: "The item changed since it was shown. Re-run `efk pending --json`, show the human the new summary, and ask again.",
+  AUTONOMY_NOT_ALLOWED: "Set `autonomy.allow: true` in efk.yaml (or approve without `--autonomous`).",
   BASE_NOT_MAIN: "Retarget the PR to main and retry release.",
   BOARD_LOCKED: "Wait and retry, or run `efk unlock --force` if you are sure no worker is active.",
   CANARY_FAILED: "Fix adapter credentials/config and rerun `efk doctor --canary`.",
