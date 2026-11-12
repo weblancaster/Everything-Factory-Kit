@@ -198,6 +198,7 @@ describe("self-40 human command registry", () => {
     expect(human).toEqual([
       "apply <draft>",
       "approve <plan>",
+      "cancel <task_id>",
       "daemon resume <role|all|budget>",
       "reject <plan_id|run_id>",
       "release <run>",

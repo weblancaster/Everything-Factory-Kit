@@ -24,6 +24,7 @@ export type ApplyChanges = {
   approval?: { from: string; to: string };
   tiers?: { from: TierRule[]; to: TierRule[] };
   release?: { from: string; to: string };
+  cancel?: { from: string; to: string };
   plan_review?: { from: unknown; to: unknown };
   budgets?: { from: unknown; to: unknown };
 };
@@ -140,6 +141,9 @@ export function diffDraft(current: Config, draftCfg: Config): ApplyChanges {
   }
   if (current.release.command !== draftCfg.release.command) {
     changes.release = { from: current.release.command, to: draftCfg.release.command };
+  }
+  if (current.cancel.command !== draftCfg.cancel.command) {
+    changes.cancel = { from: current.cancel.command, to: draftCfg.cancel.command };
   }
   if (JSON.stringify(current.plan_review) !== JSON.stringify(draftCfg.plan_review)) {
     changes.plan_review = { from: current.plan_review, to: draftCfg.plan_review };

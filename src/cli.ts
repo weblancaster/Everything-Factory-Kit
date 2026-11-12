@@ -4,6 +4,7 @@ import { auditFactory } from "./audit";
 import { apply } from "./commands/apply";
 import { approve } from "./commands/approve";
 import { autonomyOff } from "./commands/autonomy";
+import { cancel } from "./commands/cancel";
 import { compileWorkflows } from "./commands/compile-workflows";
 import { configText, configView } from "./commands/config";
 import { daemon, daemonResume, daemonStatus } from "./commands/daemon";
@@ -178,6 +179,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     const interactive =
       (positionals[0] === "approve" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "apply" && !(values["by-chat"] ?? false) && (Boolean(values.confirm) || ctx.prompter.isInteractive())) ||
+      (positionals[0] === "cancel" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "daemon" && positionals[1] === "resume" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "reject" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "roles" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
@@ -225,6 +227,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "board": out(board(c)); break;
+      case "cancel": out(await cancel(c, need(a, "task id"), { reason: values.reason, byChat: values["by-chat"] ?? false, quote: values.quote })); break;
       case "compile-workflows":
         out(compileWorkflows(resolve(need(a, "workflows.md path")), {
           out: values.out,

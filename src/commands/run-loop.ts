@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { fpath, type Ctx } from "../ctx";
@@ -34,7 +34,7 @@ async function retryOnBoardLocked<T>(fn: () => T | Promise<T>): Promise<T> {
 }
 export type LoopRun = {
   run_id: string;
-  outcome: "submitted" | "verified" | "review_failed" | "blocked" | "timeout" | "worker_failed" | "invalid";
+  outcome: "submitted" | "verified" | "review_failed" | "blocked" | "timeout" | "worker_failed" | "invalid" | "cancelled";
   exit_code: number | null;
   error_code?: string;
   reason?: ReviewFailureReason;
@@ -71,6 +71,7 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
     };
     const n = next(runCtx, roleId) as { task: string | null; run_id?: string; capsule?: string };
     if (!n.task || !n.run_id || !n.capsule) return results;
+    const taskId = n.task;
 
     const dir = runDir(ctx, n.run_id);
     const cmd = interpolate(adapter.worker_cmd, {
@@ -91,9 +92,52 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
     const started = Date.now();
     const workerLogPath = resolve(fpath(ctx, "runs", n.run_id, "worker.log"));
     const workerLogOffset = existsSync(workerLogPath) ? statSync(workerLogPath).size : 0;
-    const w = await runWorker({ cmd, cwd: ctx.root, env, timeoutMs: cfg.budgets.wall_sec * 1000, graceMs: ctx.graceMs, logPath: workerLogPath });
+    const pidPath = fpath(ctx, "runs", n.run_id, "worker.pid");
+    writeFileSync(pidPath, "pending\n");
+
+    const statusBeforeSpawn = replay(readEvents(ctx)).tasks[taskId]?.status;
+    if (statusBeforeSpawn === "cancelled") {
+      if (existsSync(pidPath)) {
+        try {
+          unlinkSync(pidPath);
+        } catch {
+          /* noop */
+        }
+      }
+      results.push({ run_id: n.run_id, outcome: "cancelled", exit_code: null });
+      if (opts.once) return results;
+      continue;
+    }
+
+    let w;
+    try {
+      w = await runWorker({
+        cmd,
+        cwd: ctx.root,
+        env,
+        timeoutMs: cfg.budgets.wall_sec * 1000,
+        graceMs: ctx.graceMs,
+        logPath: workerLogPath,
+        onSpawnPid: (pid) => writeFileSync(pidPath, `${pid}\n`),
+        shouldStop: () => replay(readEvents(ctx)).tasks[taskId]?.status === "cancelled",
+      });
+    } finally {
+      if (existsSync(pidPath)) {
+        try {
+          unlinkSync(pidPath);
+        } catch {
+          /* noop */
+        }
+      }
+    }
     const durationMs = Math.max(0, Math.round(Date.now() - started));
     const usage = adapter.usage_log === "pi-json" ? usageFromPiLog(workerLogPath, workerLogOffset) : undefined;
+    const statusAfterWorker = replay(readEvents(ctx)).tasks[taskId]?.status;
+    if (w.stopped || statusAfterWorker === "cancelled") {
+      results.push({ run_id: n.run_id, outcome: "cancelled", exit_code: w.code });
+      if (opts.once) return results;
+      continue;
+    }
 
     if (role.stage === "VERIFY") {
       const review = join(dir, "review.json");

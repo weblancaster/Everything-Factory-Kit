@@ -53,6 +53,7 @@ export type Config = {
   plan_review_resolved?: { lenses: ResolvedPlanReviewLens[] };
   tiers: { rules: TierRule[] };
   release: { command: string };
+  cancel: { command: string };
   autonomy: AutonomyConfig;
   skills: SkillsConfig;
   verify: VerifyConfig;
@@ -447,6 +448,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
   }
 
   const release = isObj(raw.release) && typeof raw.release.command === "string" ? raw.release.command : "";
+  const cancel = isObj(raw.cancel) && typeof raw.cancel.command === "string" ? raw.cancel.command : "";
 
   let autonomyAllow = false;
   if (raw.autonomy !== undefined) {
@@ -481,6 +483,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       ...(plan_review ? { plan_review } : {}),
       tiers: { rules },
       release: { command: release },
+      cancel: { command: cancel },
       autonomy: { allow: autonomyAllow },
       skills: {
         official_orgs,

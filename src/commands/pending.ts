@@ -17,6 +17,7 @@ export type PendingItem = {
   command: string;
   autonomous_command?: string;
   reject_command?: string;
+  cancel_command?: string;
 };
 
 type PlanShape = { tier?: unknown; tasks?: { id?: unknown; rubric?: unknown[] }[] };
@@ -186,6 +187,7 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
   const board = replay(readEvents(ctx));
   const chat = cfg.approval === "chat";
   const tail = (confirm: string) => (chat ? ` --by-chat --quote "<human's exact words>" --confirm ${confirm}` : ` --confirm ${confirm}`);
+  const cancelTail = chat ? " --by-chat --quote \"<human's exact words>\"" : "";
   const items: PendingItem[] = [];
 
   for (const [id, p] of Object.entries(board.plans).sort(([a], [b]) => a.localeCompare(b))) {
@@ -233,6 +235,7 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
       summary: `status ${t.status}; attempts ${t.attempt}; last_error ${t.last_error ?? "(none)"}`,
       confirm,
       command: `efk unblock ${t.task_id}${tail(confirm)}`,
+      cancel_command: `efk cancel ${t.task_id} --reason "<why>"${cancelTail}`,
     });
   }
 
@@ -312,6 +315,7 @@ export function formatPending(r: { items: PendingItem[] }): string {
   if (r.items.length === 0) return "Nothing is waiting on a human.\n";
   return `${r.items.map((i) => {
     const reject = i.reject_command ? `\n  $ ${i.reject_command}` : "";
-    return `[${i.kind}] ${i.id} (confirm ${i.confirm})\n  ${i.summary}\n  $ ${i.command}${reject}`;
+    const cancel = i.cancel_command ? `\n  $ ${i.cancel_command}` : "";
+    return `[${i.kind}] ${i.id} (confirm ${i.confirm})\n  ${i.summary}\n  $ ${i.command}${reject}${cancel}`;
   }).join("\n")}\n`;
 }

@@ -14,6 +14,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "audit", args: "", flags: [], json: "findings JSON", supportsOpId: false, help: "audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt" },
   { verb: "autonomy", args: "off <plan>", flags: ["--reason <text>"], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "board", args: "", flags: [], json: "{state_version,plans,tasks}", supportsOpId: true },
+  { verb: "cancel", args: "<task_id>", flags: ["--reason <text>", "--by-chat", "--quote <text>"], json: "{\"ok\":true,\"was\":\"...\",\"cleanup\":\"done|failed|none\"}", supportsOpId: true, human: true },
   { verb: "compile-workflows", args: "<workflows.md>", flags: ["--out <draft.yaml>", "--name <factory name>"], json: "YAML text", supportsOpId: false },
   { verb: "config", args: "", flags: ["--json"], json: "{path,model:{value,source},autonomy:{default:{value,source}}}", supportsOpId: false },
   { verb: "daemon", args: "", flags: ["--once", "--interval <sec>"], json: "{ok:true}", supportsOpId: false, help: "daemon [--once] [--interval <sec>]   run supervised factory loop" },

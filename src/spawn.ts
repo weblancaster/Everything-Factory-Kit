@@ -1,7 +1,7 @@
 import { closeSync, openSync } from "node:fs";
 import { killProcessTree, spawnShell } from "./shell";
 
-export type WorkerResult = { code: number | null; timedOut: boolean };
+export type WorkerResult = { code: number | null; timedOut: boolean; stopped: boolean };
 
 /** Single-quotes a value for safe interpolation into a `sh -c` command. */
 export const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -32,7 +32,7 @@ export function filterEnv(parent: NodeJS.ProcessEnv, allow: readonly string[], e
  * Runs one platform shell command in its own process group with stdin = /dev/null and a hard wall clock.
  * On timeout: terminate the process tree; on POSIX SIGTERM then SIGKILL after graceMs.
  */
-export function runWorker(o: { cmd: string; cwd: string; env: Record<string, string>; timeoutMs: number; graceMs?: number; logPath?: string; platform?: NodeJS.Platform }): Promise<WorkerResult> {
+export function runWorker(o: { cmd: string; cwd: string; env: Record<string, string>; timeoutMs: number; graceMs?: number; logPath?: string; platform?: NodeJS.Platform; shouldStop?: () => boolean; onSpawnPid?: (pid: number) => void }): Promise<WorkerResult> {
   const out = o.logPath ? openSync(o.logPath, "a") : "ignore";
   return new Promise((done) => {
     const platform = o.platform ?? process.platform;
@@ -46,19 +46,37 @@ export function runWorker(o: { cmd: string; cwd: string; env: Record<string, str
       }
     };
     let timedOut = false;
+    let stopped = false;
+    let stopping = false;
     let hard: ReturnType<typeof setTimeout> | undefined;
-    const soft = setTimeout(() => {
-      timedOut = true;
+    const terminate = (markStopped: boolean) => {
+      if (stopping) return;
+      stopping = true;
+      if (markStopped) stopped = true;
       killGroup("SIGTERM");
       hard = setTimeout(() => killGroup("SIGKILL"), o.graceMs ?? 5000);
+    };
+    const soft = setTimeout(() => {
+      timedOut = true;
+      terminate(false);
     }, o.timeoutMs);
+    const poll = setInterval(() => {
+      if (!o.shouldStop) return;
+      try {
+        if (o.shouldStop()) terminate(true);
+      } catch {
+        /* ignore shouldStop errors */
+      }
+    }, 2000);
     const finish = (code: number | null) => {
       clearTimeout(soft);
+      clearInterval(poll);
       if (hard) clearTimeout(hard);
       killGroup("SIGKILL"); // stragglers that outlived the shell
       if (typeof out === "number") closeSync(out);
-      done({ code, timedOut });
+      done({ code, timedOut, stopped });
     };
+    if (child.pid) o.onSpawnPid?.(child.pid);
     child.on("error", () => finish(127));
     child.on("close", (code) => finish(code));
   });
