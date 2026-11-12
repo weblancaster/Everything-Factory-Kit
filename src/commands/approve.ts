@@ -10,10 +10,12 @@ import { sha256 } from "../hash";
 import { planConfirm } from "./pending";
 import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
 
-export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string; confirm?: string } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
+export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean; quote?: string; confirm?: string; autonomous?: boolean } = { byChat: false }): Promise<{ ok: true; duplicate?: true }> {
   // Preflight before founder challenge.
   if (needsMigrate(ctx)) throw new EfkError("LOG_NEEDS_MIGRATE", "This log is v1.", "Run `efk migrate` before mutating commands.");
   const cfg = loadConfig(ctx);
+  if (opts.autonomous && !cfg.autonomy.allow)
+    throw new EfkError("AUTONOMY_NOT_ALLOWED", "Autonomous approval is not enabled in this factory config.", "Set `autonomy: { allow: true }` in efk.yaml, then retry.");
   const events = readEvents(ctx);
   const board = replay(events);
   const planState = board.plans[planId];
@@ -40,6 +42,8 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
   return mutate(ctx, (tx) => {
     const latest = tx.board().plans[planId]?.latest_sha256 ?? null;
     assertConfirm(opts, planConfirm(tx.board(), planId, readPlanReviewBytes(ctx, planId, latest)), what);
+    if (opts.autonomous && !tx.cfg.autonomy.allow)
+      throw new EfkError("AUTONOMY_NOT_ALLOWED", "Autonomous approval is not enabled in this factory config.", "Set `autonomy: { allow: true }` in efk.yaml, then retry.");
     const plan = loadPlan(ctx, tx.cfg, planId);
     if (tx.cfg.plan_review?.required && !hasPassingPlanReview(tx.board(), planId))
       throw new EfkError("PLAN_NOT_REVIEWED", `Plan ${planId} does not have a passing independent review for its current content.`, `Run \`efk plan review ${planId}\` and address review blockers first.`);
@@ -54,6 +58,7 @@ export async function approve(ctx: Ctx, planId: string, opts: { byChat: boolean;
       challenge_sha256: proof.challenge_sha256,
       quote: proof.quote,
       plan_sha256,
+      autonomous: opts.autonomous === true,
     });
 
     const existingIds = new Set(Object.keys(tx.board().tasks).filter((id) => id.startsWith(`${planId}.`)));
