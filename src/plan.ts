@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { EfkError } from "./errors";
 import { parseYaml, type Config } from "./config";
-import { TIERS, readEvents, type Tier } from "./events";
+import { TIERS, normalizeTier, readEvents, type Tier } from "./events";
 import type { Ctx } from "./ctx";
 import { planPath } from "./state";
 import { replay } from "./replay";
@@ -23,7 +23,7 @@ export function parsePlan(text: string, cfg: Config): Plan {
   const raw = parseYaml(text, "plan");
   if (!isObj(raw) || typeof raw.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(raw.id)) throw bad("plan needs an id of letters, digits, - or _");
   const tier = raw.tier ?? "AUTO";
-  if (!(TIERS as readonly string[]).includes(String(tier))) throw bad("tier must be AUTO, REVIEWED, HUMAN or FOUNDER");
+  if (!(TIERS as readonly string[]).includes(String(tier))) throw bad("tier must be AUTO, REVIEWED, or HUMAN");
   if (!Array.isArray(raw.tasks) || raw.tasks.length === 0) throw bad("plan needs at least one task");
   const tasks: PlanTask[] = [];
   for (const t of raw.tasks) {
@@ -51,7 +51,7 @@ export function parsePlan(text: string, cfg: Config): Plan {
       ...(workflow !== undefined ? { workflow } : {}),
     });
   }
-  return { id: raw.id, tier: tier as Tier, tasks };
+  return { id: raw.id, tier: normalizeTier(tier as Tier), tasks };
 }
 
 export function loadPlan(ctx: Ctx, cfg: Config, planId: string): Plan {

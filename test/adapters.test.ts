@@ -441,7 +441,7 @@ describe("task probes: tamper, plan edit, replay, secrets, lineage, verifier iso
     expect(scrubString("xoxb-1234567890-123456789012-abcdef123456")).toBe("[REDACTED]");
   });
 
-  test("probe lineage cap: 2 failures -> blocked_founder", async () => {
+  test("probe lineage cap: 2 failures -> blocked_human", async () => {
     const ctx = await socialFactory(postWorkerWithRetryResponse(300)); // length 300 fails check
     const vf = join(ctx.root, "v.json");
     writeFileSync(vf, JSON.stringify({ criteria: [{ id: "R1", score: 1, citation: "post.txt:1" }] }));
@@ -454,7 +454,7 @@ describe("task probes: tamper, plan edit, replay, secrets, lineage, verifier iso
     // Attempt 2
     const r2 = JSON.parse((await cli(ctx, "run-loop", "--role", "writer", "--once")).out) as { runs: { run_id: string }[] };
     await cli(ctx, "verify", r2.runs[0]!.run_id, "--verdict", vf);
-    expect(board(ctx).tasks["s1.post"]?.status).toBe("blocked_founder");
+    expect(board(ctx).tasks["s1.post"]?.status).toBe("blocked_human");
     expect(board(ctx).tasks["s1.post"]?.attempt).toBe(2);
   });
 
@@ -528,14 +528,14 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
     writeFileSync(cfgPath, readFileSync(cfgPath, "utf8").replace(/"wall_sec": \d+/, '"wall_sec": 1'));
     expect((await loop(ctx, "--once")).runs[0]).toMatchObject({ error_code: "REVIEW_TIMEOUT", reason: "timeout" });
   });
-  test("AC-4: 2 crashes on one run -> blocked_founder REVIEW_FAILED_TWICE, loop exits 0", async () => {
+  test("AC-4: 2 crashes on one run -> blocked_human REVIEW_FAILED_TWICE, loop exits 0", async () => {
     const ctx = await verifyFactory("exit 1");
     const r = await cli(ctx, "run-loop", "--role", "brand-checker");
     expect(r.code).toBe(0);
     const runs = (JSON.parse(r.out) as Loop).runs;
     expect(runs[0]).toMatchObject({ outcome: "review_failed", error_code: "REVIEW_INVALID", reason: "exit_nonzero" });
     expect(runs[1]).toMatchObject({ outcome: "blocked", error_code: "REVIEW_FAILED_TWICE", reason: "exit_nonzero" });
-    expect(board(ctx).tasks["s1.post"]).toMatchObject({ status: "blocked_founder", last_error: "REVIEW_FAILED_TWICE", attempt: 1 });
+    expect(board(ctx).tasks["s1.post"]).toMatchObject({ status: "blocked_human", last_error: "REVIEW_FAILED_TWICE", attempt: 1 });
     expect(readEvents(ctx).filter((e) => e.event === "review_failed")).toHaveLength(2);
 
     const runId = runs[0]!.run_id;
@@ -597,11 +597,11 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
     expect(board(ctx).tasks["s1.post"]?.status).toBe("submitted");
     expect(board(ctx).tasks["s1.post"]?.attempt).toBe(2);
 
-    // Run reviewer loop: crashes twice on attempt 2 run -> blocked_founder with REVIEW_FAILED_TWICE
+    // Run reviewer loop: crashes twice on attempt 2 run -> blocked_human with REVIEW_FAILED_TWICE
     const r = await cli(ctx, "run-loop", "--role", "brand-checker");
     expect(r.code).toBe(0);
     const postTask = board(ctx).tasks["s1.post"];
-    expect(postTask?.status).toBe("blocked_founder");
+    expect(postTask?.status).toBe("blocked_human");
     expect(postTask?.last_error).toBe("REVIEW_FAILED_TWICE");
     expect(postTask?.attempt).toBe(2); // Unchanged at 2! Reviewer crash did not consume attempt
   });
@@ -676,7 +676,7 @@ describe("run-loop VERIFY roles (dogfood 2a)", () => {
     expect(r.code).toBe(0);
     const runs = (JSON.parse(r.out) as Loop).runs;
     expect(runs).toHaveLength(3); // 2 crashes for p1, 1 pass for p2
-    expect(board(ctx).tasks["s1.p1"]?.status).toBe("blocked_founder");
+    expect(board(ctx).tasks["s1.p1"]?.status).toBe("blocked_human");
     expect(board(ctx).tasks["s1.p1"]?.last_error).toBe("REVIEW_FAILED_TWICE");
     expect(board(ctx).tasks["s1.p2"]?.status).toBe("verified_pass");
   });

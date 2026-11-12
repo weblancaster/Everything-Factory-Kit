@@ -9,12 +9,12 @@ What the check proves (exit 0 = pass):
   email-rules: email.md is at most 120 words; has an unsubscribe line; contains
   prospect.json company; has no unresolved {{ template token.
 
-What needs FOUNDER:
-  Nothing is FOUNDER by default. Tasks by role `copywriter` are floored at REVIEWED.
-  Make the sequencer FOUNDER before wiring a real send.
+What needs HUMAN:
+  Nothing is HUMAN by default. Tasks by role `copywriter` are floored at REVIEWED.
+  Make the sequencer HUMAN before wiring a real send.
 
 Release is `true` (draft-only): replace it with a real publish/send command only after
-you have reviewed the factory with the founder.
+you have reviewed the factory with the owner.
 
 Run it:
   efk validate examples/<dir>/factory.yaml

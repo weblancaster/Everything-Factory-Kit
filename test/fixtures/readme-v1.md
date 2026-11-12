@@ -60,7 +60,7 @@ EFK builds itself through its own factory: see `docs/dogfood.md`.
 
 ## Known limit: the approval gate is not adversary-proof
 
-`efk approve` (and `efk release` for tier FOUNDER) requires stdin and stdout to be TTYs and a typed-back random 6-word phrase. It stops accidental self-approval. An agent that can open a pty and read the challenge can pass it. Accepted by the founder 2026-11-06; stronger approval (keychain) is not planned.
+`efk approve` (and `efk release` for tier HUMAN) requires stdin and stdout to be TTYs and a typed-back random 6-word phrase. It stops accidental self-approval. An agent that can open a pty and read the challenge can pass it. Accepted by the owner 2026-11-06; stronger approval (keychain) is not planned.
 
 ## Dev
 

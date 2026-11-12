@@ -19,10 +19,10 @@ const writeEvents = (path: string, events: Envelope[]) => {
 };
 
 describe("improve proposal", () => {
-  test("AC-1: id is unique per minute, tier FOUNDER, no hard-coded checks", () => {
+  test("AC-1: id is unique per minute, tier HUMAN, no hard-coded checks", () => {
     const p = proposal(at, "engineer", hot, [])!;
     expect(p.id).toBe("improve-20261108-2015");
-    expect(p.yaml).toContain("tier: FOUNDER");
+    expect(p.yaml).toContain("tier: HUMAN");
     expect(p.yaml).not.toContain("checks:");
   });
 
@@ -55,7 +55,7 @@ describe("improve proposal", () => {
     ])!;
     expect(p).not.toBeNull();
     const y = parseYaml(p.yaml, "t") as any;
-    expect(y.tier).toBe("FOUNDER");
+    expect(y.tier).toBe("HUMAN");
     const task = y.tasks[0];
     expect(task.description).toContain("## Human rejections");
     expect(task.description).toContain("- p1: scope too large");

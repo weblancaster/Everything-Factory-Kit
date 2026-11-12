@@ -5,7 +5,7 @@ import { COMMANDS } from "../src/commands/registry";
 import { readEvents } from "../src/events";
 import { sha256 } from "../src/hash";
 import { replay } from "../src/replay";
-import { cli, confirmFor, draft, errCode, mkCtx, writePlan } from "./helpers";
+import { cli, confirmFor, draft, env, errCode, mkCtx, writePlan } from "./helpers";
 
 const WORKER_VARS = ["EFK_RUN_ID", "EFK_CAPSULE_PATH"] as const;
 const saved = Object.fromEntries(WORKER_VARS.map((k) => [k, process.env[k]]));
@@ -82,13 +82,13 @@ describe("self-40 unblock + pending blocked", () => {
     expect(blockedItem?.summary).toContain("last_error RELEASE_HOOK_FAILED");
     expect(blockedItem?.confirm).toBe(sha256(`${taskId}\nblocked\n1\nRELEASE_HOOK_FAILED`).slice(0, 8));
 
-    expect((await cli(ctx, "unblock", taskId, "--by-chat", "--quote", "founder says retry release", "--confirm", blockedItem!.confirm)).code).toBe(0);
+    expect((await cli(ctx, "unblock", taskId, "--by-chat", "--quote", "human says retry release", "--confirm", blockedItem!.confirm)).code).toBe(0);
     const b = replay(readEvents(ctx));
     expect(b.tasks[taskId]?.status).toBe("verified_pass");
     const ev = readEvents(ctx).filter((e) => e.event === "unblocked").at(-1);
     expect(ev?.approved_via).toBe("chat");
-    expect(ev?.quote).toBe("founder says retry release");
-    expect(ev?.quote_sha256).toBe(sha256("founder says retry release"));
+    expect(ev?.quote).toBe("human says retry release");
+    expect(ev?.quote_sha256).toBe(sha256("human says retry release"));
     expect(ev?.challenge_sha256).toBeNull();
   });
 
@@ -102,13 +102,13 @@ describe("self-40 unblock + pending blocked", () => {
     expect(errCode(await cli(ctx, "unblock", taskId, "--by-chat", "--quote", "retry", "--confirm", "deadbeef"))).toBe("APPROVAL_STALE");
   });
 
-  test("blocked_founder unblock resets attempt_base (fresh budget) and reclaims the same task", async () => {
+  test("blocked_human unblock resets attempt_base (fresh budget) and reclaims the same task", async () => {
     const ctx = await factory("chat");
     await approvePlan(ctx);
     const a1 = await submitAttempt(ctx, false);
     expect(replay(readEvents(ctx)).tasks[a1.taskId]?.status).toBe("queued");
     await submitAttempt(ctx, false);
-    expect(replay(readEvents(ctx)).tasks[a1.taskId]?.status).toBe("blocked_founder");
+    expect(replay(readEvents(ctx)).tasks[a1.taskId]?.status).toBe("blocked_human");
 
     const token = await confirmFor(ctx, "blocked", a1.taskId);
     expect((await cli(ctx, "unblock", a1.taskId, "--by-chat", "--quote", "ok retry", "--confirm", token)).code).toBe(0);
@@ -119,6 +119,26 @@ describe("self-40 unblock + pending blocked", () => {
     const next = await cli(ctx, "next", "--role", "engineer", "--json");
     expect(next.code).toBe(0);
     expect((JSON.parse(next.out) as { task: string }).task).toBe(a1.taskId);
+  });
+
+  test("legacy blocked_founder still pending and unblockable", async () => {
+    const ctx = mkCtx();
+    expect((await cli(ctx, "init", "--from", draft(ctx, (d) => (d.approval = "chat")))).code).toBe(0);
+
+    writeFileSync(join(ctx.root, ".factory/events.jsonl"), [
+      env(1, "plan_added", { plan_id: "p1", tier: "FOUNDER" }),
+      env(2, "plan_approved", { plan_id: "p1", tier: "FOUNDER" }),
+      env(3, "task_queued", { plan_id: "p1", task_id: "p1.build", lineage_id: "p1.build", role: "engineer", status: "queued", tier: "FOUNDER" }),
+      env(4, "claimed", { plan_id: "p1", task_id: "p1.build", run_id: "p1.build-a1", lineage_id: "p1.build", role: "engineer", status: "claimed", tier: "FOUNDER", attempt: 1 }),
+      env(5, "blocked_founder", { plan_id: "p1", task_id: "p1.build", run_id: "p1.build-a1", lineage_id: "p1.build", role: "engineer", status: "blocked_founder", tier: "FOUNDER", attempt: 1, error_code: "REVIEW_FAILED_TWICE" }),
+    ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+    const pending = JSON.parse((await cli(ctx, "pending", "--json")).out) as { items: Array<{ kind: string; id: string; confirm: string }> };
+    const item = pending.items.find((i) => i.kind === "blocked" && i.id === "p1.build");
+    expect(item).toBeDefined();
+
+    expect((await cli(ctx, "unblock", "p1.build", "--by-chat", "--quote", "yes", "--confirm", item!.confirm)).code).toBe(0);
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("queued");
   });
 
   test("unblock can return blocked release tasks to verified_pass, then release succeeds", async () => {

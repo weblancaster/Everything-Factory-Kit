@@ -22,7 +22,7 @@ index: |
     `bun install --frozen-lockfile && bun run lint && bun run typecheck && bun test`.
     On pass it writes `.factory/runs/<run>/verified-head.json` with the gated head.
   - L2 rubric: the reviewer scores every criterion 1 or 0 with a non-empty citation.
-  - Tier: every engineer task is FOUNDER. Release needs the founder's yes, given in the AI session (`approval: chat`): the AI relays the exact words with `--quote` and the `efk pending` token with `--confirm`.
+  - Tier: every engineer task is HUMAN. Release needs the human's yes, given in the AI session (`approval: chat`): the AI relays the exact words with `--quote` and the `efk pending` token with `--confirm`.
 
   ## Retries
   On attempt 2, the producer capsule now includes a scrubbed `Previous attempt` summary from the prior run (failed L1 checks, failed L2 citations, or the prior terminal error code if no verdict), and if the prior `pr.json` has a branch, `.factory/runs/<run>/continue.json` records it so build worktrees can continue from `origin/<branch>` when that remote branch still exists.
@@ -83,7 +83,7 @@ roles:
     stage: RELEASE
     body: |
       # releaser
-      Run `efk release <run>` for a verified_pass task only after the founder has said yes.
+      Run `efk release <run>` for a verified_pass task only after the human has said yes.
       The release hook merges the PR. Read `.factory/runs/<run>/release.log` and report the outcome.
       A stacked PR waits until its parent merges and the PM retargets it to `main`.
 adapters:
@@ -112,5 +112,5 @@ budgets: { claim_ttl_sec: 7200, wall_sec: 2700 }
 plan_review: { adapter: pi-plan-review, required: true }
 tiers:
   rules:
-    - { match: { role: engineer }, min_tier: FOUNDER }
+    - { match: { role: engineer }, min_tier: HUMAN }
 release: { command: "bun factory/release.ts" }

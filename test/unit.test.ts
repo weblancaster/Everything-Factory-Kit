@@ -664,7 +664,7 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
     await cli(ctx, "submit", run_id);
     expect(JSON.parse((await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"))).out).pass).toBe(false);
   });
-  test("2 x verified_fail -> blocked_founder and next skips it", async () => {
+  test("2 x verified_fail -> blocked_human and next skips it", async () => {
     const ctx = await started();
     for (const n of [1, 2]) {
       const { run_id } = await pull(ctx);
@@ -678,7 +678,7 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
       await cli(ctx, "submit", run_id);
       await cli(ctx, "verify", run_id, "--verdict", verdictFile(ctx, 1, "ok"));
     }
-    expect(task(ctx).status).toBe("blocked_founder");
+    expect(task(ctx).status).toBe("blocked_human");
     expect((await pull(ctx)).task).toBeNull();
   });
   test("verifier capsule never contains producer progress", async () => {
@@ -693,12 +693,12 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
     expect(cap).not.toContain("Notes go in progress.md");
     expect(cap).toContain("test-report.json");
   });
-  test("tier floor: plan AUTO + role rule FOUNDER -> board tier FOUNDER", async () => {
+  test("tier floor: plan AUTO + role rule FOUNDER -> board tier HUMAN", async () => {
     const ctx = mkCtx();
     await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "FOUNDER" }] })));
     await cli(ctx, "plan", "add", writePlan(ctx));
     await cli(ctx, "approve", "p1");
-    expect(task(ctx).tier).toBe("FOUNDER");
+    expect(task(ctx).tier).toBe("HUMAN");
   });
   test("tier floor: plan AUTO + role rule HUMAN -> board tier HUMAN", async () => {
     const ctx = mkCtx();
@@ -719,7 +719,7 @@ describe("verdict (AC-9), lineage (AC-11), isolation (AC-12), tier (AC-10)", () 
     await cli(ctx, "init", "--from", draft(ctx, (d) => (d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "REVIEWED" }] })));
     await cli(ctx, "plan", "add", writePlan(ctx, "p.yaml", (s) => s.replace("tier: AUTO", "tier: FOUNDER")));
     await cli(ctx, "approve", "p1");
-    expect(task(ctx).tier).toBe("FOUNDER");
+    expect(task(ctx).tier).toBe("HUMAN");
   });
   test("FOUNDER release needs the challenge", async () => {
     const ctx = mkCtx({ prompter: fakePrompter(() => "wrong") });

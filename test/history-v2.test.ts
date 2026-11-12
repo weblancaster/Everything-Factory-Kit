@@ -248,18 +248,18 @@ describe("history/v2 behaviors", () => {
     expect(events.some((e) => e.event === "LOCK_RECOVERED")).toBe(false);
   }, 60000);
 
-  test("AC-5: blocked_founder resumes only on revised plan and resets budget via attempt_base", async () => {
+  test("AC-5: blocked_human resumes only on revised plan and resets budget via attempt_base", async () => {
     const { ctx, plan } = await setupResumeCtx();
 
     const a1 = await failVerifyAttempt(ctx);
     const a2 = await failVerifyAttempt(ctx);
     expect(a1.endsWith("-a1")).toBe(true);
     expect(a2.endsWith("-a2")).toBe(true);
-    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_founder");
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_human");
 
     const same = await cli(ctx, "approve", "p1");
     expect(same.code).toBe(0);
-    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_founder");
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_human");
 
     writeFileSync(
       plan,
@@ -289,7 +289,7 @@ describe("history/v2 behaviors", () => {
     expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("queued");
 
     await failVerifyAttempt(ctx);
-    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_founder");
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_human");
   });
 
   test("AC-5b: review_failed budget resets after revised plan re-approval", async () => {
@@ -298,7 +298,7 @@ describe("history/v2 behaviors", () => {
     await submitRun(ctx, a1.run_id);
     reviewFailed(ctx, a1.run_id, "REVIEW_INVALID");
     reviewFailed(ctx, a1.run_id, "REVIEW_INVALID");
-    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_founder");
+    expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("blocked_human");
 
     writeFileSync(
       plan,

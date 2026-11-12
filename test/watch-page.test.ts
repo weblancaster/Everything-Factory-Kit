@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PAGE, defaultTab, renderRows, type TabId } from "../src/watch/page";
+import { PAGE, defaultTab, releaseGateWaiting, renderRows, type TabId } from "../src/watch/page";
 
 type Row = {
   task_id: string;
@@ -139,7 +139,13 @@ describe("watch page", () => {
     expect(PAGE).toContain("overflow-x:auto");
   });
 
-  test("AC-7 no external urls", () => {
+  test("AC-7 release gate accepts human_release and founder_release", () => {
+    expect(releaseGateWaiting([{ id: "human_release", waiting: ["t1"] }])).toEqual(["t1"]);
+    expect(releaseGateWaiting([{ id: "founder_release", waiting: ["t2"] }])).toEqual(["t2"]);
+    expect(releaseGateWaiting([])).toEqual([]);
+  });
+
+  test("AC-7b no external urls", () => {
     expect(PAGE).not.toMatch(/<link\s+rel="stylesheet"/i);
     expect(PAGE).not.toMatch(/@import/i);
     expect(PAGE).not.toMatch(/(?:src|href)="https?:\/\//i);

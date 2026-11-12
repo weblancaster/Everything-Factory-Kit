@@ -10,12 +10,12 @@ What the check proves (exit 0 = pass):
   has no $<digit> amount unless ticket.json refund_approved is true; mentions no
   email address other than support@.
 
-What needs FOUNDER:
+What needs HUMAN:
   Every task by role `refund-agent` (triage routes refund tickets to that role).
   Content-based rules are not expressible, so the role is the gate.
 
 Release is `true` (draft-only): replace it with a real publish/send command only after
-you have reviewed the factory with the founder.
+you have reviewed the factory with the owner.
 
 Run it:
   efk validate examples/<dir>/factory.yaml

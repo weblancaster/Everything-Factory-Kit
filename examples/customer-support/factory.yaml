@@ -13,7 +13,7 @@ checks:
 budgets: { claim_ttl_sec: 3600 }
 tiers:
   rules:
-    - { match: { role: "refund-agent" }, min_tier: FOUNDER }
+    - { match: { role: "refund-agent" }, min_tier: HUMAN }
 verify:
   citations: artifact
 release: {}

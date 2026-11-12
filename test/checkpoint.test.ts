@@ -294,7 +294,7 @@ describe("self-84 checkpoint reviews", () => {
     });
     expect((await cli(two, "submit", s3.run_id)).code).toBe(0);
     expect((await cli(two, "verify", s3.run_id, "--verdict", writeVerdict(two, "ac6b-3", [{ id: "AC-1", score: 1, citation: "ok" }, { id: "AC-2", score: 0, citation: "fail" }]))).code).toBe(0);
-    expect(status(two)).toBe("blocked_founder");
+    expect(status(two)).toBe("blocked_human");
   });
 
   test("AC-7: checkpoint-passed tasks do not become verified_pass and do not appear as release pending items", async () => {
