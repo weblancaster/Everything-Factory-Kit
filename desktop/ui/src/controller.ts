@@ -37,8 +37,10 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
   let update: UpdateBanner = { state: "none" };
   let applyingUpdate = false;
   let updateAvailableBuild: number | null = null;
+  let currentViewName: View["name"] = "noop";
 
   function show(view: View): void {
+    currentViewName = view.name;
     root.innerHTML = withUpdateBanner(render(view), update);
   }
 
@@ -176,6 +178,7 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
     }
     if (action === "copy-prompt" || action === "copy-prompt-again") {
       await navigator.clipboard.writeText(promptText);
+      startedAt = clock.now();
       show({ name: "connect-copied" });
       return;
     }
@@ -219,6 +222,8 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
 
     if (waitPollId) clock.clearInterval(waitPollId);
     waitPollId = clock.setInterval(async () => {
+      if (currentViewName !== "connect-copied" && currentViewName !== "waiting") return;
+
       const elapsed = clock.now() - startedAt;
       if (elapsed >= WAIT_TIMEOUT_MS) {
         show({
@@ -227,21 +232,28 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
           folderHint: "Open folder",
           doctor: "efk doctor",
         });
+        if (waitPollId) {
+          clock.clearInterval(waitPollId);
+          waitPollId = null;
+        }
         return;
       }
-      if (root.innerHTML.includes("Waiting for your factory")) {
-        show({ name: "waiting", elapsed: mmss(elapsed) });
-      }
+
+      show({ name: "waiting", elapsed: mmss(elapsed) });
       const rows = await loadFactories();
       const first = rows.find((x) => x.valid && !x.missing);
-      if (first) {
-        selected = first;
-        const status = await api.daemon_status(first.id);
-        if (!status.running) {
-          show({ name: "factory-not-running", root: first.root });
-        } else {
-          await openDashboard(first.id);
-        }
+      if (!first) return;
+
+      if (waitPollId) {
+        clock.clearInterval(waitPollId);
+        waitPollId = null;
+      }
+      selected = first;
+      const status = await api.daemon_status(first.id);
+      if (!status.running) {
+        show({ name: "factory-not-running", root: first.root });
+      } else {
+        await openDashboard(first.id);
       }
     }, 2_000);
 
