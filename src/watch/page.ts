@@ -177,7 +177,7 @@ export const PAGE = String.raw`<!doctype html>
     .activity-day { margin:10px 0 0; color:var(--bone-2); font-size:12px; }
     .activity-row { display:flex; gap:8px; border-top:1px solid var(--hair-2); padding:6px 0; cursor:pointer; }
     .models table td,.models table th { padding:6px; }
-    .drawer-backdrop { position:fixed; inset:0; background:var(--overlay); display:none; align-items:flex-end; justify-content:flex-end; }
+    .drawer-backdrop { position:fixed; inset:0; background:color-mix(in srgb, var(--basalt) 65%, transparent); display:none; align-items:flex-end; justify-content:flex-end; }
     .drawer { width:min(760px,100%); height:min(100%,100vh); background:var(--concrete); border-left:1px solid var(--hair-2); padding:12px; overflow:auto; }
     .drawer-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
     .btn { background:transparent; color:var(--bone); border:1px solid var(--hair-2); border-radius:var(--radius); padding:6px 10px; cursor:pointer; }
