@@ -12,6 +12,8 @@ main { min-height: 100vh; padding: 24px; }
 .stepper { display: flex; gap: 8px; flex-wrap: wrap; }
 .empty { text-align: center; }
 .banner-error { border-color: var(--rose); }
+.banner-update { border-color: var(--teal); margin-bottom: 12px; }
+.text-muted { color: var(--silver); font-size: 0.9em; }
 .spinner { width: 16px; height: 16px; border-radius: 999px; border: 2px solid var(--hair-2); border-top-color: var(--teal); animation: spin 1s linear infinite; }
 .row { display: grid; grid-template-columns: 1fr; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }

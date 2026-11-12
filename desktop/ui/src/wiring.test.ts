@@ -83,3 +83,22 @@ test("AC-6b: all tauri commands are pub async fn and capability/build constraint
   const buildRs = readFileSync(join(repo, "src-tauri", "build.rs"), "utf8");
   expect(buildRs).not.toContain("AppManifest");
 });
+
+test("AC-1: ALLOW_LIST exact 10 includes update commands and handler wiring", () => {
+  const lib = readFileSync(join(tauriSrc, "lib.rs"), "utf8");
+  const allow = lib.match(/pub const ALLOW_LIST: \[&str; (\d+)\] = \[(.*?)\];/s);
+  expect(allow).toBeTruthy();
+  expect(Number(allow?.[1])).toBe(10);
+  expect(allow?.[2]).toContain('"update_check"');
+  expect(allow?.[2]).toContain('"update_apply"');
+
+  expect(lib).toContain("pub async fn update_check");
+  expect(lib).toContain("pub async fn update_apply");
+  expect(lib).toContain("app_commands::update_check");
+  expect(lib).toContain("app_commands::update_apply");
+
+  const buildRs = readFileSync(join(repo, "src-tauri", "build.rs"), "utf8");
+  const caps = readFileSync(join(repo, "src-tauri", "capabilities", "main.json"), "utf8");
+  expect(buildRs.length).toBeGreaterThan(0);
+  expect(caps).toContain("core:default");
+});

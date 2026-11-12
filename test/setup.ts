@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.EFK_NOTIFY = "off";
+process.env.EFK_NO_PUBLISH = "1";
 delete process.env.EFK_USER_CONFIG;
 process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "efk-test-xdg-"));
 

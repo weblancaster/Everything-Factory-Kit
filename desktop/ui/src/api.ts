@@ -23,6 +23,18 @@ export type DaemonStatus = {
   interval_sec?: number;
 };
 
+export type UpdateCheck = {
+  current: { build_num: number; sha: string };
+  available: null | { build_num: number; sha: string; published_at: string };
+};
+
+export type UpdateApply = {
+  applied_build: number;
+  restarted: string[];
+  deferred: string[];
+  warnings: Array<{ step: number; code: string; message: string }>;
+};
+
 export interface Api {
   install_self(): Promise<{ path: string; version: string; sha256: string; changed: boolean; on_path: boolean; quarantined: boolean }>;
   guide(harness: string): Promise<string>;
@@ -32,6 +44,8 @@ export interface Api {
   watch_start(id: string): Promise<{ port: number }>;
   watch_stop(id: string): Promise<{ ok: boolean }>;
   reassign_port(id: string): Promise<{ ok: boolean; id?: string; watch_port?: number }>;
+  update_check?(): Promise<UpdateCheck>;
+  update_apply?(): Promise<UpdateApply>;
 }
 
 export const tauriApi: Api = {
@@ -43,4 +57,6 @@ export const tauriApi: Api = {
   watch_start: (id) => invoke("watch_start", { id }),
   watch_stop: (id) => invoke("watch_stop", { id }),
   reassign_port: (id) => invoke("reassign_port", { id }),
+  update_check: () => invoke("update_check"),
+  update_apply: () => invoke("update_apply"),
 };

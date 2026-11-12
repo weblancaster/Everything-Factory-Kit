@@ -230,3 +230,111 @@ test("AC-11: factories list pill text and open disabled for missing/invalid", as
   expect(root.innerHTML).toContain("Invalid");
   expect(root.innerHTML).toContain("disabled");
 });
+
+test("AC-8: update_check runs on start and at 30m; update_apply single-flight and retry", async () => {
+  const api = makeApi() as any;
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  class TimedClock {
+    nowMs = 0;
+    jobs: Array<{ ms: number; fn: () => void | Promise<void>; elapsed: number }> = [];
+    now() { return this.nowMs; }
+    setInterval(fn: () => void, ms: number): unknown { this.jobs.push({ ms, fn, elapsed: 0 }); return this.jobs.length; }
+    clearInterval() {}
+    async tick(ms: number) {
+      this.nowMs += ms;
+      for (const job of this.jobs) {
+        job.elapsed += ms;
+        if (job.elapsed >= job.ms) {
+          job.elapsed = 0;
+          await job.fn();
+        }
+      }
+    }
+  }
+  const clock = new TimedClock();
+
+  let checkCount = 0;
+  api.update_check = async () => { checkCount += 1; return { current: { build_num: 1, sha: "a" }, available: { build_num: 42, sha: "b", published_at: "x" } }; };
+
+  let applyCount = 0;
+  let failFirst = true;
+  let releaseFirst: (() => void) | null = null;
+  api.update_apply = async () => {
+    applyCount += 1;
+    if (failFirst) {
+      failFirst = false;
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      throw { code: "COMMAND_FAILED", message: "oops" };
+    }
+    return { applied_build: 42, restarted: [], deferred: ["f1"], warnings: [] };
+  };
+
+  let restarted = 0;
+  (globalThis as any).__efk_restart_app = async () => { restarted += 1; };
+
+  const controller = createController(api, clock as unknown as any, root as unknown as HTMLElement);
+  await controller.start();
+  expect(checkCount).toBe(1);
+
+  await clock.tick(29 * 60 * 1000);
+  expect(checkCount).toBe(1);
+  await clock.tick(60 * 1000);
+  expect(checkCount).toBe(2);
+
+  const c1 = root.click("update-now");
+  const c2 = root.click("update-now");
+  expect(applyCount).toBe(1);
+  releaseFirst?.();
+  await c1;
+  await c2;
+  expect(root.innerHTML).toContain("Retry");
+
+  await root.click("update-now");
+  expect(applyCount).toBe(2);
+  expect(restarted).toBe(1);
+});
+
+test("AC-8: factories() is called again every 60s while app is open", async () => {
+  const api = makeApi() as any;
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  class MinuteClock {
+    nowMs = 0;
+    jobs: Array<{ ms: number; fn: () => void | Promise<void>; elapsed: number }> = [];
+    now() { return this.nowMs; }
+    setInterval(fn: () => void, ms: number): unknown { this.jobs.push({ ms, fn, elapsed: 0 }); return this.jobs.length; }
+    clearInterval() {}
+    async tick(ms: number) {
+      this.nowMs += ms;
+      for (const job of this.jobs) {
+        job.elapsed += ms;
+        if (job.elapsed >= job.ms) {
+          job.elapsed = 0;
+          await job.fn();
+        }
+      }
+    }
+  }
+  const clock = new MinuteClock();
+
+  let factoriesCalls = 0;
+  api.factories = async function () {
+    factoriesCalls += 1;
+    return { factories: this.factoriesRows as any, factories_path: "/tmp/f" };
+  };
+  api.update_check = async () => ({ current: { build_num: 1, sha: "a" }, available: null });
+
+  const controller = createController(api, clock as unknown as any, root as unknown as HTMLElement);
+  await controller.start();
+  const atStart = factoriesCalls;
+  await clock.tick(59_000);
+  const before60 = factoriesCalls;
+  expect(before60).toBeGreaterThanOrEqual(atStart);
+  await clock.tick(1_000);
+  expect(factoriesCalls).toBeGreaterThan(before60);
+});

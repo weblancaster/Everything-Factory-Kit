@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { render } from "./screens";
+import { withUpdateBanner, type View } from "./screens";
 
 test("AC-7: install-not-installed screen copy", () => {
   const html = render({ name: "install-not-installed" });
@@ -115,4 +116,56 @@ test("AC-8: dynamic values are HTML escaped", () => {
   const html = render({ name: "dashboard-watch-failed", error: payload });
   expect(html).not.toContain(payload);
   expect(html).toContain("&lt;img src=x onerror=1&gt;");
+});
+
+test("AC-7: update banner copy for available, applying, failed, and escaped error", () => {
+  const base = render({ name: "connect-pick" });
+  const available = withUpdateBanner(base, { state: "available", buildNum: 42 });
+  expect(available).toContain("Update available (build 42).");
+  expect(available).toContain("Update now");
+
+  const applying = withUpdateBanner(base, { state: "applying", buildNum: 42 });
+  expect(applying).toContain("Updating…");
+  expect(applying).toContain("disabled");
+
+  const failed = withUpdateBanner(base, { state: "failed", message: '<img src=x onerror=1>', buildNum: 42 });
+  expect(failed).toContain("Update failed: &lt;img src=x onerror=1&gt;");
+  expect(failed).toContain("Retry");
+});
+
+test("AC-7: restart pending row copy appears", () => {
+  const html = render({
+    name: "factories-list",
+    rows: [{ id: "a", name: "n", root: "/r", pill: "Running", openDisabled: false, restartPending: true }],
+  });
+  expect(html).toContain("Restart pending: a build is running.");
+});
+
+test("AC-7: withUpdateBanner wraps all 19 screen states", () => {
+  const states: View[] = [
+    { name: "install-not-installed" },
+    { name: "install-installing" },
+    { name: "install-installed", version: "1", path: "/p" },
+    { name: "install-failed", error: "e" },
+    { name: "install-quarantined", path: "/p" },
+    { name: "connect-pick" },
+    { name: "connect-prompt", prompt: "p" },
+    { name: "connect-copied" },
+    { name: "waiting", elapsed: "00:01" },
+    { name: "waiting-timeout", prompt: "p", folderHint: "Open folder", doctor: "efk doctor" },
+    { name: "factory-not-running", root: "/r" },
+    { name: "factories-empty" },
+    { name: "factories-list", rows: [{ id: "a", name: "n", root: "/r", pill: "Running", openDisabled: false }] },
+    { name: "dashboard-loading" },
+    { name: "dashboard-live", nameText: "n" },
+    { name: "dashboard-port-conflict", port: 1 },
+    { name: "dashboard-watch-failed", error: "e" },
+    { name: "dashboard-daemon-down" },
+    { name: "noop" },
+  ];
+
+  for (const state of states) {
+    const wrapped = withUpdateBanner(render(state), { state: "available", buildNum: 42 });
+    expect(wrapped).toContain("Update available (build 42).");
+  }
 });

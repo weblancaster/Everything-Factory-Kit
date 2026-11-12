@@ -7,6 +7,12 @@ export function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
+export type UpdateBanner =
+  | { state: "none" }
+  | { state: "available"; buildNum: number }
+  | { state: "applying"; buildNum: number }
+  | { state: "failed"; message: string; buildNum: number | null };
+
 export type View =
   | { name: "install-not-installed" }
   | { name: "install-installing" }
@@ -20,7 +26,7 @@ export type View =
   | { name: "waiting-timeout"; prompt: string; folderHint: string; doctor: string }
   | { name: "factory-not-running"; root: string }
   | { name: "factories-empty" }
-  | { name: "factories-list"; rows: Array<{ name: string; root: string; pill: string; openDisabled: boolean; id: string }> }
+  | { name: "factories-list"; rows: Array<{ name: string; root: string; pill: string; openDisabled: boolean; id: string; restartPending?: boolean }> }
   | { name: "dashboard-loading" }
   | { name: "dashboard-live"; nameText: string }
   | { name: "dashboard-port-conflict"; port: number }
@@ -29,6 +35,23 @@ export type View =
   | { name: "noop" };
 
 const header = `<header class="header"><strong>EFK</strong> · <button class="btn" data-action="show-factories">Factories</button></header>`;
+
+function updateBannerHtml(update: UpdateBanner): string {
+  if (update.state === "none") return "";
+  if (update.state === "available") {
+    return `<section class="panel banner-update"><p>Update available (build ${update.buildNum}).</p><button class="btn btn-primary" data-action="update-now">Update now</button></section>`;
+  }
+  if (update.state === "applying") {
+    return `<section class="panel banner-update"><p>Updating…</p><button class="btn btn-primary" data-action="update-now" disabled>Update now</button></section>`;
+  }
+  return `<section class="panel banner-error"><p>Update failed: ${escapeHtml(update.message)}</p><button class="btn" data-action="update-now">Retry</button></section>`;
+}
+
+export function withUpdateBanner(viewHtml: string, update: UpdateBanner): string {
+  const banner = updateBannerHtml(update);
+  if (!banner) return viewHtml;
+  return `${banner}${viewHtml}`;
+}
 
 export function render(view: View): string {
   switch (view.name) {
@@ -58,9 +81,10 @@ export function render(view: View): string {
       return `${header}<section class="panel empty"><p>No factories yet.</p><button class="btn" data-action="setup-factory">Set up a factory</button></section>`;
     case "factories-list":
       return `${header}<section class="panel">${view.rows
-        .map(
-          (row) => `<div class="row"><strong>${escapeHtml(row.name)}</strong><div>${escapeHtml(row.root)}</div><span class="pill">${escapeHtml(row.pill)}</span><button class="btn" data-action="open-${escapeHtml(row.id)}" ${row.openDisabled ? "disabled" : ""}>Open</button></div>`,
-        )
+        .map((row) => {
+          const pending = row.restartPending ? `<div class="text-muted">Restart pending: a build is running.</div>` : "";
+          return `<div class="row"><strong>${escapeHtml(row.name)}</strong><div>${escapeHtml(row.root)}</div><span class="pill">${escapeHtml(row.pill)}</span>${pending}<button class="btn" data-action="open-${escapeHtml(row.id)}" ${row.openDisabled ? "disabled" : ""}>Open</button></div>`;
+        })
         .join("")}</section>`;
     case "dashboard-loading":
       return `${header}<section class="panel"><p>Opening dashboard…</p></section>`;

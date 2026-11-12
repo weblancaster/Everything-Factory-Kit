@@ -1,5 +1,6 @@
 mod paths;
 mod runner;
+mod update;
 mod watch;
 
 use paths::{capture_login_shell_path, child_path_for, installed_efk_path_for, sidecar_path_from_current_exe};
@@ -13,6 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::Manager;
+use update::{apply_value, check_value, current_build, retry_pending_restarts, Platform};
 use watch::{load_watchers, poll_identity, reap_watchers, save_watchers, ProcessTable, RealProcessTable, WatchRecord};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -59,7 +61,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 8] = [
+pub const ALLOW_LIST: [&str; 10] = [
     "install_self",
     "guide",
     "factories",
@@ -68,6 +70,8 @@ pub const ALLOW_LIST: [&str; 8] = [
     "watch_start",
     "watch_stop",
     "reassign_port",
+    "update_check",
+    "update_apply",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -186,8 +190,10 @@ struct AppCtx {
     runner: Arc<dyn CommandRunner>,
     watchers_file: PathBuf,
     watch_log_dir: PathBuf,
+    app_data_dir: PathBuf,
     watches: Mutex<WatchState>,
     shell_path: Mutex<Option<String>>,
+    restart_retry_running: Mutex<bool>,
 }
 
 impl AppCtx {
@@ -354,13 +360,49 @@ mod app_commands {
         let ctx = state.inner().clone();
         let runner = ctx.runner.clone();
         let env = base_env(&ctx);
-        tauri::async_runtime::spawn_blocking(move || {
+        let value = tauri::async_runtime::spawn_blocking(move || {
             let installed = check_installed_exists()?;
             let out = run_with_mapping(runner, &build_factories(&installed), &env)?;
             parse_json_stdout(&out.stdout)
         })
         .await
-        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))??;
+
+        if let Ok(parsed) = serde_json::from_value::<FactoriesResponse>(value.clone()) {
+            let should_start = {
+                let mut lock = ctx.restart_retry_running.lock().expect("restart lock poisoned");
+                if *lock {
+                    false
+                } else {
+                    *lock = true;
+                    true
+                }
+            };
+
+            if should_start {
+                let ctx_for_retry = ctx.clone();
+                let rows = parsed.factories;
+                tauri::async_runtime::spawn(async move {
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        let env = base_env(&ctx_for_retry);
+                        let home = std::env::var("HOME").unwrap_or_default();
+                        let _ = retry_pending_restarts(
+                            ctx_for_retry.runner.clone(),
+                            env,
+                            &ctx_for_retry.app_data_dir,
+                            Platform::detect(),
+                            &home,
+                            &rows,
+                        );
+                        let mut lock = ctx_for_retry.restart_retry_running.lock().expect("restart lock poisoned");
+                        *lock = false;
+                    })
+                    .await;
+                });
+            }
+        }
+
+        Ok(value)
     }
 
     #[tauri::command]
@@ -409,6 +451,29 @@ mod app_commands {
                 Ok(v) => Ok(v),
                 Err(_) => Ok(json!({ "ok": true })),
             }
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn update_check() -> Result<Value, ApiError> {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let current = current_build();
+        tauri::async_runtime::spawn_blocking(move || check_value(current, &home, std::env::var("EFK_UPDATE_FEED").ok()))
+            .await
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn update_apply(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let env = base_env(&ctx);
+        let runner = ctx.runner.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let home = std::env::var("HOME").unwrap_or_default();
+            let exe = std::env::current_exe().map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?;
+            apply_value(runner, env, Platform::detect(), &home, &ctx.app_data_dir, &exe)
         })
         .await
         .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
@@ -538,8 +603,10 @@ pub fn run() {
                 runner: Arc::new(StdCommandRunner),
                 watchers_file,
                 watch_log_dir,
+                app_data_dir: app_data,
                 watches: Mutex::new(WatchState::default()),
                 shell_path: Mutex::new(None),
+                restart_retry_running: Mutex::new(false),
             });
             app.manage(ctx);
             Ok(())
@@ -552,7 +619,9 @@ pub fn run() {
             app_commands::daemon_install,
             app_commands::watch_start,
             app_commands::watch_stop,
-            app_commands::reassign_port
+            app_commands::reassign_port,
+            app_commands::update_check,
+            app_commands::update_apply
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -587,7 +656,7 @@ mod tests {
 
     #[test]
     fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 8);
+        assert_eq!(ALLOW_LIST.len(), 10);
     }
 
     #[test]
@@ -618,8 +687,10 @@ mod tests {
                 runner: runner.clone(),
                 watchers_file: PathBuf::new(),
                 watch_log_dir: PathBuf::new(),
+                app_data_dir: PathBuf::new(),
                 watches: Mutex::new(WatchState::default()),
                 shell_path: Mutex::new(None),
+                restart_retry_running: Mutex::new(false),
             },
             runner.clone(),
             &installed,
@@ -756,6 +827,7 @@ mod tests {
             runner: runner_dyn,
             watchers_file: watchers_file.clone(),
             watch_log_dir: std::env::temp_dir(),
+            app_data_dir: std::env::temp_dir(),
             watches: Mutex::new(WatchState {
                 by_id: HashMap::from([
                     (
@@ -777,6 +849,7 @@ mod tests {
                 ]),
             }),
             shell_path: Mutex::new(None),
+            restart_retry_running: Mutex::new(false),
         };
         ctx.persist_watchers();
 
