@@ -67,10 +67,10 @@ describe("pi harness adapter", () => {
 
       const dryRun = await cli(mkCtx(), "harness", "install", "--dry-run", "--harness", "pi");
       expect(dryRun.code).toBe(0);
-      const dryRunBody = JSON.parse(dryRun.out) as { harness: string; dry_run: boolean; files: unknown[] };
+      const dryRunBody = JSON.parse(dryRun.out) as { harness: string; changed: number; installs: number };
       expect(dryRunBody.harness).toBe("pi");
-      expect(dryRunBody.dry_run).toBe(true);
-      expect(dryRunBody.files).toEqual([]);
+      expect(dryRunBody.changed).toBe(0);
+      expect(dryRunBody.installs).toBe(0);
     });
 
     const modelFamilySource = readModelFamilySource();
