@@ -15,6 +15,7 @@ import { harnessCommand, harnessGuard } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
+import { installSelf } from "./commands/install-self";
 import { migrate } from "./commands/migrate";
 import { runNotify } from "./commands/notify";
 import { formatPending, pending } from "./commands/pending";
@@ -154,6 +155,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
+          dir: { type: "string" },
           interval: { type: "string" },
           test: { type: "boolean" },
           out: { type: "string" }, name: { type: "string" },
@@ -292,7 +294,9 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       case "guide": {
         const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false) + Number(values["plan-template"] ?? false);
         if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
-        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"] }));
+        if (values.harness && guideModes > 0) throw new EfkError("USAGE", "--harness cannot be combined with --reference, --draft-template, --check-template, or --plan-template", "Run `efk --help`.");
+        if (values.name && !values.harness) throw new EfkError("USAGE", "--name requires --harness", "Run `efk --help`.");
+        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"], harness: values.harness, name: values.name }));
         break;
       }
       case "harness": {
@@ -338,6 +342,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         if (values.example) initExample(c, values.example);
         else init(c, resolve(need(values.from, "--from <draft>")));
         out({ ok: true });
+        break;
+      }
+      case "install-self": {
+        out(installSelf({ dir: values.dir }));
         break;
       }
       case "introspect": {

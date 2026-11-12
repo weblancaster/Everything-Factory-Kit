@@ -5,6 +5,10 @@ import type { HarnessAdapter } from "./types";
 
 const PRODUCTION_ADAPTERS: readonly HarnessAdapter[] = [claudeCodeAdapter, hermesAdapter, piAdapter];
 
+export function productionHarnessAdapterIds(): string[] {
+  return PRODUCTION_ADAPTERS.map((adapter) => adapter.id);
+}
+
 const fakeHarnessAdapter: HarnessAdapter = {
   id: "fake",
   detect: (env) => (env.EFK_TEST_FAKE_HARNESS === "1" ? { signals: ["EFK_TEST_FAKE_HARNESS=1"] } : null),

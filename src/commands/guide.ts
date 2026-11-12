@@ -1,6 +1,7 @@
+import { EfkError, ERROR_CODES } from "../errors";
 import { embeddedCheckTemplate, embeddedDraftTemplate, embeddedGuide, embeddedPlanTemplate } from "../embedded";
+import { productionHarnessAdapterIds } from "../harness/registry";
 import { COMMANDS, HUMAN_VERBS } from "./registry";
-import { ERROR_CODES } from "../errors";
 
 export function renderReference(): string {
   const commands = COMMANDS
@@ -40,10 +41,34 @@ export function renderReference(): string {
   ].join("\n");
 }
 
-export const guide = (opts: { reference?: boolean; draftTemplate?: boolean; checkTemplate?: boolean; planTemplate?: boolean } = {}): string => {
+const harnessIds = (): string[] => [...productionHarnessAdapterIds(), "generic"];
+
+export const guide = (opts: { reference?: boolean; draftTemplate?: boolean; checkTemplate?: boolean; planTemplate?: boolean; harness?: string; name?: string } = {}): string => {
   if (opts.reference) return renderReference();
   if (opts.draftTemplate) return embeddedDraftTemplate();
   if (opts.checkTemplate) return embeddedCheckTemplate();
   if (opts.planTemplate) return embeddedPlanTemplate();
-  return embeddedGuide();
+  if (!opts.harness) return embeddedGuide();
+
+  const ids = harnessIds();
+  if (!ids.includes(opts.harness)) throw new EfkError("UNKNOWN_HARNESS", `unknown harness id ${opts.harness}`, `Use one of: ${ids.join(", ")}.`);
+
+  const nameLines = opts.name ? [`workspace folder: ~/EFK/${opts.name}`] : [];
+  return [
+    `# Harness: ${opts.harness}`,
+    "",
+    `export EFK_ACTOR=agent:${opts.harness}`,
+    ...nameLines,
+    "",
+    embeddedGuide(),
+    "",
+    "## Finish",
+    "",
+    "In your factory folder, run:",
+    "",
+    "```sh",
+    "efk daemon install",
+    "```",
+    "",
+  ].join("\n");
 };
