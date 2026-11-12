@@ -4,9 +4,10 @@ Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory
 
 The canonical CLI reference is `efk guide --reference`.
 
-Verbs: `init --from <draft>` · `validate <draft>` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
-Human cancellation verb: `cancel <task_id> --reason <text>`.
+Verbs: `init [--from <draft>]` · `validate [draft]` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
+Human cancellation verb: `cancel <task_id> --reason <text>`. 
 Also available: `config [--json]`.
+Also available: `install-self [--json] [--dir <path>]`, `guide --harness <id> [--name <factory name>]`.
 Additional harness verbs: `harness [--json]`, `harness install [--harness <id>] [--only <integration>] [--dry-run]`, `harness uninstall [--harness <id>] [--only <integration>] [--dry-run]`.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN/FOUNDER releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
 Blocked pending items also include `cancel_command`.
@@ -14,7 +15,9 @@ Blocked pending items also include `cancel_command`.
 `harness guard [--worktree-dir <rel>]` reads one JSON action from stdin and exits 0 on allow or 2 on deny.
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, `unblock`, and `daemon resume <role|all|budget>` when `approval: chat` is enabled.
 `cancel` is also a human verb and uses `--by-chat --quote "..."` in chat mode, intentionally without `--confirm`.
-`efk apply <draft>` applies changes to a running factory without wiping the board; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`. 
+`efk apply [draft]` applies changes to a running factory without wiping the board; when draft is omitted it defaults to `.factory/config/factory.yaml`; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`. 
+`efk install-self` atomically installs the running efk binary to `~/.efk/bin/efk` by default (Windows: `%LOCALAPPDATA%\\efk\\bin\\efk.exe`), does not edit shell rc files, and returns `{path,version,sha256,changed,on_path,quarantined}`.
+`efk guide --harness <id>` prepends harness setup (`export EFK_ACTOR=agent:<id>`, optional `~/EFK/<name>` workspace hint), then includes START-HERE verbatim and ends with `efk daemon install` to register the factory.
 Rejection: `efk reject <plan_id|run_id> --reason "<text>"` records why a human said no to a plan or release. In chat mode, add `--by-chat --quote "<words>" --confirm <token>`.
 Errors are `{error_code, message, remediation}` JSON on stderr; exit 75 = `BOARD_LOCKED`. Add `--expect-version N` to a mutation to fail with `STATE_VERSION_CONFLICT` if the board moved.
 `efk harness` returns `HARNESS_UNKNOWN` when `EFK_HARNESS_ADAPTER` names an unregistered adapter id.
@@ -22,6 +25,10 @@ Harness install refuses unmarked or conflicting targets with `HARNESS_FILE_CONFL
 `efk harness guard` is a deny-on-2 tripwire: it reads one JSON object from stdin, prints nothing and exits 0 on allow, and prints exactly one JSON line `{decision:"deny",rule,reason}` with exit 2 on deny (including malformed input via rule `invalid-input`).
 `efk doctor` reports `WARN HARNESS_INTEGRATION_DRIFT` when installed harness-managed files are missing or changed.
 Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 ms).
+
+Factories index: `efk daemon install` upserts a per-machine registry entry in `EFK_FACTORIES` (absolute path) or `${dirname(resolveUserConfigPath())}/factories.json` when unset. `efk factories --json` returns registered factories with `{running,missing,valid}` status; `efk factories forget <id>` removes an entry only when the daemon service is uninstalled; `efk factories reassign-port <id>` assigns a new free watch port. Invalid registry JSON/shape fails with `REGISTRY_CORRUPT` and does not rewrite the file.
+
+`efk watch` uses the registered factory watch port by default (fallback 4747) and exposes `GET /api/identity` -> `{ "root": "<realpath>" }` with the same localhost Host-header guard as other watch routes.
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
 
@@ -47,6 +54,18 @@ When present, the next plan-review capsule includes `## Prior findings and respo
 
 Citation policy is configured under `verify.citations` (`free` default, or `artifact`). `free` keeps current behaviour (any non-empty citation can support score 1). In `artifact` mode, a rubric criterion can score 1 only if its citation matches `<path>[:<line>[-<line>]]`, resolves to either a listed artifact path or a file under a listed artifact directory, and cited lines are within file bounds. Unresolved citations are forced to score 0 and recorded as `citation_unresolved: true` in `.factory/runs/<run>/verdict.json`. In `artifact` mode only, verifier capsules include the citation rule and the full list of citable artifact paths.
 
+## Checkpoint reviews
+
+`verify.checkpoints` controls checkpoint submits (`off` default, `on` to enable). There is no checkpoint count setting (`verify.max_checkpoints` is invalid): the rubric size bounds checkpoints to at most `N-1` for `N` criteria because every checkpoint must add at least one new criterion and cannot cover the full rubric.
+
+When checkpoints are enabled, producers may add optional checkpoint data to result.json:
+
+```json
+{"checkpoint":{"criteria":["AC-1","AC-2"]}}
+```
+
+Checkpoint grading is cumulative: each checkpoint grades `already passed ∪ newly claimed`, and those passed criteria are re-graded at each later checkpoint and on the final submit. A checkpoint pass emits `checkpoint_passed`, resets attempt budget base (`attempt_base = attempt`), and requeues the task without consuming attempt budget. A checkpoint fail behaves like any verify fail and consumes an attempt. Only final submits (no checkpoint that covers the full rubric) can emit `verified_pass` and proceed to release.
+
 Plan review checks `PR-7`: each acceptance criterion names one checkable behaviour or lists sub-cases explicitly, and none requires evidence that only exists after the verifier runs.
 
 Roles with `requires_pr: true` (PRODUCE only) must list a valid `.factory/artifacts/<run>/pr.json` ({number>0, branch≠main, head_sha 40 lowercase hex}) in result.json or `submit` ends the attempt `RESULT_INVALID`; the check is offline, remote PR verification belongs in an L1 check.
@@ -67,12 +86,13 @@ Missing file means no user settings (not an error).
 Supported keys (all optional):
 - `model: <string>` — default author model for `plan add`
 - `autonomy: { default: on|off }` — default for `efk approve` (`--no-autonomous` forces off)
+- `checkpoints: { enabled: on|off }` — user override for checkpoint reviews (`on` can enable when factory is off; `off` can disable when factory is on)
 
 Model precedence is `EFK_MODEL` env > user `model` > none.
 
 User config never widens factory policy: if user `autonomy.default: on` but factory `autonomy.allow` is not true, plain `efk approve` falls back to non-autonomous approval and prints a one-line notice; explicit `--autonomous` still fails `AUTONOMY_NOT_ALLOWED`.
 
-`efk config [--json]` prints effective user settings, each value's source (`env`, `user:<path>`, `default`), and the resolved user config path.
+`efk config [--json]` prints effective user settings and sources. `checkpoints.enabled` source is `user:<path>` when set in user config, otherwise `default` (which follows factory `verify.checkpoints`). It also prints the resolved user config path.
 
 Release outcomes reserve exit codes for every `release.command`: `0` = merged now (`released`), `10` = already merged externally (`released` with `merged_externally=true`; `MERGED_UNVERIFIED_HEAD` if verified head differs), `11` = head moved (`reverify`, task returns to `submitted`), `12` = conflicts with base (`rebuild`, task requeued with `MERGE_CONFLICT`), any other non-zero = blocked with `RELEASE_HOOK_FAILED`.
 
@@ -84,7 +104,7 @@ Non-software example: a content factory can set `cancel.command` to unschedule d
 
 ## Harness adapters (v1-B)
 
-`SKILL.md` interviews you into a draft; `seeds/` are starting points; `adapters/` holds presets (Pi, Antigravity, Claude Code, Codex; evidence in `adapters/README.md`). `efk run-loop` runs a role's `adapters.<n>.worker_cmd` headless: stdin `/dev/null`, own process group, SIGTERM then SIGKILL after `budgets.wall_sec` (attempt ends `CLAIM_EXPIRED`), env limited to that role's `env_allow` names. **Pull mode inherits the host harness env; `env_allow` does not apply** and `efk doctor` prints `WARN PULL_MODE_ENV_UNFILTERED`. `efk init` also renders `AGENTS.md` from `FACTORY.md` (`efk render` regenerates it). For plan review, env filtering uses the role bound to `plan_review.adapter`, or the PLAN role when none is bound; if that role omits `PATH`, `efk doctor` prints `WARN PLAN_REVIEW_ENV_NO_PATH`. `efk doctor` may also print `WARN SAME_MODEL_FAMILY` and `WARN MODEL_FAMILY_UNKNOWN` from a simple model-name prefix heuristic (after the last `/`, lower-cased, stopping at the first `-` or `.`, so `gpt` vs `o3` is treated as split and aliases are not normalized).
+`SKILL.md` interviews you into a draft; `seeds/` are starting points; `adapters/` holds presets (Pi, Antigravity, Claude Code, Codex; evidence in `adapters/README.md`). `efk run-loop` runs a role's `adapters.<n>.worker_cmd` headless: stdin `/dev/null`, own process group, SIGTERM then SIGKILL after `budgets.wall_sec` (attempt ends `CLAIM_EXPIRED`), env limited to that role's `env_allow` names. **Pull mode inherits the host harness env; `env_allow` does not apply** and `efk doctor` prints `WARN PULL_MODE_ENV_UNFILTERED`. `efk init` also renders `AGENTS.md` from `FACTORY.md` (`efk render` regenerates it). Pi harness detection evidence uses env markers only (`PI_MODEL`, `PI_CODING_AGENT=true`, `AI_AGENT=pi`) and currently maps to `model_env` capability only (no installable integrations). For plan review, env filtering uses the role bound to `plan_review.adapter`, or the PLAN role when none is bound; if that role omits `PATH`, `efk doctor` prints `WARN PLAN_REVIEW_ENV_NO_PATH`. `efk doctor` may also print `WARN SAME_MODEL_FAMILY` and `WARN MODEL_FAMILY_UNKNOWN` from a simple model-name prefix heuristic (after the last `/`, lower-cased, stopping at the first `-` or `.`, so `gpt` vs `o3` is treated as split and aliases are not normalized).
 Hermes is also available as an adapter preset (`adapters/hermes.yaml`) with evidence in `adapters/README.md`.
 `max_active_runs` caps claimed PRODUCE tasks, is enforced under the board lock in `next`, and multiple run-loop processes can run concurrently when the cap is greater than 1.
 

@@ -10,7 +10,7 @@ export const STAGES = ["PLAN", "PRODUCE", "VERIFY", "RELEASE"] as const;
 export type Stage = (typeof STAGES)[number];
 
 export const EVENT_NAMES = [
-  "plan_added", "plan_revised", "plan_approved", "plan_autonomy_revoked", "plan_rejected", "task_queued", "task_cancelled", "claimed", "submitted", "verified_pass",
+  "plan_added", "plan_revised", "plan_approved", "plan_autonomy_revoked", "plan_rejected", "task_queued", "task_cancelled", "claimed", "submitted", "checkpoint_passed", "verified_pass",
   "verified_fail", "requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "unblocked", "released", "release_rejected", "scored", "cancel_cleanup",
   "review_failed", "review_claimed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
   "skill_proposed", "skill_approved", "skill_removed",
@@ -41,7 +41,7 @@ export const NUMBER_FIELDS = ["attempt", "duration_ms"] as const;
 export const OPTIONAL_NUMBER_FIELDS = ["input_tokens", "output_tokens", "cost_usd", "blocker_count", "note_count", "cleanup_exit"] as const;
 export const BOOLEAN_FIELDS = ["merged_externally", "head_matches", "flagged", "allow_unknown_author", "autonomous"] as const;
 export const OBJECT_FIELDS = ["skill_files"] as const;
-export const STRING_ARRAY_FIELDS = ["references", "skill_audit_reasons"] as const;
+export const STRING_ARRAY_FIELDS = ["references", "skill_audit_reasons", "criteria"] as const;
 
 export type Envelope = {
   ts: string;

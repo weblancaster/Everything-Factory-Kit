@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { EfkError } from "../errors";
 import { parseYaml, loadConfig, type Config, type TierRule } from "../config";
-import type { Ctx } from "../ctx";
+import { configFile, type Ctx } from "../ctx";
 import { readEvents } from "../events";
 import { replay, type Board } from "../replay";
 import { mutate } from "../state";
@@ -209,10 +209,10 @@ export function assertApplyNotBusy(board: Board, draftCfg: Config): void {
   }
 }
 
-/** `efk apply <draft.yaml>` command */
+/** `efk apply [draft.yaml]` command */
 export async function apply(
   ctx: Ctx,
-  draftPath: string,
+  draftPath: string = configFile(ctx),
   opts: ApplyOpts = {},
 ): Promise<{ ok?: true; changes?: ApplyChanges; confirm?: string }> {
   // Pre-validate draft syntax & structure

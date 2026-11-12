@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mkCtx, cli, draft } from "./helpers";
 import {
@@ -25,7 +25,7 @@ describe("daemon service (self-54)", () => {
     };
 
     const platforms: NodeJS.Platform[] = ["darwin", "linux", "win32"];
-    const serviceName = getDaemonServiceName(ctx.root);
+    const serviceName = getDaemonServiceName(realpathSync(ctx.root));
 
     for (const platform of platforms) {
       // 1. Dry run install
@@ -107,7 +107,8 @@ describe("daemon service (self-54)", () => {
     const platforms: NodeJS.Platform[] = ["darwin", "linux", "win32"];
 
     for (const platform of platforms) {
-      const ctx = mkCtx();
+      const baseCtx = mkCtx();
+      const ctx = { ...baseCtx, root: realpathSync(baseCtx.root) };
       const fakeHome = join(ctx.root, "home");
       const fakeBinDir = join(ctx.root, "bin");
       const callsLog = join(ctx.root, "calls.log");
@@ -123,7 +124,7 @@ describe("daemon service (self-54)", () => {
       );
       chmodSync(toolScript, 0o755);
 
-      const serviceName = getDaemonServiceName(ctx.root);
+      const serviceName = getDaemonServiceName(realpathSync(ctx.root));
       const testEnv = {
         ...process.env,
         PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
@@ -247,7 +248,7 @@ describe("daemon service (self-54)", () => {
     const st0 = daemonStatus(ctx, opts);
     expect(st0.service).toEqual({
       installed: false,
-      path: join(fakeHome, "Library", "LaunchAgents", `io.everythingfactory.${getDaemonServiceName(ctx.root)}.plist`),
+      path: join(fakeHome, "Library", "LaunchAgents", `io.everythingfactory.${getDaemonServiceName(realpathSync(ctx.root))}.plist`),
     });
 
     // After install
@@ -255,7 +256,7 @@ describe("daemon service (self-54)", () => {
     const st1 = daemonStatus(ctx, opts);
     expect(st1.service).toEqual({
       installed: true,
-      path: join(fakeHome, "Library", "LaunchAgents", `io.everythingfactory.${getDaemonServiceName(ctx.root)}.plist`),
+      path: join(fakeHome, "Library", "LaunchAgents", `io.everythingfactory.${getDaemonServiceName(realpathSync(ctx.root))}.plist`),
     });
 
     // After uninstall
@@ -263,7 +264,7 @@ describe("daemon service (self-54)", () => {
     const st2 = daemonStatus(ctx, opts);
     expect(st2.service).toEqual({
       installed: false,
-      path: join(fakeHome, "Library", "LaunchAgents", `io.everythingfactory.${getDaemonServiceName(ctx.root)}.plist`),
+      path: join(fakeHome, "Library", "LaunchAgents", `io.everythingfactory.${getDaemonServiceName(realpathSync(ctx.root))}.plist`),
     });
   });
 

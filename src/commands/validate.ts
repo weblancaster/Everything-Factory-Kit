@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { parseYaml, resolvePlanReviewLenses, validateConfig, type Config } from "../config";
+import { configFile, type Ctx } from "../ctx";
 
 /** Pure: reads the draft, writes nothing. Throws the first topology problem. */
 export function validateDraft(path: string): Config {
@@ -14,4 +15,8 @@ export function validateDraft(path: string): Config {
     resolvePlanReviewLenses(config, resolve(dirname(path)));
   }
   return config;
+}
+
+export function validate(ctx: Ctx, draftPath: string = configFile(ctx)): Config {
+  return validateDraft(resolve(draftPath));
 }

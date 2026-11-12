@@ -136,6 +136,7 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   task_queued: (e) => `${e.task_id ?? "(task)"} queued for ${e.role ?? "worker"}`,
   claimed: (e) => `${e.role ?? "worker"} picked up ${e.task_id ?? "(task)"} (attempt ${e.attempt ?? 0})`,
   submitted: (e) => `${e.task_id ?? "(task)"} submitted`,
+  checkpoint_passed: (e) => `${e.task_id ?? "(task)"} checkpoint passed`,
   verified_pass: (e) => `${e.task_id ?? "(task)"} verified pass`,
   verified_fail: (e) => `${e.task_id ?? "(task)"} verified fail`,
   requeued: (e) => `${e.task_id ?? "(task)"} requeued as ${e.status ?? "queued"}`,
@@ -361,7 +362,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       states.set(attempt, "running");
       attemptsByTask.set(e.task_id, states);
     }
-    if ((e.event === "verified_pass" || e.event === "verified_fail") && e.run_id) {
+    if ((e.event === "checkpoint_passed" || e.event === "verified_pass" || e.event === "verified_fail") && e.run_id) {
       const verifiedTs = Date.parse(e.ts);
       verifiedAt.set(e.run_id, verifiedTs);
       const s = submittedAt.get(e.run_id);
@@ -370,7 +371,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       if (e.event === "verified_pass" && (e.attempt ?? 0) === 1) firstPass.add(e.task_id);
       if (e.event === "verified_fail") taskFailCount.set(e.task_id, (taskFailCount.get(e.task_id) ?? 0) + 1);
       const states = attemptsByTask.get(e.task_id) ?? new Map<number, AttemptState>();
-      states.set(attempt, e.event === "verified_pass" ? "pass" : "fail");
+      states.set(attempt, e.event === "verified_fail" ? "fail" : "pass");
       attemptsByTask.set(e.task_id, states);
     }
     if (e.event === "released") releasedTasks.add(e.task_id);

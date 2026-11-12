@@ -8,10 +8,11 @@ import { runCheck } from "../checks";
 import { sha256, sha256Files } from "../hash";
 import { loadPlan } from "../plan";
 import { canonicalJson, replay, type TaskState } from "../replay";
-import { readEvents } from "../events";
+import { readEvents, type Envelope } from "../events";
 import { scrubString } from "../scrub";
 import { artifactsDir, assertPlanIntact, effectiveTier, mutate, needsMigrate, runDir, type Tx } from "../state";
 import { prependOwnExecDirToPath, rewriteSelfEfkCommand, runShell } from "../shell";
+import { checkpointsEnabled } from "../user-config";
 import { parseUsage, type Usage } from "../usage";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -248,7 +249,11 @@ function prevAttemptRejection(ctx: Ctx, run: string): string | null {
   return ev?.reason ? scrubString(ev.reason) : null;
 }
 
-type VerdictFailures = { l1?: { id?: unknown; code?: unknown }[]; l2?: { id?: unknown; score?: unknown; citation?: unknown }[] };
+type VerdictFailures = {
+  l1?: { id?: unknown; code?: unknown }[];
+  l2?: { id?: unknown; score?: unknown; citation?: unknown }[];
+  graded?: unknown;
+};
 
 type RetryFailure = { id: string; detail: string };
 
@@ -283,11 +288,15 @@ function previousAttemptFailures(ctx: Ctx, run: string): RetryFailure[] {
   }
   if (rejectionReason) failures.push({ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` });
 
+  const gradedSet = Array.isArray(verdict.graded)
+    ? new Set(verdict.graded.filter((x): x is string => typeof x === "string"))
+    : null;
   const l2 = Array.isArray(verdict.l2) ? verdict.l2 : [];
   for (const c of l2) {
     const id = typeof c.id === "string" ? c.id : null;
     const score = typeof c.score === "number" ? c.score : null;
     if (!id || score === 1) continue;
+    if (gradedSet && !gradedSet.has(id)) continue;
     const citation = typeof c.citation === "string" ? scrubString(c.citation) : "";
     failures.push({ id: `L2:${id}`, detail: citation === "" ? "score 0" : citation });
   }
@@ -332,6 +341,45 @@ export function previousAttemptSection(ctx: Ctx, run: string): string {
   return `${head}\n${failures.map((f) => `- ${f.id}: ${f.detail}`).join("\n")}\n${retryResponsesInstruction(ids)}\n`;
 }
 
+function submittedCriteriaForRun(ctx: Ctx, run: string): string[] | null {
+  const submitted = [...readEvents(ctx)].reverse().find((e) => e.run_id === run && e.event === "submitted");
+  if (!submitted || !Array.isArray(submitted.criteria)) return null;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of submitted.criteria) {
+    if (typeof id !== "string" || id.trim() === "" || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function checkpointState(events: readonly Envelope[], task_id: string, rubricIds: string[]): { passed: string[] } {
+  const latestQueuedSeq = [...events].reverse().find((e) => e.task_id === task_id && e.event === "task_queued")?.seq ?? 0;
+  const seen = new Set<string>();
+  for (const e of events) {
+    if (e.seq <= latestQueuedSeq || e.task_id !== task_id || e.event !== "checkpoint_passed" || !Array.isArray(e.criteria)) continue;
+    for (const id of e.criteria) {
+      if (typeof id === "string" && id.trim() !== "") seen.add(id);
+    }
+  }
+  return { passed: rubricIds.filter((id) => seen.has(id)) };
+}
+
+function previousRunCheckpointPass(ctx: Ctx, run: string | null): { graded: string[] } | null {
+  if (!run) return null;
+  const p = fpath(ctx, "runs", run, "verdict.json");
+  if (!existsSync(p)) return null;
+  try {
+    const v = JSON.parse(readFileSync(p, "utf8")) as { checkpoint?: unknown; pass?: unknown; graded?: unknown };
+    if (v.checkpoint !== true || v.pass !== true || !Array.isArray(v.graded)) return null;
+    const graded = v.graded.filter((x): x is string => typeof x === "string");
+    return { graded };
+  } catch {
+    return null;
+  }
+}
+
 export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
   return mutate(ctx, (tx) => {
     const role = tx.cfg.roles.find((r) => r.id === roleId);
@@ -372,9 +420,19 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     const continueBranch = prevRunId ? readPrevBranch(ctx, prevRunId) : null;
     if (continueBranch) writeFileSync(fpath(ctx, "runs", run_id, "continue.json"), `${JSON.stringify({ branch: continueBranch })}\n`);
 
+    const rubricIds = (spec.rubric ?? []).map((r) => r.id);
+    const checkpointsOn = checkpointsEnabled(tx.cfg);
+    const passed = checkpointsOn ? checkpointState(readEvents(ctx), t.task_id, rubricIds).passed : [];
+    const passedSet = new Set(passed);
+    const remaining = rubricIds.filter((id) => !passedSet.has(id));
+    const checkpointPass = previousRunCheckpointPass(ctx, prevRunId);
+
     const rubricLines = (spec.rubric ?? []).map((r) => `- ${r.id}: ${r.criterion}`).join("\n");
     const rubricSection = (spec.rubric ?? []).length > 0
       ? `\n## Acceptance criteria (graded)\n\n${rubricLines}\n\nThe verifier scores each criterion 1 or 0 from your diff and tests, with a citation. Write at least one test per criterion whose name starts with its id, covering every sub-case it lists. Put an \`evidence\` map in result.json: {"<id>": "<test name or file:line>"}. Each evidence value is at most 300 characters (one test name or file:line); longer values are cut.\n`
+      : "";
+    const checkpointSection = checkpointsOn
+      ? `\n## Checkpoints\n\nYou may submit a checkpoint by adding this optional shape to result.json:\n\n\`\`\`json\n{"checkpoint":{"criteria":["${rubricIds[0] ?? "AC-1"}"]}}\n\`\`\`\n\n- Passed ids: ${passed.length > 0 ? passed.join(", ") : "(none)"}\n- Remaining ids: ${remaining.length > 0 ? remaining.join(", ") : "(none)"}\n- Passed ids are re-graded at every later checkpoint and again on the final submit.\n`
       : "";
 
     let capsule = `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n`;
@@ -382,8 +440,18 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
       capsule += `\n## Intent (workflow ${spec.workflow})\n\n${intentContent}\nFollow this intent. If the task conflicts with it, say so in result.json summary; do not silently pick one.\n`;
     }
     capsule += rubricSection;
-    if (continueBranch) capsule += `\nContinue from branch ${continueBranch}; open a new PR; fix the listed failures first.\n`;
-    if (prevRunId) capsule += `\n${previousAttemptSection(ctx, prevRunId)}`;
+    capsule += checkpointSection;
+    if (continueBranch) {
+      if (checkpointPass) {
+        const cpPassed = checkpointPass.graded.filter((id) => rubricIds.includes(id));
+        const cpPassedSet = new Set(cpPassed);
+        const cpRemaining = rubricIds.filter((id) => !cpPassedSet.has(id));
+        capsule += `\n## Checkpoint passed (${prevRunId})\n\n- Passed ids: ${cpPassed.length > 0 ? cpPassed.join(", ") : "(none)"}\n- Remaining ids: ${cpRemaining.length > 0 ? cpRemaining.join(", ") : "(none)"}\n\nYour worktree branch efk/run-${run_id} starts from ${continueBranch}; push it and open a new PR from it; keep the passed criteria passing.\n`;
+      } else {
+        capsule += `\nContinue from branch ${continueBranch}; open a new PR; fix the listed failures first.\n`;
+      }
+    }
+    if (prevRunId && !checkpointPass) capsule += `\n${previousAttemptSection(ctx, prevRunId)}`;
     capsule += `\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- If your tool shows token usage, add \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"} to the JSON; otherwise omit it.\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`;
     writeFileSync(fpath(ctx, "runs", run_id, "capsule.md"), capsule);
     writeFileSync(fpath(ctx, "runs", run_id, "rubric.json"), `${JSON.stringify({ criteria: spec.rubric, checks: spec.checks }, null, 2)}\n`);
@@ -438,8 +506,15 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const specs = artifactSpecs(ctx, result.artifacts);
   const mode = tx.cfg.verify.citations;
   const rubric = readFileSync(fpath(ctx, "runs", run, "rubric.json"), "utf8");
-  const parsedRubric = JSON.parse(rubric) as { criteria?: Array<{ id: string }> };
+  const parsedRubric = JSON.parse(rubric) as { criteria?: Array<{ id: string; criterion?: string }>; checks?: string[] };
   const rubricIds = (parsedRubric.criteria ?? []).map((c) => c.id);
+  const submittedCriteria = submittedCriteriaForRun(ctx, run);
+  const gradedSet = submittedCriteria ? new Set(submittedCriteria) : null;
+  const reviewedCriteria = gradedSet ? (parsedRubric.criteria ?? []).filter((c) => gradedSet.has(c.id)) : (parsedRubric.criteria ?? []);
+  const reviewRubric = JSON.stringify({ ...parsedRubric, criteria: reviewedCriteria }, null, 2);
+  const checkpointReviewSection = gradedSet
+    ? `## Checkpoint review\n\nScore only these rubric ids for this run:\n${reviewedCriteria.map((c) => `- ${c.id}`).join("\n") || "- (none)"}\n\n`
+    : "";
   const intentPath = fpath(ctx, "runs", run, "intent.md");
   const intentSection = existsSync(intentPath)
     ? `## Intent\n\n${readFileSync(intentPath, "utf8")}\nScore 0 any criterion whose evidence contradicts this intent.\n\n`
@@ -465,7 +540,7 @@ function nextForVerifier(ctx: Ctx, tx: Tx): Record<string, unknown> {
   const path = fpath(ctx, "runs", run, "verifier-capsule.md");
   writeFileSync(
     path,
-    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\n${retryContestGuidance}Artifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${artifactModeSection}${evidenceSection}## rubric.json\n\n${rubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n`,
+    `# Verify ${t.task_id}\n\nScore each rubric criterion 1 or 0 with a non-empty citation. Write your review to ${abs(ctx, "runs", run, "review.json")} as {"criteria":[{"id","score","citation"}]}. If your tool shows token usage, add optional \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"}; otherwise omit it.\n\n${retryContestGuidance}Artifacts dir: ${abs(ctx, "artifacts", run)}\n\n${intentSection}${artifactModeSection}${checkpointReviewSection}${evidenceSection}## rubric.json\n\n${reviewRubric}\n## result.json\n\n${readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")}\n`,
   );
   tx.emit({ event: "review_claimed", ...base(t), status: "submitted", lease_expires_at: leaseExpiresAt });
   return { task: t.task_id, run_id: run, capsule: `.factory/runs/${run}/verifier-capsule.md`, state_version: tx.board().state_version };
@@ -541,6 +616,30 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     if (!isObj(r) || typeof r.summary !== "string" || !Array.isArray(r.artifacts) || !r.artifacts.every((a) => typeof a === "string"))
       throw invalid('must be {"summary": string, "artifacts": string[]}');
 
+    const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
+    const rubricIds = (spec?.rubric ?? []).map((x) => x.id);
+    const checkpointMode = checkpointsEnabled(tx.cfg);
+    const alreadyPassed = checkpointState(readEvents(ctx), t.task_id, rubricIds).passed;
+    const alreadyPassedSet = new Set(alreadyPassed);
+
+    let gradedCriteria: string[] | null = null;
+    if (checkpointMode && "checkpoint" in r && r.checkpoint !== undefined) {
+      const cp = r.checkpoint;
+      const invalidCheckpoint = (why: string) => new EfkError("CHECKPOINT_INVALID", `result.json checkpoint ${why}`);
+      if (!isObj(cp) || !Array.isArray(cp.criteria) || !cp.criteria.every((id) => typeof id === "string")) throw invalidCheckpoint('must be {"criteria": string[]}');
+      const rawCriteria = cp.criteria as string[];
+      if (rawCriteria.length === 0) throw invalidCheckpoint("criteria cannot be empty");
+      const claimed = [...new Set(rawCriteria.map((x) => x.trim()).filter((x) => x !== ""))];
+      if (claimed.length === 0) throw invalidCheckpoint("criteria cannot be empty");
+      const unknown = claimed.find((id) => !rubricIds.includes(id));
+      if (unknown) throw invalidCheckpoint(`contains unknown id ${unknown}`);
+      const newlyClaimed = claimed.filter((id) => !alreadyPassedSet.has(id));
+      if (newlyClaimed.length === 0) throw invalidCheckpoint("must include at least one id not already passed");
+      const cumulativeSet = new Set([...alreadyPassed, ...claimed]);
+      gradedCriteria = rubricIds.filter((id) => cumulativeSet.has(id));
+      if (gradedCriteria.length === rubricIds.length) throw invalidCheckpoint("cannot cover the full rubric; use a final submit");
+    }
+
     const responsesInvalid = (why: string) => new EfkError("RESPONSES_INCOMPLETE", `result.json responses ${why}`, "Answer each retry id exactly once using FIX or CONTEST (with citation for CONTEST), then submit again.");
     if (t.attempt > 1) {
       const prevRun = `${t.task_id}-a${t.attempt - 1}`;
@@ -575,8 +674,6 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     }
 
     if ("evidence" in r && r.evidence !== undefined) {
-      const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
-      const rubricIds = (spec?.rubric ?? []).map((x) => x.id);
       const { warnings } = sanitizeEvidence(r.evidence, rubricIds);
       if (warnings.length > 0) {
         writeFileSync(fpath(ctx, "runs", run, "evidence-warnings.json"), `${JSON.stringify({ warnings }, null, 2)}\n`);
@@ -624,6 +721,7 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     if (prPath && prBytes !== null && readFileSync(prPath, "utf8") !== prBytes) throw invalid("pr.json changed during submit");
     tx.emit({
       event: "submitted", ...base(t), tier, status: "submitted",
+      ...(gradedCriteria ? { criteria: gradedCriteria } : {}),
       artifacts_sha256: artHash,
       duration_ms: durationMs ?? null,
       ...(finalUsage ? {
@@ -641,7 +739,7 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
 type VerdictCriterion = { id: string; score: number; citation: string; citation_unresolved?: true };
 type Verdict = { criteria: VerdictCriterion[] };
 
-export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number, usage?: Usage | null): { pass: boolean } {
+export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: number, usage?: Usage | null): { pass: boolean; checkpoint?: boolean } {
   // Phase 1: Pre-phase under the board lock (short mutate).
   const pre = mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
@@ -655,6 +753,11 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       throw new EfkError("TAMPER_DETECTED", "artifacts changed after submit.", "The attempt was ended. Run `efk next` again.");
     }
     const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
+    const fullRubric = spec?.rubric ?? [];
+    const submittedCriteria = submittedCriteriaForRun(ctx, run);
+    const gradedRubric = submittedCriteria
+      ? fullRubric.filter((c) => submittedCriteria.includes(c.id))
+      : fullRubric;
     return {
       taskId: t.task_id,
       status: t.status,
@@ -663,7 +766,9 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       contractSha256: t.contract_sha256,
       artifactsSha256: artifactsSha,
       checks: spec?.checks ?? [],
-      rubric: spec?.rubric ?? [],
+      rubric: fullRubric,
+      gradedRubric,
+      submittedCriteria,
       cfgChecks: tx.cfg.checks,
       artifacts: result.artifacts,
       citationMode: tx.cfg.verify.citations,
@@ -717,14 +822,31 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       if (resolvesArtifactCitation(ctx, row.citation, specs)) return row;
       return { ...row, score: 0, citation_unresolved: true };
     });
-    const l2Pass = pre.rubric.every((c) => {
+    const l2Pass = pre.gradedRubric.every((c) => {
       const s = reviewedCriteria.find((x) => x.id === c.id);
       if (!s || s.score !== 1 || typeof s.citation !== "string" || s.citation.trim() === "") return false;
       if (pre.citationMode !== "artifact") return true;
       return resolvesArtifactCitation(ctx, s.citation, specs);
     });
+    const checkpointRun = Array.isArray(pre.submittedCriteria);
+    const graded = pre.gradedRubric.map((c) => c.id);
     const pass = l1Pass && l2Pass;
-    writeFileSync(fpath(ctx, "runs", run, "verdict.json"), `${JSON.stringify({ pass, l1, l2: reviewedCriteria }, null, 2)}\n`);
+    writeFileSync(
+      fpath(ctx, "runs", run, "verdict.json"),
+      `${JSON.stringify({ pass, l1, l2: reviewedCriteria, ...(checkpointRun ? { checkpoint: true, graded } : {}) }, null, 2)}\n`,
+    );
+    if (pass && checkpointRun) {
+      tx.emit({
+        event: "checkpoint_passed", ...base(t), status: "queued", criteria: graded, gate_status: "pass", duration_ms: durationMs ?? null,
+        ...(finalUsage ? {
+          input_tokens: finalUsage.input_tokens,
+          output_tokens: finalUsage.output_tokens,
+          cost_usd: finalUsage.cost_usd,
+          usage_source: finalUsage.source,
+        } : {}),
+      });
+      return { pass, checkpoint: true };
+    }
     if (pass) {
       tx.emit({
         event: "verified_pass", ...base(t), status: "verified_pass", gate_status: "pass", duration_ms: durationMs ?? null,
@@ -752,8 +874,8 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
     return { pass };
   }, {
     onDuplicate: (events) => {
-      const hit = [...events].reverse().find((e) => e.op_id === ctx.opId && (e.event === "verified_pass" || e.event === "verified_fail"));
-      return { pass: hit?.event === "verified_pass" };
+      const hit = [...events].reverse().find((e) => e.op_id === ctx.opId && (e.event === "checkpoint_passed" || e.event === "verified_pass" || e.event === "verified_fail"));
+      return { pass: hit?.event === "checkpoint_passed" || hit?.event === "verified_pass", ...(hit?.event === "checkpoint_passed" ? { checkpoint: true } : {}) };
     },
   });
 }

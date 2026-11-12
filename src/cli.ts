@@ -11,11 +11,13 @@ import { daemon, daemonResume, daemonStatus } from "./commands/daemon";
 import { installDaemonService, uninstallDaemonService } from "./commands/daemon-service";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
+import { factories } from "./commands/factories";
 import { guide } from "./commands/guide";
 import { harnessCommand, harnessGuard } from "./commands/harness";
 import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
+import { installSelf } from "./commands/install-self";
 import { migrate } from "./commands/migrate";
 import { runNotify } from "./commands/notify";
 import { formatPending, pending } from "./commands/pending";
@@ -29,14 +31,15 @@ import { scorePlan, scoreRecord } from "./commands/score";
 import { skills } from "./commands/skills";
 import { unblock } from "./commands/unblock";
 import { unlockForce } from "./commands/unlock";
-import { validateDraft } from "./commands/validate";
+import { validate } from "./commands/validate";
 import { board, next, release, resume, submit, verify } from "./commands/work";
 import { workflows } from "./commands/workflows";
 import { loadConfig } from "./config";
-import { fpath, type Ctx } from "./ctx";
+import { configFile, fpath, type Ctx } from "./ctx";
 import { EfkError } from "./errors";
 import { readEvents, readEventsAt } from "./events";
 import type { Actor } from "./events";
+import { findFactoryByRoot } from "./factories";
 import { extractRejections, proposal } from "./improve";
 import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
 import { ttyPrompter } from "./prompter";
@@ -155,6 +158,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "by-chat": { type: "boolean" }, quote: { type: "string" }, confirm: { type: "string" }, reason: { type: "string" }, responses: { type: "string" },
           "allow-unknown-author": { type: "boolean" },
           "dry-run": { type: "boolean" },
+          dir: { type: "string" },
           interval: { type: "string" },
           test: { type: "boolean" },
           out: { type: "string" }, name: { type: "string" },
@@ -200,7 +204,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
     const out = (x: unknown) => process.stdout.write(typeof x === "string" ? x : `${JSON.stringify(x)}\n`);
     switch (verb) {
       case "apply": {
-        const res = await apply(c, resolve(need(a, "draft path")), {
+        const res = await apply(c, resolve(a ?? configFile(c)), {
           byChat: values["by-chat"] ?? false,
           quote: values.quote,
           confirm: values.confirm,
@@ -235,7 +239,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         }));
         break;
       case "config": {
-        const view = configView();
+        const view = configView(c);
         out(values.json ? view : configText(view));
         break;
       }
@@ -292,10 +296,16 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "exec": return await execScript(need(a, "script file"), positionals.slice(2));
+      case "factories": {
+        out(factories(c, positionals.slice(1), { json: values.json }));
+        break;
+      }
       case "guide": {
         const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false) + Number(values["plan-template"] ?? false);
         if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
-        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"] }));
+        if (values.harness && guideModes > 0) throw new EfkError("USAGE", "--harness cannot be combined with --reference, --draft-template, --check-template, or --plan-template", "Run `efk --help`.");
+        if (values.name && !values.harness) throw new EfkError("USAGE", "--name requires --harness", "Run `efk --help`.");
+        out(guide({ reference: values.reference, draftTemplate: values["draft-template"], checkTemplate: values["check-template"], planTemplate: values["plan-template"], harness: values.harness, name: values.name }));
         break;
       }
       case "harness": {
@@ -338,9 +348,20 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "init": {
         if (values.from && values.example) throw new EfkError("USAGE", "use either --from or --example", "Run `efk --help`.");
-        if (values.example) initExample(c, values.example);
-        else init(c, resolve(need(values.from, "--from <draft>")));
+        if (values.example) {
+          initExample(c, values.example);
+        } else if (values.from) {
+          init(c, resolve(values.from));
+        } else if (existsSync(configFile(c))) {
+          init(c, configFile(c));
+        } else {
+          throw new EfkError("USAGE", "missing init source", "Run `efk init --from <draft>` or create `.factory/config/factory.yaml`, then run `efk init`." );
+        }
         out({ ok: true });
+        break;
+      }
+      case "install-self": {
+        out(installSelf({ dir: values.dir }));
         break;
       }
       case "introspect": {
@@ -425,14 +446,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(await unlockForce(c, { byChat: values["by-chat"] ?? false, quote: values.quote }));
         break;
       }
-      case "validate": validateDraft(need(a, "draft path")); out({ ok: true }); break;
+      case "validate": validate(c, a); out({ ok: true }); break;
       case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
       case "watch": {
         if (values.once) {
           out(buildView(loadConfig(c), readEvents(c)));
           break;
         }
-        await watch(c, Number(values.port ?? 4747));
+        const overridePort = values.port !== undefined ? Number(values.port) : null;
+        const registered = overridePort === null ? findFactoryByRoot(c.root) : null;
+        const port = overridePort ?? registered?.watch_port ?? 4747;
+        await watch(c, port, { factoryId: registered?.id });
         break;
       }
       case "workflows": out(await workflows(c, positionals.slice(1), {

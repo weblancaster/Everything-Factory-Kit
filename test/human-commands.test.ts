@@ -196,7 +196,7 @@ describe("self-40 human command registry", () => {
   test("human commands are tagged and have chat flags; CLI accepts those flags", async () => {
     const human = COMMANDS.filter((c) => c.human).map((c) => `${c.verb} ${c.args}`.trim()).sort();
     expect(human).toEqual([
-      "apply <draft>",
+      "apply [draft]",
       "approve <plan>",
       "cancel <task_id>",
       "daemon resume <role|all|budget>",

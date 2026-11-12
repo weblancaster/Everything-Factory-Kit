@@ -210,8 +210,11 @@ export function replay(events: readonly Envelope[]): Board {
     if (e.event === "review_claimed") t.review_lease_expires_at = e.lease_expires_at ?? null;
     if (e.status === "queued") t.queued_seq = e.seq;
     if (e.plan_sha256) t.queued_plan_sha256 = e.plan_sha256;
-    if (["verified_pass", "verified_fail", "review_failed", "requeued", "blocked", "blocked_human", "blocked_founder", "reverify"].includes(e.event)) {
+    if (["checkpoint_passed", "verified_pass", "verified_fail", "review_failed", "requeued", "blocked", "blocked_human", "blocked_founder", "reverify"].includes(e.event)) {
       t.review_lease_expires_at = null;
+    }
+    if (e.event === "checkpoint_passed") {
+      t.attempt_base = t.attempt;
     }
     if (e.event === "requeued" && e.error_code === "MERGE_CONFLICT") {
       t.attempt_base = t.attempt;

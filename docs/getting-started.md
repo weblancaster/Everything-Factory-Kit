@@ -37,6 +37,7 @@ S=$(mktemp -d) && cd "$S" && git init -q
 cp -r "$EFK/examples/software" ./software
 efk validate software/factory.yaml
 efk init --from software/factory.yaml
+# from now on, edit .factory/config/factory.yaml and run efk apply
 efk doctor
 efk plan add software/plan.yaml
 efk approve p1
@@ -121,6 +122,7 @@ S2=$(mktemp -d) && cd "$S2" && git init -q
 cp -r "$EFK/examples/software" ./software
 efk validate software/factory.yaml
 efk init --from software/factory.yaml
+# from now on, edit .factory/config/factory.yaml and run efk apply
 efk doctor
 efk plan add software/plan.yaml
 efk approve p1

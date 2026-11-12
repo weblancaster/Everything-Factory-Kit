@@ -206,7 +206,7 @@ function taskDetails(ctx: Ctx, taskId: string, prBaseUrl: string | null, seq?: n
   };
 }
 
-export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } = {}): { port: number; hostname: string; stop: () => void } {
+export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number; factoryId?: string } = {}): { port: number; hostname: string; stop: () => void } {
   const eventsPath = fpath(ctx, "events.jsonl");
   const pingMs = options.pingMs ?? 15000;
   const remote = readOriginRemote(ctx.root);
@@ -304,6 +304,9 @@ export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } 
         if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
 
         if (url.pathname === "/") return new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8" } });
+        if (url.pathname === "/api/identity") {
+          return Response.json({ root: realpathSync(ctx.root) });
+        }
         if (url.pathname === "/api/view") {
           const seqRaw = url.searchParams.get("seq");
           const seq = seqRaw ? Number(seqRaw) : undefined;
@@ -402,7 +405,12 @@ export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } 
     });
   } catch (e) {
     const m = (e as Error).message;
-    if (m.includes("EADDRINUSE") || m.includes("in use")) throw new EfkError("PORT_IN_USE", `port ${port} is already in use`, "Run `efk watch --port <other>`.");
+    if (m.includes("EADDRINUSE") || m.includes("in use")) {
+      const remediation = options.factoryId
+        ? `Run \`efk factories reassign-port ${options.factoryId}\`.`
+        : "Run `efk watch --port <other>`.";
+      throw new EfkError("PORT_IN_USE", `port ${port} is already in use`, remediation);
+    }
     throw e;
   }
 
@@ -441,8 +449,8 @@ export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number } 
   return { port: boundPort, hostname: "127.0.0.1", stop };
 }
 
-export async function watch(ctx: Ctx, port: number): Promise<void> {
-  const srv = startWatch(ctx, port);
+export async function watch(ctx: Ctx, port: number, options: { factoryId?: string } = {}): Promise<void> {
+  const srv = startWatch(ctx, port, options);
   await new Promise<void>((resolve) => {
     const done = () => {
       srv.stop();

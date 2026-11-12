@@ -60,7 +60,7 @@ export type StatsOut = {
   scorers: Record<string, ScorerStats>;
 };
 
-const OUTCOME_EVENTS = new Set(["submitted", "RESULT_INVALID", "CLAIM_EXPIRED", "verified_pass", "verified_fail", "review_failed"]);
+const OUTCOME_EVENTS = new Set(["submitted", "RESULT_INVALID", "CLAIM_EXPIRED", "checkpoint_passed", "verified_pass", "verified_fail", "review_failed"]);
 const INTERVENTION_EVENTS = new Set(["requeued", "reverify", "blocked_human", "blocked_founder", "blocked", "unblocked", "plan_revised"]);
 
 type TaskRollup = { lastStatus: string | null; retried: boolean };
@@ -185,7 +185,7 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
       const isOutcome = OUTCOME_EVENTS.has(e.event);
       if (isOutcome) {
         costRollup.runs_total += 1;
-        const roleName = (e.event === "verified_pass" || e.event === "verified_fail" || e.event === "review_failed") ? "checker" : (e.role ?? "unknown");
+        const roleName = (e.event === "checkpoint_passed" || e.event === "verified_pass" || e.event === "verified_fail" || e.event === "review_failed") ? "checker" : (e.role ?? "unknown");
         const modelName = e.model ?? "unknown";
         const roleCost = getRoleCost(roleName);
         const modelCost = getModelCost(modelName);
@@ -394,6 +394,10 @@ export function stats(sources: readonly StatsSource[], missing: readonly string[
 
   const firstAttemptPassDen = taskWithVerdict.size;
   const firstAttemptPassNum = firstClaimEndedVerifiedPass.size;
+
+  if ((byEvent.checkpoint_passed ?? 0) > 0) {
+    byEvent.checkpoint_pass = (byEvent.checkpoint_pass ?? 0) + (byEvent.checkpoint_passed ?? 0);
+  }
 
   return {
     sources: sources.length,
