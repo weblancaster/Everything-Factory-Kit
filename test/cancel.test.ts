@@ -7,6 +7,7 @@ import { replay } from "../src/replay";
 import { mutate } from "../src/state";
 import { sha256 } from "../src/hash";
 import { cancel } from "../src/commands/cancel";
+import { readDaemonHeartbeat, runDaemonTick, writeDaemonHeartbeat, type DaemonRuntime } from "../src/commands/daemon";
 import { planConfirm } from "../src/commands/pending";
 
 const WORKER_VARS = ["EFK_RUN_ID", "EFK_CAPSULE_PATH"] as const;
@@ -27,17 +28,25 @@ async function waitFor(fn: () => boolean, timeoutMs = 8000): Promise<void> {
   }
 }
 
-async function factory(cancelCommand = ""): Promise<ReturnType<typeof mkCtx>> {
+async function factory(cancelCommand = "", mod: (d: Record<string, unknown>) => void = () => {}): Promise<ReturnType<typeof mkCtx>> {
   const ctx = mkCtx();
   const init = await cli(ctx, "init", "--from", draft(ctx, (d) => {
     d.approval = "chat";
     d.tiers = { rules: [{ match: { role: "engineer" }, min_tier: "HUMAN" }] };
     if (cancelCommand) d.cancel = { command: cancelCommand };
+    mod(d);
   }));
   expect(init.code).toBe(0);
   expect((await cli(ctx, "plan", "add", writePlan(ctx))).code).toBe(0);
   expect((await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes", "--confirm", await confirmFor(ctx, "plan", "p1"))).code).toBe(0);
   return ctx;
+}
+
+async function waitForProcess(proc: ReturnType<typeof Bun.spawn>, timeoutMs = 10_000): Promise<number> {
+  const timeout = Bun.sleep(timeoutMs).then(() => {
+    throw new Error(`process did not exit within ${timeoutMs}ms`);
+  });
+  return await Promise.race([proc.exited, timeout]);
 }
 
 function taskBase(ctx: ReturnType<typeof mkCtx>) {
@@ -293,23 +302,153 @@ process.exit(0);
     expect(readFileSync(dupCount, "utf8").trim()).toBe("1");
   });
 
-  test("AC-7: cancelling from submitted keeps task cancelled and appends no verify/review-failure event", async () => {
-    const ctx = await factory();
+  test("AC-6: mid-build cancel stops run-mode PRODUCE worker within 10s, starts cleanup only after worker.pid is gone, and records cancelled outcome without submit", async () => {
+    const workerStarted = join(process.cwd(), `cancel-produce-started-${Date.now()}-${Math.random().toString(16).slice(2)}.marker`);
+    const hookState = join(process.cwd(), `cancel-produce-hook-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+    const worker = join(process.cwd(), `cancel-produce-worker-${Date.now()}-${Math.random().toString(16).slice(2)}.js`);
+    const hook = join(process.cwd(), `cancel-produce-hook-${Date.now()}-${Math.random().toString(16).slice(2)}.js`);
+    writeFileSync(worker, `
+const fs=require('node:fs');
+fs.writeFileSync(${JSON.stringify(workerStarted)}, '1');
+process.on('SIGTERM', ()=>process.exit(0));
+setTimeout(()=>process.exit(0), 60000);
+`);
+    writeFileSync(hook, `
+const fs=require('node:fs');
+const path=require('node:path');
+const run=(process.env.EFK_RUN_IDS||'').trim().split(/\\s+/).filter(Boolean).at(-1)||'';
+const pidPath=run?path.join(process.env.EFK_ARTIFACTS_ROOT,'..','runs',run,'worker.pid'):'';
+const pidExists=pidPath?fs.existsSync(pidPath):false;
+fs.writeFileSync(${JSON.stringify(hookState)}, JSON.stringify({run, pidExists}));
+process.exit(0);
+`);
+
+    const ctx = await factory(`${process.execPath} ${hook}`, (d) => {
+      (d.budgets as Record<string, unknown>).wall_sec = 120;
+      d.adapters = { runprod: { mode: "run", worker_cmd: `${process.execPath} ${worker}` } };
+      const roles = d.roles as Array<Record<string, unknown>>;
+      const engineer = roles.find((r) => r.id === "engineer");
+      if (engineer) engineer.adapter = "runprod";
+    });
+
+    const proc = Bun.spawn([process.execPath, join(process.cwd(), "src", "cli.ts"), "run-loop", "--role", "engineer", "--once"], {
+      cwd: ctx.root,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env },
+    });
+
+    await waitFor(() => existsSync(workerStarted));
+    const task = replay(readEvents(ctx)).tasks["p1.build"];
+    expect(task?.status).toBe("claimed");
+    const startedCancelAt = Date.now();
+    const c = await cli(ctx, "cancel", "p1.build", "--reason", "stop build", "--by-chat", "--quote", "cancel");
+    expect(c.code).toBe(0);
+
+    expect(await waitForProcess(proc, 10_000)).toBe(0);
+    expect(Date.now() - startedCancelAt).toBeLessThan(10_000);
+    const out = await new Response(proc.stdout).text();
+    const err = await new Response(proc.stderr).text();
+    expect(err).toBe("");
+    const run = JSON.parse(out) as { runs: Array<{ outcome: string; run_id: string }> };
+    expect(run.runs[0]?.outcome).toBe("cancelled");
+
+    const appended = readEvents(ctx);
+    const submittedForRun = appended.filter((e) => e.event === "submitted" && e.run_id === run.runs[0]?.run_id);
+    expect(submittedForRun).toHaveLength(0);
+    expect(replay(appended).tasks["p1.build"]?.status).toBe("cancelled");
+
+    await waitFor(() => existsSync(hookState));
+    const hookPayload = JSON.parse(readFileSync(hookState, "utf8")) as { pidExists: boolean; run: string };
+    expect(hookPayload.run).toBe(run.runs[0]?.run_id ?? "");
+    expect(hookPayload.pidExists).toBe(false);
+  }, 20_000);
+
+  test("AC-6: cancelling between claim and spawn skips worker command start marker", async () => {
+    const marker = join(process.cwd(), `cancel-race-marker-${Date.now()}-${Math.random().toString(16).slice(2)}.txt`);
+    const worker = join(process.cwd(), `cancel-race-worker-${Date.now()}-${Math.random().toString(16).slice(2)}.sh`);
+    writeFileSync(worker, `#!/bin/sh\nsleep 3\necho started > ${JSON.stringify(marker)}\nsleep 60\n`);
+    const ctx = await factory("", (d) => {
+      (d.budgets as Record<string, unknown>).wall_sec = 120;
+      d.adapters = { runprod: { mode: "run", worker_cmd: `sh ${worker}` } };
+      const roles = d.roles as Array<Record<string, unknown>>;
+      const engineer = roles.find((r) => r.id === "engineer");
+      if (engineer) engineer.adapter = "runprod";
+    });
+
+    const proc = Bun.spawn([process.execPath, join(process.cwd(), "src", "cli.ts"), "run-loop", "--role", "engineer", "--once"], {
+      cwd: ctx.root,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env },
+    });
+
+    await waitFor(() => readEvents(ctx).some((e) => e.event === "claimed" && e.task_id === "p1.build"));
+    const c = await cli(ctx, "cancel", "p1.build", "--reason", "claim race", "--by-chat", "--quote", "cancel");
+    expect(c.code).toBe(0);
+    expect(await waitForProcess(proc, 10_000)).toBe(0);
+
+    expect(existsSync(marker)).toBe(false);
+    const out = await new Response(proc.stdout).text();
+    const run = JSON.parse(out) as { runs: Array<{ outcome: string }> };
+    expect(run.runs[0]?.outcome).toBe("cancelled");
+  }, 20_000);
+
+  test("AC-7: mid-review cancel stops run-mode VERIFY worker within 10s and appends no verify/review-failure event", async () => {
+    const reviewStarted = join(process.cwd(), `cancel-review-started-${Date.now()}-${Math.random().toString(16).slice(2)}.marker`);
+    const reviewWorker = join(process.cwd(), `cancel-review-worker-${Date.now()}-${Math.random().toString(16).slice(2)}.js`);
+    writeFileSync(reviewWorker, `
+const fs=require('node:fs');
+fs.writeFileSync(${JSON.stringify(reviewStarted)}, '1');
+process.on('SIGTERM', ()=>process.exit(0));
+setTimeout(()=>process.exit(0), 60000);
+`);
+
+    const ctx = await factory("", (d) => {
+      (d.budgets as Record<string, unknown>).wall_sec = 120;
+      d.adapters = { runverify: { mode: "run", worker_cmd: `${process.execPath} ${reviewWorker}` } };
+      const roles = d.roles as Array<Record<string, unknown>>;
+      const reviewer = roles.find((r) => r.id === "reviewer");
+      if (reviewer) reviewer.adapter = "runverify";
+    });
     mutate(ctx, (tx) => {
       const b = taskBase(ctx);
       tx.emit({ event: "claimed", ...b, run_id: "p1.build-a1", attempt: 1, status: "claimed", contract_sha256: "a".repeat(64) });
       tx.emit({ event: "submitted", ...b, run_id: "p1.build-a1", attempt: 1, status: "submitted", artifacts_sha256: "b".repeat(64) });
     });
+    const runDir = join(ctx.root, ".factory", "runs", "p1.build-a1");
+    const artDir = join(ctx.root, ".factory", "artifacts", "p1.build-a1");
+    mkdirSync(runDir, { recursive: true });
+    mkdirSync(artDir, { recursive: true });
+    writeFileSync(join(artDir, "note.txt"), "ok");
+    writeFileSync(join(runDir, "result.json"), JSON.stringify({ summary: "ok", artifacts: [".factory/artifacts/p1.build-a1/note.txt"] }));
+    writeFileSync(join(runDir, "rubric.json"), JSON.stringify({ criteria: [{ id: "AC-7", text: "x" }] }));
+
+    const proc = Bun.spawn([process.execPath, join(process.cwd(), "src", "cli.ts"), "run-loop", "--role", "reviewer", "--once"], {
+      cwd: ctx.root,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env },
+    });
+    await waitFor(() => existsSync(reviewStarted));
 
     const before = readEvents(ctx).length;
+    const startedCancelAt = Date.now();
     const c = await cli(ctx, "cancel", "p1.build", "--reason", "stop review", "--by-chat", "--quote", "cancel");
     expect(c.code).toBe(0);
+    expect(await waitForProcess(proc, 10_000)).toBe(0);
+    expect(Date.now() - startedCancelAt).toBeLessThan(10_000);
+
+    const out = await new Response(proc.stdout).text();
+    const run = JSON.parse(out) as { runs: Array<{ outcome: string }> };
+    expect(run.runs[0]?.outcome).toBe("cancelled");
+
     const appended = readEvents(ctx).slice(before);
     expect(appended.some((e) => e.event === "verified_pass" || e.event === "verified_fail" || e.event === "review_failed")).toBe(false);
     expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("cancelled");
-  });
+  }, 20_000);
 
-  test("AC-8/AC-9: late arrivals fail on cancelled, next does not reclaim, and re-approve unchanged plan keeps cancelled", async () => {
+  test("AC-8: late arrivals fail on cancelled, next does not reclaim, and re-approve unchanged plan keeps cancelled", async () => {
     const ctx = await factory();
     mutate(ctx, (tx) => {
       const b = taskBase(ctx);
@@ -329,6 +468,35 @@ process.exit(0);
     const tok = planConfirm(replay(readEvents(ctx)), "p1");
     expect((await cli(ctx, "approve", "p1", "--by-chat", "--quote", "yes", "--confirm", tok)).code).toBe(0);
     expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("cancelled");
+  });
+
+  test("AC-9: daemon tick settling a cancelled worker keeps the role failure count at 0", async () => {
+    const ctx = await factory();
+    writeDaemonHeartbeat(ctx, {
+      pid: process.pid,
+      started_at: new Date().toISOString(),
+      last_tick_at: new Date().toISOString(),
+      ticks: 1,
+      in_flight: { produce: 0, verify: 0 },
+      last_tick: { plan_reviews: 0, runs: 0, releases: 0, errors: [] },
+      roles: { engineer: { failures: 2, next_at: new Date(Date.now() + 60_000).toISOString(), paused: null } },
+      paused: null,
+      budget_resume: { day_key: null, iso_week_key: null },
+    });
+
+    const runtime: DaemonRuntime = {
+      inFlight: new Set(),
+      settled: [{
+        kind: "produce",
+        roleId: "engineer",
+        runs: [{ run_id: "p1.build-a1", outcome: "cancelled", exit_code: 0 }],
+      }],
+      isShuttingDown: () => false,
+    };
+
+    const tick = await runDaemonTick(ctx, runtime);
+    expect(tick.roles.engineer).toEqual({ failures: 0, next_at: null, paused: null });
+    expect(readDaemonHeartbeat(ctx)?.roles?.engineer?.failures).toBe(2);
   });
 
   test("AC-11/AC-12: doctor/apply/compile-workflows wiring and human verb/docs references", async () => {
