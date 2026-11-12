@@ -23,6 +23,10 @@ Harness install refuses unmarked or conflicting targets with `HARNESS_FILE_CONFL
 `efk doctor` reports `WARN HARNESS_INTEGRATION_DRIFT` when installed harness-managed files are missing or changed.
 Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 ms).
 
+Factories index: `efk daemon install` upserts a per-machine registry entry in `EFK_FACTORIES` (absolute path) or `${dirname(resolveUserConfigPath())}/factories.json` when unset. `efk factories --json` returns registered factories with `{running,missing,valid}` status; `efk factories forget <id>` removes an entry only when the daemon service is uninstalled; `efk factories reassign-port <id>` assigns a new free watch port. Invalid registry JSON/shape fails with `REGISTRY_CORRUPT` and does not rewrite the file.
+
+`efk watch` uses the registered factory watch port by default (fallback 4747) and exposes `GET /api/identity` -> `{ "root": "<realpath>" }` with the same localhost Host-header guard as other watch routes.
+
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
 
 Checks run outside the board lock; long-running L1 checks do not hold `acquireLock`.

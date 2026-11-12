@@ -10,6 +10,7 @@ import { daemon, daemonResume, daemonStatus } from "./commands/daemon";
 import { installDaemonService, uninstallDaemonService } from "./commands/daemon-service";
 import { canary, doctor, skillsAuditStatus } from "./commands/doctor";
 import { execScript } from "./commands/exec";
+import { factories } from "./commands/factories";
 import { guide } from "./commands/guide";
 import { harnessCommand, harnessGuard } from "./commands/harness";
 import { history, historyText } from "./commands/history";
@@ -37,6 +38,7 @@ import { fpath, type Ctx } from "./ctx";
 import { EfkError } from "./errors";
 import { readEvents, readEventsAt } from "./events";
 import type { Actor } from "./events";
+import { findFactoryByRoot } from "./factories";
 import { extractRejections, proposal } from "./improve";
 import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
 import { ttyPrompter } from "./prompter";
@@ -291,6 +293,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         break;
       }
       case "exec": return await execScript(need(a, "script file"), positionals.slice(2));
+      case "factories": {
+        out(factories(c, positionals.slice(1), { json: values.json }));
+        break;
+      }
       case "guide": {
         const guideModes = Number(values.reference ?? false) + Number(values["draft-template"] ?? false) + Number(values["check-template"] ?? false) + Number(values["plan-template"] ?? false);
         if (guideModes > 1) throw new EfkError("USAGE", "use only one of --reference, --draft-template, --check-template, --plan-template", "Run `efk --help`.");
@@ -437,7 +443,10 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           out(buildView(loadConfig(c), readEvents(c)));
           break;
         }
-        await watch(c, Number(values.port ?? 4747));
+        const overridePort = values.port !== undefined ? Number(values.port) : null;
+        const registered = overridePort === null ? findFactoryByRoot(c.root) : null;
+        const port = overridePort ?? registered?.watch_port ?? 4747;
+        await watch(c, port, { factoryId: registered?.id });
         break;
       }
       case "workflows": out(await workflows(c, positionals.slice(1), {

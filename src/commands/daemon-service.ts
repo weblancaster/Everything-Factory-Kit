@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { type Ctx, fpath } from "../ctx";
+import { upsertFactory } from "../factories";
 
 export type DaemonServiceInfo = {
   name: string;
@@ -214,90 +215,126 @@ export function formatCommand(cmd: string[]): string {
   return cmd.map((c) => (c.includes(" ") ? `"${c}"` : c)).join(" ");
 }
 
+function canonicalRoot(root: string): string {
+  const resolved = resolve(root);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function daemonInfos(ctx: Ctx, opts: DaemonServiceOptions): {
+  canonical: DaemonServiceInfo;
+  legacy: DaemonServiceInfo | null;
+  canonicalRoot: string;
+  legacyRoot: string;
+} {
+  const legacyRoot = resolve(ctx.root);
+  const canonicalRootPath = canonicalRoot(ctx.root);
+  const canonical = buildDaemonServiceInfo(canonicalRootPath, opts);
+  const legacy = legacyRoot === canonicalRootPath ? null : buildDaemonServiceInfo(legacyRoot, opts);
+  return { canonical, legacy, canonicalRoot: canonicalRootPath, legacyRoot };
+}
+
+function isInstalled(info: DaemonServiceInfo, opts: DaemonServiceOptions): boolean {
+  if (info.platform === "darwin" || info.platform === "linux") {
+    return existsSync(info.unitPath);
+  }
+  if (info.platform === "win32") {
+    const runner = opts.runner ?? createDefaultRunner(opts.env);
+    return runner(["schtasks", "/Query", "/TN", info.name]).status === 0;
+  }
+  return false;
+}
+
+function uninstallOne(info: DaemonServiceInfo, runner: (command: string[]) => { status: number; stdout: string; stderr: string }): void {
+  for (const cmd of info.uninstallCommands) {
+    runner(cmd);
+  }
+  if (info.platform === "darwin" || info.platform === "linux") {
+    if (existsSync(info.unitPath)) unlinkSync(info.unitPath);
+  }
+}
+
 export function installDaemonService(
   ctx: Ctx,
   opts: DaemonServiceOptions & { dryRun?: boolean } = {},
 ): DaemonServiceDryRun | { ok: true; path: string; name: string } {
-  const absRoot = resolve(ctx.root);
-  const info = buildDaemonServiceInfo(absRoot, opts);
+  const { canonical, legacy, canonicalRoot: realRoot } = daemonInfos(ctx, opts);
 
   if (opts.dryRun) {
     return {
-      path: info.unitPath,
-      content: info.unitContent,
-      commands: info.installCommands.map(formatCommand),
+      path: canonical.unitPath,
+      content: canonical.unitContent,
+      commands: canonical.installCommands.map(formatCommand),
     };
   }
 
-  // Create directory for unit file if applicable
-  if (info.platform === "darwin" || info.platform === "linux") {
-    mkdirSync(dirname(info.unitPath), { recursive: true });
-    writeFileSync(info.unitPath, info.unitContent, "utf8");
-  }
-
-  // Ensure log directory exists
-  mkdirSync(fpath(ctx), { recursive: true });
-
   const runner = opts.runner ?? createDefaultRunner(opts.env);
-  for (const cmd of info.installCommands) {
-    runner(cmd);
+  const legacyInstalled = legacy ? isInstalled(legacy, opts) : false;
+
+  if (!legacyInstalled) {
+    if (canonical.platform === "darwin" || canonical.platform === "linux") {
+      mkdirSync(dirname(canonical.unitPath), { recursive: true });
+      writeFileSync(canonical.unitPath, canonical.unitContent, "utf8");
+    }
+
+    mkdirSync(fpath(ctx), { recursive: true });
+    for (const cmd of canonical.installCommands) {
+      runner(cmd);
+    }
   }
 
-  // Notice about credentials
+  upsertFactory(realRoot);
+
   process.stdout.write(
     "Note: Service units only inherit EFK_ACTOR, PATH, and HOME. Tool tokens (e.g. GH_TOKEN) must come from the tool's own credential store (e.g. `gh auth login`).\n",
   );
 
-  return { ok: true, path: info.unitPath, name: info.name };
+  const used = legacyInstalled && legacy ? legacy : canonical;
+  return { ok: true, path: used.unitPath, name: used.name };
 }
 
 export function uninstallDaemonService(
   ctx: Ctx,
   opts: DaemonServiceOptions & { dryRun?: boolean } = {},
 ): DaemonServiceDryRun | { ok: true; path: string; name: string } {
-  const absRoot = resolve(ctx.root);
-  const info = buildDaemonServiceInfo(absRoot, opts);
+  const { canonical, legacy } = daemonInfos(ctx, opts);
 
   if (opts.dryRun) {
     return {
-      path: info.unitPath,
-      content: info.unitContent,
-      commands: info.uninstallCommands.map(formatCommand),
+      path: canonical.unitPath,
+      content: canonical.unitContent,
+      commands: canonical.uninstallCommands.map(formatCommand),
     };
   }
 
   const runner = opts.runner ?? createDefaultRunner(opts.env);
-  for (const cmd of info.uninstallCommands) {
-    runner(cmd);
+  const candidates = legacy ? [canonical, legacy] : [canonical];
+  let removed: DaemonServiceInfo | null = null;
+
+  for (const info of candidates) {
+    if (!isInstalled(info, opts)) continue;
+    uninstallOne(info, runner);
+    removed = info;
   }
 
-  if (info.platform === "darwin" || info.platform === "linux") {
-    if (existsSync(info.unitPath)) {
-      unlinkSync(info.unitPath);
-    }
-  }
-
-  return { ok: true, path: info.unitPath, name: info.name };
+  const used = removed ?? canonical;
+  return { ok: true, path: used.unitPath, name: used.name };
 }
 
 export function getDaemonServiceStatus(
   ctx: Ctx,
   opts: DaemonServiceOptions = {},
 ): DaemonServiceStatus {
-  const absRoot = resolve(ctx.root);
-  const info = buildDaemonServiceInfo(absRoot, opts);
+  const { canonical, legacy } = daemonInfos(ctx, opts);
 
-  if (info.platform === "darwin" || info.platform === "linux") {
-    const installed = existsSync(info.unitPath);
-    return { installed, path: info.unitPath };
+  if (isInstalled(canonical, opts)) {
+    return { installed: true, path: canonical.unitPath };
   }
-
-  if (info.platform === "win32") {
-    const runner = opts.runner ?? createDefaultRunner(opts.env);
-    const res = runner(["schtasks", "/Query", "/TN", info.name]);
-    const installed = res.status === 0;
-    return { installed, path: info.unitPath };
+  if (legacy && isInstalled(legacy, opts)) {
+    return { installed: true, path: legacy.unitPath };
   }
-
-  return { installed: false, path: "" };
+  return { installed: false, path: canonical.unitPath };
 }
