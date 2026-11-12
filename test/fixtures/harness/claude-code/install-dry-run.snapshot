@@ -1,0 +1,4 @@
+.claude/agents/efk-engineer.md
+.claude/agents/efk-reviewer.md
+.claude/settings.json#hooks.Notification
+.claude/settings.json#hooks.PreToolUse

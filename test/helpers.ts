@@ -8,6 +8,11 @@ import { run } from "../src/cli";
 
 if (process.env.EFK_HARNESS_ADAPTER === undefined) process.env.EFK_HARNESS_ADAPTER = "none";
 
+// Keep tests deterministic even when running inside a real harness process.
+// Harness-specific tests set detector vars explicitly via withEnv fixtures.
+delete process.env.CLAUDECODE;
+delete process.env.HERMES_HOME;
+
 export const fakePrompter = (answer: (prompt: string) => string, tty = true): Prompter => ({
   isInteractive: () => tty,
   ask: async (p) => answer(p),

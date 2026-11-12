@@ -79,6 +79,8 @@ Release outcomes reserve exit codes for every `release.command`: `0` = merged no
 Hermes is also available as an adapter preset (`adapters/hermes.yaml`) with evidence in `adapters/README.md`.
 `max_active_runs` caps claimed PRODUCE tasks, is enforced under the board lock in `next`, and multiple run-loop processes can run concurrently when the cap is greater than 1.
 
+Claude Code harness evidence for detection + guard + role-skill + notify wiring is documented in `adapters/README.md` (CLAUDECODE env, `.claude/settings.json` PreToolUse/Notification hooks, `.claude/agents/` subagent files).
+
 ### worker_cmd placeholders
 
 `worker_cmd` supports five shell-quoted placeholders: `{root}`, `{capsule_path}`, `{run_dir}`, `{artifacts_dir}`, and `{model}`. Keep the adapter's `model:` as the single source for model-family checks in `efk doctor`; use `--model {model}` in the command rather than hardcoding the model twice.
