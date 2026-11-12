@@ -13,6 +13,23 @@ import { doctor } from "../src/commands/doctor";
 import { daemonStatus, writeDaemonHeartbeat, type DaemonHeartbeat } from "../src/commands/daemon";
 
 describe("daemon service (self-54)", () => {
+  test("AC-1b: daemon install --efk-bin sets the service binary", async () => {
+    const ctx = mkCtx();
+    const draftPath = draft(ctx);
+    await cli(ctx, "init", "--from", draftPath);
+
+    const withOverride = await cli(ctx, "daemon", "install", "--dry-run", "--efk-bin", "/abs/efk");
+    expect(withOverride.code).toBe(0);
+    const parsedWith = JSON.parse(withOverride.out) as { content: string };
+    expect(parsedWith.content).toContain("/abs/efk");
+    expect(parsedWith.content).toContain("daemon");
+
+    const withoutOverride = await cli(ctx, "daemon", "install", "--dry-run");
+    expect(withoutOverride.code).toBe(0);
+    const parsedWithout = JSON.parse(withoutOverride.out) as { content: string };
+    expect(parsedWithout.content).not.toContain("/abs/efk");
+  });
+
   test("AC-1: Dry run for install and for uninstall on each of darwin, linux and win32 (injectable platform value) prints the expected {path, content, commands} and writes no file and runs no command; shown by named tests (6 cases)", async () => {
     const ctx = mkCtx();
     const fakeHome = join(ctx.root, "home");

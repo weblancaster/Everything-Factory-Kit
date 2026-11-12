@@ -44,6 +44,19 @@ async function initFactory(ctx = mkCtx()) {
 }
 
 describe("factories index (self-88)", () => {
+  test("AC-1c: factories --json reports factories_path", async () => {
+    const ctx = mkCtx();
+    await withFactoriesEnv(ctx.root, async (factoriesPath) => {
+      upsertFactory(ctx.root);
+      const out = await cli(ctx, "factories", "--json");
+      expect(out.code).toBe(0);
+      const parsed = JSON.parse(out.out) as { factories_path: string; factories: unknown[] };
+      expect(parsed.factories_path).toBe(factoriesPath);
+      expect(Array.isArray(parsed.factories)).toBe(true);
+      expect(parsed.factories.length).toBe(1);
+    });
+  });
+
   test("AC-1: daemon install writes exactly one canonical registry entry", async () => {
     const ctx = mkCtx();
     await withFactoriesEnv(ctx.root, async () => {

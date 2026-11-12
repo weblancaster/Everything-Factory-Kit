@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Ctx } from "../ctx";
 import { EfkError } from "../errors";
-import { findFactoryById, forgetFactory, readFactories, reassignFactoryPort, type FactoryEntry } from "../factories";
+import { findFactoryById, forgetFactory, readFactories, reassignFactoryPort, resolveFactoriesPath, type FactoryEntry } from "../factories";
 import { daemonStatus } from "./daemon";
 import { getDaemonServiceStatus } from "./daemon-service";
 
@@ -42,7 +42,7 @@ export function factories(ctx: Ctx, args: string[], flags: FactoriesFlags = {}):
   const [sub, id] = args;
   if (!sub) {
     const rows = readFactories().factories.map((entry) => rowFor(ctx, entry));
-    if (flags.json) return { factories: rows };
+    if (flags.json) return { factories_path: resolveFactoriesPath(), factories: rows };
     return formatRows(rows);
   }
 

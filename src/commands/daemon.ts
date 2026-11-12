@@ -38,6 +38,7 @@ export type DaemonHeartbeat = {
   started_at: string;
   last_tick_at: string;
   ticks: number;
+  interval_sec?: number;
   in_flight?: {
     produce: number;
     verify: number;
@@ -236,6 +237,7 @@ function normalizeHeartbeat(ctx: Ctx): DaemonHeartbeat {
     started_at: "",
     last_tick_at: "",
     ticks: 0,
+    interval_sec: 30,
     in_flight: { produce: 0, verify: 0 },
     last_tick: { plan_reviews: 0, runs: 0, releases: 0, errors: [] },
     roles: {},
@@ -278,6 +280,7 @@ export function readDaemonHeartbeat(ctx: Ctx): DaemonHeartbeat | null {
       started_at: raw.started_at,
       last_tick_at: typeof raw.last_tick_at === "string" ? raw.last_tick_at : "",
       ticks: typeof raw.ticks === "number" ? raw.ticks : 0,
+      interval_sec: typeof raw.interval_sec === "number" && Number.isInteger(raw.interval_sec) && raw.interval_sec > 0 ? raw.interval_sec : 30,
       in_flight: inFlight,
       last_tick: {
         plan_reviews: typeof lastTickRaw?.plan_reviews === "number" ? lastTickRaw.plan_reviews : 0,
@@ -331,6 +334,7 @@ export function daemonStatus(ctx: Ctx, serviceOpts?: DaemonServiceOptions): Daem
     started_at: "",
     last_tick_at: "",
     ticks: 0,
+    interval_sec: 30,
     in_flight: { produce: 0, verify: 0 },
     last_tick: {
       plan_reviews: 0,
@@ -628,6 +632,7 @@ export async function daemon(ctx: Ctx, opts: { once?: boolean; interval?: number
         started_at: startedAt,
         last_tick_at: lastTickAt,
         ticks,
+        interval_sec: intervalSec,
         in_flight: countInFlight(runtime.inFlight),
         last_tick: tick.last_tick,
         roles: tick.roles,
@@ -674,6 +679,7 @@ export async function daemon(ctx: Ctx, opts: { once?: boolean; interval?: number
         started_at: startedAt,
         last_tick_at: lastTickAt,
         ticks,
+        interval_sec: intervalSec,
         in_flight: countInFlight(runtime.inFlight),
         last_tick: lastTick,
         roles: lastRoles,

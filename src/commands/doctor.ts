@@ -135,7 +135,7 @@ export function doctor(ctx: Ctx, serviceOpts?: DaemonServiceOptions): Finding[] 
   const serviceStatus = getDaemonServiceStatus(ctx, serviceOpts);
   if (serviceStatus.installed) {
     const hb = readDaemonHeartbeat(ctx);
-    const intervalSec = 30; // default interval
+    const intervalSec = hb?.interval_sec ?? 30;
     const thresholdMs = 3 * intervalSec * 1000;
     const nowMs = ctx.now().getTime();
     if (!hb || !hb.last_tick_at) {
