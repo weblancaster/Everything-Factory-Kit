@@ -72,6 +72,29 @@ function writeFakeTool(binDir: string, name: string, scriptContent: string): voi
 }
 
 describe("OS notifications (self-59)", () => {
+  test("AC-1: EFK_NOTIFY=off disables notification process spawn and returns false; with EFK_NOTIFY unset fake tool is still invoked", () => {
+    const ctx = mkCtx();
+    const binDir = makeFakeBinDir(ctx);
+    const callsLog = join(ctx.root, "calls.log");
+
+    writeFakeTool(
+      binDir,
+      "notify-send",
+      `#!/bin/sh\necho "notify-send:$*" >> "${callsLog}"\nexit 0\n`,
+    );
+
+    const offEnv = { ...process.env, PATH: `${binDir}:${process.env.PATH}`, EFK_NOTIFY: "off" };
+    const offOk = notify(ctx, "Title", "Body", { platform: "linux", env: offEnv });
+    expect(offOk).toBe(false);
+    expect(existsSync(callsLog)).toBe(false);
+    expect(existsSync(fpath(ctx, "notify.log"))).toBe(false);
+
+    const onEnv = { ...process.env, PATH: `${binDir}:${process.env.PATH}`, EFK_NOTIFY: undefined };
+    const onOk = notify(ctx, "Title", "Body", { platform: "linux", env: onEnv });
+    expect(onOk).toBe(true);
+    expect(readFileSync(callsLog, "utf8")).toContain("notify-send:Title Body");
+  });
+
   test("AC-1: Per-OS command: with an injectable platform and fake osascript / notify-send / powershell on PATH, notify() invokes the right tool with title and body as arguments (no shell string); shown by named tests", () => {
     const ctx = mkCtx();
     const binDir = makeFakeBinDir(ctx);
@@ -96,7 +119,7 @@ describe("OS notifications (self-59)", () => {
       `#!/bin/sh\necho "powershell:$*" >> "${callsLog}"\nexit 0\n`,
     );
 
-    const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+    const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}`, EFK_NOTIFY: undefined };
 
     // 1. darwin platform -> osascript
     const darwinOk = notify(ctx, "Test Title", "Test Body", { platform: "darwin", env });
@@ -144,7 +167,7 @@ describe("OS notifications (self-59)", () => {
       `#!/bin/sh\necho "fail" >&2\nexit 2\n`,
     );
 
-    const envFailing = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+    const envFailing = { ...process.env, PATH: `${binDir}:${process.env.PATH}`, EFK_NOTIFY: undefined };
 
     // Should not throw on non-zero exit
     let ok = false;
@@ -160,7 +183,7 @@ describe("OS notifications (self-59)", () => {
     expect(logContent).toContain("exit 2");
 
     // Missing tool (empty PATH where tool cannot be found)
-    const envMissing = { ...process.env, PATH: "/nonexistent-bin-dir" };
+    const envMissing = { ...process.env, PATH: "/nonexistent-bin-dir", EFK_NOTIFY: undefined };
     expect(() => {
       ok = notify(ctx, "Title", "Body", { platform: "linux", env: envMissing });
     }).not.toThrow();
@@ -178,7 +201,7 @@ describe("OS notifications (self-59)", () => {
       "notify-send",
       `#!/bin/sh\nexit 0\n`,
     );
-    const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+    const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}`, EFK_NOTIFY: undefined };
     const notifyOpts = { platform: "linux", env };
 
     // Set up a factory with chat approval
@@ -280,7 +303,7 @@ tasks:
       "notify-send",
       `#!/bin/sh\necho "$1 ||| $2" >> "${notificationsLog}"\nexit 0\n`,
     );
-    const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+    const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}`, EFK_NOTIFY: undefined };
     const notifyOpts = { platform: "linux", env };
 
     // Factory with chat approval
@@ -359,7 +382,7 @@ tasks:
       "notify-send",
       `#!/bin/sh\necho "$1 ||| $2" >> "${notificationsLog}"\nexit 0\n`,
     );
-    const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+    const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}`, EFK_NOTIFY: undefined };
     const notifyOpts = { platform: "linux", env };
 
     // Factory with quiet_hours: "22-08"
@@ -439,7 +462,9 @@ tasks:
     );
 
     const oldPath = process.env.PATH;
+    const oldNotify = process.env.EFK_NOTIFY;
     process.env.PATH = `${binDir}:${oldPath}`;
+    delete process.env.EFK_NOTIFY;
 
     try {
       const draft = makeDraft({ approval: "chat" });
@@ -473,6 +498,8 @@ tasks:
       expect(state.seen.length).toBeGreaterThan(0);
     } finally {
       process.env.PATH = oldPath;
+      if (oldNotify === undefined) delete process.env.EFK_NOTIFY;
+      else process.env.EFK_NOTIFY = oldNotify;
     }
 
     // 2. docs/reference.md states approvals are never taken from notifications

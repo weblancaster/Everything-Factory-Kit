@@ -139,6 +139,7 @@ Daemon properties and lifecycle:
 
 `efk notify [--test] [--json]` notifies the user via their operating system's built-in notification system when decisions wait on them in `efk pending`.
 Approvals are never taken from notifications: OS notifications cannot carry the human's words safely, so approvals stay in the AI session (chat) or terminal with `--quote`/`--confirm`.
+Set `EFK_NOTIFY=off` to disable OS notification process execution (useful for tests and headless runs).
 Configured under `notify:` in `efk.yaml`:
 - `enabled`: boolean (default `true`)
 - `quiet_hours`: `"HH-HH"` local time range (e.g. `"22-08"`) during which sending is suppressed (items remain unseen until after)

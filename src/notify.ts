@@ -89,6 +89,9 @@ export function notify(
   opts?: NotifyOptions,
 ): boolean {
   try {
+    const env = opts?.env ?? process.env;
+    if (env.EFK_NOTIFY === "off") return false;
+
     const cappedTitle = scrubAndCap(title, MAX_NOTIFY_TITLE_LEN);
     const cappedBody = scrubAndCap(body, MAX_NOTIFY_BODY_LEN);
     const platform = opts?.platform ?? process.platform;
@@ -101,7 +104,7 @@ export function notify(
 
     const res = spawnSync(invocation.command, invocation.args, {
       stdio: "pipe",
-      env: opts?.env !== undefined ? (opts.env as NodeJS.ProcessEnv) : process.env,
+      env: env as NodeJS.ProcessEnv,
     });
 
     if (res.error) {
