@@ -3,23 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Everything Factory: your AI, with a crew that checks its work</title>
-<meta name="description" content="Hand off the big, many-step job. Every part gets built, checked by someone else, and shipped only when you say yes.">
+<title>Everything Factory: turn your AI into a factory</title>
+<meta name="description" content="Every job is planned, built, checked by a separate checker, and shipped only with your yes.">
 <link rel="canonical" href="https://everythingfactory.io/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/styles.css">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Everything Factory">
 <meta property="og:url" content="https://everythingfactory.io/">
-<meta property="og:title" content="Everything Factory: your AI, with a crew that checks its work">
-<meta property="og:description" content="Hand off the big, many-step job. Every part gets built, checked by someone else, and shipped only when you say yes.">
+<meta property="og:title" content="Everything Factory: Turn your AI into a factory">
+<meta property="og:description" content="Every job is planned, built, checked by a separate checker, and shipped only with your yes.">
 <meta property="og:image" content="https://everythingfactory.io/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Everything Factory. Your AI, with a crew that checks its work.">
+<meta property="og:image:alt" content="Everything Factory. Turn your AI into a factory.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Everything Factory: your AI, with a crew that checks its work">
-<meta name="twitter:description" content="Hand off the big, many-step job. Every part gets built, checked by someone else, and shipped only when you say yes.">
+<meta name="twitter:title" content="Everything Factory: Turn your AI into a factory">
+<meta name="twitter:description" content="Every job is planned, built, checked by a separate checker, and shipped only with your yes.">
 <meta name="twitter:image" content="https://everythingfactory.io/og.png">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","name":"Everything Factory","url":"https://everythingfactory.io/"},{"@type":"WebSite","name":"Everything Factory","url":"https://everythingfactory.io/"}]}</script>
 </head>
@@ -48,25 +48,29 @@
 
 <nav class="nav"><div class="wrap">
   <span class="brand"><svg class="ico" aria-hidden="true"><use href="#i-logo"/></svg>Everything Factory</span>
-  <a class="navlink" href="/start">Get started</a>
+  <span class="soon">Coming soon</span>
 </div></nav>
 <main>
-<section class="hero"><div class="wrap hero-copy">
-  <p class="coord" aria-hidden="true"><span>N 34.0522 / W 118.2437</span><span>SECTOR 07</span><span>ELEV 0412M</span></p>
+<section class="hero"><div class="wrap hero-grid">
+  <div class="hero-copy">
+  <p class="coord" aria-hidden="true"><span>N 33.6411 / W 117.9187</span><span>EAST</span><span>ELEV 0030M</span></p>
   <p class="eyebrow">Everything Factory</p>
-  <h1>Your AI, with a crew that checks its work.</h1>
-  <p class="lede">Hand off the big, many-step job. Every part gets built, checked by someone else, and shipped only when you say yes.</p>
-  <p class="ctas"><a class="btn" href="/start">Start your factory</a><a class="btn ghost" href="#decisions">See what's under the hood</a></p>
+  <h1>Turn your AI into a factory.</h1>
+  <p class="lede">Every job is planned up front, built by your AI, checked by a separate checker, and shipped only with your yes.</p>
+  <p class="ctas"><span class="btn soon-badge">Coming soon</span><a class="btn ghost" href="#decisions">See what's under the hood</a></p>
   <p class="coord foot" aria-hidden="true"><span>SYNC 98.2%</span><span>LUMEN 3200K</span><span>T+00:00:00</span></p>
+  </div>
+  <figure class="plant"><canvas id="factory" width="560" height="460" role="img" aria-label="Animated wireframe factory: a conveyor carries work items through four gates, plan, build, check and ship. A scanning beam checks each item, about one in five is sent back to build, and passing items wait at ship for an approved tick before leaving."></canvas></figure>
 </div></section>
 
 <section id="problem"><div class="wrap">
   <p class="eyebrow rv">The problem</p>
   <h2 class="rv" data-d="1">One chat can't run a whole job.</h2>
-  <ul class="three">
-    <li class="rv" data-d="2"><h3>It forgets.</h3><p>Split a job across chats and each one loses what the others knew.</p></li>
-    <li class="rv" data-d="3"><h3>It grades itself.</h3><p>The same AI that made the mistake is the one saying it's done.</p></li>
-    <li class="rv" data-d="4"><h3>It never asks.</h3><p>Things go out the door without anyone signing off.</p></li>
+  <ul class="three four">
+    <li class="rv" data-d="2"><h3>Endless back-and-forth.</h3><p>You fix, it breaks, you ask again. The same chat goes round and round.</p></li>
+    <li class="rv" data-d="3"><h3>Context bleeds.</h3><p>One session, ten unrelated subjects. Details blur together and get lost.</p></li>
+    <li class="rv" data-d="4"><h3>No plan up front.</h3><p>It starts typing before anyone agrees what done means, so quality slips.</p></li>
+    <li class="rv" data-d="5"><h3>It grades its own work.</h3><p>No independent checker. The AI that made the mistake says it's done.</p></li>
   </ul>
 </div></section>
 
@@ -105,15 +109,19 @@
       <canvas id="stack" tabindex="0" width="520" height="520" aria-label="Rotating wireframe artifact. Drag, or use the arrow keys, to turn it."></canvas>
       <figcaption class="coord"><span>ARTIFACT 2049-K</span><span>DRAG / ARROW KEYS</span></figcaption>
     </figure>
-    <div class="diag">
-      <p class="coord"><span>DIAGNOSTICS</span><span>UNIT 07</span></p>
+    <div class="diag" id="diag">
+      <p class="coord diag-h"><b>+ FACTORY DIAGNOSTICS</b><span>EFK-01</span></p>
+      <p class="cap">Snapshot from our own factory</p>
       <dl class="tele">
-        <div><dt>Heart rate</dt><dd><span data-t="hr" data-base="62" data-amp="3" data-fix="0">62</span> BPM</dd></div>
-        <div><dt>Neural sync</dt><dd><span data-t="ns" data-base="98.2" data-amp=".6" data-fix="1">98.2</span>%</dd></div>
-        <div><dt>Cortical integrity</dt><dd><span data-t="ci" data-base="99.4" data-amp=".3" data-fix="1">99.4</span>%</dd></div>
-        <div><dt>Core temp</dt><dd><span data-t="ct" data-base="36.6" data-amp=".1" data-fix="1">36.6</span> C</dd></div>
-        <div><dt>Signal drift</dt><dd><span data-t="sd" data-base="0.012" data-amp=".004" data-fix="3">0.012</span></dd></div>
+        <div><dt>Plans reviewed</dt><dd><span data-value="74">74</span></dd></div>
+        <div><dt>Plans approved</dt><dd><span data-value="45">45</span></dd></div>
+        <div><dt>Checks passed</dt><dd><span data-value="54">54</span></dd></div>
+        <div><dt>Sent back</dt><dd><span data-value="52">52</span></dd></div>
+        <div><dt>Released</dt><dd><span data-value="32">32</span></dd></div>
+        <div><dt>Model family split</dt><dd><span>OK</span></dd></div>
+        <div><dt>First-pass rate</dt><dd><span data-value="13">13</span> / 101</dd></div>
       </dl>
+      <p class="cap note">Split OK: builder and checker use different AI families.</p>
       <div class="meter" aria-hidden="true"><span></span></div>
       <button class="drone" id="drone" type="button" aria-pressed="false">Drone: off</button>
     </div>
@@ -147,9 +155,9 @@
   </ul>
 </div></section>
 
-<section class="finale center" id="finale"><div class="wrap"><h2>Get in. Drive.</h2><a class="btn" href="/start">Start your factory</a></div></section>
+<section class="finale center" id="finale"><div class="wrap"><h2>Get in. Drive.</h2><span class="btn soon-badge">Coming soon</span></div></section>
 </main>
-<footer><div class="wrap">Everything Factory · MIT licensed · Built by its own factory</div></footer>
+<footer><div class="wrap">Everything Factory · Built by its own factory</div></footer>
 
 <script src="/main.js" defer></script>
 <script src="/atmos.js" defer></script>
