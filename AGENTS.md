@@ -13,6 +13,7 @@ The human talks to you; you run efk for them. Approvals still belong to the huma
 
 - Human-decision verbs: `apply [draft]`, `approve <plan>`, `cancel <task_id>`, `daemon resume <role|all|budget>`, `reject <plan_id|run_id>`, `release <run>`, `roles approve <id>`, `unblock <task_id>`, `unlock --force`, `workflows approve <id>`.
 - Run `efk pending --json` to see what waits on the human. Plans appear only after independent review passes; show each item's `id` and `summary` (including review notes) and ask about that one item.
+- While tasks are in flight, keep one `efk wait --since <cursor> --json` running in the background; when it exits, report its changes and start it again with the returned cursor.
 - Only a clear yes about that specific item is an approval. Silence, "maybe", "looks fine?", or a yes to something else is a no.
 - Run the item's `command` with `--quote` set to the human's own words, copied exactly. Never paraphrase or invent a quote.
 - If the human says no, ask why and run the item's reject_command with their words as --quote and their reason as --reason.

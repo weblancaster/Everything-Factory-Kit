@@ -10,6 +10,7 @@ Also available: `config [--json]`.
 Also available: `install-self [--json] [--dir <path>]`, `guide --harness <id> [--name <factory name>]`.
 Additional harness verbs: `harness [--json]`, `harness install [--harness <id>] [--only <integration>] [--dry-run]`, `harness uninstall [--harness <id>] [--only <integration>] [--dry-run]`.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
+`wait [--since <seq>] [--timeout <sec>] [--only human] [--json]` blocks until factory events advance past `--since` (default: current last seq), then reports status-changing task/plan events plus current pending items; timeout defaults to 1800 seconds (range 1..86400), and `--only human` waits until at least one returned change has `needs_human: true`.
 Blocked pending items also include `cancel_command`.
 `efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` compiles workflows into a draft factory configuration deterministically. Without `--out` it prints YAML to stdout; with `--out` it writes the draft and generates `checks/check-nonempty.ts` next to it if not present, refusing to overwrite an existing `--out` file.
 `harness guard [--worktree-dir <rel>]` reads one JSON action from stdin and exits 0 on allow or 2 on deny.

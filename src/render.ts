@@ -20,6 +20,7 @@ The human talks to you; you run efk for them. Approvals still belong to the huma
 
 - Human-decision verbs: ${verbs}.
 ${pendingLine}
+- While tasks are in flight, keep one \`efk wait --since <cursor> --json\` running in the background; when it exits, report its changes and start it again with the returned cursor.
 - Only a clear yes about that specific item is an approval. Silence, "maybe", "looks fine?", or a yes to something else is a no.
 - Run the item's \`command\` with \`--quote\` set to the human's own words, copied exactly. Never paraphrase or invent a quote.
 - If the human says no, ask why and run the item's reject_command with their words as --quote and their reason as --reason.

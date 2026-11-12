@@ -57,6 +57,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "unlock", args: "--force", flags: ["--by-chat", "--quote <text>"], json: "{\"ok\":true,...}", supportsOpId: true, human: true },
   { verb: "validate", args: "[draft]", flags: [], json: "{\"ok\":true}", supportsOpId: false },
   { verb: "verify", args: "<run> --verdict <file>", flags: [], json: "{\"pass\":true|false}", supportsOpId: true },
+  { verb: "wait", args: "", flags: ["--since <seq>", "--timeout <sec>", "--only human", "--json"], json: "{cursor,timed_out,changes,pending}", supportsOpId: false, help: "wait [--since <seq>] [--timeout <sec>] [--only human] [--json]   block until factory changes" },
   { verb: "watch", args: "", flags: ["--port <n>", "--once"], json: "view text with --once", supportsOpId: false },
   { verb: "workflows", args: "gaps [<id>]", flags: ["--json"], json: "[{id,only_stated,only_observed,order_differs}] (read-only)", supportsOpId: false },
   { verb: "workflows", args: "diff <id>", flags: [], json: "unified diff text", supportsOpId: false },

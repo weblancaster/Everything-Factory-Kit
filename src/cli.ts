@@ -32,6 +32,7 @@ import { skills } from "./commands/skills";
 import { unblock } from "./commands/unblock";
 import { unlockForce } from "./commands/unlock";
 import { validate } from "./commands/validate";
+import { formatWaitText, waitForFactory } from "./commands/wait";
 import { board, next, release, resume, submit, verify } from "./commands/work";
 import { workflows } from "./commands/workflows";
 import { loadConfig } from "./config";
@@ -164,7 +165,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           test: { type: "boolean" },
           out: { type: "string" }, name: { type: "string" },
           "worktree-dir": { type: "string" },
-          port: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
+          port: { type: "string" }, timeout: { type: "string" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" },
         },
       });
     } catch (e) {
@@ -449,6 +450,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "validate": validate(c, a); out({ ok: true }); break;
       case "verify": out(verify(c, need(a, "run id"), resolve(need(values.verdict, "--verdict <file>")))); break;
+      case "wait": {
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk wait [--since <seq>] [--timeout <sec>] [--only human] [--json]", "Run `efk --help`.");
+        if (values.only !== undefined && values.only !== "human") throw new EfkError("USAGE", "invalid --only", "Use `--only human`." );
+        const since = values.since !== undefined ? Number(values.since) : undefined;
+        if (values.since !== undefined && (!Number.isInteger(since) || !/^\d+$/.test(values.since))) throw new EfkError("USAGE", "invalid --since", "Pass a non-negative integer seq.");
+        const timeoutSec = values.timeout !== undefined ? Number(values.timeout) : undefined;
+        if (values.timeout !== undefined && (!Number.isInteger(timeoutSec) || !/^\d+$/.test(values.timeout))) throw new EfkError("USAGE", "invalid --timeout", "Pass an integer in range 1..86400.");
+        const res = await waitForFactory(c, loadConfig(c), { since, timeoutSec, onlyHuman: values.only === "human" });
+        out(values.json ? res : formatWaitText(res));
+        break;
+      }
       case "watch": {
         if (values.once) {
           out(buildView(loadConfig(c), readEvents(c)));
