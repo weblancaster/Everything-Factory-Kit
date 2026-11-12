@@ -1,16 +1,14 @@
-import { initialState, transition, type FactoryRow } from "./state";
+import { createController } from "./controller";
+import { tauriApi } from "./api";
 
-const app = document.querySelector<HTMLDivElement>("#app");
+const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("#app not found");
 
-const now = Date.now();
-const state = initialState(now);
-const demoFactories: FactoryRow[] = [];
-const next = transition(state, now, demoFactories, null, null);
+const clock = {
+  now: () => Date.now(),
+  setInterval: (fn: () => void, ms: number) => setInterval(fn, ms),
+  clearInterval: (id: unknown) => clearInterval(id as number),
+};
 
-app.innerHTML = `
-  <div class="panel">
-    <h1>EFK Desktop</h1>
-    <p data-flow="${next.flow}">State: ${next.flow}</p>
-  </div>
-`;
+const controller = createController(tauriApi, clock, app);
+void controller.start();

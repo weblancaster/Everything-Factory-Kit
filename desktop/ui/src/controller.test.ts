@@ -1,0 +1,232 @@
+import { expect, test } from "bun:test";
+import { createController } from "./controller";
+import { FakeRoot } from "./test-dom";
+
+class FakeClock {
+  nowMs = 0;
+  jobs = new Map<number, () => void | Promise<void>>();
+  nextId = 1;
+
+  now(): number {
+    return this.nowMs;
+  }
+
+  setInterval(fn: () => void, _ms: number): unknown {
+    const id = this.nextId++;
+    this.jobs.set(id, fn);
+    return id;
+  }
+
+  clearInterval(id: unknown): void {
+    this.jobs.delete(id as number);
+  }
+
+  async tick(ms: number): Promise<void> {
+    this.nowMs += ms;
+    for (const fn of this.jobs.values()) {
+      await fn();
+    }
+  }
+}
+
+type LocalApi = {
+  install_self(): Promise<any>;
+  guide(harness: string): Promise<string>;
+  factories(): Promise<any>;
+  daemon_status(id: string): Promise<any>;
+  daemon_install(id: string): Promise<any>;
+  watch_start(id: string): Promise<any>;
+  watch_stop(id: string): Promise<any>;
+  reassign_port(id: string): Promise<any>;
+};
+
+function makeApi(): LocalApi & { calls: string[]; running: boolean; factoriesRows: any[]; watchError?: { code: string; message: string } } {
+  return {
+    calls: [],
+    running: false,
+    factoriesRows: [],
+    async install_self() {
+      this.calls.push("install_self");
+      return { path: "/tmp/efk", version: "1.0.0", sha256: "x", changed: true, on_path: true, quarantined: false };
+    },
+    async guide(harness: string) {
+      this.calls.push(`guide:${harness}`);
+      return "prompt";
+    },
+    async factories() {
+      this.calls.push("factories");
+      return { factories: this.factoriesRows as any, factories_path: "/tmp/factories.json" };
+    },
+    async daemon_status(id: string) {
+      this.calls.push(`daemon_status:${id}`);
+      return { running: this.running, last_tick_at: new Date(Date.now()).toISOString(), interval_sec: 30 };
+    },
+    async daemon_install(id: string) {
+      this.calls.push(`daemon_install:${id}`);
+      this.running = true;
+      return { ok: true };
+    },
+    async watch_start(id: string) {
+      this.calls.push(`watch_start:${id}`);
+      if (this.watchError) throw this.watchError;
+      return { port: 4747 };
+    },
+    async watch_stop(id: string) {
+      this.calls.push(`watch_stop:${id}`);
+      return { ok: true };
+    },
+    async reassign_port(id: string) {
+      this.calls.push(`reassign_port:${id}`);
+      return { ok: true, id, watch_port: 4848 };
+    },
+  };
+}
+
+test("AC-9: happy path goes install to dashboard with exact API call sequence", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  let notInstalled = true;
+  api.factories = async function () {
+    this.calls.push("factories");
+    if (notInstalled) {
+      notInstalled = false;
+      throw { code: "NOT_INSTALLED", message: "not installed" };
+    }
+    return { factories: this.factoriesRows as any, factories_path: "/tmp/f" };
+  };
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+
+  await controller.start();
+  expect(root.innerHTML).toContain("Install EFK");
+
+  await root.click("install");
+  await root.click("continue");
+  await root.click("pick-hermes");
+  await root.click("copy-prompt");
+
+  api.factoriesRows = [
+    { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: false, missing: false, valid: true },
+  ];
+  await clock.tick(2000);
+  expect(root.innerHTML).toContain("Start the daemon for /tmp/demo?");
+
+  await root.click("start-daemon");
+  expect(root.innerHTML).toContain("Dashboard open for Demo.");
+
+  expect(api.calls).toEqual([
+    "factories",
+    "install_self",
+    "guide:hermes",
+    "factories",
+    "daemon_status:f1",
+    "daemon_install:f1",
+    "daemon_status:f1",
+    "watch_start:f1",
+  ]);
+});
+
+test("AC-10: install retry, port conflict recovery, stale banner, and 30 min timeout", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  let installFail = true;
+  api.install_self = async function () {
+    this.calls.push("install_self");
+    if (installFail) {
+      installFail = false;
+      throw { code: "COMMAND_FAILED", message: "bad" };
+    }
+    return { path: "/tmp/efk", version: "1.0.0", sha256: "x", changed: true, on_path: true, quarantined: false };
+  };
+
+  let notInstalled = true;
+  api.factories = async function () {
+    this.calls.push("factories");
+    if (notInstalled) {
+      notInstalled = false;
+      throw { code: "NOT_INSTALLED", message: "not installed" };
+    }
+    return { factories: this.factoriesRows as any, factories_path: "/tmp/f" };
+  };
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+  await controller.start();
+
+  await root.click("install");
+  expect(root.innerHTML).toContain("Install failed: bad");
+  await root.click("retry-install");
+  await root.click("install");
+
+  api.factoriesRows = [
+    { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: false, missing: false, valid: true },
+  ];
+  await clock.tick(2000);
+  await root.click("start-daemon");
+
+  api.watchError = { code: "IDENTITY_MISMATCH", message: "mismatch" };
+  await root.click("open-f1");
+  expect(root.innerHTML).toContain("Use another port");
+  api.watchError = undefined;
+  await root.click("use-another-port");
+  expect(api.calls).toContain("reassign_port:f1");
+
+  api.daemon_status = async function (id: string) {
+    this.calls.push(`daemon_status:${id}`);
+    return {
+      running: true,
+      interval_sec: 30,
+      last_tick_at: new Date(clock.nowMs - 91_000).toISOString(),
+    };
+  };
+  await clock.tick(10_000);
+  expect(root.innerHTML).toContain("Daemon is not running. Builds are paused.");
+
+  const api2 = makeApi();
+  const clock2 = new FakeClock();
+  const root2 = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+  let missing2 = true;
+  api2.factories = async function () {
+    this.calls.push("factories");
+    if (missing2) {
+      missing2 = false;
+      throw { code: "NOT_INSTALLED", message: "missing" };
+    }
+    return { factories: [], factories_path: "/tmp/f" };
+  };
+  const c2 = createController(api2, clock2, root2 as unknown as HTMLElement);
+  await c2.start();
+  await root2.click("install");
+  await root2.click("continue");
+  await root2.click("pick-hermes");
+  await root2.click("copy-prompt");
+  await clock2.tick(30 * 60 * 1000);
+  expect(root2.innerHTML).toContain("No factory yet.");
+});
+
+test("AC-11: factories list pill text and open disabled for missing/invalid", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  api.factoriesRows = [
+    { id: "run", name: "Run", root: "/r", watch_port: 1, running: true, missing: false, valid: true },
+    { id: "stop", name: "Stop", root: "/s", watch_port: 1, running: false, missing: false, valid: true },
+    { id: "miss", name: "Miss", root: "/m", watch_port: 1, running: false, missing: true, valid: true },
+    { id: "inv", name: "Inv", root: "/i", watch_port: 1, running: false, missing: false, valid: false },
+  ];
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+  await controller.start();
+  expect(root.innerHTML).toContain("Open");
+  expect(root.innerHTML).toContain("Missing");
+  expect(root.innerHTML).toContain("Invalid");
+  expect(root.innerHTML).toContain("disabled");
+});
