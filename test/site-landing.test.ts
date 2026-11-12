@@ -165,4 +165,12 @@ describe("luxury landing", () => {
     for (const s of ["SYNC 98", "LUMEN", "T+00"]) expect(html).not.toContain(s);
     for (const s of ["4 STATIONS", "2 AI FAMILIES", "1 YES TO SHIP"]) expect(html).toContain(`<span>${s}</span>`);
   });
+
+  test("404 telemetry matches hero", () => {
+    const nf = readFileSync(join(SITE, "404.html"), "utf8");
+    expect(nf).toContain("N 33.6411 / W 117.9187");
+    expect(nf).not.toContain("SECTOR");
+    expect(nf).toContain("ERR 404");
+    expect(nf).toContain('href="/"');
+  });
 });
