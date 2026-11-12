@@ -248,6 +248,8 @@ test("init --example creates a factory", async () => {
   expect(r.code).toBe(0);
   expect(existsSync(join(ctx.root, ".factory", "efk.yaml"))).toBe(true);
   expect(existsSync(join(ctx.root, ".factory", "checks", "post-rules.ts"))).toBe(true);
+  expect(existsSync(join(ctx.root, ".factory", "config", "factory.yaml"))).toBe(true);
+  expect(existsSync(join(ctx.root, ".factory", "config", "checks", "post-rules.ts"))).toBe(true);
 });
 
 describe("interpolate", () => {

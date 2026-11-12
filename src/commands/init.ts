@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkS
 import { basename, dirname, join, resolve } from "node:path";
 import { EfkError } from "../errors";
 import { parseYaml, type Config } from "../config";
-import { fpath, type Ctx } from "../ctx";
+import { configDir, configFile, fpath, type Ctx } from "../ctx";
 import { embeddedExample, embeddedExampleNames } from "../embedded";
 import { canonicalJson } from "../replay";
 import { AGENTS_MARKER, renderAgentsMd } from "../render";
@@ -168,14 +168,51 @@ export function writeFactoryConfig(
   return result;
 }
 
+function copyDraftIntoConfigDir(ctx: Ctx, draftPath: string): string {
+  const destinationDraft = configFile(ctx);
+  const source = resolve(draftPath);
+  if (source === destinationDraft) return destinationDraft;
+
+  const raw = parseYaml(readFileSync(source, "utf8"), source) as Record<string, unknown>;
+  mkdirSync(configDir(ctx), { recursive: true });
+  copyFileSync(source, destinationDraft);
+
+  const references = new Set<string>();
+  const checks = Array.isArray(raw.checks) ? raw.checks : [];
+  for (const check of checks) {
+    if (typeof check === "object" && check !== null && typeof (check as { file?: unknown }).file === "string") {
+      references.add((check as { file: string }).file);
+    }
+  }
+  const planReview = (typeof raw.plan_review === "object" && raw.plan_review !== null) ? (raw.plan_review as Record<string, unknown>) : null;
+  const lenses = Array.isArray(planReview?.lenses) ? planReview.lenses : [];
+  for (const lens of lenses) {
+    if (typeof lens !== "object" || lens === null) continue;
+    const standard = (lens as { standard?: unknown }).standard;
+    if (typeof standard === "string" && !standard.startsWith("builtin:")) references.add(standard);
+  }
+
+  for (const ref of references) {
+    const from = resolve(dirname(source), ref);
+    const to = resolve(configDir(ctx), ref);
+    mkdirSync(dirname(to), { recursive: true });
+    copyFileSync(from, to);
+  }
+
+  return destinationDraft;
+}
+
 /** Validates first; nothing under .factory/ is written unless the draft is valid. */
 export function init(ctx: Ctx, draftPath: string): void {
   const cfg = validateDraft(draftPath);
   if (existsSync(fpath(ctx, "efk.yaml")))
-    throw new EfkError("ALREADY_INITIALIZED", ".factory/efk.yaml already exists.", "Run `efk apply <draft>` to update configuration, or delete `.factory/` deliberately if you want to start over.");
+    throw new EfkError("ALREADY_INITIALIZED", ".factory/efk.yaml already exists.", "Run `efk apply` to update configuration, or delete `.factory/` deliberately if you want to start over.");
+
+  const sourceDraft = copyDraftIntoConfigDir(ctx, draftPath);
+
   for (const d of ["roles", "checks", "plans", "runs", "artifacts", "workflows"]) mkdirSync(fpath(ctx, d), { recursive: true });
 
-  writeFactoryConfig(ctx, draftPath, cfg, "init");
+  writeFactoryConfig(ctx, sourceDraft, cfg, "init");
 
   writeFileSync(fpath(ctx, "events.jsonl"), "");
   writeFileSync(fpath(ctx, "format"), "3\n");
@@ -192,16 +229,17 @@ export function initExample(ctx: Ctx, name: string): void {
   if (!ex)
     throw new EfkError("EXAMPLE_NOT_FOUND", `unknown example ${name}`, `Use one of: ${embeddedExampleNames().join(", ")}`);
 
-  const draftPath = join(ctx.root, "factory.yaml");
-  if (existsSync(draftPath)) throw new EfkError("EXAMPLE_DEST_EXISTS", "factory.yaml already exists.", "Run in an empty directory, or remove factory.yaml.");
-  const checkDir = join(ctx.root, "checks");
-  if (existsSync(checkDir)) throw new EfkError("EXAMPLE_DEST_EXISTS", "checks/ already exists.", "Run in an empty directory, or remove checks/.");
+  const draftPath = configFile(ctx);
+  if (existsSync(draftPath)) throw new EfkError("EXAMPLE_DEST_EXISTS", ".factory/config/factory.yaml already exists.", "Run in an empty directory, or remove .factory/config/factory.yaml.");
+  const checkDir = join(configDir(ctx), "checks");
+  if (existsSync(checkDir)) throw new EfkError("EXAMPLE_DEST_EXISTS", ".factory/config/checks/ already exists.", "Run in an empty directory, or remove .factory/config/checks/.");
 
+  mkdirSync(configDir(ctx), { recursive: true });
   writeFileSync(draftPath, ex["factory.yaml"]);
   mkdirSync(checkDir, { recursive: true });
   for (const [file, content] of Object.entries(ex.checks)) writeFileSync(join(checkDir, file), content);
   for (const [file, content] of Object.entries(ex.files)) {
-    const full = join(ctx.root, file);
+    const full = join(configDir(ctx), file);
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, content);
   }

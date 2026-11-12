@@ -41,6 +41,8 @@ Shortest pass run (software example):
 cp -r examples/software ./software
 efk validate software/factory.yaml
 efk init --from software/factory.yaml
+# edit .factory/config/factory.yaml, then apply when ready
+# efk apply
 efk plan add software/plan.yaml
 efk approve p1
 ```
