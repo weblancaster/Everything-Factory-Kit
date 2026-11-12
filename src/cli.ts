@@ -232,7 +232,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         }));
         break;
       case "config": {
-        const view = configView();
+        const view = configView(c);
         out(values.json ? view : configText(view));
         break;
       }
