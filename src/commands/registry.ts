@@ -10,8 +10,9 @@ export type CommandSpec = {
 
 export const COMMANDS: readonly CommandSpec[] = [
   { verb: "apply", args: "<draft>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"changes\":{...},\"confirm\":\"...\"} or {\"ok\":true}", supportsOpId: true, human: true },
-  { verb: "approve", args: "<plan>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
+  { verb: "approve", args: "<plan>", flags: ["--autonomous", "--by-chat", "--quote <text>", "--confirm <token>"], json: "{\"ok\":true}", supportsOpId: true, human: true },
   { verb: "audit", args: "", flags: [], json: "findings JSON", supportsOpId: false, help: "audit                   lint FACTORY.md, role prompts and plan descriptions for prompt debt" },
+  { verb: "autonomy", args: "off <plan>", flags: ["--reason <text>"], json: "{\"ok\":true}", supportsOpId: true },
   { verb: "board", args: "", flags: [], json: "{state_version,plans,tasks}", supportsOpId: true },
   { verb: "compile-workflows", args: "<workflows.md>", flags: ["--out <draft.yaml>", "--name <factory name>"], json: "YAML text", supportsOpId: false },
   { verb: "daemon", args: "", flags: ["--once", "--interval <sec>"], json: "{ok:true}", supportsOpId: false, help: "daemon [--once] [--interval <sec>]   run supervised factory loop" },
