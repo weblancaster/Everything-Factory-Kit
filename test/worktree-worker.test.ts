@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { modelFamily } from "../src/commands/doctor";
@@ -16,6 +16,7 @@ const git = (cwd: string, ...a: string[]) => {
   expect(r.code).toBe(0);
   return r.out;
 };
+const hasLocalBranch = (cwd: string, branch: string) => sh(["git", "show-ref", "--verify", `refs/heads/${branch}`], cwd).code === 0;
 
 /** A clone whose origin has main and a branch `x` with an extra commit. */
 function fixture() {
@@ -102,18 +103,108 @@ describe("worktree worker", () => {
     writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "x" }));
     const r = run(f, "build");
     expect(r.code).toBe(0);
-    const [, , head] = readFileSync(f.log, "utf8").trim().split("\n");
+    const [, branch, head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(branch).toBe("x");
     expect(head).toBe(git(f.root, "rev-parse", "origin/x"));
-    expect(r.err).toContain("worktree.sh: build base origin/x");
+    expect(r.err).toContain("worktree.sh: build base origin/x (continue)");
+    expect(hasLocalBranch(f.root, "efk/run-r1")).toBe(false);
   });
   test("build mode falls back to origin/main when continue branch is missing", () => {
     const f = fixture();
     writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "does-not-exist" }));
     const r = run(f, "build");
     expect(r.code).toBe(0);
-    const [, , head] = readFileSync(f.log, "utf8").trim().split("\n");
+    const [, branch, head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(branch).toBe("efk/run-r1");
     expect(head).toBe(git(f.root, "rev-parse", "origin/main"));
     expect(r.err).toContain("worktree.sh: build base origin/main");
+  });
+
+  test("build mode prunes stale worktree metadata and resets local continue branch to origin branch", () => {
+    const f = fixture();
+    git(f.root, "branch", "-f", "x", "origin/main");
+
+    const stalePath = join(f.root, ".worktrees", "stale-x");
+    git(f.root, "worktree", "add", "-q", "-B", "x", stalePath, "origin/x");
+    rmSync(stalePath, { recursive: true, force: true });
+
+    writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "x" }));
+    const r = run(f, "build");
+    expect(r.code).toBe(0);
+
+    const [, branch, head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(branch).toBe("x");
+    expect(head).toBe(git(f.root, "rev-parse", "origin/x"));
+    expect(git(f.root, "worktree", "list")).not.toContain(stalePath);
+  });
+
+  test("build mode removes leftover .worktrees continue checkout and reuses branch", () => {
+    const f = fixture();
+    const leftover = join(f.root, ".worktrees", "leftover-x");
+    git(f.root, "worktree", "add", "-q", "-B", "x", leftover, "origin/x");
+
+    writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "x" }));
+    const r = run(f, "build");
+    expect(r.code).toBe(0);
+
+    const [, branch, head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(branch).toBe("x");
+    expect(head).toBe(git(f.root, "rev-parse", "origin/x"));
+    expect(git(f.root, "worktree", "list")).not.toContain(leftover);
+  });
+
+  test("build mode falls back to efk/run when continue branch is checked out in main checkout", () => {
+    const f = fixture();
+    git(f.root, "checkout", "-q", "x");
+    writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "x" }));
+
+    const r = run(f, "build");
+    expect(r.code).toBe(0);
+
+    const [, branch, head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(branch).toBe("efk/run-r1");
+    expect(head).toBe(git(f.root, "rev-parse", "origin/x"));
+    expect(r.err).toContain("worktree.sh: continue branch x checked out in main checkout; using efk/run-r1");
+  });
+
+  test("build mode ignores continue branch main", () => {
+    const f = fixture();
+    writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "main" }));
+
+    const r = run(f, "build");
+    expect(r.code).toBe(0);
+
+    const [, branch, head] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(branch).toBe("efk/run-r1");
+    expect(head).toBe(git(f.root, "rev-parse", "origin/main"));
+  });
+
+  test("build mode push from continue worktree updates origin continue branch", () => {
+    const f = fixture();
+    writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "x" }));
+
+    const pushStub = join(f.base, "push_stub.sh");
+    writeFileSync(
+      pushStub,
+      `#!/bin/sh
+set -eu
+printf 'worker-%s\n' "\${EFK_RUN_ID:-r}" >> worker.txt
+git add worker.txt
+git -c user.name=t -c user.email=t@example.com commit -qm "worker update"
+git push -q origin HEAD
+{ pwd; git rev-parse --abbrev-ref HEAD; git rev-parse HEAD; } > "${f.log}"
+`,
+    );
+    chmodSync(pushStub, 0o755);
+
+    const r = run(f, "build", { stub: pushStub });
+    expect(r.code).toBe(0);
+
+    const [, branch, pushedHead] = readFileSync(f.log, "utf8").trim().split("\n");
+    expect(branch).toBe("x");
+    expect(pushedHead).toBeDefined();
+    git(f.root, "fetch", "-q", "origin");
+    expect(git(f.root, "rev-parse", "origin/x")).toBe(pushedHead!);
   });
   test("worktree cleans up on SIGTERM", async () => {
     const f = fixture();

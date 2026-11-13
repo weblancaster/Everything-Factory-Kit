@@ -25,7 +25,7 @@ index: |
   - Tier: every engineer task is HUMAN. Release needs the human's yes, given in the AI session (`approval: chat`): the AI relays the exact words with `--quote` and the `efk pending` token with `--confirm`.
 
   ## Retries
-  On attempt 2, the producer capsule now includes a scrubbed `Previous attempt` summary from the prior run (failed L1 checks, failed L2 citations, or the prior terminal error code if no verdict), and if the prior `pr.json` has a branch, `.factory/runs/<run>/continue.json` records it so build worktrees can continue from `origin/<branch>` when that remote branch still exists.
+  On retries, the producer capsule includes a scrubbed `Previous attempt` summary from the prior run (failed L1 checks, failed L2 citations, or the prior terminal error code if no verdict), and when the prior `pr.json` has a branch and PR number, `.factory/runs/<run>/continue.json` records them so build worktrees continue on that same branch and push updates to the same PR.
 
   ## Release
   `factory/release.ts` uses the verified head from `.factory/runs/<run>/verified-head.json` (fallback: `pr.json` head), and only squash-merges OPEN PRs on base `main` with `--match-head-commit`.
@@ -58,9 +58,10 @@ roles:
     body: |
       # engineer
       Build exactly what the capsule says, in a git worktree under `.worktrees/`. Never run efk state commands in a worktree.
-      Headless runs already start inside a worktree on `efk/run-<run>` (factory/workers/worktree.sh); do not create another.
+      Headless runs already start inside a worktree on `efk/run-<run>`, or on the continue branch on a retry (factory/workers/worktree.sh); do not create another.
       1. Branch off the latest `main`. Keep the PR small.
       2. Open the PR as a draft: `gh pr create --draft`.
+      On a retry, the capsule's Continue line wins: push to that branch and PR instead of branching off main and opening a new PR.
       3. Run `bun run lint && bun run typecheck && bun test`. Fix until all exit 0.
       4. Run `gh pr ready <n>` only when the gates are green.
       5. Write `pr.json` in the artifacts dir: `{"number": <n>, "branch": "<branch>", "head_sha": "<git rev-parse HEAD, pushed>"}`.

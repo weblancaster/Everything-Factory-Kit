@@ -231,7 +231,7 @@ describe("self-63 merge conflict rebuild", () => {
     const capContent = readFileSync(capsulePath, "utf8");
 
     const expectedLine =
-      "- CONFLICT:main: merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR";
+      "- CONFLICT:main: merge conflict with main: start from your previous branch (continue.json), merge origin/main into it, resolve keeping both sides' behaviour, run all gates, push to the same branch and PR (never force-push)";
 
     expect(capContent).toContain("## Previous attempt (p1.t1-a1)");
     expect(capContent).toContain(expectedLine);

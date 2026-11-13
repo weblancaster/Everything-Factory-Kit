@@ -811,7 +811,7 @@ describe("retry feedback", () => {
     const cont2 = join(withBranch.root, ".factory/runs", r2.run_id, "continue.json");
     expect(existsSync(cont2)).toBe(true);
     expect(readFileSync(cont2, "utf8")).toContain('"branch":"x"');
-    expect(readFileSync(join(withBranch.root, r2.capsule), "utf8")).toContain("Continue from branch x; open a new PR; fix the listed failures first.");
+    expect(readFileSync(join(withBranch.root, r2.capsule), "utf8")).toContain("Continue on branch x (already checked out) and its PR #1: merge origin/main into it if needed, commit, push to the same branch, never force-push, and do not open a new PR. If PR #1 is not OPEN, open a new draft PR from this branch. Write pr.json with the PR number you pushed to and the pushed head SHA.");
 
     const emptyBranch = await started();
     const e1 = await pull(emptyBranch);

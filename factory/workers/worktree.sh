@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a worker command inside a throwaway git worktree, then remove it on any exit.
 # Usage: worktree.sh <build|review> <root> <run_dir> <artifacts_dir> -- <cmd...>
-# build  -> new branch efk/run-$EFK_RUN_ID off origin/main, or origin/<continue branch> when available
+# build  -> branch efk/run-$EFK_RUN_ID off origin/main, or the named continue branch at origin/<continue branch> when available
 # review -> detached checkout of origin/<branch>, branch read from <artifacts_dir>/pr.json
 # setup is serialized by a mkdir lock at <root>/.worktrees/.git.lock
 set -uo pipefail
@@ -110,17 +110,50 @@ acquire_lock || exit 1
 git -C "$root" fetch -q || { echo "worktree.sh: git fetch failed" >&2; exit 1; }
 case "$mode" in
   build)
+    git -C "$root" worktree prune >/dev/null 2>&1 || true
+
     base_ref="origin/main"
+    work_branch="efk/run-$EFK_RUN_ID"
     continue_file="$run_dir/continue.json"
+    continue_branch=""
     if [ -f "$continue_file" ]; then
-      continue_branch="$(bun -e 'const j=JSON.parse(await Bun.file(process.argv[1]).text());if(typeof j.branch==="string"&&j.branch.trim())console.log(j.branch.trim())' "$continue_file" 2>/dev/null || true)"
+      continue_branch="$(bun -e 'const j=JSON.parse(await Bun.file(process.argv[1]).text());if(typeof j.branch==="string"){const b=j.branch.trim();if(b&&b!=="main")console.log(b)}' "$continue_file" 2>/dev/null || true)"
       if [ -n "$continue_branch" ] && git -C "$root" show-ref --verify --quiet "refs/remotes/origin/$continue_branch"; then
         base_ref="origin/$continue_branch"
+        work_branch="$continue_branch"
+
+        checked_out_paths="$(git -C "$root" worktree list --porcelain | awk -v ref="refs/heads/$continue_branch" '
+          /^worktree / { wt=$2 }
+          /^branch / { if ($2 == ref) print wt }
+        ')"
+        if [ -n "$checked_out_paths" ]; then
+          while IFS= read -r path; do
+            [ -z "$path" ] && continue
+            if [ "$path" = "$root" ]; then
+              work_branch="efk/run-$EFK_RUN_ID"
+              echo "worktree.sh: continue branch $continue_branch checked out in main checkout; using $work_branch" >&2
+              break
+            fi
+            case "$path" in
+              "$root/.worktrees"/*)
+                git -C "$root" worktree remove --force "$path" >/dev/null 2>&1 || true
+                ;;
+            esac
+          done <<EOF
+$checked_out_paths
+EOF
+        fi
       fi
     fi
-    echo "worktree.sh: build base $base_ref" >&2
-    git -C "$root" branch -D "efk/run-$EFK_RUN_ID" >/dev/null 2>&1 || true
-    git -C "$root" worktree add -q "$wt" -b "efk/run-$EFK_RUN_ID" "$base_ref" || exit 1 ;;
+
+    if [ "$work_branch" = "$continue_branch" ] && [ -n "$continue_branch" ]; then
+      echo "worktree.sh: build base $base_ref (continue)" >&2
+    else
+      echo "worktree.sh: build base $base_ref" >&2
+      git -C "$root" branch -D "efk/run-$EFK_RUN_ID" >/dev/null 2>&1 || true
+    fi
+
+    git -C "$root" worktree add -q "$wt" -B "$work_branch" "$base_ref" || exit 1 ;;
   review)
     branch="$(bun -e 'const j=JSON.parse(await Bun.file(process.argv[1]).text());if(typeof j.branch!=="string"||!j.branch)process.exit(1);console.log(j.branch)' "$artifacts/pr.json")" \
       || { echo "worktree.sh: no branch in $artifacts/pr.json" >&2; exit 1; }

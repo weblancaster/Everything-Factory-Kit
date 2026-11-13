@@ -358,7 +358,7 @@ describe("self-84 checkpoint reviews", () => {
     const a2 = await pull(ctx);
     const cap2 = readFileSync(join(ctx.root, a2.capsule), "utf8");
     expect(cap2).toContain(`## Checkpoint passed (${a1.run_id})`);
-    expect(cap2).toContain(`efk/run-${a2.run_id} starts from efk/run-branch-a1`);
+    expect(cap2).toContain("Continue on branch efk/run-branch-a1 (already checked out) and its PR #123: merge origin/main into it if needed, commit, push to the same branch, never force-push, and do not open a new PR. If PR #123 is not OPEN, open a new draft PR from this branch. Write pr.json with the PR number you pushed to and the pushed head SHA.");
     expect(cap2).not.toContain("## Previous attempt");
 
     writeResult(ctx, a2.run_id, { checkpoint: ["AC-2"] });
