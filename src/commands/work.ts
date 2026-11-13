@@ -237,6 +237,14 @@ function readPrevPrNumber(ctx: Ctx, run: string): number | null {
   }
 }
 
+function findContinueRun(ctx: Ctx, taskId: string, attempt: number): string | null {
+  for (let k = attempt - 1; k >= 1; k -= 1) {
+    const run = `${taskId}-a${k}`;
+    if (readPrevBranch(ctx, run)) return run;
+  }
+  return null;
+}
+
 function readPrHeadSha(ctx: Ctx, run: string): string | null {
   const p = fpath(ctx, "artifacts", run, "pr.json");
   if (!existsSync(p)) return null;
@@ -449,8 +457,9 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     }
     const roleBody = existsSync(fpath(ctx, "roles", `${roleId}.md`)) ? readFileSync(fpath(ctx, "roles", `${roleId}.md`), "utf8") : "";
     const prevRunId = attempt > 1 ? `${t.task_id}-a${attempt - 1}` : null;
-    const continueBranch = prevRunId ? readPrevBranch(ctx, prevRunId) : null;
-    const continuePr = prevRunId ? readPrevPrNumber(ctx, prevRunId) : null;
+    const continueRunId = findContinueRun(ctx, t.task_id, attempt);
+    const continueBranch = continueRunId ? readPrevBranch(ctx, continueRunId) : null;
+    const continuePr = continueRunId ? readPrevPrNumber(ctx, continueRunId) : null;
     if (continueBranch) {
       const continueJson = continuePr ? { branch: continueBranch, pr: continuePr } : { branch: continueBranch };
       writeFileSync(fpath(ctx, "runs", run_id, "continue.json"), `${JSON.stringify(continueJson)}\n`);

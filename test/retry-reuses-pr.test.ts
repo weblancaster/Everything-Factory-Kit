@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli, draft, errCode, mkCtx } from "./helpers";
+import { confirmFor } from "./helpers";
 import { renderAgentsMd } from "../src/render";
 
 const REPO = join(import.meta.dir, "..");
@@ -30,6 +31,22 @@ async function started(options: { checkpoints?: boolean; releaseCommand?: string
 
 async function pull(ctx: ReturnType<typeof mkCtx>) {
   return JSON.parse((await cli(ctx, "next", "--role", "engineer")).out) as { run_id: string; capsule: string };
+}
+
+async function unblockTask(ctx: ReturnType<typeof mkCtx>, taskId: string) {
+  const confirm = await confirmFor(ctx, "blocked", taskId);
+  const prevRun = process.env.EFK_RUN_ID;
+  const prevCapsule = process.env.EFK_CAPSULE_PATH;
+  delete process.env.EFK_RUN_ID;
+  delete process.env.EFK_CAPSULE_PATH;
+  try {
+    return await cli(ctx, "unblock", taskId, "--confirm", confirm);
+  } finally {
+    if (prevRun === undefined) delete process.env.EFK_RUN_ID;
+    else process.env.EFK_RUN_ID = prevRun;
+    if (prevCapsule === undefined) delete process.env.EFK_CAPSULE_PATH;
+    else process.env.EFK_CAPSULE_PATH = prevCapsule;
+  }
 }
 
 describe("self-102 retry reuses branch+PR", () => {
@@ -175,6 +192,107 @@ describe("self-102 retry reuses branch+PR", () => {
     const prevSection = cap.split(`## Previous attempt (${a1.run_id})`)[1] ?? "";
     expect(prevSection.trim().split("\n")[0]).toBe(expected);
     expect(prevSection).not.toContain("open a new PR");
+  });
+
+  test("AC-1 (self-106): attempt 3 falls back to newest earlier attempt with branch+PR when attempt 2 has no pr.json", async () => {
+    const ctx = await started();
+
+    const a1 = await pull(ctx);
+    const art1 = join(ctx.root, ".factory", "artifacts", a1.run_id);
+    mkdirSync(art1, { recursive: true });
+    writeFileSync(join(art1, "pr.json"), JSON.stringify({ number: 7, branch: "x", head_sha: SHA }));
+    expect(errCode(await cli(ctx, "submit", a1.run_id))).toBe("RESULT_INVALID");
+
+    const a2 = await pull(ctx);
+    expect(errCode(await cli(ctx, "submit", a2.run_id))).toBe("RESULT_INVALID");
+    expect((await unblockTask(ctx, "p1.build")).code).toBe(0);
+
+    const a3 = await pull(ctx);
+    const continuePath = join(ctx.root, ".factory", "runs", a3.run_id, "continue.json");
+    expect(existsSync(continuePath)).toBe(true);
+    expect(readFileSync(continuePath, "utf8").trim()).toBe('{"branch":"x","pr":7}');
+
+    const cap = readFileSync(join(ctx.root, a3.capsule), "utf8");
+    const continueLine = cap.split("\n").find((line) => line.includes("Continue on branch x (already checked out)")) ?? "";
+    expect(continueLine).toBe("Continue on branch x (already checked out) and its PR #7: merge origin/main into it if needed, commit, push to the same branch, never force-push, and do not open a new PR. If PR #7 is not OPEN, open a new draft PR from this branch. Write pr.json with the PR number you pushed to and the pushed head SHA.");
+  });
+
+  test("AC-2 (self-106): attempt 3 uses newest earlier attempt that has a valid branch", async () => {
+    const ctx = await started();
+
+    const a1 = await pull(ctx);
+    const art1 = join(ctx.root, ".factory", "artifacts", a1.run_id);
+    mkdirSync(art1, { recursive: true });
+    writeFileSync(join(art1, "pr.json"), JSON.stringify({ number: 7, branch: "x", head_sha: SHA }));
+    expect(errCode(await cli(ctx, "submit", a1.run_id))).toBe("RESULT_INVALID");
+
+    const a2 = await pull(ctx);
+    const art2 = join(ctx.root, ".factory", "artifacts", a2.run_id);
+    mkdirSync(art2, { recursive: true });
+    writeFileSync(join(art2, "pr.json"), JSON.stringify({ number: 9, branch: "y", head_sha: SHA }));
+    expect(errCode(await cli(ctx, "submit", a2.run_id))).toBe("RESULT_INVALID");
+    expect((await unblockTask(ctx, "p1.build")).code).toBe(0);
+
+    const a3 = await pull(ctx);
+    const continuePath = join(ctx.root, ".factory", "runs", a3.run_id, "continue.json");
+    expect(existsSync(continuePath)).toBe(true);
+    expect(readFileSync(continuePath, "utf8").trim()).toBe('{"branch":"y","pr":9}');
+  });
+
+  test("AC-3 (self-106): attempt 3 skips invalid branch in newer attempt and keeps latest valid older attempt", async () => {
+    const ctx = await started();
+
+    const a1 = await pull(ctx);
+    const art1 = join(ctx.root, ".factory", "artifacts", a1.run_id);
+    mkdirSync(art1, { recursive: true });
+    writeFileSync(join(art1, "pr.json"), JSON.stringify({ number: 7, branch: "x", head_sha: SHA }));
+    expect(errCode(await cli(ctx, "submit", a1.run_id))).toBe("RESULT_INVALID");
+
+    const a2 = await pull(ctx);
+    const art2 = join(ctx.root, ".factory", "artifacts", a2.run_id);
+    mkdirSync(art2, { recursive: true });
+    writeFileSync(join(art2, "pr.json"), JSON.stringify({ branch: "main", number: 8, head_sha: SHA }));
+    expect(errCode(await cli(ctx, "submit", a2.run_id))).toBe("RESULT_INVALID");
+    expect((await unblockTask(ctx, "p1.build")).code).toBe(0);
+
+    const a3 = await pull(ctx);
+    const continuePath = join(ctx.root, ".factory", "runs", a3.run_id, "continue.json");
+    expect(existsSync(continuePath)).toBe(true);
+    expect(readFileSync(continuePath, "utf8").trim()).toBe('{"branch":"x","pr":7}');
+  });
+
+  test("AC-4 (self-106): attempt 3 has no continue.json when no earlier attempt has pr.json", async () => {
+    const ctx = await started();
+
+    const a1 = await pull(ctx);
+    expect(errCode(await cli(ctx, "submit", a1.run_id))).toBe("RESULT_INVALID");
+
+    const a2 = await pull(ctx);
+    expect(errCode(await cli(ctx, "submit", a2.run_id))).toBe("RESULT_INVALID");
+    expect((await unblockTask(ctx, "p1.build")).code).toBe(0);
+
+    const a3 = await pull(ctx);
+    const continuePath = join(ctx.root, ".factory", "runs", a3.run_id, "continue.json");
+    expect(existsSync(continuePath)).toBe(false);
+  });
+
+  test("AC-5 (self-106): Previous attempt section still points to immediate attempt N-1", async () => {
+    const ctx = await started();
+
+    const a1 = await pull(ctx);
+    const art1 = join(ctx.root, ".factory", "artifacts", a1.run_id);
+    mkdirSync(art1, { recursive: true });
+    writeFileSync(join(art1, "pr.json"), JSON.stringify({ number: 7, branch: "x", head_sha: SHA }));
+    expect(errCode(await cli(ctx, "submit", a1.run_id))).toBe("RESULT_INVALID");
+
+    const a2 = await pull(ctx);
+    expect(errCode(await cli(ctx, "submit", a2.run_id))).toBe("RESULT_INVALID");
+    expect((await unblockTask(ctx, "p1.build")).code).toBe(0);
+
+    const a3 = await pull(ctx);
+    const cap = readFileSync(join(ctx.root, a3.capsule), "utf8");
+    expect(cap).toContain(`## Previous attempt (${a2.run_id})`);
+    expect(cap).not.toContain(`## Previous attempt (${a1.run_id})`);
   });
 
   test("AC-9: close-superseded keeps shared PR number across attempts open", () => {
