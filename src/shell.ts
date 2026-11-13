@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type SpawnOptions, type SpawnSyncOptions } from "node:child_process";
+import { existsSync } from "node:fs";
 import { dirname, win32 as pathWin32 } from "node:path";
 
 export type ShellSpec = { file: string; args: string[]; windowsHide?: boolean };
@@ -27,10 +28,20 @@ export function commandLookupCmd(bin: string, platform: NodeJS.Platform = proces
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const cmdq = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
+export function isEmbeddedBunPath(p: string): boolean {
+  return p.startsWith("/$bunfs/") || /(^|[\\/])~BUN([\\/]|$)/i.test(p);
+}
+
+export function isUsableEfkCliPath(p: string | undefined | null): p is string {
+  if (!p) return false;
+  if (isEmbeddedBunPath(p)) return false;
+  return existsSync(p);
+}
+
 /** For source-mode runs/tests, expand a leading `efk` to this process's CLI entrypoint. */
 export function rewriteSelfEfkCommand(cmd: string, platform: NodeJS.Platform = process.platform): string {
   const self = process.env.EFK_CLI_PATH;
-  if (!self || !/^\s*efk(?:\s|$)/.test(cmd)) return cmd;
+  if (!isUsableEfkCliPath(self) || !/^\s*efk(?:\s|$)/.test(cmd)) return cmd;
   const invoke = platform === "win32" ? `${cmdq(process.execPath)} ${cmdq(self)}` : `${shq(process.execPath)} ${shq(self)}`;
   return cmd.replace(/^\s*efk(?=\s|$)/, invoke);
 }
