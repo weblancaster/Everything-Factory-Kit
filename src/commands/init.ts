@@ -210,13 +210,12 @@ export function init(ctx: Ctx, draftPath: string): void {
 
   const sourceDraft = copyDraftIntoConfigDir(ctx, draftPath);
 
-  for (const d of ["roles", "checks", "plans", "runs", "artifacts", "workflows"]) mkdirSync(fpath(ctx, d), { recursive: true });
+  for (const d of ["roles", "checks", "plans", "runs", "artifacts", "workflows", "lessons"]) mkdirSync(fpath(ctx, d), { recursive: true });
 
   writeFactoryConfig(ctx, sourceDraft, cfg, "init");
 
   writeFileSync(fpath(ctx, "events.jsonl"), "");
   writeFileSync(fpath(ctx, "format"), "3\n");
-  writeFileSync(fpath(ctx, "lessons.jsonl"), "");
   writeFileSync(fpath(ctx, "board.json"), canonicalJson({ state_version: 0, plans: {}, tasks: {}, roles: {}, workflows: {} }));
   const gi = join(ctx.root, ".gitignore");
   const cur = existsSync(gi) ? readFileSync(gi, "utf8") : "";

@@ -39,12 +39,20 @@ export type WorkflowBoardEntry = {
   version: number;
 };
 
+export type LessonBoardEntry = {
+  approved_sha256: string | null;
+  approved_body: string | null;
+  version: number;
+  reverted: boolean;
+};
+
 export type Board = {
   state_version: number;
   plans: Record<string, PlanState>;
   tasks: Record<string, TaskState>;
   roles: Record<string, RoleBoardEntry>;
   workflows: Record<string, WorkflowBoardEntry>;
+  lessons?: Record<string, Record<string, LessonBoardEntry>>;
 };
 
 const STATUSES: readonly string[] = [
@@ -59,6 +67,15 @@ export function replay(events: readonly Envelope[]): Board {
     if (existing) return existing;
     const created: RoleBoardEntry = { approved_sha256: null, approved_body: null, references: {} };
     board.roles[roleId] = created;
+    return created;
+  };
+  const lessonEntry = (roleId: string, lessonId: string): LessonBoardEntry => {
+    const byRole = board.lessons ?? (board.lessons = {});
+    const roleLessons = byRole[roleId] ?? (byRole[roleId] = {});
+    const existing = roleLessons[lessonId];
+    if (existing) return existing;
+    const created: LessonBoardEntry = { approved_sha256: null, approved_body: null, version: 0, reverted: false };
+    roleLessons[lessonId] = created;
     return created;
   };
   const defaultPlanState = (): PlanState => ({
@@ -173,6 +190,27 @@ export function replay(events: readonly Envelope[]): Board {
         };
       }
     }
+    if (e.event === "lesson_approved" && e.role && e.lesson_id) {
+      const prev = lessonEntry(e.role, e.lesson_id);
+      const prevVersion = prev.version;
+      const byRole = board.lessons!;
+      byRole[e.role]![e.lesson_id] = {
+        approved_sha256: e.lesson_sha256 ?? prev.approved_sha256,
+        approved_body: e.lesson_body ?? prev.approved_body,
+        version: prevVersion + 1,
+        reverted: false,
+      };
+    }
+    if (e.event === "lesson_reverted" && e.role && e.lesson_id) {
+      const prev = lessonEntry(e.role, e.lesson_id);
+      const byRole = board.lessons!;
+      byRole[e.role]![e.lesson_id] = {
+        approved_sha256: prev.approved_sha256,
+        approved_body: prev.approved_body,
+        version: prev.version,
+        reverted: true,
+      };
+    }
 
     if (!e.task_id) continue;
     if (e.event === "task_queued") {
@@ -228,6 +266,13 @@ export function replay(events: readonly Envelope[]): Board {
   for (const [roleId, entry] of Object.entries(board.roles)) {
     if (entry.approved_sha256 || Object.keys(entry.references).length > 0) continue;
     delete board.roles[roleId];
+  }
+  if (board.lessons) {
+    for (const [roleId, lessons] of Object.entries(board.lessons)) {
+      if (Object.keys(lessons).length > 0) continue;
+      delete board.lessons[roleId];
+    }
+    if (Object.keys(board.lessons).length === 0) delete board.lessons;
   }
   return board;
 }

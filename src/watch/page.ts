@@ -99,7 +99,7 @@ export function resolveDeepLink(view: Pick<View, "pipeline">, hash: string): Dee
     return { tab, rowId: id, drawer: { type: "task", id }, focus: null, notice: null };
   }
   if (kind === "paused") return { tab: null, rowId: null, drawer: null, focus: "daemon", notice: null };
-  if (kind === "role" || kind === "workflow") return { tab: null, rowId: null, drawer: null, focus: "needs", notice: null };
+  if (kind === "role" || kind === "workflow" || kind === "lesson") return { tab: null, rowId: null, drawer: null, focus: "needs", notice: null };
   return staleLink();
 }
 
@@ -879,7 +879,7 @@ export const PAGE = String.raw`<!doctype html>
       return { tab: tab, rowId: id, drawer: { type: "task", id: id }, focus: null, notice: null };
     }
     if (kind === "paused") return { tab: null, rowId: null, drawer: null, focus: "daemon", notice: null };
-    if (kind === "role" || kind === "workflow") return { tab: null, rowId: null, drawer: null, focus: "needs", notice: null };
+    if (kind === "role" || kind === "workflow" || kind === "lesson") return { tab: null, rowId: null, drawer: null, focus: "needs", notice: null };
     return { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
   }
   function applyDeepLink(view) {

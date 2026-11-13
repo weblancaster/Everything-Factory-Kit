@@ -8,9 +8,10 @@ import { replay, type Board, type TaskState } from "../replay";
 import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
 import { daemonPauseConfirm, readDaemonHeartbeat } from "./daemon";
 import { countPlanReviewFailRounds } from "./plan-review";
+import { listLessons, parseLessonBody, lessonPath } from "../lessons";
 
 export type PendingItem = {
-  kind: "plan" | "release" | "role" | "workflow" | "blocked" | "paused";
+  kind: "plan" | "release" | "role" | "workflow" | "lesson" | "blocked" | "paused";
   id: string;
   summary: string;
   confirm: string;
@@ -147,6 +148,11 @@ export function roleConfirm(ctx: Ctx, roleId: string): string {
 /** Token for a workflow file: the current workflow file bytes. */
 export function workflowConfirm(ctx: Ctx, workflowId: string): string {
   return confirmToken(readText(fpath(ctx, "workflows", `${workflowId}.md`)));
+}
+
+/** Token for a lesson file: the current lesson file bytes. */
+export function lessonConfirm(ctx: Ctx, roleId: string, lessonId: string): string {
+  return confirmToken(readText(lessonPath(ctx, roleId, lessonId)));
 }
 
 /** Token for an unblock decision: task id + current blocked status + attempt + last error. */
@@ -307,6 +313,21 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
         command: `efk workflows approve ${id}${tail(confirm)}`,
       });
     }
+  }
+
+  for (const lesson of listLessons(ctx, board)) {
+    if (lesson.state === "approved" || lesson.state === "reverted") continue;
+    const confirm = lessonConfirm(ctx, lesson.role, lesson.id);
+    const parsed = parseLessonBody(lesson.body);
+    const summary = `${lesson.role}: ${parsed.rule}; sources: ${parsed.sources.length}`;
+    items.push({
+      kind: "lesson",
+      id: `${lesson.role}/${lesson.id}`,
+      summary,
+      confirm,
+      command: `efk lessons approve ${lesson.role}/${lesson.id}${tail(confirm)}`,
+      reject_command: `efk lessons revert ${lesson.role}/${lesson.id} --reason "<why>"${tail(confirm)}`,
+    });
   }
   return { items };
 }

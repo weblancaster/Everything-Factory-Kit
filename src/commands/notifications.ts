@@ -217,6 +217,14 @@ function buildCopy(ctx: Ctx, item: PendingItem): { title: string; body: string; 
     };
   }
 
+  if (item.kind === "lesson") {
+    return {
+      title: "Lesson waiting",
+      body: `${item.id} needs your approval decision.`,
+      since: mtimeIso(fpath(ctx, "lessons", `${item.id}.md`)),
+    };
+  }
+
   return {
     title: "Workflow changed",
     body: `${item.id} changed and needs your approval.`,
