@@ -9,6 +9,8 @@ import { filterEnv, interpolate, runWorker } from "../spawn";
 import { modelFamily } from "./doctor";
 import { mutate } from "../state";
 import { planReviewEnvRole } from "../plan-review-role";
+import { lintAcceptanceCriteria, lintSteps } from "../plan-lint";
+import { parsePlan } from "../plan";
 
 type ReviewCriterion = { id: string; score: 0 | 1; citation: string };
 type ReviewFinding = { id: string; severity: "blocker" | "note"; text: string };
@@ -187,6 +189,12 @@ export async function planReview(ctx: Ctx, planId: string, opts: { allowUnknownA
   const board = replay(readEvents(ctx));
   const plan = board.plans[planId];
   if (!plan?.plan_body || !plan.latest_sha256) throw new EfkError("PLAN_NOT_FOUND", `No plan ${planId}.`, "Run `efk plan add <file>` first.");
+
+  const parsedPlan = parsePlan(plan.plan_body, cfg);
+  const acLint = parsedPlan.tasks.flatMap((t) => lintAcceptanceCriteria(t.rubric).map((l) => `${l} (task ${t.id})`));
+  if (acLint.length > 0) throw new EfkError("AC_UNTESTABLE", acLint.join("; "), "Reword each criterion to state an observable result (25+ chars), then re-add the plan.");
+  const stepLint = lintSteps(parsedPlan.tasks);
+  if (stepLint.length > 0) throw new EfkError("TASK_NOT_STEPPED", stepLint.join("; "), "Give each task 3+ steps, each naming a file path and a command or code, then re-add the plan.");
 
   const roundCount = countPlanReviewFailRounds(ctx, planId);
   if (typeof gate.max_rounds === "number" && roundCount >= gate.max_rounds) {

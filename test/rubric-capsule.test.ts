@@ -83,6 +83,27 @@ async function approvePlan(ctx: ReturnType<typeof mkCtx>) {
   expect(res.code).toBe(0);
 }
 
+describe("steps in capsule (T7)", () => {
+  test("capsule contains ## Steps with numbered step 1 verbatim", async () => {
+    const root = join(tmpdir(), `efk-test-steps-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    mkdirSync(root, { recursive: true });
+    try {
+      const ctx = mkCtx({ root });
+      makeFactory(root);
+      writeFileSync(join(root, "plan.yaml"), Bun.YAML.stringify({ id: "p1", tier: "AUTO", tasks: [{ id: "task1", role: "engineer", description: "Build it", checks: ["ok"], steps: ["Edit src/a.ts, run `bun test`", "second step"] }] }));
+      expect((await cli(ctx, "init", "--from", join(root, "draft.yaml"))).code).toBe(0);
+      expect((await cli(ctx, "plan", "add", join(root, "plan.yaml"))).code).toBe(0);
+      await approvePlan(ctx);
+      const text = readFileSync(join(root, String(next(ctx, "engineer").capsule)), "utf8");
+      expect(text).toContain("## Steps");
+      expect(text).toContain("1. Edit src/a.ts, run `bun test`");
+      expect(text).toContain("2. second step");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("rubric in capsule (self-61)", () => {
   test("AC-1: Producer capsule for a task with a 2-criterion rubric contains the Acceptance criteria (graded) section with both ids and criteria in plan order, after the description", async () => {
     const root = join(tmpdir(), `efk-test-ac1-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -287,7 +308,7 @@ describe("rubric in capsule (self-61)", () => {
           release: { command: "true" },
         };
         writeFileSync(join(root, "draft.yaml"), Bun.YAML.stringify(draftObj));
-        writeFileSync(join(root, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n");
+        writeFileSync(join(root, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    steps:\n      - \"Edit src/a.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/b.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/c.ts and run `bun test`; expect exit 0.\"\n    rubric:\n      - { id: R1, criterion: The command exits 0 and the output contains done }\n");
 
         expect((await cli(ctx, "init", "--from", join(root, "draft.yaml"))).code).toBe(0);
         expect((await cli(ctx, "plan", "add", join(root, "plan.yaml"))).code).toBe(0);
@@ -314,7 +335,7 @@ describe("rubric in capsule (self-61)", () => {
           const cmdWithPR7 = `cat > {run_dir}/plan-review.json <<'JSON'\n{"criteria":[{"id":"PR-1","score":1,"citation":"c1"},{"id":"PR-2","score":1,"citation":"c2"},{"id":"PR-3","score":1,"citation":"c3"},{"id":"PR-4","score":1,"citation":"c4"},{"id":"PR-5","score":1,"citation":"c5"},{"id":"PR-6","score":1,"citation":"c6"},{"id":"PR-7","score":1,"citation":"c7"},{"id":"PR-8","score":1,"citation":"c8"}],"findings":[]}\nJSON`;
           draftObj.adapters["plan-agent"].worker_cmd = cmdWithPR7;
           writeFileSync(join(rootPass, "draft.yaml"), Bun.YAML.stringify(draftObj));
-          writeFileSync(join(rootPass, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n");
+          writeFileSync(join(rootPass, "plan.yaml"), "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: test\n    checks: [ok]\n    steps:\n      - \"Edit src/a.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/b.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/c.ts and run `bun test`; expect exit 0.\"\n    rubric:\n      - { id: R1, criterion: The command exits 0 and the output contains done }\n");
           expect((await cli(ctxPass, "init", "--from", join(rootPass, "draft.yaml"))).code).toBe(0);
           expect((await cli(ctxPass, "plan", "add", join(rootPass, "plan.yaml"))).code).toBe(0);
 
