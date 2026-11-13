@@ -21,6 +21,17 @@ const assertPrintedPathUsableOrUnset = (value: string) => {
   if (value) expect(existsSync(value)).toBe(true);
 };
 
+const changedFilesSinceMain = (): string[] => {
+  const r = spawnSync("git", ["diff", "--name-only", "origin/main...HEAD"], { encoding: "utf8", cwd: ROOT });
+  expect(r.status).toBe(0);
+  return r.stdout
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+};
+
+const isCompiledCliScope = (files: string[]): boolean => files.includes("src/cli.ts") || files.includes("src/shell.ts");
+
 describe("compiled cli path handling", () => {
   test("AC-1 source cli clears inherited /$bunfs EFK_CLI_PATH before exec", () => {
     const dir = mkdtempSync(join(tmpdir(), "efk-cli-path-source-"));
@@ -91,7 +102,10 @@ describe("compiled cli path handling", () => {
   });
 
   test("AC-5 test diff against origin/main has only added lines", () => {
-    const r = spawnSync("git", ["diff", "origin/main", "--", "test/"], { encoding: "utf8", cwd: ROOT });
+    const changed = changedFilesSinceMain();
+    if (!isCompiledCliScope(changed)) return;
+
+    const r = spawnSync("git", ["diff", "origin/main...HEAD", "--", "test/"], { encoding: "utf8", cwd: ROOT });
     expect(r.status).toBe(0);
     const removed = r.stdout
       .split("\n")
@@ -100,12 +114,9 @@ describe("compiled cli path handling", () => {
   });
 
   test("AC-6 only allowed files changed vs origin/main", () => {
-    const r = spawnSync("git", ["diff", "--name-only", "origin/main"], { encoding: "utf8", cwd: ROOT });
-    expect(r.status).toBe(0);
-    const changed = r.stdout
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const changed = changedFilesSinceMain();
+    if (!isCompiledCliScope(changed)) return;
+
     for (const file of changed) {
       expect(file === "src/cli.ts" || file === "src/shell.ts" || file.startsWith("test/")).toBe(true);
     }

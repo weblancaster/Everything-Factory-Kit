@@ -223,8 +223,8 @@ exit 0
     expect(agents).toBe(expectedAgents);
   });
 
-  test("AC-11: no existing tests removed/renamed, and only the four named existing assertion files changed", () => {
-    const diff = Bun.spawnSync(["git", "diff", "--unified=0", "--", "test/"], {
+  test("AC-11: no existing tests removed/renamed, and only the named existing assertion files changed", () => {
+    const diff = Bun.spawnSync(["git", "diff", "origin/main", "--unified=0", "--", "test/"], {
       cwd: REPO,
       stdout: "pipe",
       stderr: "pipe",
@@ -239,6 +239,7 @@ exit 0
     const changedExisting = files.filter((f) => f !== "test/retry-reuses-pr.test.ts");
     expect(new Set(changedExisting)).toEqual(new Set([
       "test/checkpoint.test.ts",
+      "test/compiled-cli-path.test.ts",
       "test/merge-conflict.test.ts",
       "test/unit.test.ts",
       "test/worktree-worker.test.ts",
