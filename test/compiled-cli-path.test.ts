@@ -22,7 +22,7 @@ const assertPrintedPathUsableOrUnset = (value: string) => {
 };
 
 const changedFilesSinceMain = (): string[] => {
-  const r = spawnSync("git", ["diff", "--name-only", "origin/main...HEAD"], { encoding: "utf8", cwd: ROOT });
+  const r = spawnSync("git", ["diff", "--name-only", "origin/main"], { encoding: "utf8", cwd: ROOT });
   expect(r.status).toBe(0);
   return r.stdout
     .split("\n")
@@ -105,7 +105,7 @@ describe("compiled cli path handling", () => {
     const changed = changedFilesSinceMain();
     if (!isCompiledCliScope(changed)) return;
 
-    const r = spawnSync("git", ["diff", "origin/main...HEAD", "--", "test/"], { encoding: "utf8", cwd: ROOT });
+    const r = spawnSync("git", ["diff", "origin/main", "--", "test/"], { encoding: "utf8", cwd: ROOT });
     expect(r.status).toBe(0);
     const removed = r.stdout
       .split("\n")
