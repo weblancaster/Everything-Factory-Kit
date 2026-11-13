@@ -46,6 +46,7 @@ import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
 import { ttyPrompter } from "./prompter";
 import { renderAgents } from "./render";
 import { canonicalJson } from "./replay";
+import { isUsableEfkCliPath } from "./shell";
 import { stats, type StatsSource } from "./stats";
 import { loadEffectiveUserConfig } from "./user-config";
 import { buildView } from "./watch/model";
@@ -56,7 +57,8 @@ import os from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-if (!process.env.EFK_CLI_PATH) process.env.EFK_CLI_PATH = import.meta.path;
+if (process.env.EFK_CLI_PATH && !isUsableEfkCliPath(process.env.EFK_CLI_PATH)) delete process.env.EFK_CLI_PATH;
+if (!process.env.EFK_CLI_PATH && isUsableEfkCliPath(import.meta.path)) process.env.EFK_CLI_PATH = import.meta.path;
 
 const HELP = [
   "efk <verb> [args] [flags]",
