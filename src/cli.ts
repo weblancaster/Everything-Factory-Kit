@@ -46,6 +46,7 @@ import { findFactoryByRoot } from "./factories";
 import { extractRejections, proposal } from "./improve";
 import { clusters, readRunFiles, runRows, scorerClusters } from "./introspect";
 import { ttyPrompter } from "./prompter";
+import { pruneRunsForCtx } from "./prune-runs";
 import { renderAgents } from "./render";
 import { canonicalJson } from "./replay";
 import { isUsableEfkCliPath } from "./shell";
@@ -165,7 +166,7 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
           "dry-run": { type: "boolean" },
           "efk-bin": { type: "string" },
           dir: { type: "string" },
-          interval: { type: "string" },
+          interval: { type: "string" }, days: { type: "string" },
           test: { type: "boolean" },
           out: { type: "string" }, name: { type: "string" },
           "worktree-dir": { type: "string" },
@@ -430,6 +431,13 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       case "run-loop": {
         const runs = await runLoop(c, need(values.role, "--role <role>"), { once: values.once });
         out({ runs });
+        break;
+      }
+      case "runs": {
+        if (a !== "prune") throw new EfkError("USAGE", "usage: efk runs prune [--days <n>] [--dry-run]", "Run `efk --help`.");
+        const days = values.days === undefined ? undefined : Number(values.days);
+        if (days !== undefined && (!Number.isInteger(days) || days < 0)) throw new EfkError("USAGE", "--days must be an integer >= 0", "Pass --days 6.");
+        out({ removed: pruneRunsForCtx(c, { days, dryRun: values["dry-run"] }) });
         break;
       }
       case "score": {
