@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cli, confirmFor, draft, errCode, mkCtx } from "./helpers";
+import { cli, draft, errCode, mkCtx } from "./helpers";
+import { confirmFor } from "./helpers";
 import { renderAgentsMd } from "../src/render";
 
 const REPO = join(import.meta.dir, "..");
