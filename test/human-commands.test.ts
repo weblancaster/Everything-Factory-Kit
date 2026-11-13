@@ -220,6 +220,8 @@ describe("self-40 human command registry", () => {
       "approve <plan>",
       "cancel <task_id>",
       "daemon resume <role|all|budget>",
+      "lessons approve <role>/<id>",
+      "lessons revert <role>/<id>",
       "reject <plan_id|run_id>",
       "release <run>",
       "roles approve <id>",

@@ -43,6 +43,8 @@ export const ERROR_CODES = {
   INDEX_TOO_LONG: "Shorten FACTORY.md in the draft.",
   INSTALL_SELF_SOURCE: "Run `bun run build:bin`, then run `efk install-self`, or set EFK_INSTALL_SELF_SOURCE to a built binary path.",
   INVALID_STATE: "Run `efk board`/`efk resume` and continue from current state.",
+  LESSON_INVALID: "Use `<role>/<id>` and a valid lesson file format, then retry.",
+  LESSON_UNKNOWN: "Run `efk lessons list` or `efk lessons propose` to get a valid lesson id.",
   LOCK_FORCED: "Lock was force-unlocked by user action.",
   LOCK_HELD_LOCALLY: "Wait for the active process to finish, then retry.",
   LOCK_RECOVERED: "A stale lock was recovered automatically.",

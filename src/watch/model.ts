@@ -170,6 +170,8 @@ const LABELS: Record<EventName, (e: Envelope) => string> = {
   skill_unreferenced: (e) => `Skill unreferenced: ${e.skill_source ?? "(source)"} for ${e.role ?? "(role)"}`,
   skill_audited: (e) => `Skill audited: ${e.skill_source ?? "(source)"} ${e.skill_audit_verdict ?? "fail"}`,
   role_prompt_approved: (e) => `Role prompt approved: ${e.role ?? "(role)"}`,
+  lesson_approved: (e) => `Lesson approved: ${e.role ?? "(role)"}/${e.lesson_id ?? "(lesson)"}`,
+  lesson_reverted: (e) => `Lesson reverted: ${e.role ?? "(role)"}/${e.lesson_id ?? "(lesson)"}`,
   workflow_approved: (e) => `Workflow approved: ${e.workflow_id ?? "(workflow)"}`,
   config_applied: (e) => `Config applied${e.approved_via ? ` ${approvalLabel(e)}` : ""}`,
 };

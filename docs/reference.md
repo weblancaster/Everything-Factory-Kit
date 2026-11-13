@@ -5,17 +5,20 @@ Pipeline (fixed): PLAN -> PRODUCE -> VERIFY -> RELEASE. State lives in `.factory
 The canonical CLI reference is `efk guide --reference`.
 
 Verbs: `init [--from <draft>]` · `validate [draft]` · `plan add <file>` · `plan review <plan_id> [--allow-unknown-author]` · `approve <plan>` · `next --role <r> --json` · `submit <run>` · `verify <run> --verdict <file>` · `release <run>` · `board` · `resume` · `stats [--history]` · `audit` · `introspect [--since ISO] [--all]` · `improve [--since ISO] [--all]` · `watch [--port 4747] [--once]` · `run-loop --role <r> [--once]` · `doctor [--canary] [--adapter <n>]` · `exec <file> [args...]` · `render`.
+Additional lessons verbs: `lessons propose [--since ISO]`, `lessons list [--role <id>] [--history]`, `lessons approve <role>/<id>`, `lessons revert <role>/<id> --reason <text>`.
 Human cancellation verb: `cancel <task_id> --reason <text>`. 
 Also available: `config [--json]`.
 Also available: `install-self [--json] [--dir <path>]`, `guide --harness <id> [--name <factory name>]`.
 Additional harness verbs: `harness [--json]`, `harness install [--harness <id>] [--only <integration>] [--dry-run]`, `harness uninstall [--harness <id>] [--only <integration>] [--dry-run]`.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
+It also lists unapproved lesson files as kind `lesson`.
 `notifications [--json]` is a read-only feed built from `pending`, with final notification titles/bodies plus deep links in the form `#open=<kind>:<id>`.
 `wait [--since <seq>] [--timeout <sec>] [--only human] [--json]` blocks until factory events advance past `--since` (default: current last seq), then reports status-changing task/plan events plus current pending items; timeout defaults to 1800 seconds (range 1..86400), and `--only human` waits until at least one returned change has `needs_human: true`.
 Blocked pending items also include `cancel_command`.
 `efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` compiles workflows into a draft factory configuration deterministically. Without `--out` it prints YAML to stdout; with `--out` it writes the draft and generates `checks/check-nonempty.ts` next to it if not present, refusing to overwrite an existing `--out` file.
 `harness guard [--worktree-dir <rel>]` reads one JSON action from stdin and exits 0 on allow or 2 on deny.
 Chat mode adds `--by-chat --quote "..." --confirm <token>` on `approve`, `release`, `roles approve`, `unblock`, and `daemon resume <role|all|budget>` when `approval: chat` is enabled.
+Lessons approvals/reverts use the same chat flags: `lessons approve <role>/<id>` and `lessons revert <role>/<id> --reason <text>`.
 `cancel` is also a human verb and uses `--by-chat --quote "..."` in chat mode, intentionally without `--confirm`.
 `efk apply [draft]` applies changes to a running factory without wiping the board; when draft is omitted it defaults to `.factory/config/factory.yaml`; in chat mode it accepts `--by-chat --quote "..." --confirm <token>`. 
 `efk install-self` atomically installs the running efk binary to `~/.efk/bin/efk` by default (Windows: `%LOCALAPPDATA%\\efk\\bin\\efk.exe`), does not edit shell rc files, and returns `{path,version,sha256,changed,on_path,quarantined}`.
@@ -123,16 +126,19 @@ Claude Code harness evidence for detection + guard + role-skill + notify wiring 
 Default mode is `approval: tty`.
 
 Opt-in chat mode (`approval: chat`): `efk approve --by-chat --quote "..."`, `efk reject <plan_id|run_id> --by-chat --quote "..."`, `efk release <run> --by-chat --quote "..."`, `efk roles approve <id> --by-chat --quote "..."`, `efk workflows approve <id> --by-chat --quote "..."`, `efk unblock <task_id> --by-chat --quote "..."`, and `efk unlock --force --by-chat --quote "..."` skip the phrase and trust the agent/operator to relay the human's words honestly; the quote hash is logged (owner decision 2026-11-07).
+Lessons also support chat approvals: `efk lessons approve <role>/<id> --by-chat --quote "..."` and `efk lessons revert <role>/<id> --reason "..." --by-chat --quote "..."`.
 
 ## AI session as the human interface (approval: chat)
 
 With `approval: chat`, the human talks to an AI session and the AI runs every efk command for them. The rendered `AGENTS.md` gets a "Human proxy" section with these rules:
 
 1. `efk pending --json` returns `{items:[{kind, id, summary, confirm, command}]}`. `kind` is `plan`, `release`, `blocked`, `paused`, `role`, or `workflow`. It never writes state.
+   Lesson approvals appear as `kind: lesson`.
 2. The AI shows the human each item's `summary` and asks about that one item. Only a clear yes about that item counts; anything unclear is a no.
 3. The AI runs the item's `command` with `--quote` set to the human's exact words and `--confirm` set to the item's token.
 
 `confirm` is the first 8 hex characters of sha256 over the exact content being approved: for `plan`, plan body + `\n` + plan-review file bytes (when present); for `release`, `pr.json` head_sha + `\n` + `verdict.json` bytes; for `blocked`, `task_id + \n + status + \n + attempt + \n + last_error`; for `role`, the role prompt file bytes; and for `workflow`, the workflow file bytes. In chat mode `--confirm` is required (`APPROVAL_CONFIRM_REQUIRED`). A token that no longer matches fails `APPROVAL_STALE` and records nothing. In tty mode `--confirm` is optional and checked when given. Chat approval is still refused from worker/check environments (`APPROVAL_FROM_WORKER`), and `efk unlock --force` stays terminal-only.
+Lessons use confirm tokens from current lesson file bytes.
 
 Reviewer lease: `next --role <verify-role>` emits `review_claimed` for the selected `submitted` task and sets `lease_expires_at` to `now + budgets.wall_sec`; task status stays `submitted`. While that lease is still live, other verifier pulls skip the task; if all submitted tasks are leased, `next` returns `{"task":null}`. Lease state is derived in replay (`review_lease_expires_at`) and is cleared by later `verified_pass`, `verified_fail`, `review_failed`, `requeued`, `blocked*`, or `reverify` events for that task.
 
