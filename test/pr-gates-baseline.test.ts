@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { failingNameToPattern } from "../.factory/config/checks/pr-gates";
+import { failingNameToPattern, failingNamesFromOutput } from "../.factory/config/checks/pr-gates";
 
 const REPO = join(import.meta.dir, "..");
 const GATE = join(REPO, ".factory", "config", "checks", "pr-gates.ts");
@@ -164,6 +164,25 @@ function runGate(opts: {
 }
 
 describe("pr-gates baseline red", () => {
+  test("AC-16: real bun output with timing suffix still reproduces on main → exit 13", () => {
+    const fx = setupCleanFixture();
+    const r = runGate({
+      repo: fx.repo, headSha: fx.featHead, mainSha: fx.mainHead,
+      env: {
+        PR_TEST_EXIT: "1", PR_TEST_OUTPUT: "(fail) a > x [0.15ms]",
+        MAIN_TEST_EXIT: "1", MAIN_TEST_OUTPUT: "(fail) a > x [2.03ms]",
+      },
+    });
+    expect(r.code).toBe(13);
+    expect(r.log).toContain("BASELINE_RED");
+    expect(r.bunLog).toContain("-t ^a x$");
+  });
+
+  test("AC-17: failingNamesFromOutput strips bun timing + ANSI", () => {
+    const out = "\u001b[31m(fail)\u001b[0m a > x [0.15ms]\n(fail) b > y [1.20s]\n(pass) c [1ms]\n";
+    expect(failingNamesFromOutput(out)).toEqual(["a > x", "b > y"]);
+  });
+
   test("AC-8: matching failing test names on main exits 13, logs BASELINE_RED, and writes no verified-head", () => {
     const fx = setupCleanFixture();
     const r = runGate({
