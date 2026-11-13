@@ -247,6 +247,36 @@
         }
       }
     },
+    "verify": {
+      "type": "object",
+      "properties": {
+        "citations": {
+          "type": "string",
+          "enum": [
+            "free",
+            "artifact"
+          ],
+          "default": "free"
+        },
+        "checkpoints": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "default": "off"
+        },
+        "baseline_red": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "default": "off"
+        }
+      },
+      "additionalProperties": false
+    },
     "notify": {
       "type": "object",
       "properties": {

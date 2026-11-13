@@ -16,13 +16,13 @@ and lists it in `result.json` artifacts, so the submit hash covers it.
 
 ## Gates
 - L1 `pr-gates`: gate the PR's current head (`gh pr view`), require PR OPEN on base `main`, then clone/checkout that head and run
-  `bun install --frozen-lockfile && bun run lint && bun run typecheck && bun test`.
-  On pass it writes `.factory/runs/<run>/verified-head.json` with the gated head.
+  `bun install --frozen-lockfile && bun run lint && bun run typecheck`, then `bun test`.
+  If `bun test` fails and every failing `(fail)` test also fails on `origin/main`, it exits `13` (`BASELINE_RED` proof). On pass it writes `.factory/runs/<run>/verified-head.json` with the gated head.
 - L2 rubric: the reviewer scores every criterion 1 or 0 with a non-empty citation.
 - Tier: every engineer task is HUMAN. Release needs the human's yes, given in the AI session (`approval: chat`): the AI relays the exact words with `--quote` and the `efk pending` token with `--confirm`.
 
 ## Retries
-On retries, the producer capsule includes a scrubbed `Previous attempt` summary from the prior run (failed L1 checks, failed L2 citations, or the prior terminal error code if no verdict), and when the prior `pr.json` has a branch and PR number, `.factory/runs/<run>/continue.json` records them so build worktrees continue on that same branch and push updates to the same PR.
+On retries, the producer capsule includes a scrubbed `Previous attempt` summary from the prior run (failed L1 checks, failed L2 citations, BASELINE:main when checks failed the same way on main, or the prior terminal error code if no verdict), and when the prior `pr.json` has a branch and PR number, `.factory/runs/<run>/continue.json` records them so build worktrees continue on that same branch and push updates to the same PR.
 
 ## Release
 `factory/release.ts` uses the verified head from `.factory/runs/<run>/verified-head.json` (fallback: `pr.json` head), and only squash-merges OPEN PRs on base `main` with `--match-head-commit`.
