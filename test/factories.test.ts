@@ -44,7 +44,12 @@ async function initFactory(ctx = mkCtx()) {
 }
 
 async function firstStderrLine(proc: Bun.Subprocess, ms: number): Promise<string> {
-  const reader = proc.stderr.getReader();
+  const stderr = proc.stderr;
+  if (!(stderr instanceof ReadableStream)) {
+    throw new Error(`stderr is not a readable stream: ${typeof stderr}`);
+  }
+
+  const reader = stderr.getReader();
   const decoder = new TextDecoder();
   const deadline = Date.now() + ms;
   let text = "";
@@ -52,15 +57,16 @@ async function firstStderrLine(proc: Bun.Subprocess, ms: number): Promise<string
     while (true) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
-      const chunk = await Promise.race([
-        reader.read(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), remaining)),
+      const next = await Promise.race([
+        reader.read().then((value) => ({ kind: "read" as const, value })),
+        new Promise<{ kind: "timeout" }>((resolve) => setTimeout(() => resolve({ kind: "timeout" }), remaining)),
       ]);
-      if (chunk.done) {
+      if (next.kind === "timeout") break;
+      if (next.value.done) {
         text += decoder.decode();
         break;
       }
-      text += decoder.decode(chunk.value, { stream: true });
+      text += decoder.decode(next.value.value, { stream: true });
       const lineEnd = text.indexOf("\n");
       if (lineEnd >= 0) return text.slice(0, lineEnd).trimEnd();
     }
@@ -84,7 +90,7 @@ function expectWatchLine(line: string, expectedPort: number) {
   } catch {
     // no-op
   }
-  expect(line).toContain(`127.0.0.1:${expectedPort}`);
+  throw new Error(`unexpected watch stderr line for port ${expectedPort}. Received: ${JSON.stringify(line)}`);
 }
 
 describe("factories index (self-88)", () => {
