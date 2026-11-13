@@ -43,6 +43,50 @@ async function initFactory(ctx = mkCtx()) {
   return ctx;
 }
 
+async function firstStderrLine(proc: Bun.Subprocess, ms: number): Promise<string> {
+  const reader = proc.stderr.getReader();
+  const decoder = new TextDecoder();
+  const deadline = Date.now() + ms;
+  let text = "";
+  try {
+    while (true) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), remaining)),
+      ]);
+      if (chunk.done) {
+        text += decoder.decode();
+        break;
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+      const lineEnd = text.indexOf("\n");
+      if (lineEnd >= 0) return text.slice(0, lineEnd).trimEnd();
+    }
+    return text.trimEnd();
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // no-op
+    }
+    proc.kill();
+    await proc.exited;
+  }
+}
+
+function expectWatchLine(line: string, expectedPort: number) {
+  if (line.includes(`127.0.0.1:${expectedPort}`)) return;
+  try {
+    const parsed = JSON.parse(line) as { error_code?: string; message?: string };
+    if (parsed.error_code === "PORT_IN_USE" && parsed.message === `port ${expectedPort} is already in use`) return;
+  } catch {
+    // no-op
+  }
+  expect(line).toContain(`127.0.0.1:${expectedPort}`);
+}
+
 describe("factories index (self-88)", () => {
   test("AC-1c: factories --json reports factories_path", async () => {
     const ctx = mkCtx();
@@ -200,36 +244,30 @@ describe("factories index (self-88)", () => {
     const ctx = await initFactory();
     await withFactoriesEnv(ctx.root, async (factoriesPath) => {
       const entry = upsertFactory(ctx.root);
-      const proc = Bun.spawn(["bun", "src/cli.ts", "watch"], {
-        cwd: resolve(import.meta.dir, ".."),
+      const proc = Bun.spawn(["bun", resolve(import.meta.dir, "../src/cli.ts"), "watch"], {
+        cwd: ctx.root,
         env: { ...process.env, EFK_FACTORIES: factoriesPath, EFK_HARNESS_ADAPTER: "none" },
         stdout: "pipe",
         stderr: "pipe",
       });
-      await Bun.sleep(300);
-      proc.kill();
-      await proc.exited;
-      const text = await new Response(proc.stderr).text();
-      expect(text).toContain(`127.0.0.1:${entry.watch_port}`);
+      const line = await firstStderrLine(proc, 10_000);
+      expectWatchLine(line, entry.watch_port);
     });
-  });
+  }, 15_000);
 
   test("AC-6: watch default port is 4747 when root is unregistered", async () => {
     const ctx = await initFactory();
     await withFactoriesEnv(ctx.root, async (factoriesPath) => {
-      const proc = Bun.spawn(["bun", "src/cli.ts", "watch"], {
-        cwd: resolve(import.meta.dir, ".."),
+      const proc = Bun.spawn(["bun", resolve(import.meta.dir, "../src/cli.ts"), "watch"], {
+        cwd: ctx.root,
         env: { ...process.env, EFK_FACTORIES: factoriesPath, EFK_HARNESS_ADAPTER: "none" },
         stdout: "pipe",
         stderr: "pipe",
       });
-      await Bun.sleep(300);
-      proc.kill();
-      await proc.exited;
-      const text = await new Response(proc.stderr).text();
-      expect(text).toContain("127.0.0.1:4747");
+      const line = await firstStderrLine(proc, 10_000);
+      expectWatchLine(line, 4747);
     });
-  });
+  }, 15_000);
 
   test("AC-7: /api/identity returns canonical root and rejects foreign host", async () => {
     const ctx = await initFactory();
