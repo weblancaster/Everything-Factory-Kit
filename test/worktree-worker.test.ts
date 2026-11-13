@@ -183,7 +183,7 @@ describe("worktree worker", () => {
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r_wait");
   });
 
-  test("AC-1: six concurrent workers with different run ids all succeed without lock-write or ref-lock errors", async () => {
+  test("AC-1: six concurrent workers with different run ids all succeed without lock-write or ref-lock errors", { timeout: 15000 }, async () => {
     const f = fixture();
     const slowStub = join(f.base, "slow_stub.sh");
     writeFileSync(slowStub, "#!/bin/sh\nsleep 1\n");

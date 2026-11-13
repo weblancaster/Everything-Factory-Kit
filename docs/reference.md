@@ -59,6 +59,8 @@ Citation policy is configured under `verify.citations` (`free` default, or `arti
 
 `verify.checkpoints` controls checkpoint submits (`off` default, `on` to enable). There is no checkpoint count setting (`verify.max_checkpoints` is invalid): the rubric size bounds checkpoints to at most `N-1` for `N` criteria because every checkpoint must add at least one new criterion and cannot cover the full rubric.
 
+`verify.baseline_red` is opt-in (`off` default; `on` enables handling). Exit code `13` is reserved for L1 checks to mean “failed here and reproduced on main without this task’s change.” With `verify.baseline_red: on`, verify treats a failure as `BASELINE_RED` only when every failing L1 check exited `13`, no check timed out, and L2 passes; then it emits `verified_fail` followed by `requeued` with `error_code: BASELINE_RED` and resets attempt budget base via replay. With `off`, exit `13` is treated like any other failing check.
+
 When checkpoints are enabled, producers may add optional checkpoint data to result.json:
 
 ```json

@@ -204,8 +204,15 @@ function prevAttemptErrorCode(ctx: Ctx, run: string): string {
   return ev?.error_code ?? "UNKNOWN";
 }
 
+const CONFLICT_MAIN_DETAIL = "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR";
+const BASELINE_MAIN_DETAIL = "the previous attempt's failing checks also fail on main; no code change is required for them";
+
 function prevAttemptHasMergeConflict(ctx: Ctx, run: string): boolean {
   return readEvents(ctx).some((e) => e.run_id === run && e.event === "requeued" && e.error_code === "MERGE_CONFLICT");
+}
+
+function prevAttemptHasBaselineRed(ctx: Ctx, run: string): boolean {
+  return readEvents(ctx).some((e) => e.run_id === run && e.event === "requeued" && e.error_code === "BASELINE_RED");
 }
 
 function readPrevBranch(ctx: Ctx, run: string): string | null {
@@ -259,13 +266,14 @@ type RetryFailure = { id: string; detail: string };
 
 function previousAttemptFailures(ctx: Ctx, run: string): RetryFailure[] {
   const isConflict = prevAttemptHasMergeConflict(ctx, run);
+  const isBaselineRed = prevAttemptHasBaselineRed(ctx, run);
   const rejectionReason = prevAttemptRejection(ctx, run);
   const verdictPath = fpath(ctx, "runs", run, "verdict.json");
   if (!existsSync(verdictPath)) {
-    if (isConflict) {
+    if (isConflict || isBaselineRed) {
       return [{
-        id: "CONFLICT:main",
-        detail: "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR",
+        id: isConflict ? "CONFLICT:main" : "BASELINE:main",
+        detail: isConflict ? CONFLICT_MAIN_DETAIL : BASELINE_MAIN_DETAIL,
       }];
     }
     if (rejectionReason) return [{ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` }];
@@ -280,12 +288,8 @@ function previousAttemptFailures(ctx: Ctx, run: string): RetryFailure[] {
   }
 
   const failures: RetryFailure[] = [];
-  if (isConflict) {
-    failures.push({
-      id: "CONFLICT:main",
-      detail: "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR",
-    });
-  }
+  if (isConflict) failures.push({ id: "CONFLICT:main", detail: CONFLICT_MAIN_DETAIL });
+  if (isBaselineRed) failures.push({ id: "BASELINE:main", detail: BASELINE_MAIN_DETAIL });
   if (rejectionReason) failures.push({ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` });
 
   const gradedSet = Array.isArray(verdict.graded)
@@ -301,12 +305,14 @@ function previousAttemptFailures(ctx: Ctx, run: string): RetryFailure[] {
     failures.push({ id: `L2:${id}`, detail: citation === "" ? "score 0" : citation });
   }
 
-  const l1 = Array.isArray(verdict.l1) ? verdict.l1 : [];
-  for (const c of l1) {
-    const id = typeof c.id === "string" ? c.id : null;
-    const code = typeof c.code === "number" ? c.code : null;
-    if (!id || code === null || code === 0) continue;
-    failures.push({ id: `L1:${id}`, detail: `exit ${code}` });
+  if (!isBaselineRed) {
+    const l1 = Array.isArray(verdict.l1) ? verdict.l1 : [];
+    for (const c of l1) {
+      const id = typeof c.id === "string" ? c.id : null;
+      const code = typeof c.code === "number" ? c.code : null;
+      if (!id || code === null || code === 0) continue;
+      failures.push({ id: `L1:${id}`, detail: `exit ${code}` });
+    }
   }
 
   return failures;
@@ -325,7 +331,7 @@ export function retryResponsesInstruction(ids: string[]): string {
     "Add `responses` to result.json for retry submit:",
     '- Include exactly one entry per id listed above using {"id","action":"FIX"|"CONTEST","note","citation"}.',
     "- Use action CONTEST only when you are disputing a retry id and include a non-empty citation.",
-    "- CONTEST is not allowed for ids that start with HUMAN:, ERR:, or CONFLICT:.",
+    "- CONTEST is not allowed for ids that start with HUMAN:, ERR:, CONFLICT:, or BASELINE:.",
     "- Example (fill in each note before submit):",
     "```json",
     JSON.stringify(example, null, 2),
@@ -660,7 +666,7 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
         if (action !== "FIX" && action !== "CONTEST") throw responsesInvalid(`for ${id} must use action FIX or CONTEST`);
         if (typeof note !== "string" || note.trim() === "") throw responsesInvalid(`for ${id} must include a non-empty note`);
         if (action === "CONTEST") {
-          if (id.startsWith("HUMAN:") || id.startsWith("ERR:") || id.startsWith("CONFLICT:")) {
+          if (id.startsWith("HUMAN:") || id.startsWith("ERR:") || id.startsWith("CONFLICT:") || id.startsWith("BASELINE:")) {
             throw responsesInvalid(`for ${id} cannot use CONTEST`);
           }
           if (typeof citation !== "string" || citation.trim() === "") throw responsesInvalid(`for ${id} must include a non-empty citation when action is CONTEST`);
@@ -772,6 +778,7 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       cfgChecks: tx.cfg.checks,
       artifacts: result.artifacts,
       citationMode: tx.cfg.verify.citations,
+      baselineRedEnabled: tx.cfg.verify.baseline_red === "on",
     };
   });
 
@@ -870,6 +877,19 @@ export function verify(ctx: Ctx, run: string, verdictFile: string, durationMs?: 
       } : {}),
     });
     const blockedStatus = t.tier === "HUMAN" ? "blocked_human" : "blocked_founder";
+    const failingL1 = l1.filter((c) => c.code !== 0);
+    const baselineRedEligible = pre.baselineRedEnabled && !timedOut && l2Pass && failingL1.length > 0 && failingL1.every((c) => c.code === 13);
+    if (baselineRedEligible) {
+      const prevRun = t.attempt > 1 ? `${t.task_id}-a${t.attempt - 1}` : null;
+      const repeatedBaselineRed = prevRun ? prevAttemptHasBaselineRed(ctx, prevRun) : false;
+      tx.emit({
+        event: "requeued",
+        ...base(t),
+        status: repeatedBaselineRed ? blockedStatus : "queued",
+        error_code: "BASELINE_RED",
+      });
+      return { pass };
+    }
     tx.emit({ event: "requeued", ...base(t), status: t.attempt - t.attempt_base >= 2 ? blockedStatus : "queued" });
     return { pass };
   }, {

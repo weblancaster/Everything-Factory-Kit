@@ -247,6 +247,20 @@
         }
       }
     },
+    "verify": {
+      "type": "object",
+      "properties": {
+        "baseline_red": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "default": "off"
+        }
+      },
+      "additionalProperties": true
+    },
     "notify": {
       "type": "object",
       "properties": {

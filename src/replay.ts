@@ -216,7 +216,7 @@ export function replay(events: readonly Envelope[]): Board {
     if (e.event === "checkpoint_passed") {
       t.attempt_base = t.attempt;
     }
-    if (e.event === "requeued" && e.error_code === "MERGE_CONFLICT") {
+    if (e.event === "requeued" && (e.error_code === "MERGE_CONFLICT" || e.error_code === "BASELINE_RED")) {
       t.attempt_base = t.attempt;
     }
     if (e.event === "unblocked" && (prevStatus === "blocked_founder" || prevStatus === "blocked_human") && t.status === "queued") {

@@ -16,6 +16,7 @@ export const ERROR_CODES = {
   APPROVAL_STALE: "The item changed since it was shown. Re-run `efk pending --json`, show the human the new summary, and ask again.",
   AUTONOMY_NOT_ALLOWED: "Set `autonomy.allow: true` in efk.yaml (or approve without `--autonomous`).",
   BASE_NOT_MAIN: "Retarget the PR to main and retry release.",
+  BASELINE_RED: "Main fails the same checks. Fix main first, then unblock this task.",
   BOARD_LOCKED: "Wait and retry, or run `efk unlock --force` if you are sure no worker is active.",
   CANARY_FAILED: "Fix adapter credentials/config and rerun `efk doctor --canary`.",
   CANARY_NO_ADAPTER: "Provide `--adapter <name>` for canary checks.",
