@@ -95,6 +95,8 @@ User config never widens factory policy: if user `autonomy.default: on` but fact
 
 `efk config [--json]` prints effective user settings and sources. `checkpoints.enabled` source is `user:<path>` when set in user config, otherwise `default` (which follows factory `verify.checkpoints`). It also prints the resolved user config path.
 
+When `verify.baseline_red: on`, L1 checks may reserve exit code `13` for “same failure reproduced on main”. If every failing L1 check exits `13`, none timed out, and L2 passes, verify emits `verified_fail` then requeues with `error_code: BASELINE_RED` (attempt budget reset). A second consecutive BASELINE_RED run blocks until manual unblock. Default is `verify.baseline_red: off`, where exit `13` is treated like any other failing check.
+
 Release outcomes reserve exit codes for every `release.command`: `0` = merged now (`released`), `10` = already merged externally (`released` with `merged_externally=true`; `MERGED_UNVERIFIED_HEAD` if verified head differs), `11` = head moved (`reverify`, task returns to `submitted`), `12` = conflicts with base (`rebuild`, task requeued with `MERGE_CONFLICT`), any other non-zero = blocked with `RELEASE_HOOK_FAILED`.
 
 Task cancel: `efk cancel <task_id> --reason "..."` is allowed from non-terminal statuses (`queued`, `claimed`, `submitted`, `verified_pass`, `verified_fail`, `blocked*`) and sets terminal status `cancelled`. If the task was in flight (`claimed`/`submitted`), efk waits for `.factory/runs/<run>/worker.pid` to disappear (or a dead pid) before running an optional cleanup hook.

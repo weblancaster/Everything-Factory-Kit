@@ -16,7 +16,8 @@ and lists it in `result.json` artifacts, so the submit hash covers it.
 
 ## Gates
 - L1 `pr-gates`: gate the PR's current head (`gh pr view`), require PR OPEN on base `main`, then clone/checkout that head and run
-  `bun install --frozen-lockfile && bun run lint && bun run typecheck && bun test`.
+  `bun install --frozen-lockfile && bun run lint && bun run typecheck`, then `bun test`.
+  If `bun test` fails with named `(fail)` tests, rerun those names on the fetched `origin/main` commit; when every failing name reproduces, log `BASELINE_RED` and exit 13.
   On pass it writes `.factory/runs/<run>/verified-head.json` with the gated head.
 - L2 rubric: the reviewer scores every criterion 1 or 0 with a non-empty citation.
 - Tier: every engineer task is HUMAN. Release needs the human's yes, given in the AI session (`approval: chat`): the AI relays the exact words with `--quote` and the `efk pending` token with `--confirm`.

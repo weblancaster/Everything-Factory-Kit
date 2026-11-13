@@ -148,8 +148,8 @@ describe("pr-gates", () => {
   test("AC-6 exits 1 on a red test, 0 on a green one, writes verified head only on pass, and removes its clone", () => {
     const red = fixture(false);
     const rr = runGate({ repo: red.repo, prSha: red.first, headSha: red.head });
-    expect(rr.code).toBe(1);
-    expect(rr.log).toContain("GATES_FAIL");
+    expect(rr.code).toBe(13);
+    expect(rr.log).toContain("BASELINE_RED");
     expect(rr.cloneLeft).toBe(false);
     expect(rr.verified).toBeNull();
     const green = fixture(true);
