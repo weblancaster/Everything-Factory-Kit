@@ -213,8 +213,21 @@ function readPrevBranch(ctx: Ctx, run: string): string | null {
   if (!existsSync(p)) return null;
   try {
     const j = JSON.parse(readFileSync(p, "utf8")) as unknown;
-    if (!isObj(j) || typeof j.branch !== "string" || j.branch.trim() === "") return null;
-    return j.branch;
+    if (!isObj(j) || typeof j.branch !== "string") return null;
+    const branch = j.branch.trim();
+    if (branch === "" || branch === "main") return null;
+    return branch;
+  } catch {
+    return null;
+  }
+}
+
+function readPrevPrNumber(ctx: Ctx, run: string): number | null {
+  const p = fpath(ctx, "artifacts", run, "pr.json");
+  if (!existsSync(p)) return null;
+  try {
+    const j = JSON.parse(readFileSync(p, "utf8")) as unknown;
+    return isObj(j) && typeof j.number === "number" && Number.isInteger(j.number) && j.number > 0 ? j.number : null;
   } catch {
     return null;
   }
@@ -265,7 +278,7 @@ function previousAttemptFailures(ctx: Ctx, run: string): RetryFailure[] {
     if (isConflict) {
       return [{
         id: "CONFLICT:main",
-        detail: "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR",
+        detail: "merge conflict with main: start from your previous branch (continue.json), merge origin/main into it, resolve keeping both sides' behaviour, run all gates, push to the same branch and PR (never force-push)",
       }];
     }
     if (rejectionReason) return [{ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` }];
@@ -283,7 +296,7 @@ function previousAttemptFailures(ctx: Ctx, run: string): RetryFailure[] {
   if (isConflict) {
     failures.push({
       id: "CONFLICT:main",
-      detail: "merge conflict with main: start from your previous branch (continue.json), merge or rebase onto origin/main, resolve keeping both sides' behaviour, run all gates, open a new PR",
+      detail: "merge conflict with main: start from your previous branch (continue.json), merge origin/main into it, resolve keeping both sides' behaviour, run all gates, push to the same branch and PR (never force-push)",
     });
   }
   if (rejectionReason) failures.push({ id: "HUMAN:rejection", detail: `human rejected: ${rejectionReason}` });
@@ -418,7 +431,11 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     const roleBody = existsSync(fpath(ctx, "roles", `${roleId}.md`)) ? readFileSync(fpath(ctx, "roles", `${roleId}.md`), "utf8") : "";
     const prevRunId = attempt > 1 ? `${t.task_id}-a${attempt - 1}` : null;
     const continueBranch = prevRunId ? readPrevBranch(ctx, prevRunId) : null;
-    if (continueBranch) writeFileSync(fpath(ctx, "runs", run_id, "continue.json"), `${JSON.stringify({ branch: continueBranch })}\n`);
+    const continuePr = prevRunId ? readPrevPrNumber(ctx, prevRunId) : null;
+    if (continueBranch) {
+      const continueJson = continuePr ? { branch: continueBranch, pr: continuePr } : { branch: continueBranch };
+      writeFileSync(fpath(ctx, "runs", run_id, "continue.json"), `${JSON.stringify(continueJson)}\n`);
+    }
 
     const rubricIds = (spec.rubric ?? []).map((r) => r.id);
     const checkpointsOn = checkpointsEnabled(tx.cfg);
@@ -442,13 +459,16 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     capsule += rubricSection;
     capsule += checkpointSection;
     if (continueBranch) {
+      const continueInstruction = continuePr
+        ? `Continue on branch ${continueBranch} (already checked out) and its PR #${continuePr}: merge origin/main into it if needed, commit, push to the same branch, never force-push, and do not open a new PR. If PR #${continuePr} is not OPEN, open a new draft PR from this branch. Write pr.json with the PR number you pushed to and the pushed head SHA.`
+        : `Continue on branch ${continueBranch} (already checked out): push to it, never force-push; open a draft PR from it if none is open. Write pr.json with that PR number and the pushed head SHA.`;
       if (checkpointPass) {
         const cpPassed = checkpointPass.graded.filter((id) => rubricIds.includes(id));
         const cpPassedSet = new Set(cpPassed);
         const cpRemaining = rubricIds.filter((id) => !cpPassedSet.has(id));
-        capsule += `\n## Checkpoint passed (${prevRunId})\n\n- Passed ids: ${cpPassed.length > 0 ? cpPassed.join(", ") : "(none)"}\n- Remaining ids: ${cpRemaining.length > 0 ? cpRemaining.join(", ") : "(none)"}\n\nYour worktree branch efk/run-${run_id} starts from ${continueBranch}; push it and open a new PR from it; keep the passed criteria passing.\n`;
+        capsule += `\n## Checkpoint passed (${prevRunId})\n\n- Passed ids: ${cpPassed.length > 0 ? cpPassed.join(", ") : "(none)"}\n- Remaining ids: ${cpRemaining.length > 0 ? cpRemaining.join(", ") : "(none)"}\n\n${continueInstruction}\n`;
       } else {
-        capsule += `\nContinue from branch ${continueBranch}; open a new PR; fix the listed failures first.\n`;
+        capsule += `\n${continueInstruction}\n`;
       }
     }
     if (prevRunId && !checkpointPass) capsule += `\n${previousAttemptSection(ctx, prevRunId)}`;
