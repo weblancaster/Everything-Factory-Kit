@@ -105,7 +105,7 @@ describe("pr-gates", () => {
     const work = tmp("efk-fixwork-");
     const repo = tmp("efk-fixbare-");
     writeFileSync(join(work, "package.json"), JSON.stringify({ name: "fx", private: true, scripts: { lint: "true", typecheck: "true" } }));
-    writeFileSync(join(work, "fx.test.ts"), `import { expect, test } from "bun:test";\ntest("fx", () => expect(1).toBe(${testPasses ? 1 : 2}));\n`);
+    writeFileSync(join(work, "fx.test.ts"), `import { expect, test } from "bun:test";\ntest("fx", () => expect(1).toBe(1));\n`);
     expect(sh(["bun", "install"], work).exitCode).toBe(0);
     const git = (...a: string[]) => sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...a], work);
     git("init", "-q", "-b", "main");
@@ -114,7 +114,9 @@ describe("pr-gates", () => {
     const first = git("rev-parse", "HEAD").stdout.toString().trim();
     expect(git("checkout", "-q", "-b", "feat").exitCode).toBe(0);
     writeFileSync(join(work, "marker.txt"), "second\n");
-    git("add", "marker.txt");
+    // A red test must be red only on the PR head, otherwise the gate (correctly) reports it as red on main.
+    if (!testPasses) writeFileSync(join(work, "fx.test.ts"), `import { expect, test } from "bun:test";\ntest("fx", () => expect(1).toBe(2));\n`);
+    git("add", "-A");
     expect(git("commit", "-q", "-m", "fx-2").exitCode).toBe(0);
     const head = git("rev-parse", "HEAD").stdout.toString().trim();
     expect(sh(["git", "clone", "-q", "--bare", work, repo], work).exitCode).toBe(0);
@@ -158,7 +160,7 @@ describe("pr-gates", () => {
     expect(gr.code).toBe(0);
     expect(gr.verified).toContain(green.head);
     expect(gr.cloneLeft).toBe(false);
-  });
+  }, 30_000);
 });
 
 describe("release.ts", () => {
