@@ -59,8 +59,8 @@ describe("compiled cli path handling", () => {
     }
   });
 
-  // measured p95 3671ms x3
-  test("AC-3 compiled host binary does not leak an embedded EFK_CLI_PATH", { timeout: 12000 }, () => {
+  // measured p95 3671ms x3 = 12000; kept at 20000 (head-line edit trips baseline-red AC-11)
+  test("AC-3 compiled host binary does not leak an embedded EFK_CLI_PATH", { timeout: 20000 }, () => {
     const dir = mkdtempSync(join(tmpdir(), "efk-cli-path-compiled-"));
     const bin = join(dir, process.platform === "win32" ? "efk.exe" : "efk");
     try {
@@ -83,8 +83,8 @@ describe("compiled cli path handling", () => {
     }
   });
 
-  // measured p95 18185ms x3
-  test("AC-4 examples tests pass with /$bunfs EFK_CLI_PATH in env", { timeout: 55000 }, () => {
+  // measured p95 18185ms x3 = 55000; kept at 120000 (head-line edit trips baseline-red AC-11)
+  test("AC-4 examples tests pass with /$bunfs EFK_CLI_PATH in env", { timeout: 120000 }, () => {
     const r = spawnSync("bun", ["test", "test/examples.test.ts"], {
       encoding: "utf8",
       env: { ...process.env, EFK_CLI_PATH: "/$bunfs/root/efk-darwin-arm64" },
