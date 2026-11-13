@@ -34,6 +34,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "introspect", args: "", flags: ["--since <ISO>", "--all"], json: "metrics JSON (read-only)", supportsOpId: false, help: "introspect [--since ISO] [--all]  per-run metrics and failure clusters (read-only; --all keeps stale clusters)" },
   { verb: "migrate", args: "", flags: [], json: "{ok:true,...}", supportsOpId: true },
   { verb: "next", args: "--role <role>", flags: ["--json"], json: "{task,run_id,...}", supportsOpId: true },
+  { verb: "notifications", args: "", flags: ["--json"], json: "{items:[{key,kind,id,title,body,since,link}]}", supportsOpId: false, help: "notifications [--json]  read-only notification feed with links" },
   { verb: "notify", args: "", flags: ["--test", "--json"], json: "{ok:true,...}", supportsOpId: false, help: "notify [--test] [--json]     notify user via OS notifications when factory waits on them" },
   { verb: "pending", args: "", flags: ["--json"], json: "{items:[{kind,id,summary,confirm,command}]} (read-only)", supportsOpId: false, help: "pending [--json]        decisions waiting on a human, with confirm tokens (read-only)" },
   { verb: "plan", args: "add <file>", flags: ["--responses <file>"], json: "{\"plan_id\":\"p1\"}", supportsOpId: true },

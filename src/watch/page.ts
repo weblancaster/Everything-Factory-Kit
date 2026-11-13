@@ -55,6 +55,54 @@ export function defaultTab(view: Pick<View, "pipeline">): TabId {
   return "producing";
 }
 
+export type DeepLinkResult = {
+  tab: string | null;
+  rowId: string | null;
+  drawer: { type: "task" | "plan"; id: string } | null;
+  focus: "daemon" | "needs" | null;
+  notice: string | null;
+};
+
+const staleLink = (): DeepLinkResult => ({ tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." });
+
+export function resolveDeepLink(view: Pick<View, "pipeline">, hash: string): DeepLinkResult {
+  if (!hash.startsWith("#")) return staleLink();
+  const params = new URLSearchParams(hash.slice(1));
+  const raw = params.get("open");
+  if (!raw) return staleLink();
+  const idx = raw.indexOf(":");
+  if (idx <= 0 || idx === raw.length - 1) return staleLink();
+  const kind = raw.slice(0, idx);
+  let id = "";
+  try {
+    id = decodeURIComponent(raw.slice(idx + 1));
+  } catch {
+    return staleLink();
+  }
+
+  const hasRow = (tab: TabId, rowId: string): boolean => (view.pipeline[tab] ?? []).some((row) => row.task_id === rowId);
+  const findTabForRow = (rowId: string): TabId | null => TAB_ORDER.find((tab) => hasRow(tab, rowId)) ?? null;
+
+  if (kind === "plan") {
+    const rowId = `plan:${id}`;
+    if (!hasRow("planning", rowId)) return staleLink();
+    return { tab: "planning", rowId, drawer: { type: "plan", id }, focus: null, notice: null };
+  }
+  if (kind === "release") {
+    const taskId = id.replace(/-a\d+$/, "");
+    if (!hasRow("releasing", taskId)) return staleLink();
+    return { tab: "releasing", rowId: taskId, drawer: { type: "task", id: taskId }, focus: null, notice: null };
+  }
+  if (kind === "blocked") {
+    const tab = findTabForRow(id);
+    if (!tab) return staleLink();
+    return { tab, rowId: id, drawer: { type: "task", id }, focus: null, notice: null };
+  }
+  if (kind === "paused") return { tab: null, rowId: null, drawer: null, focus: "daemon", notice: null };
+  if (kind === "role" || kind === "workflow") return { tab: null, rowId: null, drawer: null, focus: "needs", notice: null };
+  return staleLink();
+}
+
 function stageBar(status: string): string {
   const lower = status.toLowerCase();
   const done = lower.includes("released") ? 4 : lower.includes("waiting for you") || lower.includes("releasing") ? 3 : lower.includes("checking") ? 2 : lower.includes("building") || lower.includes("failed") ? 1 : 0;
@@ -577,13 +625,16 @@ export const PAGE = String.raw`<!doctype html>
     byId("health").className = "pill " + (view.health === "needs_you" ? "bad" : (view.health === "running" ? "warn" : "ok"));
     byId("fresh").textContent = "Last event " + fmtAgo(view.last_event_ts);
     if (view.daemon) {
-      if (view.daemon.running) {
-        byId("daemon-status").textContent = "Daemon running (tick " + fmtAgo(view.daemon.last_tick_at) + ")";
-      } else if (view.daemon.last_tick_at) {
-        byId("daemon-status").textContent = "Daemon stopped (last tick " + fmtAgo(view.daemon.last_tick_at) + ")";
-      } else {
-        byId("daemon-status").textContent = "Daemon off";
+      var daemonText = "Daemon off";
+      if (view.daemon.running) daemonText = "Daemon running (tick " + fmtAgo(view.daemon.last_tick_at) + ")";
+      else if (view.daemon.last_tick_at) daemonText = "Daemon stopped (last tick " + fmtAgo(view.daemon.last_tick_at) + ")";
+
+      if (view.daemon.paused && view.daemon.paused.reason === "BUDGET_EXCEEDED") {
+        daemonText += " · Paused: budget reached";
+      } else if (view.daemon.paused && Array.isArray(view.daemon.paused.roles) && view.daemon.paused.roles.length > 0) {
+        daemonText += " · Paused: " + view.daemon.paused.roles.map(function (r) { return r.id; }).join(", ");
       }
+      byId("daemon-status").textContent = daemonText;
     } else {
       byId("daemon-status").textContent = "Daemon off";
     }
@@ -598,6 +649,7 @@ export const PAGE = String.raw`<!doctype html>
     renderPipeline(view);
     renderActivity(view);
     renderModels(view);
+    applyDeepLink(view);
 
     if ((view.seq || 0) === 0) {
       byId("activity").innerHTML = "<div class=\"empty\">No plans yet — add one with efk plan add</div>";
@@ -707,6 +759,35 @@ export const PAGE = String.raw`<!doctype html>
     });
   }
 
+  function openPlanDrawer(planId) {
+    if (!planId) return;
+    lastFocus = document.activeElement;
+    var backdrop = byId("drawer-backdrop");
+    var body = byId("drawer-body");
+    byId("drawer-title").textContent = "Plan " + planId;
+    body.innerHTML = "<p class=\"sub\">Loading…</p>";
+    backdrop.style.display = "flex";
+    byId("drawer").focus();
+
+    fetch("/api/plan/" + encodeURIComponent(planId)).then(function (r) {
+      if (!r.ok) throw new Error("not found");
+      return r.json();
+    }).then(function (data) {
+      if (!data.review) {
+        body.innerHTML = "<div class=\"sub\">No review yet.</div>";
+        return;
+      }
+      var rows = (data.review.findings || []).map(function (f) {
+        return "<li class=\"mono\">" + esc(f.id) + " · " + esc(f.severity) + " · " + esc(f.text) + "</li>";
+      }).join("");
+      body.innerHTML = "<div><strong>Verdict</strong>: <span class=\"mono\">" + esc(data.review.verdict) + "</span></div>" +
+        "<div><strong>Reviewer</strong>: <span class=\"mono\">" + esc(data.review.reviewer || "(unknown)") + "</span></div>" +
+        (rows ? "<h4>Findings</h4><ul>" + rows + "</ul>" : "<div class=\"sub\">No review findings.</div>");
+    }).catch(function () {
+      body.innerHTML = "<div class=\"sub\">Could not load plan details.</div>";
+    });
+  }
+
   TABS.forEach(function (tab) {
     byId("tab-" + tab).addEventListener("click", function () {
       state.selected = tab;
@@ -756,9 +837,80 @@ export const PAGE = String.raw`<!doctype html>
     });
   });
 
+  var appliedHash = {};
+  function findRow(taskId) {
+    var rows = document.querySelectorAll(".row[data-task-id]");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute("data-task-id") === taskId) return rows[i];
+    }
+    return null;
+  }
+  function resolveHash(view, hash) {
+    if (!hash || hash.indexOf("#open=") !== 0) return { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
+    var raw = hash.slice("#open=".length);
+    var sep = raw.indexOf(":");
+    if (sep <= 0 || sep === raw.length - 1) return { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
+    var kind = raw.slice(0, sep);
+    var id = "";
+    try { id = decodeURIComponent(raw.slice(sep + 1)); } catch (_ignore) { return { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." }; }
+
+    var inTab = function (tab, rowId) {
+      var rows = ((view.pipeline || {})[tab]) || [];
+      return rows.some(function (r) { return r.task_id === rowId; });
+    };
+    var tabFor = function (rowId) {
+      for (var i = 0; i < TABS.length; i++) if (inTab(TABS[i], rowId)) return TABS[i];
+      return null;
+    };
+
+    if (kind === "plan") {
+      var planRow = "plan:" + id;
+      if (!inTab("planning", planRow)) return { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
+      return { tab: "planning", rowId: planRow, drawer: { type: "plan", id: id }, focus: null, notice: null };
+    }
+    if (kind === "release") {
+      var taskId = id.replace(/-a\d+$/, "");
+      if (!inTab("releasing", taskId)) return { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
+      return { tab: "releasing", rowId: taskId, drawer: { type: "task", id: taskId }, focus: null, notice: null };
+    }
+    if (kind === "blocked") {
+      var tab = tabFor(id);
+      if (!tab) return { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
+      return { tab: tab, rowId: id, drawer: { type: "task", id: id }, focus: null, notice: null };
+    }
+    if (kind === "paused") return { tab: null, rowId: null, drawer: null, focus: "daemon", notice: null };
+    if (kind === "role" || kind === "workflow") return { tab: null, rowId: null, drawer: null, focus: "needs", notice: null };
+    return { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
+  }
+  function applyDeepLink(view) {
+    var hash = window.location.hash || "";
+    if (!hash || appliedHash[hash]) return;
+    appliedHash[hash] = true;
+    var result = resolveHash(view, hash);
+    if (result.notice) setError(result.notice);
+    if (result.tab) {
+      state.selected = result.tab;
+      renderPipeline(view);
+    }
+    if (result.rowId) {
+      var row = findRow(result.rowId);
+      if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
+      if (row) row.focus();
+    }
+    if (result.drawer && result.drawer.type === "task") openDrawer(result.drawer.id);
+    if (result.drawer && result.drawer.type === "plan") openPlanDrawer(result.drawer.id);
+    if (result.focus === "daemon") byId("daemon-status").scrollIntoView({ block: "center" });
+    if (result.focus === "needs") byId("needs").scrollIntoView({ block: "center" });
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+
   byId("drawer-close").addEventListener("click", closeDrawer);
   byId("drawer-backdrop").addEventListener("click", function (ev) {
     if (ev.target === byId("drawer-backdrop")) closeDrawer();
+  });
+
+  window.addEventListener("hashchange", function () {
+    if (state.view) applyDeepLink(state.view);
   });
 
   window.addEventListener("keydown", function (ev) {
