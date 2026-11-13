@@ -18,6 +18,7 @@ import { history, historyText } from "./commands/history";
 import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
 import { installSelf } from "./commands/install-self";
+import { lessons } from "./commands/lessons";
 import { migrate } from "./commands/migrate";
 import { formatNotifications, notifications } from "./commands/notifications";
 import { runNotify } from "./commands/notify";
@@ -192,6 +193,8 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       (positionals[0] === "daemon" && positionals[1] === "resume" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "reject" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "roles" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
+      (positionals[0] === "lessons" && positionals[1] === "approve" && !(values["by-chat"] ?? false)) ||
+      (positionals[0] === "lessons" && positionals[1] === "revert" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "unblock" && !(values["by-chat"] ?? false)) ||
       (positionals[0] === "unlock" && !(values["by-chat"] ?? false));
     const c: Ctx = {
@@ -376,6 +379,17 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
         out(canonicalJson({ runs: rows.length, clusters: combined, rows }));
         break;
       }
+      case "lessons":
+        out(await lessons(c, positionals.slice(1), {
+          since: values.since,
+          role: values.role,
+          history: values.history,
+          byChat: values["by-chat"],
+          quote: values.quote,
+          confirm: values.confirm,
+          reason: values.reason,
+        }));
+        break;
       case "migrate": out(migrate(c)); break;
       case "next": out(next(c, need(values.role, "--role <role>"))); break;
       case "notifications": {

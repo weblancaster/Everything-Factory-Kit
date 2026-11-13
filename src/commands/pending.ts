@@ -5,12 +5,13 @@ import { loadConfig } from "../config";
 import { readEvents } from "../events";
 import { sha256 } from "../hash";
 import { replay, type Board, type TaskState } from "../replay";
+import { lessonCurrentSha, listLessonFiles, readLesson } from "../lessons";
 import { hasPassingPlanReview, readPlanReviewBytes } from "../plan-review";
 import { daemonPauseConfirm, readDaemonHeartbeat } from "./daemon";
 import { countPlanReviewFailRounds } from "./plan-review";
 
 export type PendingItem = {
-  kind: "plan" | "release" | "role" | "workflow" | "blocked" | "paused";
+  kind: "plan" | "release" | "role" | "workflow" | "lesson" | "blocked" | "paused";
   id: string;
   summary: string;
   confirm: string;
@@ -149,6 +150,11 @@ export function workflowConfirm(ctx: Ctx, workflowId: string): string {
   return confirmToken(readText(fpath(ctx, "workflows", `${workflowId}.md`)));
 }
 
+/** Token for a lesson file: the current lesson file bytes. */
+export function lessonConfirm(ctx: Ctx, role: string, lessonId: string): string {
+  return confirmToken(readText(fpath(ctx, "lessons", role, `${lessonId}.md`)));
+}
+
 /** Token for an unblock decision: task id + current blocked status + attempt + last error. */
 export function blockedConfirm(task: TaskState): string {
   return sha256(`${task.task_id}\n${task.status}\n${task.attempt}\n${task.last_error ?? ""}`).slice(0, 8);
@@ -276,6 +282,29 @@ export function pending(ctx: Ctx): { items: PendingItem[] } {
       kind: "role", id: r.id,
       summary: `prompt ${entry.approved_sha256 ? "changed since approval" : "not approved yet"} (see \`efk roles diff ${r.id}\`); refs: ${refs.join(", ") || "(none)"}`,
       confirm, command: `efk roles approve ${r.id}${tail(confirm)}`,
+    });
+  }
+
+  const lessonRefs = listLessonFiles(ctx);
+  for (const ref of lessonRefs) {
+    const currentSha = lessonCurrentSha(ctx, ref.role, ref.id);
+    const entry = board.lessons?.[ref.role]?.[ref.id];
+    if (entry?.reverted) continue;
+    if (entry?.approved_sha256 && currentSha && entry.approved_sha256 === currentSha) continue;
+    const confirm = lessonConfirm(ctx, ref.role, ref.id);
+    let lesson;
+    try {
+      lesson = readLesson(ctx, ref.role, ref.id);
+    } catch {
+      continue;
+    }
+    items.push({
+      kind: "lesson",
+      id: `${ref.role}/${ref.id}`,
+      summary: `${ref.role}: ${lesson.ruleLine}; sources: ${lesson.sources.length}`,
+      confirm,
+      command: `efk lessons approve ${ref.role}/${ref.id}${tail(confirm)}`,
+      reject_command: `efk lessons revert ${ref.role}/${ref.id} --reason "<why>"${tail(confirm)}`,
     });
   }
 

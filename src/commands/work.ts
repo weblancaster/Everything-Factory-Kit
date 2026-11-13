@@ -6,6 +6,7 @@ import { assertConfirm, humanApprovalProof, type ApprovalProof } from "../challe
 import { releaseConfirm } from "./pending";
 import { runCheck } from "../checks";
 import { sha256, sha256Files } from "../hash";
+import { readLesson } from "../lessons";
 import { loadPlan } from "../plan";
 import { canonicalJson, replay, type TaskState } from "../replay";
 import { readEvents, type Envelope } from "../events";
@@ -20,7 +21,7 @@ const rd = (ctx: Ctx, run: string) => runDir(ctx, run);
 /** Absolute path under .factory/ so a worker with a different cwd cannot misplace its output. */
 const abs = (ctx: Ctx, ...parts: string[]) => resolve(join(fpath(ctx, ...parts)));
 
-/** Files the contract covers: capsule, rubric, continue metadata, optional skills snapshot, optional intent, and every check file. */
+/** Files the contract covers: capsule, rubric, continue metadata, optional skills snapshot, optional lessons snapshot, optional intent, and every check file. */
 function contractFiles(ctx: Ctx, tx: Tx, run: string): string[] {
   const checkFiles = tx.cfg.checks.flatMap((c) => (c.file ? [fpath(ctx, "..", c.file)] : []));
   const skillsPath = fpath(ctx, "runs", run, "skills.json");
@@ -37,9 +38,23 @@ function contractFiles(ctx: Ctx, tx: Tx, run: string): string[] {
     })()
     : [];
   const maybeSkills = existsSync(skillsPath) ? [skillsPath] : [];
+  const lessonsPath = fpath(ctx, "runs", run, "lessons.json");
+  const lessonFiles = existsSync(lessonsPath)
+    ? (() => {
+      try {
+        const j = JSON.parse(readFileSync(lessonsPath, "utf8")) as { lessons?: Array<{ path?: string }> };
+        const listed = Array.isArray(j.lessons) ? j.lessons : [];
+        return listed
+          .flatMap((s) => (typeof s.path === "string" ? [fpath(ctx, "..", s.path)] : []));
+      } catch {
+        return [] as string[];
+      }
+    })()
+    : [];
+  const maybeLessons = existsSync(lessonsPath) ? [lessonsPath] : [];
   const intentPath = fpath(ctx, "runs", run, "intent.md");
   const maybeIntent = existsSync(intentPath) ? [intentPath] : [];
-  return [fpath(ctx, "runs", run, "capsule.md"), fpath(ctx, "runs", run, "rubric.json"), fpath(ctx, "runs", run, "continue.json"), ...maybeSkills, ...skillsFiles, ...maybeIntent, ...checkFiles];
+  return [fpath(ctx, "runs", run, "capsule.md"), fpath(ctx, "runs", run, "rubric.json"), fpath(ctx, "runs", run, "continue.json"), ...maybeSkills, ...skillsFiles, ...maybeLessons, ...lessonFiles, ...maybeIntent, ...checkFiles];
 }
 
 function findByRun(tx: Tx, run: string): TaskState {
@@ -480,6 +495,32 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
       ? `\n## Checkpoints\n\nYou may submit a checkpoint by adding this optional shape to result.json:\n\n\`\`\`json\n{"checkpoint":{"criteria":["${rubricIds[0] ?? "AC-1"}"]}}\n\`\`\`\n\n- Passed ids: ${passed.length > 0 ? passed.join(", ") : "(none)"}\n- Remaining ids: ${remaining.length > 0 ? remaining.join(", ") : "(none)"}\n- Passed ids are re-graded at every later checkpoint and again on the final submit.\n`
       : "";
 
+    const lessonEntries = Object.entries(tx.board().lessons?.[roleId] ?? {})
+      .map(([id, entry]) => ({ id, entry }))
+      .filter(({ entry }) => !entry.reverted && entry.approved_sha256 !== null)
+      .map(({ id, entry }) => {
+        try {
+          const file = readLesson(ctx, roleId, id);
+          if (file.sha256 !== entry.approved_sha256) return null;
+          return {
+            role: roleId,
+            id,
+            version: entry.version,
+            ruleLine: file.ruleLine,
+            path: file.relPath,
+            sha256: file.sha256,
+          };
+        } catch {
+          return null;
+        }
+      })
+      .filter((x): x is { role: string; id: string; version: number; ruleLine: string; path: string; sha256: string } => x !== null)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const injectedLessons = lessonEntries.slice(0, 20);
+    if (injectedLessons.length > 0) {
+      writeFileSync(fpath(ctx, "runs", run_id, "lessons.json"), `${JSON.stringify({ lessons: injectedLessons.map((x) => ({ role: x.role, id: x.id, path: x.path, sha256: x.sha256 })) }, null, 2)}\n`);
+    }
+
     let capsule = `# Task ${t.task_id} (attempt ${attempt})\n\n${spec.description}\n`;
     if (intentContent !== null) {
       capsule += `\n## Intent (workflow ${spec.workflow})\n\n${intentContent}\nFollow this intent. If the task conflicts with it, say so in result.json summary; do not silently pick one.\n`;
@@ -500,6 +541,14 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
       }
     }
     if (prevRunId && !checkpointPass) capsule += `\n${previousAttemptSection(ctx, prevRunId)}`;
+    if (injectedLessons.length > 0) {
+      capsule += `\n## Lessons (${roleId})\n\nApproved by the human from earlier runs. Follow each one; if one conflicts with this task, say so in result.json summary.\n\n`;
+      capsule += injectedLessons.map((x) => `- ${x.ruleLine} (${x.id} v${x.version})`).join("\n");
+      if (lessonEntries.length > injectedLessons.length) {
+        capsule += `\n- (${lessonEntries.length - injectedLessons.length} more approved lessons not shown; run efk lessons list)`;
+      }
+      capsule += "\n";
+    }
     capsule += `\n## Role: ${roleId}\n\n${roleBody}\n## Deliver\n\n- Write artifacts under ${abs(ctx, "artifacts", run_id)}/\n- Write ${abs(ctx, "runs", run_id, "result.json")}: {"summary": string, "artifacts": [paths relative to repo root]}\n- If your tool shows token usage, add \`usage\` {input_tokens, output_tokens, cost_usd, source:"self"} to the JSON; otherwise omit it.\n- Notes go in progress.md (never shown to the verifier).\n- Checks that will run: ${spec.checks.join(", ")}\n`;
     writeFileSync(fpath(ctx, "runs", run_id, "capsule.md"), capsule);
     writeFileSync(fpath(ctx, "runs", run_id, "rubric.json"), `${JSON.stringify({ criteria: spec.rubric, checks: spec.checks }, null, 2)}\n`);
