@@ -82,6 +82,12 @@ function makeApi(): LocalApi & { calls: string[]; running: boolean; factoriesRow
   };
 }
 
+async function advanceMinutes(clock: FakeClock, minutes: number): Promise<void> {
+  for (let i = 0; i < minutes * 30; i += 1) {
+    await clock.tick(2_000);
+  }
+}
+
 test("AC-9: happy path goes install to dashboard with exact API call sequence", async () => {
   const api = makeApi();
   const clock = new FakeClock();
@@ -162,6 +168,9 @@ test("AC-10: install retry, port conflict recovery, stale banner, and 30 min tim
   expect(root.innerHTML).toContain("Install failed: bad");
   await root.click("retry-install");
   await root.click("install");
+  await root.click("continue");
+  await root.click("pick-hermes");
+  await root.click("copy-prompt");
 
   api.factoriesRows = [
     { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: false, missing: false, valid: true },
@@ -288,6 +297,7 @@ test("AC-8: update_check runs on start and at 30m; update_apply single-flight an
   const c1 = root.click("update-now");
   const c2 = root.click("update-now");
   expect(applyCount).toBe(1);
+  // @ts-expect-error Control flow does not see assignment through async callback in this test harness.
   releaseFirst?.();
   await c1;
   await c2;
@@ -337,4 +347,131 @@ test("AC-8: factories() is called again every 60s while app is open", async () =
   expect(before60).toBeGreaterThanOrEqual(atStart);
   await clock.tick(1_000);
   expect(factoriesCalls).toBeGreaterThan(before60);
+});
+
+test("AC-1: start on factories list never auto-opens dashboard while time advances", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  api.running = true;
+  api.factoriesRows = [
+    { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: true, missing: false, valid: true },
+  ];
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+  await controller.start();
+  expect(root.innerHTML).toContain("Demo");
+
+  await advanceMinutes(clock, 10);
+  expect(api.calls.filter((call) => call === "watch_start:f1")).toHaveLength(0);
+});
+
+test("AC-2: waiting flow auto-opens running factory once and stops refocusing", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+  await controller.start();
+  await root.click("pick-hermes");
+  await root.click("copy-prompt");
+
+  api.running = true;
+  api.factoriesRows = [
+    { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: true, missing: false, valid: true },
+  ];
+
+  await clock.tick(2_000);
+  expect(api.calls.filter((call) => call === "watch_start:f1")).toHaveLength(1);
+
+  await advanceMinutes(clock, 10);
+  expect(api.calls.filter((call) => call === "watch_start:f1")).toHaveLength(1);
+});
+
+test("AC-3: waiting flow with stopped daemon shows factory-not-running and ends wait polling", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+  await controller.start();
+  await root.click("pick-hermes");
+  await root.click("copy-prompt");
+
+  api.running = false;
+  api.factoriesRows = [
+    { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: false, missing: false, valid: true },
+  ];
+
+  await clock.tick(2_000);
+  expect(root.innerHTML).toContain("Start the daemon for /tmp/demo?");
+
+  const factoriesCallsAfterFound = api.calls.filter((call) => call === "factories").length;
+  const watchStartsAfterFound = api.calls.filter((call) => call === "watch_start:f1").length;
+
+  await advanceMinutes(clock, 10);
+
+  expect(api.calls.filter((call) => call === "factories")).toHaveLength(factoriesCallsAfterFound);
+  expect(api.calls.filter((call) => call === "watch_start:f1")).toHaveLength(watchStartsAfterFound);
+});
+
+test("AC-4: open button opens dashboard once per click", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  api.running = true;
+  api.factoriesRows = [
+    { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: true, missing: false, valid: true },
+  ];
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+  await controller.start();
+
+  await root.click("open-f1");
+  await root.click("open-f1");
+
+  expect(api.calls.filter((call) => call === "watch_start:f1")).toHaveLength(2);
+});
+
+test("AC-5: waiting-timeout stops wait polling and further factory checks", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+  await controller.start();
+  await root.click("pick-hermes");
+  await root.click("copy-prompt");
+
+  await advanceMinutes(clock, 30);
+  expect(root.innerHTML).toContain("No factory yet.");
+
+  const factoriesCallsAtTimeout = api.calls.filter((call) => call === "factories").length;
+
+  await advanceMinutes(clock, 10);
+  expect(api.calls.filter((call) => call === "factories")).toHaveLength(factoriesCallsAtTimeout);
+});
+
+test("AC-5: factories list screen does not drift into waiting-timeout after 31 minutes", async () => {
+  const api = makeApi();
+  const clock = new FakeClock();
+  const root = new FakeRoot();
+  (globalThis as any).navigator = { clipboard: { writeText: async () => {} } };
+
+  api.factoriesRows = [
+    { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: true, missing: false, valid: true },
+  ];
+
+  const controller = createController(api, clock, root as unknown as HTMLElement);
+  await controller.start();
+
+  await advanceMinutes(clock, 31);
+  expect(root.innerHTML).not.toContain("No factory yet.");
 });
