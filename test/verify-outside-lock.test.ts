@@ -42,6 +42,7 @@ const produce = (ctx: any, run: string, report: { passed: number; failed: number
   );
 };
 
+// measured p95 3265ms x3
 test("AC-1: While a slow L1 check (a fixture script sleeping 2 s) runs inside verify, another process can claim a different task without BOARD_LOCKED; shown by a named test", async () => {
   const ctx = mkCtx({ root: realpathSync(mkCtx().root) });
   const dPath = draft(ctx, (d) => {
@@ -124,8 +125,9 @@ process.exit(0);
   expect(vRes.code).toBe(0);
   const vOut = JSON.parse(vRes.out) as { pass: boolean };
   expect(vOut.pass).toBe(true);
-}, 20000);
+}, 10000);
 
+// measured p95 3261ms x3
 test("AC-2: If the task changes between the pre-phase and the commit phase (simulated by ending the attempt while the slow check runs), verify throws INVALID_STATE and emits no verified_pass or verified_fail; shown by a named test", async () => {
   const ctx = mkCtx({ root: realpathSync(mkCtx().root) });
   const dPath = draft(ctx, (d) => {
@@ -199,7 +201,7 @@ tasks:
   const events = readEvents(ctx);
   const verifiedEvents = events.filter((e) => e.event === "verified_pass" || e.event === "verified_fail");
   expect(verifiedEvents).toHaveLength(0);
-}, 20000);
+}, 10000);
 
 test("AC-3: verify emits the same events and verdict.json content as before for one pass and one fail case; shown by a named test", async () => {
   // Case A: pass case

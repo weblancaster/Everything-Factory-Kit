@@ -156,7 +156,7 @@ describe("skills suggest tiers", () => {
     expect(calls[1]).toContain("--owner\topenai");
     expect(calls[2]).not.toContain("--owner\t");
   },
-  // This case does multiple CLI invocations and can exceed Bun's 5s default on busy CI hosts.
-  20_000,
+  // measured p95 10573ms x3
+  32000,
   );
 });

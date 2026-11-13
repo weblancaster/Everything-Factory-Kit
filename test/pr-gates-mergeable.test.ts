@@ -164,6 +164,7 @@ function setupCleanFixture(): { repo: string; featHead: string } {
 }
 
 describe("pr-gates mergeability checks", () => {
+  // measured p95 3066ms x3
   test("AC-1: clean merge with moved main succeeds without git identity and writes verified-head.json", () => {
     const fx = setupCleanFixture();
     const bunLog = join(tmp("efk-bunlog-"), "bun.log");
@@ -182,7 +183,7 @@ describe("pr-gates mergeability checks", () => {
       expect(line).toContain(`head=${fx.featHead}`);
       expect(line).toContain("merge_head=absent");
     }
-  });
+  }, 10000);
 
   test("AC-2: real conflict without git identity logs CONFLICTS_WITH_MAIN with conflicting file", () => {
     const fx = setupConflictFixture();

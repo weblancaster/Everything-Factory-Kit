@@ -22,7 +22,8 @@ const target = (): string | null => {
 };
 
 describe("embedded binary assets", () => {
-  test("AC-1 guide templates + init --example work from compiled binary outside repo", { timeout: 20000 }, () => {
+  // measured p95 3895ms x3
+  test("AC-1 guide templates + init --example work from compiled binary outside repo", { timeout: 12000 }, () => {
     const t = target();
     if (!t) return;
 

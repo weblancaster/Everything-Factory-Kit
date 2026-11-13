@@ -338,6 +338,7 @@ fi
     if (existsSync(pidPath)) writeFileSync(pidPath, "");
   });
 
+  // measured p95 4145ms x3
   test("AC-8: Robustness: --interval below 5 is refused (USAGE) and the default is 30; a worker loop that throws is recorded in daemon.json errors and the tick continues; SIGTERM during a tick finishes the tick, removes daemon.pid and exits 0", async () => {
     // 1. --interval below 5 is refused (USAGE) and the default is 30
     const ctx1 = mkCtx();
@@ -476,7 +477,7 @@ fi
 
     // daemon.pid must be cleaned up
     expect(existsSync(pidPath3)).toBe(false);
-  });
+  }, 13000);
 
   test("AC-3: Plan review: an added but unreviewed plan gets plan_reviewed in the tick when plan_review is configured", async () => {
     const ctx = mkCtx();

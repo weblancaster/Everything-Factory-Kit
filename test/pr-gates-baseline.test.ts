@@ -164,6 +164,7 @@ function runGate(opts: {
 }
 
 describe("pr-gates baseline red", () => {
+  // measured p95 3531ms x3
   test("AC-8: matching failing test names on main exits 13, logs BASELINE_RED, and writes no verified-head", () => {
     const fx = setupCleanFixture();
     const r = runGate({
@@ -181,8 +182,9 @@ describe("pr-gates baseline red", () => {
     expect(r.code).toBe(13);
     expect(r.log).toContain("BASELINE_RED");
     expect(existsSync(r.verifiedPath)).toBe(false);
-  });
+  }, 11000);
 
+  // measured p95 2715ms x3
   test("AC-9a: main passing the PR failing test exits 1 and logs GATES_FAIL", () => {
     const fx = setupCleanFixture();
     const r = runGate({
@@ -198,8 +200,9 @@ describe("pr-gates baseline red", () => {
     });
     expect(r.code).toBe(1);
     expect(r.log).toContain("GATES_FAIL");
-  });
+  }, 9000);
 
+  // measured p95 2517ms x3
   test("AC-9b: PR failing two names but main reproducing one exits 1", () => {
     const fx = setupCleanFixture();
     const r = runGate({
@@ -215,8 +218,9 @@ describe("pr-gates baseline red", () => {
     });
     expect(r.code).toBe(1);
     expect(r.log).toContain("GATES_FAIL");
-  });
+  }, 8000);
 
+  // measured p95 2723ms x3
   test("AC-9c: PR bun test failing with no (fail) lines exits 1 and does not clone main", () => {
     const fx = setupCleanFixture();
     const r = runGate({
@@ -230,7 +234,7 @@ describe("pr-gates baseline red", () => {
     });
     expect(r.code).toBe(1);
     expect(r.gitLog).not.toContain("efk-gate-main-r1");
-  });
+  }, 9000);
 
   test("AC-9d: lint failure exits 1 and does not clone main", () => {
     const fx = setupCleanFixture();
@@ -282,6 +286,7 @@ describe("pr-gates baseline red", () => {
     expect(rerunOut).not.toContain("matched 0 tests");
   });
 
+  // measured p95 3991ms x3
   test("AC-15: deadline overrun in main rerun exits 1 within budget, logs BASELINE_TIMEOUT, and removes temp clones", () => {
     const fx = setupCleanFixture();
     const r = runGate({
@@ -303,5 +308,5 @@ describe("pr-gates baseline red", () => {
     expect(r.log).toContain("BASELINE_TIMEOUT");
     expect(existsSync(join(r.scratch, "efk-gate-r1"))).toBe(false);
     expect(existsSync(join(r.scratch, "efk-gate-main-r1"))).toBe(false);
-  });
+  }, 12000);
 });

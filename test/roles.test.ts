@@ -64,6 +64,7 @@ afterEach(() => {
 });
 
 describe("role prompt approvals", () => {
+  // measured p95 10290ms x3
   test("AC-8: gate + approve + re-edit", async () => {
     const ctx = await initWriter();
     const scenario: Scenario = { search: [], api: {} };
@@ -100,7 +101,7 @@ describe("role prompt approvals", () => {
     const p = join(ctx.root, ".factory/roles/writer.md");
     writeFileSync(p, `${readFileSync(p, "utf8")}\nedit`);
     expect(errCode(await cli(ctx, "next", "--role", "writer"))).toBe("ROLE_PROMPT_UNAPPROVED");
-  }, 15000);
+  }, 31000);
 
   test("AC-9: refusal modes and --by-chat usage", async () => {
     const ctx = await initWriter();

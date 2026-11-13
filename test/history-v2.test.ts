@@ -221,6 +221,7 @@ describe("history/v2 behaviors", () => {
     expect(typeof rows[0]?.actor).toBe("string");
   });
 
+  // measured p95 19422ms x3
   test("AC-10: two processes can add 50 plans without lock recovery or lock errors", async () => {
     const ctx = await initOnly();
     const dir = mkdtempSync(join(tmpdir(), "efk-plans-"));
@@ -246,7 +247,7 @@ describe("history/v2 behaviors", () => {
     expect(adds).toHaveLength(50);
     expect(events.every((e, i) => i === 0 || e.seq > events[i - 1]!.seq)).toBe(true);
     expect(events.some((e) => e.event === "LOCK_RECOVERED")).toBe(false);
-  }, 60000);
+  }, 59000);
 
   test("AC-5: blocked_human resumes only on revised plan and resets budget via attempt_base", async () => {
     const { ctx, plan } = await setupResumeCtx();

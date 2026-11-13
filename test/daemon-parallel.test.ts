@@ -45,6 +45,7 @@ function setAdapters(
 }
 
 describe("efk daemon parallel workers (self-66)", () => {
+  // measured p95 2684ms x3
   test("AC-1: max_active_runs 3 starts 3 PRODUCE workers concurrently and leaves the 4th queued", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);
@@ -77,8 +78,9 @@ describe("efk daemon parallel workers (self-66)", () => {
     expect(Math.max(...claimedSeqs)).toBeLessThan(firstSubmittedSeq);
 
     await Promise.allSettled(Array.from(runtime.inFlight).map((w) => w.promise));
-  });
+  }, 9000);
 
+  // measured p95 4834ms x3
   test("AC-2: tick returns before PRODUCE workers finish, then the next tick starts the 4th worker", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);
@@ -116,8 +118,9 @@ describe("efk daemon parallel workers (self-66)", () => {
     await waitFor(() => readEvents(ctx).filter((e) => e.event === "submitted").length === 4, 4500);
 
     await Promise.allSettled(Array.from(runtime.inFlight).map((w) => w.promise));
-  });
+  }, 15000);
 
+  // measured p95 3242ms x3
   test("AC-3: with 2 submitted tasks and no review leases, one tick starts 2 VERIFY workers concurrently", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);
@@ -149,8 +152,9 @@ describe("efk daemon parallel workers (self-66)", () => {
     expect(claimMax).toBeLessThan(firstVerified);
 
     await Promise.allSettled(Array.from(runtime.inFlight).map((w) => w.promise));
-  });
+  }, 10000);
 
+  // measured p95 2869ms x3
   test("AC-4: daemon heartbeat exposes in_flight {produce, verify} matching running workers", async () => {
     const ctx = mkCtx();
     const draftPath = draft(ctx);
@@ -182,7 +186,7 @@ describe("efk daemon parallel workers (self-66)", () => {
 
     proc.kill("SIGTERM");
     expect(await proc.exited).toBe(0);
-  });
+  }, 9000);
 
   test("AC-5: SIGTERM stops new starts, waits for in-flight workers, removes daemon.pid, and exits 0", async () => {
     const ctx = mkCtx();
