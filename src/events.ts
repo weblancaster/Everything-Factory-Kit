@@ -17,7 +17,7 @@ export const EVENT_NAMES = [
   "review_failed", "review_claimed", "TAMPER_DETECTED", "RESULT_INVALID", "CLAIM_EXPIRED", "LOCK_RECOVERED", "LOCK_FORCED", "conflict_rejected", "workflow_imported",
   "skill_proposed", "skill_approved", "skill_removed",
   "skill_referenced", "skill_unreferenced", "skill_audited", "role_prompt_approved", "plan_reviewed",
-  "config_applied", "workflow_approved",
+  "config_applied", "workflow_approved", "lesson_approved", "lesson_reverted",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
@@ -34,6 +34,7 @@ export const STRING_FIELDS = [
 export const OPTIONAL_STRING_FIELDS = [
   "approved_via", "quote_sha256", "plan_body", "plan_sha256", "challenge_sha256", "quote", "op_id", "reason", "released_via",
   "workflow_id", "workflow_title", "workflow_source", "workflow_sha256", "workflow_body",
+  "lesson_id", "lesson_sha256", "lesson_body",
   "skill_name", "skill_source", "skill_sha", "skill_dir_sha256", "skill_url", "skill_note", "skill_tier", "skill_audit_verdict",
   "prompt_sha256", "prompt_body", "usage_source", "scorer_id", "citation_sha256", "lease_expires_at",
   "author_model", "review_verdict", "reviewed_sha256", "reviewer_model",
