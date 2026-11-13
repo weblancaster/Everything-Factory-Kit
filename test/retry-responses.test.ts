@@ -94,7 +94,7 @@ describe("retry responses", () => {
     expect(instruction).toContain("responses");
     expect(instruction).toContain('{"id","action":"FIX"|"CONTEST","note","citation"}');
     expect(instruction).toContain("include a non-empty citation");
-    expect(instruction).toContain("not allowed for ids that start with HUMAN:, ERR:, or CONFLICT:");
+    expect(instruction).toContain("not allowed for ids that start with HUMAN:, ERR:, CONFLICT:, or BASELINE:");
 
     const example = responsesExampleFromCapsule(instruction);
     expect(example.map((r) => r.id)).toEqual(["L2:AC-2", "ERR:RESULT_INVALID"]);

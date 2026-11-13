@@ -157,6 +157,36 @@
       ],
       "additionalProperties": false
     },
+    "verify": {
+      "type": "object",
+      "properties": {
+        "citations": {
+          "type": "string",
+          "enum": [
+            "free",
+            "artifact"
+          ],
+          "default": "free"
+        },
+        "checkpoints": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "default": "off"
+        },
+        "baseline_red": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "default": "off",
+          "description": "When on, L1 failures where every failed check exits 13 and L2 passes are requeued as BASELINE_RED without spending attempt budget."
+        }
+      }
+    },
     "tiers": {
       "type": "object",
       "properties": {
