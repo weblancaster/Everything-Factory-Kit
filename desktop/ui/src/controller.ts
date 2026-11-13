@@ -198,6 +198,10 @@ export function createController(api: Api, clock: Clock, root: HTMLElement): Con
     if (action?.startsWith("open-")) {
       const id = action.slice(5);
       selected = lastFactories.find((x) => x.id === id) ?? null;
+      if (!selected) {
+        const rows = await loadFactories();
+        selected = rows.find((x) => x.id === id) ?? null;
+      }
       if (selected) await openDashboard(id);
       return;
     }

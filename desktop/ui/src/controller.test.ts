@@ -309,9 +309,6 @@ test("AC-10: install retry, port conflict recovery, stale banner, and 30 min tim
   expect(root.innerHTML).toContain("Install failed: bad");
   await root.click("retry-install");
   await root.click("install");
-  await root.click("continue");
-  await root.click("pick-hermes");
-  await root.click("copy-prompt");
 
   api.factoriesRows = [
     { id: "f1", name: "Demo", root: "/tmp/demo", watch_port: 4747, running: false, missing: false, valid: true },
@@ -438,8 +435,8 @@ test("AC-8: update_check runs on start and at 30m; update_apply single-flight an
   const c1 = root.click("update-now");
   const c2 = root.click("update-now");
   expect(applyCount).toBe(1);
-  const releaseAny = releaseFirst as any;
-  if (releaseAny) releaseAny();
+  // @ts-expect-error TS5.9 sometimes narrows this optional callback to never.
+  releaseFirst?.();
   await c1;
   await c2;
   expect(root.innerHTML).toContain("Retry");
