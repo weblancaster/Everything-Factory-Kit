@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fpath } from "../src/ctx";
 import { EfkError } from "../src/errors";
+import { readEvents } from "../src/events";
+import { sha256 } from "../src/hash";
+import { replay } from "../src/replay";
+import { planReviewPath } from "../src/plan-review";
 import { startWatch } from "../src/watch/server";
-import { cli, draft, mkCtx } from "./helpers";
+import { cli, draft, env, mkCtx } from "./helpers";
 
 const fixtureEvents = readFileSync("test/fixtures/watch/s1s2.events.jsonl", "utf8").trim();
 
@@ -337,6 +341,44 @@ describe("watch server", () => {
 
     const page = await fetch(`${base}/`);
     expect(page.status).toBe(200);
+  });
+
+  test("AC-6 /api/plan route returns review, null, 404, host/regex checks", async () => {
+    const ctx = await setupWithEvents("");
+    const planBody = "tier: HUMAN\ntasks: []\n";
+    const planSha = sha256(planBody);
+    const events = [
+      env(1, "plan_added", { ts: "2026-11-07T00:00:00.000Z", state_version: 1, plan_id: "p-plan-reviewed", plan_sha256: planSha, plan_body: planBody, tier: "FOUNDER" }),
+      env(2, "plan_reviewed", { ts: "2026-11-07T00:01:00.000Z", state_version: 2, plan_id: "p-plan-reviewed", reviewed_sha256: planSha, review_verdict: "pass", reviewer_model: "review-model", model: "review-model" }),
+      env(3, "plan_added", { ts: "2026-11-07T00:02:00.000Z", state_version: 3, plan_id: "p-plan-no-review", plan_sha256: sha256("tier: HUMAN\\ntasks: []\\n#2"), plan_body: "tier: HUMAN\ntasks: []\n#2", tier: "FOUNDER" }),
+    ];
+    writeFileSync(fpath(ctx, "events.jsonl"), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
+
+    const board = replay(readEvents(ctx));
+    const effectiveSha = board.plans["p-plan-reviewed"]?.latest_sha256 ?? planSha;
+    const reviewFile = planReviewPath(ctx, "p-plan-reviewed", effectiveSha);
+    if (!reviewFile) throw new Error("missing plan review path");
+    mkdirSync(dirname(reviewFile), { recursive: true });
+    writeFileSync(reviewFile, JSON.stringify({ findings: [{ id: "F-1", severity: "blocker", text: "Need tests" }] }));
+
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    const reviewed = await fetch(`${base}/api/plan/p-plan-reviewed`);
+    expect(reviewed.status).toBe(200);
+    expect(await reviewed.json()).toEqual({
+      plan_id: "p-plan-reviewed",
+      review: { verdict: "pass", reviewer: "review-model", findings: [{ id: "F-1", severity: "blocker", text: "Need tests" }] },
+    });
+
+    const noReview = await fetch(`${base}/api/plan/p-plan-no-review`);
+    expect(noReview.status).toBe(200);
+    expect(await noReview.json()).toEqual({ plan_id: "p-plan-no-review", review: null });
+
+    expect((await fetch(`${base}/api/plan/missing-plan`)).status).toBe(404);
+    expect((await fetch(`${base}/api/plan/bad/id`)).status).toBe(404);
+    expect((await fetch(`${base}/api/plan/p-plan-reviewed`, { headers: { Host: "evil.example" } })).status).toBe(403);
   });
 
   test("host check rejects foreign host", async () => {

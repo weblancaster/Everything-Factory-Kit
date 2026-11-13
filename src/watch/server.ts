@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { existsSync, lstatSync, realpathSync, statSync, watch as fsWatch } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, watch as fsWatch } from "node:fs";
 import { basename, join, sep } from "node:path";
 import type { Ctx } from "../ctx";
 import { factoryDir, fpath } from "../ctx";
@@ -7,6 +7,7 @@ import { loadConfig } from "../config";
 import { readEvents } from "../events";
 import { EfkError } from "../errors";
 import { replay } from "../replay";
+import { planReviewPath } from "../plan-review";
 import { buildView, type View } from "./model";
 import { PAGE } from "./page";
 import { followFile, parseActivityLine, readLastBytes, tailLines } from "./tail";
@@ -206,6 +207,51 @@ function taskDetails(ctx: Ctx, taskId: string, prBaseUrl: string | null, seq?: n
   };
 }
 
+function planDetails(ctx: Ctx, planId: string) {
+  const board = replay(readEvents(ctx));
+  const plan = board.plans[planId];
+  if (!plan) return null;
+
+  const reviewPath = planReviewPath(ctx, planId, plan.latest_sha256);
+  let chosenReviewPath = reviewPath && existsSync(reviewPath) ? reviewPath : null;
+  if (!chosenReviewPath) {
+    const reviewRoot = fpath(ctx, "plan-reviews", planId);
+    if (existsSync(reviewRoot)) {
+      const dirs = readdirSync(reviewRoot, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+        .sort();
+      for (let i = dirs.length - 1; i >= 0; i -= 1) {
+        const candidate = join(reviewRoot, dirs[i]!, "plan-review.json");
+        if (existsSync(candidate)) {
+          chosenReviewPath = candidate;
+          break;
+        }
+      }
+    }
+  }
+
+  let review: { verdict: "pass" | "fail"; reviewer: string | null; findings: Array<{ id: string; severity: string; text: string }> } | null = null;
+
+  if (chosenReviewPath) {
+    try {
+      const parsed = JSON.parse(readFileSync(chosenReviewPath, "utf8")) as { findings?: unknown };
+      const findings = Array.isArray(parsed.findings)
+        ? parsed.findings.filter((row): row is { id: string; severity: string; text: string } => {
+          if (typeof row !== "object" || row === null || Array.isArray(row)) return false;
+          const r = row as Record<string, unknown>;
+          return typeof r.id === "string" && typeof r.severity === "string" && typeof r.text === "string";
+        }).map((row) => ({ id: row.id, severity: row.severity, text: row.text }))
+        : [];
+      review = { verdict: plan.review_verdict === "pass" ? "pass" : "fail", reviewer: plan.reviewer_model, findings };
+    } catch {
+      review = null;
+    }
+  }
+
+  return { plan_id: planId, review };
+}
+
 export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number; factoryId?: string } = {}): { port: number; hostname: string; stop: () => void } {
   const eventsPath = fpath(ctx, "events.jsonl");
   const pingMs = options.pingMs ?? 15000;
@@ -317,6 +363,13 @@ export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number; f
             if (e instanceof EfkError) return Response.json({ error_code: e.code, message: e.message }, { status: 500 });
             return Response.json({ error_code: "WATCH_ERROR", message: (e as Error).message }, { status: 500 });
           }
+        }
+        if (url.pathname.startsWith("/api/plan/")) {
+          const raw = url.pathname.slice("/api/plan/".length);
+          if (raw.includes("/") || !TASK_ID_RE.test(raw)) return new Response("not found", { status: 404 });
+          const details = planDetails(ctx, raw);
+          if (!details) return new Response("not found", { status: 404 });
+          return Response.json(details);
         }
         if (url.pathname.startsWith("/api/task/")) {
           const raw = url.pathname.slice("/api/task/".length);

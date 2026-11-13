@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildView } from "../src/watch/model";
+import { buildView, failReason } from "../src/watch/model";
 import type { Envelope } from "../src/events";
 import { validateConfig } from "../src/config";
 import { cli, draft, mkCtx } from "./helpers";
@@ -702,6 +702,72 @@ describe("buildView", () => {
     expect(checker?.attempts).toBe(3);
     expect(checker?.pass).toBe(2);
     expect(checker?.fail).toBe(1);
+  });
+
+  test("AC-7 daemon paused view + failReason parity", () => {
+    const ctx = mkCtx();
+    const base = {
+      state_version: 1,
+      duration_ms: null,
+      lineage_id: null,
+      role: "engineer",
+      stage: "PRODUCE",
+      tier: "FOUNDER",
+      contract_sha256: null,
+      harness: null,
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+    const events: Envelope[] = [
+      { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "task_queued", task_id: "reason-task", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "claimed", task_id: "reason-task", plan_id: "p1", run_id: "reason-run", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:02.000Z", seq: 3, event: "submitted", task_id: "reason-task", plan_id: "p1", run_id: "reason-run", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:03.000Z", seq: 4, event: "verified_fail", task_id: "reason-task", plan_id: "p1", run_id: "reason-run", status: "verified_fail", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:04.000Z", seq: 5, event: "blocked_founder", task_id: "reason-task", plan_id: "p1", run_id: "reason-run", status: "blocked_founder", attempt: 1, ...base },
+    ];
+
+    const runDir = join(ctx.root, ".factory", "runs", "reason-run");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "verdict.json"), JSON.stringify({ pass: false, l1: [{ id: "pr-gates", code: 1 }], l2: [] }));
+
+    const vNoPause = buildView(cfg, events, undefined, new Date("2026-01-01T00:10:00.000Z"), { root: ctx.root });
+    expect(vNoPause.daemon?.paused).toBeNull();
+
+    const daemonPath = join(ctx.root, ".factory", "daemon.json");
+    writeFileSync(daemonPath, JSON.stringify({
+      pid: 1,
+      started_at: "2026-01-01T00:00:00.000Z",
+      last_tick_at: "2026-01-01T00:09:00.000Z",
+      ticks: 9,
+      last_tick: { plan_reviews: 0, runs: 0, releases: 0, errors: [] },
+      roles: {},
+      paused: "BUDGET_EXCEEDED",
+    }));
+    const vBudget = buildView(cfg, events, undefined, new Date("2026-01-01T00:10:00.000Z"), { root: ctx.root });
+    expect(vBudget.daemon?.paused).toEqual({ reason: "BUDGET_EXCEEDED", roles: [] });
+
+    writeFileSync(daemonPath, JSON.stringify({
+      pid: 1,
+      started_at: "2026-01-01T00:00:00.000Z",
+      last_tick_at: "2026-01-01T00:09:00.000Z",
+      ticks: 9,
+      last_tick: { plan_reviews: 0, runs: 0, releases: 0, errors: [] },
+      roles: {
+        engineer: { failures: 5, next_at: null, paused: "REPEATED_FAILURES" },
+      },
+      paused: null,
+    }));
+    const vRolePause = buildView(cfg, events, undefined, new Date("2026-01-01T00:10:00.000Z"), { root: ctx.root });
+    expect(vRolePause.daemon?.paused).toEqual({ reason: "REPEATED_FAILURES", roles: [{ id: "engineer", failures: 5 }] });
+
+    const reasonFromExport = failReason(ctx.root, "reason-run", "fallback");
+    const reasonFromNeedsYou = vRolePause.needs_you.find((n) => n.id === "reason-task")?.reason ?? "";
+    expect(reasonFromNeedsYou).toContain(reasonFromExport);
   });
 
   test("AC-4 latest hides bare worker event tokens", () => {

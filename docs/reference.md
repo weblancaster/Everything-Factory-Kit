@@ -10,6 +10,7 @@ Also available: `config [--json]`.
 Also available: `install-self [--json] [--dir <path>]`, `guide --harness <id> [--name <factory name>]`.
 Additional harness verbs: `harness [--json]`, `harness install [--harness <id>] [--only <integration>] [--dry-run]`, `harness uninstall [--harness <id>] [--only <integration>] [--dry-run]`.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
+`notifications [--json]` is a read-only feed built from `pending`, with final notification titles/bodies plus deep links in the form `#open=<kind>:<id>`.
 `wait [--since <seq>] [--timeout <sec>] [--only human] [--json]` blocks until factory events advance past `--since` (default: current last seq), then reports status-changing task/plan events plus current pending items; timeout defaults to 1800 seconds (range 1..86400), and `--only human` waits until at least one returned change has `needs_human: true`.
 Blocked pending items also include `cancel_command`.
 `efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` compiles workflows into a draft factory configuration deterministically. Without `--out` it prints YAML to stdout; with `--out` it writes the draft and generates `checks/check-nonempty.ts` next to it if not present, refusing to overwrite an existing `--out` file.
@@ -186,6 +187,7 @@ Daemon properties and lifecycle:
 - **Shutdown**: on `SIGINT` or `SIGTERM`, stops starting workers, waits (up to `budgets.wall_sec`) for in-flight workers to settle, removes `daemon.pid`, and exits 0. `--once` runs one tick, then waits for workers started by that tick before exiting.
 - **Resume controls**: `efk daemon resume <role|all|budget>` is a human approval verb. `role` clears `REPEATED_FAILURES` for one role; `all` clears every paused role; `budget` temporarily lifts `BUDGET_EXCEEDED` until the current day/week window rolls over (then caps apply again). Pending shows these as `kind: paused` with a confirm token derived from daemon paused state.
 - **Status & UI**: `efk daemon status` prints `daemon.json` plus `running: boolean` and `service: {installed: bool, path}`. `efk watch` includes daemon status in its view model and displays a status indicator in the header.
+- **Dashboard deep links**: hash links of the form `#open=<kind>:<id>` open the matching task/plan drawer or focus the relevant section.
 - **Background OS service**: `efk daemon install [--dry-run]` and `efk daemon uninstall [--dry-run]` manage the daemon as an OS user service surviving logout and reboot (`launchd` on macOS, `systemd --user` on Linux, `schtasks` on Windows). Ask the user if the factory should keep running in the background; only on a clear yes run `efk daemon install`. Unit files only inherit `EFK_ACTOR=agent:daemon`, `PATH`, and `HOME`. `efk doctor` flags a finding when the service is installed but heartbeat is stale (> 3x interval).
 
 
