@@ -306,14 +306,28 @@ describe("self-105 lessons", () => {
     expect(resumeOut).not.toContain("\"lessons\"");
   });
 
-  test("AC-14 domain-agnostic injection text", async () => {
-    const ctx = await setupChatFactory(["writer"]);
-    await approvePlan(ctx, "writer");
-    mkdirSync(join(ctx.root, ".factory", "lessons", "writer"), { recursive: true });
-    writeFileSync(lessonPath(ctx.root, "writer", "L-domain"), "Cite the source URL\n\nSource: release rejected p.t-a1 (p.t): \"cite the source URL\"\n");
-    const token = (await pendingLesson(ctx, "writer", "L-domain"))?.confirm;
-    if (!token) throw new Error("token missing");
-    expect((await cli(ctx, "lessons", "approve", "writer/L-domain", "--by-chat", "--quote", "yes", "--confirm", token)).code).toBe(0);
+  test("AC-14 domain-agnostic uses content example for derivation + injection", async () => {
+    const ctx = mkCtx();
+    const ex = join(import.meta.dir, "../examples/content-marketing");
+    expect((await cli(ctx, "init", "--from", join(ex, "factory.yaml"))).code).toBe(0);
+    expect((await cli(ctx, "plan", "add", join(ex, "plan.yaml"))).code).toBe(0);
+    expect((await cli(ctx, "approve", "p1")).code).toBe(0);
+
+    const prior = readEvents(ctx);
+    writeEvents(ctx.root, [
+      ...prior,
+      env(prior.length + 1, "release_rejected", { plan_id: "p1", task_id: "p1.build", run_id: "p1.build-a1", reason: "Cite the source URL" }),
+    ]);
+
+    const proposed = JSON.parse((await cli(ctx, "lessons", "propose", "--json")).out) as { proposed: Array<{ role: string; id: string }> };
+    expect(proposed.proposed.length).toBe(1);
+    const one = proposed.proposed[0]!;
+    expect(one.role).toBe("writer");
+
+    const item = await pendingLesson(ctx, one.role, one.id);
+    if (!item) throw new Error("pending lesson missing");
+    expect((await cli(ctx, "lessons", "approve", `${one.role}/${one.id}`)).code).toBe(0);
+
     const claim = JSON.parse((await cli(ctx, "next", "--role", "writer", "--json")).out) as { capsule: string };
     const cap = readFileSync(join(ctx.root, claim.capsule), "utf8");
     const section = cap.slice(cap.indexOf("## Lessons (writer)"), cap.indexOf("## Role: writer"));
