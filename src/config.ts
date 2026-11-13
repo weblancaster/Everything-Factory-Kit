@@ -28,6 +28,7 @@ export type CitationMode = "free" | "artifact";
 export type VerifyConfig = {
   citations: CitationMode;
   checkpoints: "on" | "off";
+  baseline_red: "on" | "off";
 };
 
 export type NotifyConfig = {
@@ -345,6 +346,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
 
   let citations: CitationMode = "free";
   let checkpoints: "on" | "off" = "off";
+  let baselineRed: "on" | "off" = "off";
   if (raw.verify !== undefined) {
     if (!isObj(raw.verify)) {
       bad("CONFIG_INVALID", "verify must be a YAML mapping");
@@ -364,6 +366,13 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
           bad("CONFIG_INVALID", 'verify.checkpoints must be "on" or "off"');
         } else {
           checkpoints = raw.verify.checkpoints;
+        }
+      }
+      if (raw.verify.baseline_red !== undefined) {
+        if (raw.verify.baseline_red !== "on" && raw.verify.baseline_red !== "off") {
+          bad("CONFIG_INVALID", 'verify.baseline_red must be "on" or "off"');
+        } else {
+          baselineRed = raw.verify.baseline_red;
         }
       }
     }
@@ -504,7 +513,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
         audit_cmd,
         audit_model,
       },
-      verify: { citations, checkpoints },
+      verify: { citations, checkpoints, baseline_red: baselineRed },
       notify: notifyConfig,
     },
   };
