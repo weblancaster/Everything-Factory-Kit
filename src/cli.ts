@@ -19,6 +19,7 @@ import { importWorkflows } from "./commands/import-workflows";
 import { init, initExample } from "./commands/init";
 import { installSelf } from "./commands/install-self";
 import { migrate } from "./commands/migrate";
+import { formatNotifications, notifications } from "./commands/notifications";
 import { runNotify } from "./commands/notify";
 import { formatPending, pending } from "./commands/pending";
 import { planAdd } from "./commands/plan";
@@ -377,6 +378,12 @@ export async function run(argv: string[], ctx: Ctx): Promise<number> {
       }
       case "migrate": out(migrate(c)); break;
       case "next": out(next(c, need(values.role, "--role <role>"))); break;
+      case "notifications": {
+        if (a !== undefined) throw new EfkError("USAGE", "usage: efk notifications [--json]", "Run `efk --help`.");
+        const res = notifications(c);
+        out(values.json ? res : formatNotifications(res));
+        break;
+      }
       case "notify": {
         const res = await runNotify(c, { test: values.test });
         out(values.json ? res : (res.test ? "EFK notifications work\n" : `Notified ${res.sent} item(s)\n`));

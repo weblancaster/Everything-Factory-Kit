@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { existsSync, lstatSync, realpathSync, statSync, watch as fsWatch } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync, watch as fsWatch } from "node:fs";
 import { basename, join, sep } from "node:path";
 import type { Ctx } from "../ctx";
 import { factoryDir, fpath } from "../ctx";
@@ -7,6 +7,7 @@ import { loadConfig } from "../config";
 import { readEvents } from "../events";
 import { EfkError } from "../errors";
 import { replay } from "../replay";
+import { planReviewPath } from "../plan-review";
 import { buildView, type View } from "./model";
 import { PAGE } from "./page";
 import { followFile, parseActivityLine, readLastBytes, tailLines } from "./tail";
@@ -102,6 +103,44 @@ function readOriginRemote(root: string): string | null {
   } catch {
     return null;
   }
+}
+
+function planDetails(ctx: Ctx, planId: string): { plan_id: string; review: { verdict: "pass" | "fail"; reviewer: string | null; findings: Array<{ id: string; severity: string; text: string }> } | null } | null {
+  const events = readEvents(ctx);
+  const board = replay(events);
+  const plan = board.plans[planId];
+  if (!plan) return null;
+
+  const reviewFile = planReviewPath(ctx, planId, plan.latest_sha256);
+  if (!reviewFile || !existsSync(reviewFile)) return { plan_id: planId, review: null };
+
+  let findings: Array<{ id: string; severity: string; text: string }> = [];
+  try {
+    const raw = JSON.parse(readFileSync(reviewFile, "utf8")) as { findings?: unknown };
+    if (Array.isArray(raw.findings)) {
+      findings = raw.findings
+        .map((f) => {
+          const row = (typeof f === "object" && f !== null) ? (f as Record<string, unknown>) : {};
+          return {
+            id: typeof row.id === "string" ? row.id : "",
+            severity: typeof row.severity === "string" ? row.severity : "",
+            text: typeof row.text === "string" ? row.text : "",
+          };
+        })
+        .filter((f) => f.id !== "" && f.severity !== "" && f.text !== "");
+    }
+  } catch {
+    findings = [];
+  }
+
+  return {
+    plan_id: planId,
+    review: {
+      verdict: plan.review_verdict === "pass" ? "pass" : "fail",
+      reviewer: plan.reviewer_model,
+      findings,
+    },
+  };
 }
 
 function taskDetails(ctx: Ctx, taskId: string, prBaseUrl: string | null, seq?: number) {
@@ -317,6 +356,13 @@ export function startWatch(ctx: Ctx, port: number, options: { pingMs?: number; f
             if (e instanceof EfkError) return Response.json({ error_code: e.code, message: e.message }, { status: 500 });
             return Response.json({ error_code: "WATCH_ERROR", message: (e as Error).message }, { status: 500 });
           }
+        }
+        if (url.pathname.startsWith("/api/plan/")) {
+          const raw = url.pathname.slice("/api/plan/".length);
+          if (raw.includes("/") || !TASK_ID_RE.test(raw)) return new Response("not found", { status: 404 });
+          const details = planDetails(ctx, raw);
+          if (!details) return new Response("not found", { status: 404 });
+          return Response.json(details);
         }
         if (url.pathname.startsWith("/api/task/")) {
           const raw = url.pathname.slice("/api/task/".length);

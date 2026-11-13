@@ -6,6 +6,8 @@ import { STAGES } from "../events";
 import { replay, type TaskStatus } from "../replay";
 import { parseActivityLine, readLastBytes, tailLines } from "./tail";
 import { pidAlive } from "../lock";
+import { readDaemonHeartbeat } from "../commands/daemon";
+import type { Ctx } from "../ctx";
 
 export type GateId = "approve_plan" | "human_release" | "founder_release";
 export type TokenPos =
@@ -102,6 +104,7 @@ export type View = {
   daemon?: {
     running: boolean;
     last_tick_at: string | null;
+    paused: null | { reason: string; roles: { id: string; failures: number }[] };
   };
 };
 
@@ -274,6 +277,27 @@ function heartbeatMs(root: string | undefined, runId: string | null, nowMs: numb
   }
 }
 
+export function failReason(root: string | null, runId: string | null, fallback: string | null): string {
+  if (!runId || !root) return fallback ?? "unknown";
+  const verdictFile = runPath(root, runId, "verdict.json");
+  if (!verdictFile || !existsSync(verdictFile)) return fallback ?? "unknown";
+  try {
+    const v = JSON.parse(readFileSync(verdictFile, "utf8")) as {
+      l1?: Array<{ id?: string; code?: number }>;
+      l2?: Array<{ id?: string; score?: number }>;
+    };
+    const l1 = (v.l1 ?? []).filter((x) => typeof x?.id === "string" && typeof x?.code === "number") as Array<{ id: string; code: number }>;
+    const l2 = (v.l2 ?? []).filter((x) => typeof x?.id === "string" && typeof x?.score === "number") as Array<{ id: string; score: number }>;
+    const badL1 = l1.find((x) => x.code !== 0);
+    if (badL1) return badL1.id;
+    const badL2 = l2.find((x) => x.score !== 1);
+    if (badL2) return badL2.id;
+    return fallback ?? "unknown";
+  } catch {
+    return fallback ?? "unknown";
+  }
+}
+
 export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: number, now = new Date(), options: BuildViewOptions = {}): View {
   const upto = uptoSeq ?? Number.POSITIVE_INFINITY;
   const picked = events.filter((e) => e.seq <= upto);
@@ -314,7 +338,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
   type AttemptState = "pass" | "fail" | "running";
   const attemptsByTask = new Map<string, Map<number, AttemptState>>();
 
-  const runVerdictCounts = new Map<string, { pass: boolean; l1: Array<{ id: string; code: number }>; l2: Array<{ id: string; score: number }> }>();
+  const runFailReasonCache = new Map<string, string>();
 
   for (const e of picked) {
     if ((e.event === "plan_added" || e.event === "plan_revised") && e.plan_id) planAdded.set(e.plan_id, e);
@@ -460,35 +484,13 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     .filter((t) => (t.status === "blocked_founder" || t.status === "blocked_human") && !supersededByTask.has(t.task_id))
     .map((t) => t.task_id);
 
-  const readFailReason = (taskId: string, runId: string | null, fallback: string | null): string => {
-    if (!runId || !options.root) return fallback ?? "unknown";
-    if (!runVerdictCounts.has(runId)) {
-      const verdictFile = runPath(options.root, runId, "verdict.json");
-      if (!verdictFile || !existsSync(verdictFile)) {
-        runVerdictCounts.set(runId, { pass: false, l1: [], l2: [] });
-      } else {
-        try {
-          const v = JSON.parse(readFileSync(verdictFile, "utf8")) as {
-            pass?: boolean;
-            l1?: Array<{ id?: string; code?: number }>;
-            l2?: Array<{ id?: string; score?: number }>;
-          };
-          runVerdictCounts.set(runId, {
-            pass: Boolean(v.pass),
-            l1: (v.l1 ?? []).filter((x) => typeof x?.id === "string" && typeof x?.code === "number") as Array<{ id: string; code: number }>,
-            l2: (v.l2 ?? []).filter((x) => typeof x?.id === "string" && typeof x?.score === "number") as Array<{ id: string; score: number }>,
-          });
-        } catch {
-          runVerdictCounts.set(runId, { pass: false, l1: [], l2: [] });
-        }
-      }
-    }
-    const verdict = runVerdictCounts.get(runId);
-    const badL1 = verdict?.l1.find((x) => x.code !== 0);
-    if (badL1) return badL1.id;
-    const badL2 = verdict?.l2.find((x) => x.score !== 1);
-    if (badL2) return badL2.id;
-    return fallback ?? "unknown";
+  const readFailReason = (_taskId: string, runId: string | null, fallback: string | null): string => {
+    const key = `${runId ?? ""}\u0000${fallback ?? ""}`;
+    const cached = runFailReasonCache.get(key);
+    if (cached !== undefined) return cached;
+    const reason = failReason(options.root ?? null, runId, fallback);
+    runFailReasonCache.set(key, reason);
+    return reason;
   };
 
   const needsYou = [
@@ -888,7 +890,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
 
   let daemonRunning = false;
   let daemonLastTickAt: string | null = null;
-  const daemonJsonPath = options.root ? join(options.root, ".factory", "daemon.json") : join(".factory", "daemon.json");
+  let daemonPaused: null | { reason: string; roles: { id: string; failures: number }[] } = null;
   const daemonPidPath = options.root ? join(options.root, ".factory", "daemon.pid") : join(".factory", "daemon.pid");
   if (existsSync(daemonPidPath)) {
     try {
@@ -898,12 +900,17 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
       daemonRunning = false;
     }
   }
-  if (existsSync(daemonJsonPath)) {
-    try {
-      const raw = JSON.parse(readFileSync(daemonJsonPath, "utf8")) as { last_tick_at?: string; pid?: number };
-      if (typeof raw.last_tick_at === "string") daemonLastTickAt = raw.last_tick_at;
-    } catch {
-      /* noop */
+  if (options.root) {
+    const hb = readDaemonHeartbeat({ root: options.root } as Ctx);
+    if (hb?.last_tick_at) daemonLastTickAt = hb.last_tick_at;
+    if (hb?.paused === "BUDGET_EXCEEDED") {
+      daemonPaused = { reason: "BUDGET_EXCEEDED", roles: [] };
+    } else {
+      const pausedRoles = Object.entries(hb?.roles ?? {})
+        .filter(([, role]) => role.paused === "REPEATED_FAILURES")
+        .map(([id, role]) => ({ id, failures: role.failures }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      if (pausedRoles.length > 0) daemonPaused = { reason: "REPEATED_FAILURES", roles: pausedRoles };
     }
   }
 
@@ -954,6 +961,7 @@ export function buildView(cfg: Config, events: readonly Envelope[], uptoSeq?: nu
     daemon: {
       running: daemonRunning,
       last_tick_at: daemonLastTickAt,
+      paused: daemonPaused,
     },
   };
 }

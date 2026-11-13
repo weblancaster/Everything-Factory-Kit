@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PAGE, defaultTab, releaseGateWaiting, renderRows, type TabId } from "../src/watch/page";
+import { PAGE, defaultTab, releaseGateWaiting, renderRows, resolveDeepLink, type TabId } from "../src/watch/page";
 
 type Row = {
   task_id: string;
@@ -180,5 +180,60 @@ describe("watch page", () => {
     expect(PAGE).toContain('" verifying \\u00B7 "');
     expect(PAGE).toContain('" releasing \\u00B7 "');
     expect(PAGE).toContain('" released"');
+  });
+
+  test("AC-4 deep-link table", () => {
+    const view = {
+      pipeline: {
+        planning: [mkRow({ task_id: "plan:p-1" })],
+        producing: [mkRow({ task_id: "x.build-a1" }), mkRow({ task_id: "x.build-aabc" })],
+        verifying: [],
+        releasing: [mkRow({ task_id: "x.build" }), mkRow({ task_id: "x.build-aabc" })],
+        released: [],
+      },
+    } as never;
+
+    expect(resolveDeepLink(view, "#open=plan:p-1")).toEqual({
+      tab: "planning",
+      rowId: "plan:p-1",
+      drawer: { type: "plan", id: "p-1" },
+      focus: null,
+      notice: null,
+    });
+    expect(resolveDeepLink(view, "#open=release:x.build-a2")).toEqual({
+      tab: "releasing",
+      rowId: "x.build",
+      drawer: { type: "task", id: "x.build" },
+      focus: null,
+      notice: null,
+    });
+    expect(resolveDeepLink(view, "#open=release:x.build-aabc")).toEqual({
+      tab: "releasing",
+      rowId: "x.build-aabc",
+      drawer: { type: "task", id: "x.build-aabc" },
+      focus: null,
+      notice: null,
+    });
+    expect(resolveDeepLink(view, "#open=blocked:x.build-a1")).toEqual({
+      tab: "producing",
+      rowId: "x.build-a1",
+      drawer: { type: "task", id: "x.build-a1" },
+      focus: null,
+      notice: null,
+    });
+    expect(resolveDeepLink(view, "#open=paused:budget")).toEqual({ tab: null, rowId: null, drawer: null, focus: "daemon", notice: null });
+    expect(resolveDeepLink(view, "#open=role:engineer")).toEqual({ tab: null, rowId: null, drawer: null, focus: "needs", notice: null });
+    expect(resolveDeepLink(view, "#open=workflow:deploy")).toEqual({ tab: null, rowId: null, drawer: null, focus: "needs", notice: null });
+  });
+
+  test("AC-5 deep-link stale cases and page hooks", () => {
+    const view = { pipeline: emptyPipeline() } as never;
+    const stale = { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
+    expect(resolveDeepLink(view, "#open=unknown:x")).toEqual(stale);
+    expect(resolveDeepLink(view, "#bad")).toEqual(stale);
+    expect(resolveDeepLink(view, "#open=plan:missing")).toEqual(stale);
+
+    expect(PAGE).toContain('window.addEventListener("hashchange"');
+    expect(PAGE).toContain("history.replaceState");
   });
 });

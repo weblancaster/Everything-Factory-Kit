@@ -55,6 +55,65 @@ export function defaultTab(view: Pick<View, "pipeline">): TabId {
   return "producing";
 }
 
+export type DeepLinkResult = {
+  tab: string | null;
+  rowId: string | null;
+  drawer: { type: "task" | "plan"; id: string } | null;
+  focus: "daemon" | "needs" | null;
+  notice: string | null;
+};
+
+const STALE_LINK: DeepLinkResult = {
+  tab: null,
+  rowId: null,
+  drawer: null,
+  focus: null,
+  notice: "This item is no longer waiting.",
+};
+
+const hasRow = (view: Pick<View, "pipeline">, tab: TabId, taskId: string): boolean =>
+  (view.pipeline[tab] ?? []).some((row) => row.task_id === taskId);
+
+export function resolveDeepLink(view: Pick<View, "pipeline">, hash: string): DeepLinkResult {
+  if (!hash.startsWith("#open=")) return STALE_LINK;
+  const payload = hash.slice("#open=".length);
+  const idx = payload.indexOf(":");
+  if (idx <= 0) return STALE_LINK;
+
+  const kind = payload.slice(0, idx);
+  let id = "";
+  try {
+    id = decodeURIComponent(payload.slice(idx + 1));
+  } catch {
+    return STALE_LINK;
+  }
+  if (!id) return STALE_LINK;
+
+  if (kind === "plan") {
+    const rowId = `plan:${id}`;
+    if (!hasRow(view, "planning", rowId)) return STALE_LINK;
+    return { tab: "planning", rowId, drawer: { type: "plan", id }, focus: null, notice: null };
+  }
+
+  if (kind === "release") {
+    const taskId = id.replace(/-a\d+$/, "");
+    if (!hasRow(view, "releasing", taskId)) return STALE_LINK;
+    return { tab: "releasing", rowId: taskId, drawer: { type: "task", id: taskId }, focus: null, notice: null };
+  }
+
+  if (kind === "blocked") {
+    const taskId = id;
+    const tab = TAB_ORDER.find((t) => hasRow(view, t, taskId));
+    if (!tab) return STALE_LINK;
+    return { tab, rowId: taskId, drawer: { type: "task", id: taskId }, focus: null, notice: null };
+  }
+
+  if (kind === "paused") return { tab: null, rowId: null, drawer: null, focus: "daemon", notice: null };
+  if (kind === "role" || kind === "workflow") return { tab: null, rowId: null, drawer: null, focus: "needs", notice: null };
+
+  return STALE_LINK;
+}
+
 function stageBar(status: string): string {
   const lower = status.toLowerCase();
   const done = lower.includes("released") ? 4 : lower.includes("waiting for you") || lower.includes("releasing") ? 3 : lower.includes("checking") ? 2 : lower.includes("building") || lower.includes("failed") ? 1 : 0;
@@ -164,6 +223,7 @@ export const PAGE = String.raw`<!doctype html>
     th { color:var(--bone-2); font-size:12px; }
     .row { cursor:pointer; outline:none; }
     .row:focus { box-shadow:inset 0 0 0 1px var(--running); }
+    .row.flash { box-shadow:inset 0 0 0 2px var(--running); }
     .look-quiet td:first-child, .look-slow td:first-child { border-left:4px solid var(--warn); }
     .look-blocked td:first-child { border-left:4px solid var(--bad); }
     .sub { color:var(--bone-2); font-size:12px; }
@@ -327,7 +387,7 @@ export const PAGE = String.raw`<!doctype html>
 (function () {
   var LABELS = ${JSON.stringify(STATUS_LABELS)};
   var TABS = ["planning", "producing", "verifying", "releasing", "released"];
-  var state = { view: null, live: true, selected: null, filter: "all", lookOnly: false, reconnecting: false };
+  var state = { view: null, live: true, selected: null, filter: "all", lookOnly: false, reconnecting: false, appliedHashes: {} };
   var es = null;
   var lastFocus = null;
 
@@ -375,6 +435,85 @@ export const PAGE = String.raw`<!doctype html>
       }
     }
     return "producing";
+  }
+
+  function clearHash() {
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+
+  function resolveHashLink(view, hash) {
+    var stale = { tab: null, rowId: null, drawer: null, focus: null, notice: "This item is no longer waiting." };
+    if (!hash || hash.indexOf("#open=") !== 0) return stale;
+    var payload = hash.slice(6);
+    var idx = payload.indexOf(":");
+    if (idx <= 0) return stale;
+    var kind = payload.slice(0, idx);
+    var id;
+    try {
+      id = decodeURIComponent(payload.slice(idx + 1));
+    } catch (_e) {
+      return stale;
+    }
+    if (!id) return stale;
+
+    function hasRow(tab, taskId) {
+      return (view.pipeline[tab] || []).some(function (r) { return r.task_id === taskId; });
+    }
+
+    if (kind === "plan") {
+      var rowId = "plan:" + id;
+      if (!hasRow("planning", rowId)) return stale;
+      return { tab: "planning", rowId: rowId, drawer: { type: "plan", id: id }, focus: null, notice: null };
+    }
+    if (kind === "release") {
+      var taskId = id.replace(/-a\d+$/, "");
+      if (!hasRow("releasing", taskId)) return stale;
+      return { tab: "releasing", rowId: taskId, drawer: { type: "task", id: taskId }, focus: null, notice: null };
+    }
+    if (kind === "blocked") {
+      var tab = null;
+      for (var i = 0; i < TABS.length; i++) {
+        if (hasRow(TABS[i], id)) {
+          tab = TABS[i];
+          break;
+        }
+      }
+      if (!tab) return stale;
+      return { tab: tab, rowId: id, drawer: { type: "task", id: id }, focus: null, notice: null };
+    }
+    if (kind === "paused") return { tab: null, rowId: null, drawer: null, focus: "daemon", notice: null };
+    if (kind === "role" || kind === "workflow") return { tab: null, rowId: null, drawer: null, focus: "needs", notice: null };
+    return stale;
+  }
+
+  function highlightRow(taskId) {
+    if (!taskId) return;
+    var selector = '[data-task-id="' + String(taskId).replace(/"/g, '\\"') + '"]';
+    var row = document.querySelector(selector);
+    if (!row) return;
+    row.classList.add("flash");
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    setTimeout(function () { row.classList.remove("flash"); }, 1000);
+  }
+
+  function applyHash(view, hash) {
+    if (!hash || state.appliedHashes[hash]) return;
+    state.appliedHashes[hash] = true;
+    var resolved = resolveHashLink(view, hash);
+    if (resolved.notice) setError(resolved.notice);
+    else setError("");
+    if (resolved.tab) {
+      state.selected = resolved.tab;
+      renderPipeline(view);
+    }
+    if (resolved.focus === "daemon") byId("daemon-status").scrollIntoView({ block: "center", behavior: "smooth" });
+    if (resolved.focus === "needs") byId("needs").scrollIntoView({ block: "center", behavior: "smooth" });
+    if (resolved.rowId) highlightRow(resolved.rowId);
+    if (resolved.drawer) {
+      if (resolved.drawer.type === "plan") openPlanDrawer(resolved.drawer.id);
+      else openDrawer(resolved.drawer.id);
+    }
+    clearHash();
   }
 
   function renderBanner(view) {
@@ -514,11 +653,15 @@ export const PAGE = String.raw`<!doctype html>
     }
 
     document.querySelectorAll("[data-task-id]").forEach(function (row) {
-      row.addEventListener("click", function () {
-        openDrawer(row.getAttribute("data-task-id"));
-      });
+      var open = function () {
+        var id = row.getAttribute("data-task-id");
+        if (!id) return;
+        if (id.indexOf("plan:") === 0) openPlanDrawer(id.slice(5));
+        else openDrawer(id);
+      };
+      row.addEventListener("click", open);
       row.addEventListener("keydown", function (ev) {
-        if (ev.key === "Enter") openDrawer(row.getAttribute("data-task-id"));
+        if (ev.key === "Enter") open();
       });
     });
   }
@@ -577,7 +720,11 @@ export const PAGE = String.raw`<!doctype html>
     byId("health").className = "pill " + (view.health === "needs_you" ? "bad" : (view.health === "running" ? "warn" : "ok"));
     byId("fresh").textContent = "Last event " + fmtAgo(view.last_event_ts);
     if (view.daemon) {
-      if (view.daemon.running) {
+      if (view.daemon.paused && view.daemon.paused.reason === "BUDGET_EXCEEDED") {
+        byId("daemon-status").textContent = "Paused: budget reached";
+      } else if (view.daemon.paused && Array.isArray(view.daemon.paused.roles) && view.daemon.paused.roles.length) {
+        byId("daemon-status").textContent = "Paused: " + view.daemon.paused.roles.map(function (r) { return r.id; }).join(", ");
+      } else if (view.daemon.running) {
         byId("daemon-status").textContent = "Daemon running (tick " + fmtAgo(view.daemon.last_tick_at) + ")";
       } else if (view.daemon.last_tick_at) {
         byId("daemon-status").textContent = "Daemon stopped (last tick " + fmtAgo(view.daemon.last_tick_at) + ")";
@@ -602,6 +749,7 @@ export const PAGE = String.raw`<!doctype html>
     if ((view.seq || 0) === 0) {
       byId("activity").innerHTML = "<div class=\"empty\">No plans yet — add one with efk plan add</div>";
     }
+    applyHash(view, window.location.hash || "");
   }
 
   function setError(message) {
@@ -662,6 +810,42 @@ export const PAGE = String.raw`<!doctype html>
       ev.preventDefault();
       first.focus();
     }
+  }
+
+  function openPlanDrawer(planId) {
+    if (!planId) return;
+    lastFocus = document.activeElement;
+    var backdrop = byId("drawer-backdrop");
+    var body = byId("drawer-body");
+    byId("drawer-title").textContent = "Plan " + planId;
+    body.innerHTML = "<p class=\"sub\">Loading…</p>";
+    backdrop.style.display = "flex";
+    byId("drawer").focus();
+
+    fetch("/api/plan/" + encodeURIComponent(planId)).then(function (r) {
+      if (!r.ok) throw new Error("not found");
+      return r.json();
+    }).then(function (data) {
+      if (!data.review) {
+        body.innerHTML = "<div class=\"sub\">No review yet.</div>";
+        return;
+      }
+      var findings = Array.isArray(data.review.findings) ? data.review.findings : [];
+      var lines = [
+        "<div><strong>Verdict</strong>: " + esc(data.review.verdict || "unknown") + "</div>",
+        "<div><strong>Reviewer</strong>: " + esc(data.review.reviewer || "—") + "</div>",
+      ];
+      if (!findings.length) {
+        lines.push("<div class=\"sub\">No findings.</div>");
+      } else {
+        lines.push("<div style=\"margin-top:8px\">" + findings.map(function (f) {
+          return "<div class=\"mono\">" + esc(f.id) + " · " + esc(f.severity) + " · " + esc(f.text) + "</div>";
+        }).join("") + "</div>");
+      }
+      body.innerHTML = lines.join("");
+    }).catch(function () {
+      body.innerHTML = "<div class=\"sub\">Could not load plan details.</div>";
+    });
   }
 
   function openDrawer(taskId) {
@@ -777,6 +961,11 @@ export const PAGE = String.raw`<!doctype html>
       scrub2.value = String(v2);
       scrub2.dispatchEvent(new Event("input"));
     }
+  });
+
+  window.addEventListener("hashchange", function () {
+    if (!state.view) return;
+    applyHash(state.view, window.location.hash || "");
   });
 
   byId("factory").textContent = "efk";

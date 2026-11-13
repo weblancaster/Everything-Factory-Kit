@@ -10,6 +10,7 @@ Also available: `config [--json]`.
 Also available: `install-self [--json] [--dir <path>]`, `guide --harness <id> [--name <factory name>]`.
 Additional harness verbs: `harness [--json]`, `harness install [--harness <id>] [--only <integration>] [--dry-run]`, `harness uninstall [--harness <id>] [--only <integration>] [--dry-run]`.
 `pending [--json]` lists every decision waiting on a human (reviewed plans, HUMAN releases, blocked tasks, paused daemon roles/budget, gated role prompts) with a `confirm` token and the exact command; it is read-only. With `plan_review.required: true`, plans are hidden from pending until `efk plan review` passes.
+`notifications [--json]` is a read-only notification feed built from pending items and returns `{items:[{key,kind,id,title,body,since,link}]}`; plain text prints `<title>: <body>` per line or `Nothing needs you.`.
 `wait [--since <seq>] [--timeout <sec>] [--only human] [--json]` blocks until factory events advance past `--since` (default: current last seq), then reports status-changing task/plan events plus current pending items; timeout defaults to 1800 seconds (range 1..86400), and `--only human` waits until at least one returned change has `needs_human: true`.
 Blocked pending items also include `cancel_command`.
 `efk compile-workflows <workflows.md> [--out <draft.yaml>] [--name <factory name>]` compiles workflows into a draft factory configuration deterministically. Without `--out` it prints YAML to stdout; with `--out` it writes the draft and generates `checks/check-nonempty.ts` next to it if not present, refusing to overwrite an existing `--out` file.
@@ -30,6 +31,7 @@ Locks wait up to `EFK_LOCK_WAIT_MS` (default 30000 ms, clamped to 1000..300000 m
 Factories index: `efk daemon install` upserts a per-machine registry entry in `EFK_FACTORIES` (absolute path) or `${dirname(resolveUserConfigPath())}/factories.json` when unset. `efk factories --json` returns registered factories with `{running,missing,valid}` status; `efk factories forget <id>` removes an entry only when the daemon service is uninstalled; `efk factories reassign-port <id>` assigns a new free watch port. Invalid registry JSON/shape fails with `REGISTRY_CORRUPT` and does not rewrite the file.
 
 `efk watch` uses the registered factory watch port by default (fallback 4747) and exposes `GET /api/identity` -> `{ "root": "<realpath>" }` with the same localhost Host-header guard as other watch routes.
+The watch page supports deep links via `#open=<kind>:<id>` (from notifications), opens matching task/plan drawers, then clears the hash.
 
 Checks run with `EFK_ARTIFACTS_DIR`, `EFK_RUN_DIR`, `EFK_RUN_ID` set. Use `efk exec <file> [args...]` for `.ts`/`.js` check scripts. A draft is YAML or JSON; see `templates/draft.example.yaml` and `schema/efk.schema.json`.
 

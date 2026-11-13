@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildView } from "../src/watch/model";
+import { buildView, failReason } from "../src/watch/model";
 import type { Envelope } from "../src/events";
 import { validateConfig } from "../src/config";
 import { cli, draft, mkCtx } from "./helpers";
@@ -614,6 +614,71 @@ describe("buildView", () => {
     expect(row?.reason).toContain("failed 2 times");
     expect(row?.reason).toContain("pr-gates");
     expect(row?.command).toContain("See .factory/runs/run2/");
+  });
+
+  test("AC-7 daemon paused + shared failReason", () => {
+    const ctx = mkCtx();
+
+    const noPause = buildView(cfg, [], undefined, undefined, { root: ctx.root });
+    expect(noPause.daemon?.paused).toBeNull();
+
+    mkdirSync(join(ctx.root, ".factory"), { recursive: true });
+    writeFileSync(join(ctx.root, ".factory", "daemon.json"), JSON.stringify({
+      pid: 1,
+      started_at: "2026-01-01T00:00:00.000Z",
+      last_tick_at: "2026-01-01T00:00:01.000Z",
+      ticks: 1,
+      last_tick: { plan_reviews: 0, runs: 0, releases: 0, errors: [] },
+      roles: {},
+      paused: "BUDGET_EXCEEDED",
+    }));
+    const budgetPause = buildView(cfg, [], undefined, undefined, { root: ctx.root });
+    expect(budgetPause.daemon?.paused).toEqual({ reason: "BUDGET_EXCEEDED", roles: [] });
+
+    writeFileSync(join(ctx.root, ".factory", "daemon.json"), JSON.stringify({
+      pid: 1,
+      started_at: "2026-01-01T00:00:00.000Z",
+      last_tick_at: "2026-01-01T00:00:01.000Z",
+      ticks: 1,
+      last_tick: { plan_reviews: 0, runs: 0, releases: 0, errors: [] },
+      roles: { engineer: { failures: 5, next_at: null, paused: "REPEATED_FAILURES" } },
+      paused: null,
+    }));
+
+    const base = {
+      state_version: 1,
+      duration_ms: null,
+      lineage_id: null,
+      role: "engineer",
+      stage: "PRODUCE",
+      tier: "FOUNDER",
+      contract_sha256: null,
+      harness: null,
+      model: null,
+      gate_status: null,
+      error_code: null,
+      missing_capability: null,
+      artifacts_sha256: null,
+      merged_externally: null,
+      head_matches: null,
+    };
+    mkdirSync(join(ctx.root, ".factory", "runs", "run-shared"), { recursive: true });
+    writeFileSync(join(ctx.root, ".factory", "runs", "run-shared", "verdict.json"), JSON.stringify({ pass: false, l1: [{ id: "pr-gates", code: 1 }], l2: [] }));
+
+    const events: Envelope[] = [
+      { ts: "2026-01-01T00:00:00.000Z", seq: 1, event: "task_queued", task_id: "shared", plan_id: "p1", run_id: null, status: "queued", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:01.000Z", seq: 2, event: "claimed", task_id: "shared", plan_id: "p1", run_id: "run-shared", status: "claimed", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:02.000Z", seq: 3, event: "submitted", task_id: "shared", plan_id: "p1", run_id: "run-shared", status: "submitted", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:03.000Z", seq: 4, event: "verified_fail", task_id: "shared", plan_id: "p1", run_id: "run-shared", status: "verified_fail", attempt: 1, ...base },
+      { ts: "2026-01-01T00:00:04.000Z", seq: 5, event: "blocked_founder", task_id: "shared", plan_id: "p1", run_id: "run-shared", status: "blocked_founder", attempt: 1, ...base },
+    ];
+
+    const rolePause = buildView(cfg, events, undefined, undefined, { root: ctx.root });
+    expect(rolePause.daemon?.paused).toEqual({ reason: "REPEATED_FAILURES", roles: [{ id: "engineer", failures: 5 }] });
+
+    const shared = failReason(ctx.root, "run-shared", "fallback");
+    expect(shared).toBe("pr-gates");
+    expect(rolePause.needs_you.find((n) => n.id === "shared")?.reason).toContain(shared);
   });
 
   test("metrics and models", () => {

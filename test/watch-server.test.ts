@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fpath } from "../src/ctx";
 import { EfkError } from "../src/errors";
 import { startWatch } from "../src/watch/server";
-import { cli, draft, mkCtx } from "./helpers";
+import { cli, draft, env, mkCtx } from "./helpers";
 
 const fixtureEvents = readFileSync("test/fixtures/watch/s1s2.events.jsonl", "utf8").trim();
 
@@ -337,6 +337,46 @@ describe("watch server", () => {
 
     const page = await fetch(`${base}/`);
     expect(page.status).toBe(200);
+  });
+
+  test("AC-6 /api/plan route", async () => {
+    const reviewedPlan = "plan-api-1";
+    const pendingPlan = "plan-api-2";
+    const reviewedSha = "a".repeat(64);
+    const pendingSha = "b".repeat(64);
+    const events = [
+      env(1, "plan_added", { ts: "2026-01-01T00:00:00.000Z", plan_id: reviewedPlan, plan_sha256: reviewedSha, plan_body: "tier: HUMAN" }),
+      env(2, "plan_reviewed", { ts: "2026-01-01T00:00:01.000Z", plan_id: reviewedPlan, plan_sha256: reviewedSha, reviewed_sha256: reviewedSha, review_verdict: "pass", reviewer_model: "rev-model" }),
+      env(3, "plan_added", { ts: "2026-01-01T00:00:02.000Z", plan_id: pendingPlan, plan_sha256: pendingSha, plan_body: "tier: HUMAN" }),
+    ].map((e) => JSON.stringify(e)).join("\n");
+    const ctx = await setupWithEvents(events);
+
+    const dir = fpath(ctx, "plan-reviews", reviewedPlan, reviewedSha.slice(0, 8));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "plan-review.json"), JSON.stringify({ findings: [{ id: "F-1", severity: "note", text: "ok" }] }));
+
+    const srv = startWatch(ctx, 0);
+    servers.push(srv);
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    const ok = await fetch(`${base}/api/plan/${reviewedPlan}`);
+    expect(ok.status).toBe(200);
+    const okJson = (await ok.json()) as { plan_id: string; review: { verdict: string; reviewer: string | null; findings: Array<{ id: string; severity: string; text: string }> } | null };
+    expect(okJson.plan_id).toBe(reviewedPlan);
+    expect(okJson.review).toEqual({ verdict: "pass", reviewer: "rev-model", findings: [{ id: "F-1", severity: "note", text: "ok" }] });
+
+    const noReview = await fetch(`${base}/api/plan/${pendingPlan}`);
+    expect(noReview.status).toBe(200);
+    expect(((await noReview.json()) as { review: unknown }).review).toBeNull();
+
+    const missing = await fetch(`${base}/api/plan/nope`);
+    expect(missing.status).toBe(404);
+
+    const badId = await fetch(`${base}/api/plan/${encodeURIComponent("bad/id")}`);
+    expect(badId.status).toBe(404);
+
+    const wrongHost = await fetch(`${base}/api/plan/${reviewedPlan}`, { headers: { Host: "evil.example" } });
+    expect(wrongHost.status).toBe(403);
   });
 
   test("host check rejects foreign host", async () => {
