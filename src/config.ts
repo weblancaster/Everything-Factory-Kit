@@ -60,6 +60,7 @@ export type Config = {
   skills: SkillsConfig;
   verify: VerifyConfig;
   notify: NotifyConfig;
+  runs: { retention_days: number };
 };
 
 export const MAX_INDEX_LINES = 100;
@@ -486,6 +487,17 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
     }
   }
 
+  let retentionDays = 6;
+  if (raw.runs !== undefined) {
+    if (!isObj(raw.runs)) {
+      bad("CONFIG_INVALID", "runs must be a YAML mapping");
+    } else if (raw.runs.retention_days !== undefined) {
+      const d = raw.runs.retention_days;
+      if (typeof d !== "number" || !Number.isInteger(d) || d < 0) bad("CONFIG_INVALID", "runs.retention_days must be an integer >= 0 (0 disables pruning)");
+      else retentionDays = d;
+    }
+  }
+
   if (problems.length) return { problems, config: null };
   return {
     problems,
@@ -515,6 +527,7 @@ export function validateConfig(raw: unknown): { problems: Problem[]; config: Con
       },
       verify: { citations, checkpoints, baseline_red: baselineRed },
       notify: notifyConfig,
+      runs: { retention_days: retentionDays },
     },
   };
 }

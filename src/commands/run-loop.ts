@@ -10,6 +10,7 @@ import { replay } from "../replay";
 import { readEvents } from "../events";
 import { scrubValue } from "../scrub";
 import { usageFromPiLog } from "../usage";
+import { pruneRunsForCtx } from "../prune-runs";
 
 export type ReviewFailureReason = "timeout" | "exit_nonzero" | "review_missing" | "review_not_json" | "criteria_not_array";
 
@@ -55,6 +56,11 @@ export async function runLoop(ctx: Ctx, roleId: string, opts: { once?: boolean }
   if (!adapter || adapter.mode !== "run" || !adapter.worker_cmd)
     throw new EfkError("ROLE_NOT_RUNNABLE", `Role ${roleId} has no adapter with mode: run.`, "Set roles[].adapter to an adapter with a worker_cmd, or work this role in pull mode with `efk next`.");
 
+  try {
+    pruneRunsForCtx(ctx);
+  } catch {
+    /* retention is best-effort */
+  }
   const results: LoopRun[] = [];
   for (;;) {
     const queued = Object.values(replay(readEvents(ctx)).tasks)

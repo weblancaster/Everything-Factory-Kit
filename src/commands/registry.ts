@@ -50,6 +50,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { verb: "roles", args: "diff <id>", flags: [], json: "unified diff text", supportsOpId: false },
   { verb: "roles", args: "approve <id>", flags: ["--by-chat", "--quote <text>", "--confirm <token>"], json: "{ok:true}", supportsOpId: true, human: true },
   { verb: "run-loop", args: "--role <role>", flags: ["--once"], json: "{\"runs\":[...]}", supportsOpId: false },
+  { verb: "runs", args: "prune", flags: ["--days <n>", "--dry-run"], json: "{\"removed\":[run ids]}", supportsOpId: false, help: "runs prune [--days <n>] [--dry-run]   delete run folders older than runs.retention_days (default 6)" },
   { verb: "skills", args: "suggest [--role <id>] [--query <text>] [--candidate skills.sh:o/r/name ...] [--wide]", flags: ["--json"], json: "text list or {suggestions:[{for,skills:[...]}]}", supportsOpId: false },
   { verb: "skills", args: "audit <source>", flags: [], json: "{ok,source,sha,skill_dir_sha256,verdict,reasons}", supportsOpId: true },
   { verb: "skills", args: "show <source>", flags: [], json: "warning header + SKILL.md", supportsOpId: false },
