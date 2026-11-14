@@ -43,14 +43,16 @@ function readPr(): Pr | null {
 
 const stripAnsi = (s: string): string => s.replace(/\u001B\[[0-9;]*m/g, "");
 
-function failingNamesFromOutput(output: string): string[] {
+const TIMING = /\s*\[[0-9.]+(?:ms|s)\]$/;
+
+export function failingNamesFromOutput(output: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const cleaned = stripAnsi(output);
   const re = /^\s*\(fail\)\s+(.+?)\s*$/gm;
   let m: RegExpExecArray | null;
   while ((m = re.exec(cleaned)) !== null) {
-    const name = (m[1] ?? "").trim();
+    const name = (m[1] ?? "").trim().replace(TIMING, "");
     if (name === "" || seen.has(name)) continue;
     seen.add(name);
     out.push(name);
