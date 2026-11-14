@@ -447,8 +447,8 @@ describe("pi adapters (AC-5, AC-6)", () => {
     expect(sh(["bun", join(REPO, "src", "cli.ts"), "validate", join(REPO, ".factory", "config", "factory.yaml")], REPO).code).toBe(0);
   });
   test("AC-6 builder and reviewer models are different families", () => {
-    expect(modelFamily(d.adapters["pi-build"]?.model ?? "")).toBe("gpt");
-    expect(modelFamily(d.adapters["pi-review"]?.model ?? "")).toBe("claude");
+    expect(modelFamily(d.adapters["pi-build"]?.model ?? "")).toBe("claude");
+    expect(modelFamily(d.adapters["pi-review"]?.model ?? "")).toBe("gpt");
     expect(modelFamily(d.adapters["pi-build"]?.model ?? "")).not.toBe(modelFamily(d.adapters["pi-review"]?.model ?? ""));
   });
 });

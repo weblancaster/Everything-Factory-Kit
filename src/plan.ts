@@ -13,6 +13,7 @@ export type PlanTask = {
   checks: string[];
   rubric: { id: string; criterion: string }[];
   workflow?: string;
+  steps?: string[];
 };
 export type Plan = { id: string; tier: Tier; tasks: PlanTask[] };
 
@@ -42,6 +43,13 @@ export function parsePlan(text: string, cfg: Config): Plan {
       }
       workflow = t.workflow;
     }
+    let steps: string[] | undefined;
+    if ("steps" in t && t.steps !== undefined) {
+      if (!Array.isArray(t.steps) || t.steps.some((x) => typeof x !== "string" || x.trim() === "")) {
+        throw bad(`task ${t.id}: steps must be an array of non-empty strings`);
+      }
+      steps = t.steps as string[];
+    }
     tasks.push({
       id: t.id,
       role: t.role,
@@ -49,6 +57,7 @@ export function parsePlan(text: string, cfg: Config): Plan {
       checks,
       rubric,
       ...(workflow !== undefined ? { workflow } : {}),
+      ...(steps !== undefined ? { steps } : {}),
     });
   }
   return { id: raw.id, tier: normalizeTier(tier as Tier), tasks };

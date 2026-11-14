@@ -1045,11 +1045,11 @@ describe("telemetry", () => {
     expect(problems).toEqual([]);
 
     const cfg = config!;
-    expect(cfg.adapters["pi-build"]?.model).toBe("github-copilot/gpt-5.3-codex");
-    expect(cfg.adapters["pi-review"]?.model).toBe("github-copilot/claude-sonnet-5.5");
+    expect(cfg.adapters["pi-build"]?.model).toBe("github-copilot/claude-sonnet-5.5");
+    expect(cfg.adapters["pi-review"]?.model).toBe("github-copilot/gpt-5.6-sol");
     expect(cfg.adapters["pi-build"]?.worker_cmd).toContain("--model {model}");
     expect(cfg.adapters["pi-review"]?.worker_cmd).toContain("--model {model}");
-    expect(cfg.adapters["pi-build"]?.worker_cmd).not.toContain("gpt-5.3-codex");
-    expect(cfg.adapters["pi-review"]?.worker_cmd).not.toContain("claude-sonnet-5.5");
+    expect(cfg.adapters["pi-build"]?.worker_cmd).not.toContain("claude-sonnet-5.5");
+    expect(cfg.adapters["pi-review"]?.worker_cmd).not.toContain("gpt-5.6-sol");
   });
 });

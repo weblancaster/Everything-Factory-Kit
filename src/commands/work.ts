@@ -498,6 +498,7 @@ export function next(ctx: Ctx, roleId: string): Record<string, unknown> {
     if (intentContent !== null) {
       capsule += `\n## Intent (workflow ${spec.workflow})\n\n${intentContent}\nFollow this intent. If the task conflicts with it, say so in result.json summary; do not silently pick one.\n`;
     }
+    if (spec.steps && spec.steps.length > 0) capsule += `\n## Steps\n\n${spec.steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}\n`;
     capsule += rubricSection;
     capsule += checkpointSection;
     if (continueBranch) {
