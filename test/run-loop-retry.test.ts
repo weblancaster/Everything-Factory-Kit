@@ -26,6 +26,7 @@ async function setupFactory(ctx: Ctx) {
   return ctx;
 }
 
+// measured p95 3230ms x3
 test("AC-5: run-loop retries a submit that first fails with BOARD_LOCKED and then succeeds, ending with outcome submitted and exactly one submitted event", async () => {
   const ctx = mkCtx();
   await setupFactory(ctx);
@@ -66,7 +67,7 @@ writeFileSync(runDir + "/result.json", JSON.stringify({ summary: "ok", artifacts
 const helper = spawn(process.execPath, ["${lockHelper}"], {
   detached: true,
   stdio: "ignore",
-});
+}, 10000);
 helper.unref();
 
 // Brief pause to allow the helper to acquire the lock before worker exits

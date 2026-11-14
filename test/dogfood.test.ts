@@ -147,6 +147,7 @@ describe("pr-gates", () => {
     expect(r.verified).toContain(fx.head);
   });
 
+  // measured p95 4121ms x3
   test("AC-6 exits 1 on a red test, 0 on a green one, writes verified head only on pass, and removes its clone", () => {
     const red = fixture(false);
     const rr = runGate({ repo: red.repo, prSha: red.first, headSha: red.head });
@@ -160,7 +161,7 @@ describe("pr-gates", () => {
     expect(gr.code).toBe(0);
     expect(gr.verified).toContain(green.head);
     expect(gr.cloneLeft).toBe(false);
-  }, 30_000);
+  }, 13000);
 });
 
 describe("release.ts", () => {

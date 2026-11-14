@@ -302,6 +302,7 @@ process.exit(0);
     expect(readFileSync(dupCount, "utf8").trim()).toBe("1");
   });
 
+  // measured p95 3121ms x3
   test("AC-6: mid-build cancel stops run-mode PRODUCE worker within 10s, starts cleanup only after worker.pid is gone, and records cancelled outcome without submit", async () => {
     const workerStarted = join(process.cwd(), `cancel-produce-started-${Date.now()}-${Math.random().toString(16).slice(2)}.marker`);
     const hookState = join(process.cwd(), `cancel-produce-hook-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
@@ -362,7 +363,7 @@ process.exit(0);
     const hookPayload = JSON.parse(readFileSync(hookState, "utf8")) as { pidExists: boolean; run: string };
     expect(hookPayload.run).toBe(run.runs[0]?.run_id ?? "");
     expect(hookPayload.pidExists).toBe(false);
-  }, 20_000);
+  }, 10000);
 
   test("AC-6: cancelling between claim and spawn skips worker command start marker", async () => {
     const marker = join(process.cwd(), `cancel-race-marker-${Date.now()}-${Math.random().toString(16).slice(2)}.txt`);
@@ -394,6 +395,7 @@ process.exit(0);
     expect(run.runs[0]?.outcome).toBe("cancelled");
   }, 20_000);
 
+  // measured p95 2714ms x3
   test("AC-7: mid-review cancel stops run-mode VERIFY worker within 10s and appends no verify/review-failure event", async () => {
     const reviewStarted = join(process.cwd(), `cancel-review-started-${Date.now()}-${Math.random().toString(16).slice(2)}.marker`);
     const reviewWorker = join(process.cwd(), `cancel-review-worker-${Date.now()}-${Math.random().toString(16).slice(2)}.js`);
@@ -446,7 +448,7 @@ setTimeout(()=>process.exit(0), 60000);
     const appended = readEvents(ctx).slice(before);
     expect(appended.some((e) => e.event === "verified_pass" || e.event === "verified_fail" || e.event === "review_failed")).toBe(false);
     expect(replay(readEvents(ctx)).tasks["p1.build"]?.status).toBe("cancelled");
-  }, 20_000);
+  }, 9000);
 
   test("AC-8: late arrivals fail on cancelled, next does not reclaim, and re-approve unchanged plan keeps cancelled", async () => {
     const ctx = await factory();

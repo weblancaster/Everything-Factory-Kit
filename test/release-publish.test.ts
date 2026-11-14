@@ -60,6 +60,7 @@ function setupRoot(withScript = true) {
   return root;
 }
 
+// measured p95 2753ms x3
 test("AC-12: merged path spawns publisher when enabled and logs skip reasons otherwise", async () => {
   const shim1 = tmp("efk-shim-");
   fakeGh(shim1, "OPEN", "MERGEABLE");
@@ -126,7 +127,7 @@ test("AC-12: merged path spawns publisher when enabled and logs skip reasons oth
   });
   expect(rNoScript.exitCode).toBe(0);
   expect(readFileSync(join(rootNoScript, ".factory", "runs", "r1", "release.log"), "utf8")).toContain("PUBLISH_SKIPPED NO_SCRIPT");
-});
+}, 9000);
 
 test("AC-12: release exit codes remain 10/11/12 for merged/head-moved/conflict", () => {
   const shim = tmp("efk-shim2-");

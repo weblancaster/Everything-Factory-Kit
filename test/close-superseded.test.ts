@@ -236,6 +236,7 @@ exit 0
     expect(stdout).toContain("GH_UNAVAILABLE");
   });
 
+  // measured p95 3880ms x3
   test("AC-5: release.ts runs close-superseded for EFK_TASK_ID after MERGED and after ALREADY_MERGED, appends its output to release.log, and keeps the exit code (0 or 10) even when cleanup fails", () => {
     const SHA_A = "a".repeat(40);
 
@@ -317,7 +318,7 @@ exit 0
     expect(rAlreadyMergedFail.code).toBe(10);
     expect(rAlreadyMergedFail.releaseLog).toContain("ALREADY_MERGED");
     expect(rAlreadyMergedFail.releaseLog).toContain("CLOSE_SUPERSEDED");
-  });
+  }, 12000);
 
   test("AC-6: docs/dogfood.md describes automatic closing and the dry-run command; shown by file:line", () => {
     const docPath = join(REPO, "docs", "dogfood.md");

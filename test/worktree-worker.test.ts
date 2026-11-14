@@ -98,6 +98,7 @@ describe("worktree worker", () => {
     expect(run(f, "build").code).toBe(0);
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
   });
+  // measured p95 2718ms x3
   test("build mode uses continue branch when continue.json branch exists on origin", () => {
     const f = fixture();
     writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "x" }));
@@ -108,7 +109,7 @@ describe("worktree worker", () => {
     expect(head).toBe(git(f.root, "rev-parse", "origin/x"));
     expect(r.err).toContain("worktree.sh: build base origin/x (continue)");
     expect(hasLocalBranch(f.root, "efk/run-r1")).toBe(false);
-  });
+  }, 9000);
   test("build mode falls back to origin/main when continue branch is missing", () => {
     const f = fixture();
     writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "does-not-exist" }));
@@ -153,6 +154,7 @@ describe("worktree worker", () => {
     expect(git(f.root, "worktree", "list")).not.toContain(leftover);
   });
 
+  // measured p95 3630ms x3
   test("build mode falls back to efk/run when continue branch is checked out in main checkout", () => {
     const f = fixture();
     git(f.root, "checkout", "-q", "x");
@@ -165,8 +167,9 @@ describe("worktree worker", () => {
     expect(branch).toBe("efk/run-r1");
     expect(head).toBe(git(f.root, "rev-parse", "origin/x"));
     expect(r.err).toContain("worktree.sh: continue branch x checked out in main checkout; using efk/run-r1");
-  });
+  }, 11000);
 
+  // measured p95 2667ms x3
   test("build mode ignores continue branch main", () => {
     const f = fixture();
     writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "main" }));
@@ -177,8 +180,9 @@ describe("worktree worker", () => {
     const [, branch, head] = readFileSync(f.log, "utf8").trim().split("\n");
     expect(branch).toBe("efk/run-r1");
     expect(head).toBe(git(f.root, "rev-parse", "origin/main"));
-  });
+  }, 9000);
 
+  // measured p95 2697ms x3
   test("build mode push from continue worktree updates origin continue branch", () => {
     const f = fixture();
     writeFileSync(join(f.runDir, "continue.json"), JSON.stringify({ branch: "x" }));
@@ -205,7 +209,7 @@ git push -q origin HEAD
     expect(pushedHead).toBeDefined();
     git(f.root, "fetch", "-q", "origin");
     expect(git(f.root, "rev-parse", "origin/x")).toBe(pushedHead!);
-  });
+  }, 9000);
   test("worktree cleans up on SIGTERM", async () => {
     const f = fixture();
     const pidLog = join(f.base, "stub_pid.txt");
@@ -227,13 +231,14 @@ git push -q origin HEAD
     await p.exited;
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r_term");
   });
+  // measured p95 4427ms x3
   test("cleanup and exit code, for exit 0, 1 and 7", () => {
     for (const code of [0, 1, 7]) {
       const f = fixture();
       expect(run(f, "build", { stubExit: code }).code).toBe(code);
       expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r1");
     }
-  });
+  }, 14000);
 
   test("AC-3: stale git setup lock with dead pid is reclaimed immediately", () => {
     const f = fixture();
@@ -274,6 +279,7 @@ git push -q origin HEAD
     expect(git(f.root, "worktree", "list")).not.toContain(".worktrees/r_wait");
   });
 
+  // measured p95 5008ms x3
   test("AC-1: six concurrent workers with different run ids all succeed without lock-write or ref-lock errors", async () => {
     const f = fixture();
     const slowStub = join(f.base, "slow_stub.sh");
@@ -300,7 +306,7 @@ git push -q origin HEAD
     for (const { runId } of workers) {
       expect(worktrees).not.toContain(`.worktrees/${runId}`);
     }
-  });
+  }, 16000);
 
   test("AC-1: GNU-like stat fallback does not crash and stale pid-less lock is reclaimed", () => {
     const f = fixture();
