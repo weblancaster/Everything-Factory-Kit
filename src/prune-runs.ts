@@ -25,7 +25,11 @@ const DONE = new Set(["released", "cancelled"]);
 export function pruneRunsForCtx(ctx: Ctx, o: { days?: number; dryRun?: boolean } = {}): string[] {
   const days = o.days ?? loadConfig(ctx).runs.retention_days;
   if (days <= 0) return [];
+  const live = Object.values(replay(readEvents(ctx)).tasks).filter((t) => !DONE.has(t.status));
+  const runsDir = fpath(ctx, "runs");
   const keep = new Set<string>();
-  for (const t of Object.values(replay(readEvents(ctx)).tasks)) if (t.run_id && !DONE.has(t.status)) keep.add(t.run_id);
-  return pruneRuns(fpath(ctx, "runs"), { olderThanDays: days, keep, dryRun: o.dryRun });
+  for (const t of live) if (t.run_id) keep.add(t.run_id);
+  // Earlier attempts (`<task_id>-a1` while on `-a2`) are read by findContinueRun and the previous-attempt capsule.
+  if (existsSync(runsDir)) for (const name of readdirSync(runsDir)) if (live.some((t) => name.startsWith(`${t.task_id}-a`))) keep.add(name);
+  return pruneRuns(runsDir, { olderThanDays: days, keep, dryRun: o.dryRun });
 }
