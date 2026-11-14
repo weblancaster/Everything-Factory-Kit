@@ -102,3 +102,32 @@ for (let i = 0; i < 50; i++) {
     else delete process.env.EFK_LOCK_WAIT_MS;
   }
 }, 30000);
+
+async function expiryRun(ctx: Ctx, worker: string) {
+  await setupFactory(ctx);
+  const cfgPath = join(ctx.root, ".factory", "efk.yaml");
+  const cfg = JSON.parse(readFileSync(cfgPath, "utf8")) as any;
+  cfg.adapters.stub.worker_cmd = worker;
+  cfg.budgets.wall_sec = 1;
+  writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+  const r = await cli(ctx, "run-loop", "--role", "writer", "--once");
+  expect(r.code).toBe(0);
+  return readEvents(ctx);
+}
+
+test("T6 salvage: expired claim with a valid result.json is submitted (salvaged), not requeued, attempt unchanged", async () => {
+  const ctx = mkCtx();
+  const ev = await expiryRun(ctx, `${postWorker}; sleep 5`);
+  const sub = ev.filter((e) => e.event === "submitted");
+  expect(sub).toHaveLength(1);
+  expect((sub[0] as Obj).salvaged).toBe(true);
+  expect(sub[0]?.attempt).toBe(1);
+  expect(ev.filter((e) => e.event === "CLAIM_EXPIRED")).toHaveLength(0);
+}, 30000);
+
+test("T6 salvage: expired claim with an invalid result.json keeps the CLAIM_EXPIRED requeue", async () => {
+  const ctx = mkCtx();
+  const ev = await expiryRun(ctx, `printf 'nope' > $EFK_RUN_DIR/result.json; sleep 5`);
+  expect(ev.filter((e) => e.event === "submitted")).toHaveLength(0);
+  expect(ev.filter((e) => e.event === "CLAIM_EXPIRED")).toHaveLength(1);
+}, 30000);

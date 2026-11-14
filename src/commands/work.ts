@@ -14,6 +14,7 @@ import { scrubString } from "../scrub";
 import { artifactsDir, assertPlanIntact, effectiveTier, mutate, needsMigrate, runDir, type Tx } from "../state";
 import { prependOwnExecDirToPath, rewriteSelfEfkCommand, runShell } from "../shell";
 import { checkpointsEnabled } from "../user-config";
+import { loadConfig } from "../config";
 import { parseUsage, type Usage } from "../usage";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -661,8 +662,51 @@ export function reviewFailed(ctx: Ctx, run: string, code: "REVIEW_TIMEOUT" | "RE
   });
 }
 
+/** Checks result.json (and pr.json when the role requires a PR) exactly as `submit` needs them. Read-only. */
+export function readValidResult(ctx: Ctx, run: string): { ok: true } | { ok: false; why: string } {
+  const p = fpath(ctx, "runs", run, "result.json");
+  if (!existsSync(p)) return { ok: false, why: "is missing" };
+  let r: unknown;
+  try {
+    r = JSON.parse(readFileSync(p, "utf8"));
+  } catch {
+    return { ok: false, why: "is not valid JSON" };
+  }
+  if (!isObj(r) || typeof r.summary !== "string" || !Array.isArray(r.artifacts) || !r.artifacts.every((a) => typeof a === "string"))
+    return { ok: false, why: 'must be {"summary": string, "artifacts": string[]}' };
+  const artifacts = r.artifacts as string[];
+  const missing = artifacts.find((a) => !existsSync(fpath(ctx, "..", a)));
+  if (missing) return { ok: false, why: `lists a missing artifact: ${missing}` };
+  const task = Object.values(replay(readEvents(ctx)).tasks).find((x) => x.run_id === run);
+  if (task && loadConfig(ctx).roles.find((x) => x.id === task.role)?.requires_pr) {
+    const prRel = `.factory/artifacts/${run}/pr.json`;
+    const prPath = fpath(ctx, "artifacts", run, "pr.json");
+    if (!existsSync(prPath)) return { ok: false, why: "pr.json is missing (role requires_pr)" };
+    if (!artifacts.includes(prRel)) return { ok: false, why: `must list ${prRel} in artifacts (role requires_pr)` };
+    let pr: unknown;
+    try {
+      pr = JSON.parse(readFileSync(prPath, "utf8"));
+    } catch {
+      return { ok: false, why: "pr.json is not valid JSON" };
+    }
+    const ok =
+      isObj(pr) &&
+      typeof pr.number === "number" && Number.isInteger(pr.number) && pr.number > 0 &&
+      typeof pr.branch === "string" && pr.branch !== "" && pr.branch === pr.branch.trim() && pr.branch !== "main" &&
+      typeof pr.head_sha === "string" && /^[0-9a-f]{40}$/.test(pr.head_sha);
+    if (!ok) return { ok: false, why: 'pr.json must be {"number": positive int, "branch": non-empty, no surrounding whitespace, not "main", "head_sha": 40 lowercase hex}' };
+  }
+  return { ok: true };
+}
+
+function isClaimed(ctx: Ctx, run: string): boolean {
+  return Object.values(replay(readEvents(ctx)).tasks).some((t) => t.run_id === run && t.status === "claimed");
+}
+
 /** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_human/blocked_founder on the 2nd attempt). */
 export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null): void {
+  // Finished work survives expiry: same attempt, same run, same PR. An invalid result keeps the requeue below.
+  if (readValidResult(ctx, run).ok && isClaimed(ctx, run)) return submit(ctx, run, durationMs, usage, { salvaged: true });
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED", durationMs, usage);
@@ -671,7 +715,7 @@ export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?
   });
 }
 
-export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null): void {
+export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null, opts?: { salvaged?: boolean }): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     if (t.status === "cancelled") {
@@ -684,16 +728,9 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
       tx.endAttempt(t, "RESULT_INVALID", durationMs, usage ?? null);
       return new EfkError("RESULT_INVALID", `result.json ${why}`, "The attempt was ended. Run `efk next` again.");
     };
-    const p = fpath(ctx, "runs", run, "result.json");
-    if (!existsSync(p)) throw invalid("is missing");
-    let r: unknown;
-    try {
-      r = JSON.parse(readFileSync(p, "utf8"));
-    } catch {
-      throw invalid("is not valid JSON");
-    }
-    if (!isObj(r) || typeof r.summary !== "string" || !Array.isArray(r.artifacts) || !r.artifacts.every((a) => typeof a === "string"))
-      throw invalid('must be {"summary": string, "artifacts": string[]}');
+    const rv = readValidResult(ctx, run);
+    if (!rv.ok) throw invalid(rv.why);
+    const r = JSON.parse(readFileSync(fpath(ctx, "runs", run, "result.json"), "utf8")) as Record<string, unknown>;
 
     const spec = loadPlan(ctx, tx.cfg, t.plan_id).tasks.find((x) => `${t.plan_id}.${x.id}` === t.task_id);
     const rubricIds = (spec?.rubric ?? []).map((x) => x.id);
@@ -770,36 +807,15 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     }
     const finalUsage = usage ?? resultUsage;
     const artifacts = r.artifacts as string[];
-    const missing = artifacts.find((a) => !existsSync(fpath(ctx, "..", a)));
-    if (missing) throw invalid(`lists a missing artifact: ${missing}`);
-
-    let prPath: string | null = null;
-    let prBytes: string | null = null;
-    if (tx.cfg.roles.find((x) => x.id === t.role)?.requires_pr) {
-      const prRel = `.factory/artifacts/${run}/pr.json`;
-      prPath = fpath(ctx, "artifacts", run, "pr.json");
-      if (!existsSync(prPath)) throw invalid("pr.json is missing (role requires_pr)");
-      if (!artifacts.includes(prRel)) throw invalid(`must list ${prRel} in artifacts (role requires_pr)`);
-      prBytes = readFileSync(prPath, "utf8");
-      let pr: unknown;
-      try {
-        pr = JSON.parse(prBytes);
-      } catch {
-        throw invalid("pr.json is not valid JSON");
-      }
-      const ok =
-        isObj(pr) &&
-        typeof pr.number === "number" && Number.isInteger(pr.number) && pr.number > 0 &&
-        typeof pr.branch === "string" && pr.branch !== "" && pr.branch === pr.branch.trim() && pr.branch !== "main" &&
-        typeof pr.head_sha === "string" && /^[0-9a-f]{40}$/.test(pr.head_sha);
-      if (!ok) throw invalid('pr.json must be {"number": positive int, "branch": non-empty, no surrounding whitespace, not "main", "head_sha": 40 lowercase hex}');
-    }
+    const prPath = tx.cfg.roles.find((x) => x.id === t.role)?.requires_pr ? fpath(ctx, "artifacts", run, "pr.json") : null;
+    const prBytes = prPath ? readFileSync(prPath, "utf8") : null;
 
     const tier = effectiveTier(tx.cfg, t.tier as never, t.role, [], artifacts);
     const artHash = sha256Files(artifactFilesForHash(ctx, artifacts));
     if (prPath && prBytes !== null && readFileSync(prPath, "utf8") !== prBytes) throw invalid("pr.json changed during submit");
     tx.emit({
       event: "submitted", ...base(t), tier, status: "submitted",
+      ...(opts?.salvaged ? { salvaged: true } : {}),
       ...(gradedCriteria ? { criteria: gradedCriteria } : {}),
       artifacts_sha256: artHash,
       duration_ms: durationMs ?? null,
