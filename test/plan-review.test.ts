@@ -41,7 +41,7 @@ function writeDraft(
   return p;
 }
 
-function writePlan(ctxRoot: string, body = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: x\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n"): string {
+function writePlan(ctxRoot: string, body = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: x\n    checks: [ok]\n    steps:\n      - \"Edit src/a.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/b.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/c.ts and run `bun test`; expect exit 0.\"\n    rubric:\n      - { id: R1, criterion: The command exits 0 and the output contains done }\n"): string {
   const p = join(ctxRoot, "plan.yaml");
   writeFileSync(p, body);
   return p;
@@ -108,6 +108,24 @@ describe("plan review", () => {
       const body = replay(readEvents(ctx)).plans.p1!.plan_body!;
       expect(planItem?.confirm).toBe(sha256(`${body}\n${reviewBytes}`).slice(0, 8));
       expect(planItem?.command).toContain(`--confirm ${planItem?.confirm}`);
+    });
+  });
+
+  test("T8: plan review rejects untestable ACs and unstepped tasks without spawning the reviewer", async () => {
+    await withModelEnv({ PI_MODEL: undefined, EFK_MODEL: undefined }, async () => {
+      const ctx = mkCtx();
+      expect((await cli(ctx, "init", "--from", writeDraft(ctx.root, "false"))).code).toBe(0);
+      const vague = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: x\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n";
+      expect((await cli(ctx, "plan", "add", writePlan(ctx.root, vague))).code).toBe(0);
+      const r1 = await cli(ctx, "plan", "review", "p1", "--allow-unknown-author");
+      expect(errCode(r1)).toBe("AC_UNTESTABLE");
+      expect(errMessage(r1)).toContain("AC_UNTESTABLE R1");
+
+      const unstepped = "id: p2\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: x\n    checks: [ok]\n    steps: [\"Make it work\"]\n    rubric:\n      - { id: R1, criterion: The command exits 0 and the output contains done }\n";
+      expect((await cli(ctx, "plan", "add", writePlan(ctx.root, unstepped))).code).toBe(0);
+      const r2 = await cli(ctx, "plan", "review", "p2", "--allow-unknown-author");
+      expect(errCode(r2)).toBe("TASK_NOT_STEPPED");
+      expect(errMessage(r2)).toContain("TASK_NOT_STEPPED build");
     });
   });
 
@@ -208,7 +226,7 @@ describe("plan review", () => {
       expect(failed.verdict).toBe("fail");
       expect(failed.blockers).toBe(2);
 
-      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n";
+      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    steps:\n      - \"Edit src/a.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/b.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/c.ts and run `bun test`; expect exit 0.\"\n    rubric:\n      - { id: R1, criterion: The command exits 0 and the output contains done }\n";
       const missing = await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody));
       expect(missing.code).toBe(1);
       expect(errCode(missing)).toBe("RESPONSES_INCOMPLETE");
@@ -253,7 +271,7 @@ describe("plan review", () => {
         `${JSON.stringify(env(seq + 1, "plan_reviewed", { plan_id: "p1", plan_sha256: sha, reviewed_sha256: sha, review_verdict: "fail", reviewer_model: "legacy", blocker_count: 1, note_count: 0 }))}\n`,
       );
 
-      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n";
+      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    steps:\n      - \"Edit src/a.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/b.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/c.ts and run `bun test`; expect exit 0.\"\n    rubric:\n      - { id: R1, criterion: The command exits 0 and the output contains done }\n";
       const revised = await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody));
       expect(revised.code).toBe(0);
       expect(revised.err).toContain("WARN prior failed review has blocker findings without stable ids");
@@ -277,7 +295,7 @@ describe("plan review", () => {
       expect((await cli(ctx, "plan", "add", writePlan(ctx.root))).code).toBe(0);
       expect((await cli(ctx, "plan", "review", "p1")).code).toBe(0);
 
-      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n";
+      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    steps:\n      - \"Edit src/a.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/b.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/c.ts and run `bun test`; expect exit 0.\"\n    rubric:\n      - { id: R1, criterion: The command exits 0 and the output contains done }\n";
       const responses = writeResponses(ctx.root, "responses:\n  - id: F-1\n    action: CONTEST\n    note: reviewer misunderstood\n    citation: plan.yaml:3\n");
       expect((await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody), "--responses", responses)).code).toBe(0);
 
@@ -365,7 +383,7 @@ describe("plan review", () => {
       expect((await cli(ctx, "plan", "review", "p1")).code).toBe(0);
       expect((await cli(ctx, "approve", "p1")).code).toBe(0);
 
-      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    rubric:\n      - { id: R1, criterion: done }\n";
+      const revisedBody = "id: p1\ntier: AUTO\ntasks:\n  - id: build\n    role: engineer\n    description: revised\n    checks: [ok]\n    steps:\n      - \"Edit src/a.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/b.ts and run `bun test`; expect exit 0.\"\n      - \"Edit src/c.ts and run `bun test`; expect exit 0.\"\n    rubric:\n      - { id: R1, criterion: The command exits 0 and the output contains done }\n";
       expect((await cli(ctx, "plan", "add", writePlan(ctx.root, revisedBody))).code).toBe(0);
       expect(errCode(await cli(ctx, "approve", "p1"))).toBe("PLAN_NOT_REVIEWED");
       const pending = JSON.parse((await cli(ctx, "pending", "--json")).out) as { items: { kind: string; id: string }[] };

@@ -1,4 +1,5 @@
 export const ERROR_CODES = {
+  AC_UNTESTABLE: "Reword each listed acceptance criterion so it states an observable result (25+ chars, e.g. exit code, output, file contents).",
   ACTOR_INVALID: "Set EFK_ACTOR to `agent:<id>` or `human:<id>` and retry.",
   ADAPTER_INVALID: "Fix the adapter entry and run `efk validate` again.",
   ADAPTER_UNKNOWN: "Use an adapter name that exists under `adapters:`.",
@@ -98,6 +99,7 @@ export const ERROR_CODES = {
   SKILLS_CONFIG_INVALID: "Fix the skills config in efk.yaml and retry.",
   STATE_VERSION_CONFLICT: "Read latest board state and retry with a new `--op-id`.",
   TAMPER_DETECTED: "Do not edit contract files after claim; re-claim and resubmit.",
+  TASK_NOT_STEPPED: "Give each listed task 3+ steps, each naming a file path and a command or code.",
   TIER_RULE_INVALID: "Fix each tier rule to include match and min_tier.",
   UNKNOWN_HARNESS: "Use a harness id returned by `efk harness --json`, or `generic` for a neutral setup.",
   USAGE: "Run `efk --help` for command usage.",

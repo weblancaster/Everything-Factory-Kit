@@ -5,5 +5,9 @@ tasks:
     role: engineer
     description: Implement the change and write patch.diff and test-report.json with passed and failed counts.
     checks: [tests-pass]
+    steps:
+      - "Write a failing test in test/change.test.ts for the change and run `bun test`; expect a failure."
+      - "Implement the change in src/change.ts and write patch.diff with `git diff > patch.diff`."
+      - "Run `bun test` and write test-report.json; expect exit 0."
     rubric:
       - { id: R1, criterion: The patch matches the task and its tests cover the change. }

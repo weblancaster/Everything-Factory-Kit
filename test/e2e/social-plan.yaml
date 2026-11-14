@@ -5,5 +5,9 @@ tasks:
     role: writer
     description: Write post.txt, one social post (max 280 chars, at least one link).
     checks: [post-lint]
+    steps:
+      - "Write a failing check in post-lint for `post.txt` (exit non-zero when over 280 chars)."
+      - "Write `post.txt` with one social post and a link; run `cat post.txt` and expect the post text."
+      - "Run the `post-lint` check and expect exit 0."
     rubric:
       - { id: R1, criterion: Tone matches the brand brief. }

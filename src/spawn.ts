@@ -1,5 +1,6 @@
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, writeSync } from "node:fs";
 import { killProcessTree, spawnShell } from "./shell";
+import { createWorkerLogFilter } from "./worker-log-filter";
 
 export type WorkerResult = { code: number | null; timedOut: boolean; stopped: boolean };
 
@@ -36,7 +37,18 @@ export function runWorker(o: { cmd: string; cwd: string; env: Record<string, str
   const out = o.logPath ? openSync(o.logPath, "a") : "ignore";
   return new Promise((done) => {
     const platform = o.platform ?? process.platform;
-    const child = spawnShell(o.cmd, { cwd: o.cwd, env: o.env, detached: true, stdio: ["ignore", out, out], platform });
+    const child = spawnShell(o.cmd, { cwd: o.cwd, env: o.env, detached: true, stdio: ["ignore", typeof out === "number" ? "pipe" : out, out], platform });
+    // stdout goes through the log filter (drops tool_execution_update); stderr is written to the log unfiltered.
+    const filter = typeof out === "number" ? createWorkerLogFilter() : undefined;
+    const writeLog = (text: string) => {
+      if (typeof out !== "number" || !text) return;
+      try {
+        writeSync(out, text);
+      } catch {
+        /* log is best-effort */
+      }
+    };
+    if (filter) child.stdout?.on("data", (chunk: Buffer) => writeLog(filter.push(chunk.toString())));
     const pgid = child.pid;
     const killGroup = (sig: NodeJS.Signals) => {
       try {
@@ -73,6 +85,7 @@ export function runWorker(o: { cmd: string; cwd: string; env: Record<string, str
       clearInterval(poll);
       if (hard) clearTimeout(hard);
       killGroup("SIGKILL"); // stragglers that outlived the shell
+      if (filter) writeLog(filter.flush());
       if (typeof out === "number") closeSync(out);
       done({ code, timedOut, stopped });
     };
