@@ -699,8 +699,14 @@ export function readValidResult(ctx: Ctx, run: string): { ok: true } | { ok: fal
   return { ok: true };
 }
 
+function isClaimed(ctx: Ctx, run: string): boolean {
+  return Object.values(replay(readEvents(ctx)).tasks).some((t) => t.run_id === run && t.status === "claimed");
+}
+
 /** Wall-clock overrun: ends the attempt as CLAIM_EXPIRED (back to queued, or blocked_human/blocked_founder on the 2nd attempt). */
 export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null): void {
+  // Finished work survives expiry: same attempt, same run, same PR. An invalid result keeps the requeue below.
+  if (readValidResult(ctx, run).ok && isClaimed(ctx, run)) return submit(ctx, run, durationMs, usage, { salvaged: true });
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     if (t.status === "claimed") tx.endAttempt(t, "CLAIM_EXPIRED", durationMs, usage);
@@ -709,7 +715,7 @@ export function expireAttempt(ctx: Ctx, run: string, durationMs?: number, usage?
   });
 }
 
-export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null): void {
+export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage | null, opts?: { salvaged?: boolean }): void {
   mutate(ctx, (tx) => {
     const t = findByRun(tx, run);
     if (t.status === "cancelled") {
@@ -809,6 +815,7 @@ export function submit(ctx: Ctx, run: string, durationMs?: number, usage?: Usage
     if (prPath && prBytes !== null && readFileSync(prPath, "utf8") !== prBytes) throw invalid("pr.json changed during submit");
     tx.emit({
       event: "submitted", ...base(t), tier, status: "submitted",
+      ...(opts?.salvaged ? { salvaged: true } : {}),
       ...(gradedCriteria ? { criteria: gradedCriteria } : {}),
       artifacts_sha256: artHash,
       duration_ms: durationMs ?? null,
