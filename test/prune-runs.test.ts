@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import { pruneRuns } from "../src/prune-runs";
+import { appendFileSync } from "node:fs";
+import { pruneRuns, pruneRunsForCtx } from "../src/prune-runs";
 import { validateConfig } from "../src/config";
 import { fpath } from "../src/ctx";
-import { cli, FIXTURES, mkCtx } from "./helpers";
+import { cli, env, FIXTURES, mkCtx } from "./helpers";
 
 const age = (p: string, days: number) => {
   const t = new Date(Date.now() - days * 864e5);
@@ -34,6 +35,28 @@ describe("pruneRuns", () => {
   });
   test("missing dir returns empty", () => {
     expect(pruneRuns(join(mkCtx().root, "nope"), { olderThanDays: 6, keep: new Set() })).toEqual([]);
+  });
+});
+
+describe("pruneRunsForCtx", () => {
+  test("keeps every attempt dir of an unfinished task, prunes released tasks", () => {
+    const ctx = mkCtx();
+    const dir = fpath(ctx, "runs");
+    const evs = [
+      env(1, "task_queued", { task_id: "T", plan_id: "p", role: "engineer" }),
+      env(2, "claimed", { task_id: "T", status: "claimed", attempt: 2, run_id: "T-a2" }),
+      env(3, "task_queued", { task_id: "X", plan_id: "p", role: "engineer" }),
+      env(4, "released", { task_id: "X", status: "released", attempt: 1, run_id: "X-a1" }),
+    ];
+    mkdirSync(join(ctx.root, ".factory"), { recursive: true });
+    appendFileSync(join(ctx.root, ".factory/events.jsonl"), evs.map((e) => `${JSON.stringify(e)}\n`).join(""));
+    for (const n of ["T-a1", "T-a2", "X-a1"]) {
+      mkdirSync(join(dir, n), { recursive: true });
+      age(join(dir, n), 7);
+    }
+    expect(pruneRunsForCtx(ctx, { days: 6 })).toEqual(["X-a1"]);
+    expect(existsSync(join(dir, "T-a1"))).toBe(true);
+    expect(existsSync(join(dir, "T-a2"))).toBe(true);
   });
 });
 
