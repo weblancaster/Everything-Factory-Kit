@@ -1,0 +1,64 @@
+// Package config loads, validates, classes and records the factory config (.factory/efk.yaml, v2).
+package config
+
+// Config is the v2 factory config. The schema (factory.v2.schema.json) is the source of truth
+// for keys, defaults and classes; these types mirror it.
+type Config struct {
+	Name     string                    `yaml:"name,omitempty" json:"name,omitempty"`
+	Packs    []string                  `yaml:"packs,omitempty" json:"packs,omitempty"`
+	Roles    map[string]Role           `yaml:"roles,omitempty" json:"roles,omitempty"`
+	Effects  map[string]EffectCfg      `yaml:"effects,omitempty" json:"effects,omitempty"`
+	Policies map[string]map[string]any `yaml:"policies,omitempty" json:"policies,omitempty"`
+	Gates    Gates                     `yaml:"gates,omitempty" json:"gates,omitempty"`
+	Release  Release                   `yaml:"release,omitempty" json:"release,omitempty"`
+	Retries  Retries                   `yaml:"retries,omitempty" json:"retries,omitempty"`
+	Limits   Limits                    `yaml:"limits,omitempty" json:"limits,omitempty"`
+	Tools    Tools                     `yaml:"tools,omitempty" json:"tools,omitempty"`
+	Paths    Paths                     `yaml:"paths,omitempty" json:"paths,omitempty"`
+}
+
+type Role struct {
+	Stage    string   `yaml:"stage,omitempty" json:"stage,omitempty"`
+	Checks   string   `yaml:"checks,omitempty" json:"checks,omitempty"`
+	Model    string   `yaml:"model,omitempty" json:"model,omitempty"`
+	Harness  string   `yaml:"harness,omitempty" json:"harness,omitempty"`
+	Effort   string   `yaml:"effort,omitempty" json:"effort,omitempty"`
+	Command  string   `yaml:"command,omitempty" json:"command,omitempty"`
+	EnvAllow []string `yaml:"env_allow,omitempty" json:"env_allow,omitempty"`
+	Skills   []string `yaml:"skills,omitempty" json:"skills,omitempty"`
+	Tools    []string `yaml:"tools,omitempty" json:"tools,omitempty"`
+}
+
+type EffectCfg struct {
+	Enabled    bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Tier       string `yaml:"tier,omitempty" json:"tier,omitempty"`
+	Autonomous bool   `yaml:"autonomous,omitempty" json:"autonomous,omitempty"`
+}
+
+type Gates struct {
+	Commands    map[string]string `yaml:"commands,omitempty" json:"commands,omitempty"`
+	BaselineRed string            `yaml:"baseline_red,omitempty" json:"baseline_red,omitempty"`
+}
+
+type Release struct {
+	ExitCodes map[string]string `yaml:"exit_codes,omitempty" json:"exit_codes,omitempty"`
+}
+
+type Retries struct {
+	MaxAttempts int    `yaml:"max_attempts,omitempty" json:"max_attempts,omitempty"`
+	Backoff     string `yaml:"backoff,omitempty" json:"backoff,omitempty"`
+}
+
+type Limits struct {
+	MaxConcurrentGates int `yaml:"max_concurrent_gates,omitempty" json:"max_concurrent_gates,omitempty"`
+	MinFreeDiskMB      int `yaml:"min_free_disk_mb,omitempty" json:"min_free_disk_mb,omitempty"`
+	LockWaitMS         int `yaml:"lock_wait_ms,omitempty" json:"lock_wait_ms,omitempty"`
+}
+
+type Tools struct {
+	GH string `yaml:"gh,omitempty" json:"gh,omitempty"`
+}
+
+type Paths struct {
+	Factories string `yaml:"factories,omitempty" json:"factories,omitempty"`
+}
