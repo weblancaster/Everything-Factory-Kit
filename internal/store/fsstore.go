@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +20,11 @@ import (
 type Options struct {
 	// ClaimTTL expires claims older than this at the start of every Mutate. 0 disables the sweep.
 	ClaimTTL time.Duration
+
+	// VerifySnapshot replays the whole log on first load and compares it with the snapshot
+	// board; on mismatch the replayed board wins. Long-lived processes (daemon) and
+	// approval/execution paths set it.
+	VerifySnapshot bool
 
 	// noSync skips the per-event fsync. Unexported on purpose: only this package's
 	// benchmarks set it, to report mutation cost without the one fsync.
@@ -42,6 +48,22 @@ type FSStore struct {
 	lastSaved uint64    // seq of the last saved/loaded snapshot
 	savedOff  int64     // log offset of that snapshot
 	bytesRead int64
+	tailRead  int64
+	mismatch  bool
+}
+
+// SnapshotMismatch reports whether a loaded snapshot disagreed with the log and was discarded.
+func (s *FSStore) SnapshotMismatch() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mismatch
+}
+
+// TailBytesRead is the number of log bytes read by Tail (test/diagnostic hook).
+func (s *FSStore) TailBytesRead() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tailRead
 }
 
 func Open(dir string, o Options) *FSStore { return &FSStore{Dir: dir, opts: o} }
@@ -81,10 +103,13 @@ func (s *FSStore) catchUp(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if snap, err = s.checkSnapshot(ctx, snap); err != nil {
+			return logErr(err)
+		}
 		s.cache, s.lastSaved, s.savedOff = &snap, snap.Seq, snap.Offset
 	}
 	c := s.cache
-	err = eventlog.ReadFrom(ctx, s.logPath(), c.Offset, c.Hash, func(e eventlog.Event, next int64) error {
+	err = eventlog.ReadFrom(ctx, s.logPath(), c.Offset, c.Hash, c.Seq, func(e eventlog.Event, next int64) error {
 		if err := board.Apply(&c.Board, e); err != nil {
 			return efkerr.New("EVENT_LOG_CORRUPT", err.Error())
 		}
@@ -98,6 +123,47 @@ func (s *FSStore) catchUp(ctx context.Context) error {
 	}
 	return nil
 }
+
+// checkSnapshot anchors snap to the log: the line ending at snap.Offset must carry snap.Seq and
+// snap.Hash, and the board head must agree. A snapshot that doesn't line up is only a stale or
+// forged cache, so it is discarded and the board is rebuilt from the log. With
+// Options.VerifySnapshot the board itself is also checked against a full replay.
+func (s *FSStore) checkSnapshot(ctx context.Context, snap Snapshot) (Snapshot, error) {
+	if snap.Offset == 0 && snap.Seq == 0 {
+		return snap, nil
+	}
+	e, err := lineEndingAt(s.logPath(), snap.Offset)
+	if err != nil || e.Seq != snap.Seq || e.Hash != snap.Hash ||
+		snap.Board.HeadSeq != snap.Seq || snap.Board.HeadHash != snap.Hash {
+		s.mismatch = true
+		return emptySnapshot(), nil
+	}
+	if !s.opts.VerifySnapshot {
+		return snap, nil
+	}
+	replayed := emptySnapshot()
+	err = eventlog.ReadFrom(ctx, s.logPath(), 0, "", 0, func(e eventlog.Event, next int64) error {
+		if next > snap.Offset {
+			return errStop
+		}
+		if err := board.Apply(&replayed.Board, e); err != nil {
+			return efkerr.New("EVENT_LOG_CORRUPT", err.Error())
+		}
+		replayed.Seq, replayed.Offset, replayed.Hash = e.Seq, next, e.Hash
+		return nil
+	})
+	if err != nil && !errors.Is(err, errStop) {
+		return Snapshot{}, err
+	}
+	a, _ := json.Marshal(replayed)
+	b, _ := json.Marshal(snap)
+	if string(a) != string(b) {
+		s.mismatch = true
+	}
+	return replayed, nil
+}
+
+var errStop = errors.New("stop")
 
 func logErr(err error) error {
 	switch {
@@ -119,9 +185,23 @@ func (s *FSStore) Board(ctx context.Context) (board.Board, error) {
 	return s.cache.Board.Clone(), nil
 }
 
-// Tail calls fn for every event with Seq > afterSeq.
+// Tail calls fn for every event with Seq > afterSeq. When afterSeq is at or past this store's
+// cached head it starts from the cached offset instead of re-reading the whole log.
 func (s *FSStore) Tail(ctx context.Context, afterSeq uint64, fn func(eventlog.Event) error) error {
-	return logErr(eventlog.ReadFrom(ctx, s.logPath(), 0, "", func(e eventlog.Event, _ int64) error {
+	var off int64
+	var prevHash string
+	var prevSeq uint64
+	s.mu.Lock()
+	if c := s.cache; c != nil && afterSeq >= c.Seq {
+		off, prevHash, prevSeq = c.Offset, c.Hash, c.Seq
+	}
+	s.mu.Unlock()
+	from := off
+	return logErr(eventlog.ReadFrom(ctx, s.logPath(), off, prevHash, prevSeq, func(e eventlog.Event, next int64) error {
+		s.mu.Lock()
+		s.tailRead += next - from
+		s.mu.Unlock()
+		from = next
 		if e.Seq <= afterSeq {
 			return nil
 		}
@@ -131,6 +211,12 @@ func (s *FSStore) Tail(ctx context.Context, afterSeq uint64, fn func(eventlog.Ev
 
 // Mutate runs fn under the board lock. Every Emit is reduced before it is written,
 // so illegal transitions never reach disk.
+//
+// Emits are NOT rolled back: each successful Emit is durable at once. If fn emits A and
+// then B fails (or fn returns an error), A stays in the log and m.OpID is recorded by A,
+// so a retry with the same op-id is a no-op. Callers that need all-or-nothing must
+// validate before the first Emit. After any Emit fails, every later Emit in the same
+// Mutate fails too, and tx.Board is reloaded from disk.
 func (s *FSStore) Mutate(ctx context.Context, m Meta, fn func(tx *Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -159,7 +245,11 @@ func (s *FSStore) Mutate(ctx context.Context, m Meta, fn func(tx *Tx) error) err
 	}
 	c := s.cache
 	tx := &Tx{Now: now}
-	emitAs := func(actor eventlog.Actor, typ string, data any) (eventlog.Event, error) {
+	var failed error
+	emitAs := func(actor eventlog.Actor, opID, typ string, data any) (eventlog.Event, error) {
+		if failed != nil {
+			return eventlog.Event{}, fmt.Errorf("earlier emit in this transaction failed: %w", failed)
+		}
 		var raw json.RawMessage
 		if data != nil {
 			b, err := json.Marshal(data)
@@ -171,7 +261,7 @@ func (s *FSStore) Mutate(ctx context.Context, m Meta, fn func(tx *Tx) error) err
 			}
 		}
 		e := eventlog.Event{V: 3, Seq: c.Seq + 1, TS: now, Type: typ, StateVersion: c.Board.StateVersion,
-			Actor: actor, OpID: m.OpID, Data: raw}
+			Actor: actor, OpID: opID, Data: raw}
 		if !eventlog.NonMutating[typ] {
 			e.StateVersion = e.Seq
 		}
@@ -187,18 +277,26 @@ func (s *FSStore) Mutate(ctx context.Context, m Meta, fn func(tx *Tx) error) err
 		}
 		off, err := appendFn(ctx, s.logPath(), &e, c.Hash)
 		if err != nil {
-			s.cache = nil // board is ahead of disk; reload next time
+			// The in-memory board is now ahead of disk: poison the transaction and reload
+			// tx.Board from the log so fn can't act on state that was never written.
+			failed = err
+			s.cache = nil
+			if cerr := s.catchUp(ctx); cerr == nil {
+				tx.Board = s.cache.Board
+			} else {
+				tx.Board = board.New()
+			}
 			return eventlog.Event{}, err
 		}
 		c.Seq, c.Offset, c.Hash = e.Seq, off, e.Hash
 		tx.Board = c.Board
 		return e, nil
 	}
-	tx.emit = func(typ string, data any) (eventlog.Event, error) { return emitAs(m.Actor, typ, data) }
+	tx.emit = func(typ string, data any) (eventlog.Event, error) { return emitAs(m.Actor, m.OpID, typ, data) }
 	tx.Board = c.Board
 
 	if m.ExpectVersion != nil && *m.ExpectVersion != c.Board.StateVersion {
-		if _, err := emitAs(m.Actor, "conflict_rejected", nil); err != nil {
+		if _, err := emitAs(m.Actor, m.OpID, "conflict_rejected", nil); err != nil {
 			return err
 		}
 		s.maybeSave()
@@ -217,7 +315,9 @@ func (s *FSStore) Mutate(ctx context.Context, m Meta, fn func(tx *Tx) error) err
 
 var systemActor = eventlog.Actor{Kind: "system", ID: "efk"}
 
-func (s *FSStore) sweepClaims(now time.Time, emitAs func(eventlog.Actor, string, any) (eventlog.Event, error)) error {
+// sweepClaims emits claim_expired as the system with no op-id: the caller's op-id must only be
+// consumed by the caller's own events, or a failed callback would look done on retry.
+func (s *FSStore) sweepClaims(now time.Time, emitAs func(eventlog.Actor, string, string, any) (eventlog.Event, error)) error {
 	if s.opts.ClaimTTL <= 0 {
 		return nil
 	}
@@ -229,7 +329,7 @@ func (s *FSStore) sweepClaims(now time.Time, emitAs func(eventlog.Actor, string,
 		}
 	}
 	for _, id := range expired {
-		if _, err := emitAs(systemActor, "claim_expired", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id}, ErrorCode: "CLAIM_EXPIRED"}); err != nil {
+		if _, err := emitAs(systemActor, "", "claim_expired", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id}, ErrorCode: "CLAIM_EXPIRED"}); err != nil {
 			return err
 		}
 	}
