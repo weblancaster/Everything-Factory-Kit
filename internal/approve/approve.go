@@ -49,12 +49,7 @@ type Approver interface {
 // Local approves from this process: a human terminal, or a chat front-end relaying a quote.
 type Local struct {
 	Getenv   func(string) string // default os.Getenv
-	StdinTTY func() bool         // default: stdin is a character device
-}
-
-func stdinTTY() bool {
-	st, err := os.Stdin.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	StdinTTY func() bool         // default: stdin is a real terminal (termios / console mode)
 }
 
 func (l Local) Approve(_ context.Context, r Request, in Input) (eventlog.Approval, error) {

@@ -3,6 +3,7 @@ package approve
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
@@ -56,5 +57,19 @@ func TestLocal(t *testing.T) {
 		if c.via == "chat" && (p.Quote != "yes, apply it" || len(p.QuoteSHA256) != 64) {
 			t.Errorf("chat proof: %+v", p)
 		}
+	}
+}
+
+func TestDevNullIsNotATTY(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	old := os.Stdin
+	os.Stdin = f
+	defer func() { os.Stdin = old }()
+	if stdinTTY() {
+		t.Fatal("/dev/null must not count as a terminal")
 	}
 }
