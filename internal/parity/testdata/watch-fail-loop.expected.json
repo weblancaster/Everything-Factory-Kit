@@ -1,0 +1,8 @@
+{
+  "tasks": {
+    "s3-fail-loop.build": "blocked_human"
+  },
+  "plans": {
+    "s3-fail-loop": "approved"
+  }
+}

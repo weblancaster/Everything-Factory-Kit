@@ -1,0 +1,10 @@
+{
+  "tasks": {
+    "s1-doctor-root.build": "released",
+    "s2-run-telemetry.build": "released"
+  },
+  "plans": {
+    "s1-doctor-root": "approved",
+    "s2-run-telemetry": "approved"
+  }
+}

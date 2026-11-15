@@ -1,0 +1,8 @@
+{
+  "tasks": {
+    "p1.build": "released"
+  },
+  "plans": {
+    "p1": "approved"
+  }
+}
