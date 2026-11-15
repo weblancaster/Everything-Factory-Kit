@@ -62,17 +62,11 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	secretOwner := map[string]string{}
+	secretOwner := WorkerSecrets(c, o.Kinds)
 	if o.Kinds != nil {
-		for k, ec := range c.Effects {
+		for k := range c.Effects {
 			if _, ok := o.Kinds[k]; !ok {
 				probs = append(probs, Problem{"EFFECT_UNKNOWN", line("/effects/" + k), fmt.Sprintf("effects.%s: no enabled pack registers this effect kind", k)})
-				continue
-			}
-			if ec.Enabled {
-				for _, s := range o.Kinds[k] {
-					secretOwner[s] = k
-				}
 			}
 		}
 	}
@@ -104,4 +98,18 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 		}
 	}
 	return probs
+}
+
+// WorkerSecrets maps every secret declared by an enabled effect kind to that kind. Workers must
+// never receive any of these names (config check and worker.Env both refuse them).
+func WorkerSecrets(c *Config, kinds map[string][]string) map[string]string {
+	out := map[string]string{}
+	for k, ec := range c.Effects {
+		if ec.Enabled {
+			for _, s := range kinds[k] {
+				out[s] = k
+			}
+		}
+	}
+	return out
 }

@@ -83,6 +83,21 @@ func TestSemanticCodes(t *testing.T) {
 	}
 }
 
+func TestSecretOnlyForEnabledKinds(t *testing.T) {
+	kinds := Options{Kinds: map[string][]string{"git.merge_pr": {"GH_MERGE_TOKEN"}}}
+	c, err := Parse("efk.yaml", []byte("effects:\n  git.merge_pr: {enabled: false}\nroles:\n  e: {env_allow: [GH_MERGE_TOKEN]}\n"), kinds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(WorkerSecrets(c, kinds.Kinds)) != 0 {
+		t.Fatal("disabled kind contributes no secrets")
+	}
+	c.Effects["git.merge_pr"] = EffectCfg{Enabled: true}
+	if WorkerSecrets(c, kinds.Kinds)["GH_MERGE_TOKEN"] != "git.merge_pr" {
+		t.Fatal("enabled kind secret missing")
+	}
+}
+
 func TestModelFamily(t *testing.T) {
 	for in, want := range map[string]string{"github-copilot/claude-sonnet-5.5": "anthropic", "gpt-5.3-codex": "openai", "o3": "openai"} {
 		if got := ModelFamily(in); got != want {
