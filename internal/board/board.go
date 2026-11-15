@@ -1,0 +1,137 @@
+// Package board is the in-memory state folded from the event log. Reduce is the only place transitions live.
+package board
+
+import "maps"
+
+const (
+	StatusQueued       = "queued"
+	StatusClaimed      = "claimed"
+	StatusSubmitted    = "submitted"
+	StatusVerifiedPass = "verified_pass"
+	StatusVerifiedFail = "verified_fail"
+	StatusReleased     = "released"
+	StatusBlocked      = "blocked"
+	StatusBlockedHuman = "blocked_human"
+	StatusCancelled    = "cancelled"
+
+	EffectProposed = "proposed"
+	EffectDenied   = "denied"
+	EffectApproved = "approved"
+	EffectExecuted = "executed"
+	EffectFailed   = "failed"
+
+	// DefaultMaxAttempts applies when a verified_fail payload carries no max_attempts (v2 imports).
+	DefaultMaxAttempts = 2
+)
+
+type Plan struct {
+	PlanID     string `json:"plan_id"`
+	Status     string `json:"status"`
+	PlanSHA256 string `json:"plan_sha256,omitempty"`
+	Autonomous bool   `json:"autonomous,omitempty"`
+}
+
+type Task struct {
+	TaskID          string `json:"task_id"`
+	PlanID          string `json:"plan_id,omitempty"`
+	LineageID       string `json:"lineage_id,omitempty"`
+	Role            string `json:"role,omitempty"`
+	Stage           string `json:"stage,omitempty"`
+	Tier            string `json:"tier,omitempty"`
+	Workspace       string `json:"workspace,omitempty"`
+	Status          string `json:"status"`
+	Attempt         int    `json:"attempt"`
+	RunID           string `json:"run_id,omitempty"`
+	ClaimedSeq      uint64 `json:"claimed_seq,omitempty"`
+	ClaimedAtUnix   int64  `json:"claimed_at_unix,omitempty"`
+	ContractSHA256  string `json:"contract_sha256,omitempty"`
+	ArtifactsSHA256 string `json:"artifacts_sha256,omitempty"`
+	LastError       string `json:"last_error,omitempty"`
+}
+
+type Effect struct {
+	EffectID     string   `json:"effect_id"`
+	Kind         string   `json:"kind"`
+	TaskID       string   `json:"task_id,omitempty"`
+	Status       string   `json:"status"`
+	NeedsYes     bool     `json:"needs_yes,omitempty"`
+	Attempting   bool     `json:"attempting,omitempty"`
+	ParamsSHA256 string   `json:"params_sha256,omitempty"`
+	Reasons      []string `json:"reasons,omitempty"`
+}
+
+type Loop struct {
+	LoopID  string `json:"loop_id"`
+	Running bool   `json:"running"`
+}
+
+type KitItem struct {
+	ItemID string `json:"item_id"`
+	Type   string `json:"type,omitempty"`
+	Stage  string `json:"stage,omitempty"`
+	Trust  string `json:"trust,omitempty"`
+	Source string `json:"source,omitempty"`
+}
+
+type Candidate struct {
+	CandidateID string  `json:"candidate_id"`
+	TargetKind  string  `json:"target_kind,omitempty"`
+	TargetID    string  `json:"target_id,omitempty"`
+	Status      string  `json:"status"`
+	Score       float64 `json:"score,omitempty"`
+}
+
+type Board struct {
+	StateVersion uint64                `json:"state_version"`
+	HeadSeq      uint64                `json:"head_seq"`
+	HeadHash     string                `json:"head_hash"`
+	Plans        map[string]*Plan      `json:"plans"`
+	Tasks        map[string]*Task      `json:"tasks"`
+	Effects      map[string]*Effect    `json:"effects"`
+	Loops        map[string]*Loop      `json:"loops"`
+	Killswitch   bool                  `json:"killswitch"`
+	Kit          map[string]*KitItem   `json:"kit"`
+	Candidates   map[string]*Candidate `json:"candidates"`
+	OpIDs        map[string]uint64     `json:"op_ids"`
+}
+
+// New returns an empty board with every map non-nil.
+func New() Board {
+	return Board{
+		Plans: map[string]*Plan{}, Tasks: map[string]*Task{}, Effects: map[string]*Effect{},
+		Loops: map[string]*Loop{}, Kit: map[string]*KitItem{}, Candidates: map[string]*Candidate{},
+		OpIDs: map[string]uint64{},
+	}
+}
+
+func cloneMap[T any](m map[string]*T, deep func(T) T) map[string]*T {
+	out := make(map[string]*T, len(m))
+	for k, v := range m {
+		c := deep(*v)
+		out[k] = &c
+	}
+	return out
+}
+
+func same[T any](v T) T { return v }
+
+// Clone deep-copies b (hand-written; values are plain structs).
+func (b Board) Clone() Board {
+	c := b
+	c.Plans = cloneMap(b.Plans, same[Plan])
+	c.Tasks = cloneMap(b.Tasks, same[Task])
+	c.Effects = cloneMap(b.Effects, func(e Effect) Effect {
+		if e.Reasons != nil {
+			e.Reasons = append([]string(nil), e.Reasons...)
+		}
+		return e
+	})
+	c.Loops = cloneMap(b.Loops, same[Loop])
+	c.Kit = cloneMap(b.Kit, same[KitItem])
+	c.Candidates = cloneMap(b.Candidates, same[Candidate])
+	c.OpIDs = maps.Clone(b.OpIDs)
+	if c.OpIDs == nil {
+		c.OpIDs = map[string]uint64{}
+	}
+	return c
+}
