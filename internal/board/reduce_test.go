@@ -262,3 +262,14 @@ func BenchmarkClone(b *testing.B) {
 		_ = bd.Clone()
 	}
 }
+
+func TestApplyErrorLeavesBoard(t *testing.T) {
+	b := boardWithTask(StatusQueued, 0)
+	before := b.Clone()
+	if err := Apply(&b, ev(9, "submitted", task("t1"))); err == nil {
+		t.Fatal("want error")
+	}
+	if !reflect.DeepEqual(b, before) {
+		t.Fatal("board changed on error")
+	}
+}
