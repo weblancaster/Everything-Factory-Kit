@@ -75,6 +75,9 @@ var remediations = map[string]string{
 	"MERGE_TOKEN_MISSING":            "Export GH_MERGE_TOKEN in EFK's own environment (the supervisor), never in a worker's env_allow.",
 	"HEAD_MOVED":                     "The PR or workspace head changed after verification (or the tree was dirty): commit everything, requeue the task so the new head is verified, then release again.",
 	"RESULT_NO_PR":                   "The worker must push its branch, open the PR and record pr {repo, number, head_sha} in result.json; requeue the task.",
+	"IMPORT_SOURCE_INVALID":          "Point --from at a v2 .factory dir whose events.jsonl parses with strictly increasing seq (run the v2 `efk doctor` first).",
+	"IMPORT_TARGET_NOT_EMPTY":        "Pass --to a new or empty dir; import-v2 never writes into an existing factory (re-running the same import is a no-op).",
+	"IMPORT_MAPPING_FAILED":          "A v2 event has no legal v3 move; report the seq and event with `--dry-run` output so the mapping can be extended.",
 	"WORKER_NO_COMMAND":              "Set exactly one of roles.<id>.harness or roles.<id>.command, then `efk apply`.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
