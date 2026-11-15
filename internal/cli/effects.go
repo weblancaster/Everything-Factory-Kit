@@ -49,11 +49,15 @@ func actor() eventlog.Actor {
 	return eventlog.Actor{Kind: "human", ID: u}
 }
 
+// killswitchUsage states plainly what the switch stops (review #295-8).
+const killswitchUsage = "efk killswitch on|off [--reason R] [--yes]: on denies every irreversible and financial effect " +
+	"(propose and execute); reversible effects still run"
+
 // Killswitch: `on` is allowed for any actor (stopping is always allowed); `off` needs a human
 // and explicit confirmation (--yes).
 func Killswitch(args []string, out, errw io.Writer) error {
 	if len(args) == 0 || (args[0] != "on" && args[0] != "off") {
-		return efkerr.New("USAGE", "efk killswitch on|off [--reason R] [--yes]")
+		return efkerr.New("USAGE", killswitchUsage)
 	}
 	mode := args[0]
 	fs := flag.NewFlagSet("killswitch", flag.ContinueOnError)
@@ -89,7 +93,8 @@ func Killswitch(args []string, out, errw io.Writer) error {
 	b, _ := json.Marshal(struct {
 		Killswitch bool   `json:"killswitch"`
 		Seq        uint64 `json:"seq"`
-	}{mode == "on", seq})
+		Scope      string `json:"scope"`
+	}{mode == "on", seq, "irreversible+financial; reversible effects still run"})
 	_, err := out.Write(append(b, '\n'))
 	return err
 }

@@ -66,3 +66,14 @@ func TestKillswitch(t *testing.T) {
 		t.Fatalf("%d %s", c, e)
 	}
 }
+
+// Review #295-8: the killswitch says it does not stop reversible effects.
+func TestKillswitchStatesScope(t *testing.T) {
+	t.Chdir(t.TempDir())
+	Register("killswitch", Killswitch)
+	c, out, _ := run(t, nil, "killswitch", "on")
+	_, _, usage := run(t, nil, "killswitch")
+	if c != 0 || !strings.Contains(out, "reversible effects still run") || !strings.Contains(usage, "reversible effects still run") {
+		t.Fatalf("%d %s %s", c, out, usage)
+	}
+}

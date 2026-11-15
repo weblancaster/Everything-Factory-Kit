@@ -39,6 +39,9 @@ type Kind struct {
 }
 
 type Executor func(ctx context.Context, effectID string, params json.RawMessage, env ExecEnv) (json.RawMessage, error)
+
+// Reconciler reports the real outcome of an interrupted execution: done=true with the outcome
+// if it happened, err=ErrNotExecuted if it provably never happened, done=false to retry later.
 type Reconciler func(ctx context.Context, effectID string, env ExecEnv) (done bool, outcome json.RawMessage, err error)
 
 type ExecEnv struct {
@@ -56,6 +59,9 @@ type Registry struct {
 	Blobs eventlog.Blobs
 	// Env is passed to executors and reconcilers. Secrets live here, never in worker env.
 	Env ExecEnv
+	// LockDir holds per-effect execution locks. Empty → <Blobs.Dir>/../../locks
+	// (i.e. .factory/locks for the standard .factory/blobs/sha256 layout).
+	LockDir string
 }
 
 func NewRegistry() *Registry { return &Registry{kinds: map[string]Kind{}} }

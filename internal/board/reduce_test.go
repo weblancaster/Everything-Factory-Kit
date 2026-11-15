@@ -15,7 +15,7 @@ func ev(seq uint64, typ string, data any) eventlog.Event {
 	if data != nil {
 		raw, _ = json.Marshal(data)
 	}
-	return eventlog.Event{V: 3, Seq: seq, Type: typ, Data: raw, Hash: "h" + typ, OpID: "op" + typ}
+	return eventlog.Event{V: 3, Seq: seq, Type: typ, Data: raw, Hash: "h" + typ, OpID: "op" + typ, Actor: eventlog.Actor{Kind: "human", ID: "u"}}
 }
 
 // boardWithTask returns a board holding t1 in status with attempt.
@@ -271,5 +271,20 @@ func TestApplyErrorLeavesBoard(t *testing.T) {
 	}
 	if !reflect.DeepEqual(b, before) {
 		t.Fatal("board changed on error")
+	}
+}
+
+// Review #295-6: a yes from a non-human actor is rejected by the reducer.
+func TestAgentApprovalRejected(t *testing.T) {
+	b := boardWithEffect(EffectProposed, true)
+	e := ev(5, "effect_approved", eventlog.EffectData{EffectID: "e1"})
+	e.Actor = eventlog.Actor{Kind: "agent", ID: "r1"}
+	if err := Apply(&b, e); err == nil {
+		t.Fatal("agent approval accepted")
+	}
+	e.Data, _ = json.Marshal(eventlog.EffectData{EffectID: "e1", Attempting: true})
+	b = boardWithEffect(EffectApproved, true)
+	if err := Apply(&b, e); err != nil {
+		t.Fatalf("attempt marker from agent: %v", err)
 	}
 }

@@ -209,6 +209,11 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 		}
 		ef.Status, ef.Attempting, ef.Reasons = EffectDenied, false, d.Reasons
 	case "effect_approved":
+		// A yes (non-attempting approval) must come from a human; the attempting marker is
+		// written by the executing process for any actor.
+		if !d.Attempting && e.Actor.Kind != "human" {
+			return fmt.Errorf("effect %s: approval from %s actor", id, e.Actor.Kind)
+		}
 		switch {
 		case ef.Status == EffectProposed && !d.Attempting:
 		case ef.Status == EffectProposed && !ef.NeedsYes:

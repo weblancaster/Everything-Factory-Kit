@@ -2,13 +2,18 @@ package effect
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
@@ -24,6 +29,9 @@ func step(m store.Meta, name string) store.Meta {
 }
 
 // Propose: validate → policy → emit effect_proposed (+ effect_denied if denied). Params body → blobs.
+// Only p.EffectID, p.Kind, p.Params and p.Task.TaskID are taken from the caller. Tier, the task
+// record and Autonomous are derived from the board under the lock, so an agent can't mark its
+// own effect as "no approval needed". A non-reversible effect naming an unknown task is refused.
 func Propose(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engine, facts FactsFn, m store.Meta, p policy.Proposal) (policy.Verdict, error) {
 	if p.EffectID == "" {
 		return policy.Verdict{}, efkerr.New("EFFECT_INVALID", "missing effect id")
@@ -32,19 +40,23 @@ func Propose(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 		return policy.Verdict{}, err
 	}
 	k, _ := reg.Get(p.Kind)
-	p.Rev = k.Reversibility
 	sha, err := reg.Blobs.Put(p.Params)
 	if err != nil {
 		return policy.Verdict{}, err
 	}
+	taskID := p.Task.TaskID
 	var v policy.Verdict
 	err = s.Mutate(ctx, step(m, "propose"), func(tx *store.Tx) error {
+		if taskID != "" && tx.Board.Tasks[taskID] == nil && k.Reversibility != Reversible {
+			return efkerr.New("EFFECT_INVALID", p.EffectID+": unknown task "+taskID)
+		}
+		bp := proposalFor(board.Effect{EffectID: p.EffectID, Kind: p.Kind, TaskID: taskID}, k, tx.Board, p.Params)
 		f, err := facts(ctx, tx.Board)
 		if err != nil {
 			return err
 		}
-		v = pol.Evaluate(p, f)
-		if _, err := tx.Emit("effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: p.Task.TaskID},
+		v = pol.Evaluate(bp, f)
+		if _, err := tx.Emit("effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: taskID},
 			EffectID: p.EffectID, Kind: p.Kind, ParamsSHA256: sha, NeedsYes: v.NeedsYes}); err != nil {
 			return err
 		}
@@ -69,28 +81,56 @@ func proposalFor(ef board.Effect, k Kind, b board.Board, params json.RawMessage)
 
 var errDone = errors.New("already terminal")
 
-// Execute: effect must be approved, or proposed with NeedsYes=false. Re-checks policy with fresh facts,
-// runs the executor OUTSIDE the lock, then records effect_executed / effect_failed. Idempotent on effectID.
+// effectLockPath is the per-effect OS lock held for the whole execution (attempt → executor →
+// outcome). Recover skips an in-flight effect whose lock is held: its executor is still alive.
+func effectLockPath(reg *Registry, effectID string) string {
+	dir := reg.LockDir
+	if dir == "" {
+		dir = filepath.Join(reg.Blobs.Dir, "..", "..", "locks")
+	}
+	sum := sha256.Sum256([]byte(effectID))
+	return filepath.Join(dir, "effect-"+hex.EncodeToString(sum[:8])+".lock")
+}
+
+func tryEffectLock(reg *Registry, effectID string) (*lock.Lock, error) {
+	if reg.LockDir == "" && reg.Blobs.Dir == "" {
+		return nil, efkerr.New("EFFECT_INVALID", "registry has no LockDir")
+	}
+	p := effectLockPath(reg, effectID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // one non-blocking attempt
+	return lock.Acquire(ctx, p)
+}
+
+// Execute: effect must be approved, or proposed with NeedsYes=false (recomputed from the board
+// now, not trusted from propose time). Re-checks policy with fresh facts, runs the executor
+// OUTSIDE the board lock (holding a per-effect lock), then records effect_executed /
+// effect_failed. Idempotent on effectID and safe to retry with the same op id.
 func Execute(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engine, facts FactsFn, m store.Meta, effectID string) error {
+	el, err := tryEffectLock(reg, effectID)
+	if errors.Is(err, lock.ErrLocked) {
+		return efkerr.New("EFFECT_IN_FLIGHT", effectID+" is already executing")
+	}
+	if err != nil {
+		return err
+	}
+	defer el.Release()
 	var (
 		k       Kind
 		params  json.RawMessage
 		denyErr error
+		wrote   bool
 	)
-	err := s.Mutate(ctx, step(m, "attempt"), func(tx *store.Tx) error {
+	err = s.Mutate(ctx, step(m, "attempt"), func(tx *store.Tx) error {
 		ef := tx.Board.Effects[effectID]
 		if ef == nil {
 			return efkerr.New("EFFECT_UNKNOWN", "no effect "+effectID)
 		}
-		switch {
-		case ef.Status == board.EffectExecuted || ef.Status == board.EffectFailed:
-			return errDone
-		case ef.Status == board.EffectDenied:
-			return efkerr.New("POLICY_DENIED", effectID+": "+strings.Join(ef.Reasons, "; "))
-		case ef.Attempting:
-			return efkerr.New("EFFECT_IN_FLIGHT", effectID+" is already executing")
-		case ef.Status == board.EffectProposed && ef.NeedsYes:
-			return efkerr.New("APPROVAL_REQUIRED", effectID+" needs approval")
+		if err := gate(*ef); err != nil {
+			return err
 		}
 		var ok bool
 		if k, ok = reg.Get(ef.Kind); !ok {
@@ -105,12 +145,17 @@ func Execute(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 		if err != nil {
 			return err
 		}
-		if v := pol.Evaluate(proposalFor(*ef, k, tx.Board, params), f); !v.Allow {
+		v := pol.Evaluate(proposalFor(*ef, k, tx.Board, params), f)
+		if !v.Allow {
 			denyErr = efkerr.New("POLICY_DENIED", effectID+": "+strings.Join(v.Reasons, "; "))
 			_, err = tx.Emit("effect_denied", eventlog.EffectData{EffectID: effectID, Reasons: v.Reasons})
 			return err
 		}
+		if ef.Status == board.EffectProposed && v.NeedsYes {
+			return efkerr.New("APPROVAL_REQUIRED", effectID+" needs approval")
+		}
 		_, err = tx.Emit("effect_approved", eventlog.EffectData{EffectID: effectID, Attempting: true})
+		wrote = err == nil
 		return err
 	})
 	switch {
@@ -120,16 +165,50 @@ func Execute(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 		return err
 	case denyErr != nil:
 		return denyErr
+	case !wrote:
+		// Same op id already recorded the attempt: report the effect's current state, never re-run.
+		b, err := s.Board(ctx)
+		if err != nil {
+			return err
+		}
+		ef := b.Effects[effectID]
+		if ef == nil {
+			return efkerr.New("EFFECT_UNKNOWN", "no effect "+effectID)
+		}
+		if err := gate(*ef); err != nil && !errors.Is(err, errDone) {
+			return err
+		}
+		if ef.Status == board.EffectExecuted || ef.Status == board.EffectFailed {
+			return nil
+		}
+		return efkerr.New("EFFECT_IN_FLIGHT", effectID+" attempt already recorded by this op id")
 	}
 	out, xerr := k.Execute(ctx, effectID, params, reg.Env)
 	return record(ctx, s, step(m, "outcome"), effectID, out, xerr)
+}
+
+// gate maps an effect's recorded state to Execute's early exits.
+func gate(ef board.Effect) error {
+	switch {
+	case ef.Status == board.EffectExecuted || ef.Status == board.EffectFailed:
+		return errDone
+	case ef.Status == board.EffectDenied:
+		return efkerr.New("POLICY_DENIED", ef.EffectID+": "+strings.Join(ef.Reasons, "; "))
+	case ef.Attempting:
+		return efkerr.New("EFFECT_IN_FLIGHT", ef.EffectID+" is already executing")
+	case ef.Status == board.EffectProposed && ef.NeedsYes:
+		return efkerr.New("APPROVAL_REQUIRED", ef.EffectID+" needs approval")
+	}
+	return nil
 }
 
 func record(ctx context.Context, s store.Store, m store.Meta, effectID string, out json.RawMessage, xerr error) error {
 	d := eventlog.EffectData{EffectID: effectID, Outcome: out}
 	typ := "effect_executed"
 	if xerr != nil {
-		typ, d.Reasons = "effect_failed", []string{xerr.Error()}
+		// Only a short class goes into the hash-chained log: executor errors often carry URLs
+		// with tokens or headers. The full text is returned to the caller (local stderr).
+		typ, d.Reasons = "effect_failed", []string{errorClass(xerr)}
 	}
 	if err := s.Mutate(ctx, m, func(tx *store.Tx) error {
 		_, err := tx.Emit(typ, d)
@@ -143,9 +222,11 @@ func record(ctx context.Context, s store.Store, m store.Meta, effectID string, o
 	return nil
 }
 
-// Recover: on daemon start, for every effect left "approved" with an execution attempt in flight,
-// call Reconcile and record the real outcome. A kind without Reconcile is recorded as failed
-// (the outcome is unknown; a human decides). Not-yet-done reconciles are left in flight.
+// Recover: on daemon start, for every effect left "approved" with an execution attempt in flight
+// whose per-effect lock is free (no live executor), call Reconcile and record the real outcome.
+// A kind without Reconcile is recorded as failed (the outcome is unknown; a human decides).
+// A reconciler returning ErrNotExecuted records effect_failed so a human can propose it again.
+// Not-yet-done reconciles are left in flight.
 func Recover(ctx context.Context, s store.Store, reg *Registry, m store.Meta) error {
 	b, err := s.Board(ctx)
 	if err != nil {
@@ -156,29 +237,69 @@ func Recover(ctx context.Context, s store.Store, reg *Registry, m store.Meta) er
 		if ef.Status != board.EffectApproved || !ef.Attempting {
 			continue
 		}
+		el, lerr := tryEffectLock(reg, id)
+		if errors.Is(lerr, lock.ErrLocked) {
+			continue // a live process is executing it
+		}
+		if lerr != nil {
+			errs = append(errs, lerr)
+			continue
+		}
+		if err := recoverOne(ctx, s, reg, m, id, *ef); err != nil {
+			errs = append(errs, err)
+		}
+		_ = el.Release()
+	}
+	return errors.Join(errs...)
+}
+
+func recoverOne(ctx context.Context, s store.Store, reg *Registry, m store.Meta, id string, ef board.Effect) error {
+	{
 		k, ok := reg.Get(ef.Kind)
 		if !ok || k.Reconcile == nil {
 			err := record(ctx, s, step(m, "recover:"+id), id, nil, errors.New("interrupted mid-execution; no reconciler, outcome unknown"))
 			if err != nil && !isCode(err, "EFFECT_FAILED") {
-				errs = append(errs, err)
+				return err
 			}
-			continue
+			return nil
 		}
 		done, out, rerr := k.Reconcile(ctx, id, reg.Env)
+		if errors.Is(rerr, ErrNotExecuted) {
+			err := record(ctx, s, step(m, "recover:"+id), id, nil, ErrNotExecuted)
+			if err != nil && !isCode(err, "EFFECT_FAILED") {
+				return err
+			}
+			return nil
+		}
 		if rerr != nil {
-			errs = append(errs, rerr)
-			continue
+			return rerr
 		}
 		if done {
-			if err := record(ctx, s, step(m, "recover:"+id), id, out, nil); err != nil {
-				errs = append(errs, err)
-			}
+			return record(ctx, s, step(m, "recover:"+id), id, out, nil)
 		}
 	}
-	return errors.Join(errs...)
+	return nil
+}
+
+func errorClass(err error) string {
+	var e *efkerr.Error
+	switch {
+	case errors.As(err, &e):
+		return "executor_error: " + e.Code
+	case errors.Is(err, context.DeadlineExceeded):
+		return "executor_error: timeout"
+	case errors.Is(err, context.Canceled):
+		return "executor_error: cancelled"
+	case errors.Is(err, ErrNotExecuted):
+		return "not_executed: reconciler found no trace"
+	}
+	return "executor_error"
 }
 
 func isCode(err error, c string) bool {
 	var e *efkerr.Error
 	return errors.As(err, &e) && e.Code == c
 }
+
+// ErrNotExecuted is returned by a Reconciler that has established the effect never happened.
+var ErrNotExecuted = errors.New("effect was not executed")
