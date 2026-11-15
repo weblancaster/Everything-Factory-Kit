@@ -106,9 +106,12 @@ func New() Board {
 
 func cloneMap[T any](m map[string]*T, deep func(T) T) map[string]*T {
 	out := make(map[string]*T, len(m))
+	slab := make([]T, len(m)) // one allocation for all values
+	i := 0
 	for k, v := range m {
-		c := deep(*v)
-		out[k] = &c
+		slab[i] = deep(*v)
+		out[k] = &slab[i]
+		i++
 	}
 	return out
 }

@@ -3,6 +3,7 @@ package board
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,8 +17,6 @@ func ev(seq uint64, typ string, data any) eventlog.Event {
 	}
 	return eventlog.Event{V: 3, Seq: seq, Type: typ, Data: raw, Hash: "h" + typ, OpID: "op" + typ}
 }
-
-func tr(status string) eventlog.TaskRef { return eventlog.TaskRef{TaskID: "t1", PlanID: "p1"} }
 
 // boardWithTask returns a board holding t1 in status with attempt.
 func boardWithTask(status string, attempt int) Board {
@@ -255,18 +254,11 @@ func TestReduceDoesNotMutateInput(t *testing.T) {
 func BenchmarkClone(b *testing.B) {
 	bd := New()
 	for i := 0; i < 10000; i++ {
-		id := "t" + strings.Repeat("x", 3) + string(rune('a'+i%26)) + itoa(i)
+		id := "t" + strconv.Itoa(i)
 		bd.Tasks[id] = &Task{TaskID: id, PlanID: "p", Role: "engineer", Status: StatusQueued}
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = bd.Clone()
 	}
-}
-
-func itoa(i int) string { return strings.TrimSpace(string(json.Number(json.Number(fmtInt(i))))) }
-
-func fmtInt(i int) string {
-	b, _ := json.Marshal(i)
-	return string(b)
 }
