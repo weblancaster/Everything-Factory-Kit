@@ -9,3 +9,4 @@ dist
 .env*
 .factory/artifacts/
 .hermes/
+dist/
