@@ -10,6 +10,9 @@ type Actor struct {
 	Kind    string `json:"kind"` // "human" | "agent" | "system"
 	ID      string `json:"id"`
 	Session string `json:"session"`
+	// Model / Harness identify what is behind the caller (EFK_ACTOR_MODEL / EFK_ACTOR_HARNESS, M4b).
+	Model   string `json:"model,omitempty"`
+	Harness string `json:"harness,omitempty"`
 }
 
 type Event struct {

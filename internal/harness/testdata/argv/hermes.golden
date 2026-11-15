@@ -1,0 +1,9 @@
+[
+  "hermes",
+  "-z",
+  "Read the file /f/runs/r1/capsule.md and follow it exactly. Write result.json where it says, then stop.",
+  "-m",
+  "anthropic/claude-sonnet-4.6",
+  "--reasoning",
+  "high"
+]

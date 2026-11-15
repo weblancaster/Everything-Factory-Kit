@@ -1,0 +1,13 @@
+[
+  "pi",
+  "-p",
+  "--mode",
+  "json",
+  "--no-session",
+  "--model",
+  "github-copilot/gpt-5.3-codex",
+  "--thinking",
+  "high",
+  "@/f/runs/r1/capsule.md",
+  "Follow the attached capsule exactly (/f/runs/r1/capsule.md). Write result.json where it says, then stop."
+]

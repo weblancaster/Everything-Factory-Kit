@@ -46,4 +46,4 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Lint, test, build
-        run: make lint test build
+        run: make lint test build docs-check

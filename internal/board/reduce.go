@@ -1,0 +1,327 @@
+package board
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+)
+
+// Reduce returns b with e applied. b is never mutated. Illegal transitions return an error.
+func Reduce(b Board, e eventlog.Event) (Board, error) {
+	n := b.Clone()
+	if err := Apply(&n, e); err != nil {
+		return b, err
+	}
+	return n, nil
+}
+
+// Apply applies e to *b in place. On error *b is unchanged: every transition is checked
+// before anything is written. Owners of a private board (the store) use it to avoid a
+// full Clone per event.
+func Apply(b *Board, e eventlog.Event) error {
+	if !eventlog.IsKnown(e.Type) {
+		return fmt.Errorf("seq %d: unknown event %q", e.Seq, e.Type)
+	}
+	if err := apply(b, e); err != nil {
+		return fmt.Errorf("seq %d %s: %w", e.Seq, e.Type, err)
+	}
+	b.HeadSeq, b.HeadHash = e.Seq, e.Hash
+	if !eventlog.NonMutating[e.Type] {
+		b.StateVersion = e.Seq
+	}
+	if e.OpID != "" && e.Type != "conflict_rejected" {
+		b.OpIDs[e.OpID] = e.Seq
+	}
+	return nil
+}
+
+func decode(e eventlog.Event, v any) error {
+	if len(e.Data) == 0 {
+		return nil
+	}
+	return json.Unmarshal(e.Data, v)
+}
+
+func apply(b *Board, e eventlog.Event) error {
+	switch e.Type {
+	case "task_queued", "task_cancelled", "claimed", "submitted", "checkpoint_passed",
+		"verified_pass", "verified_fail", "requeued", "blocked", "blocked_human", "unblocked",
+		"claim_expired", "result_invalid":
+		var d eventlog.RunData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		return applyTask(b, e, d)
+	case "effect_proposed", "effect_denied", "effect_approved", "effect_executed", "effect_failed":
+		var d eventlog.EffectData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		return applyEffect(b, e, d)
+	case "plan_added", "plan_reviewed", "plan_approved", "plan_rejected", "plan_autonomy_revoked":
+		var d eventlog.PlanData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		return applyPlan(b, e.Type, d)
+	case "kit_suggested", "kit_installed", "kit_removed":
+		var d eventlog.KitData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		if d.ItemID == "" {
+			return fmt.Errorf("missing item_id")
+		}
+		switch e.Type {
+		case "kit_installed":
+			b.Kit[d.ItemID] = &KitItem{ItemID: d.ItemID, Type: d.Type, Stage: d.Stage, Trust: d.Trust, Source: d.Source}
+		case "kit_removed":
+			delete(b.Kit, d.ItemID)
+		}
+		return nil
+	case "candidate_proposed", "eval_recorded", "candidate_promoted", "candidate_rejected", "candidate_reverted":
+		var d eventlog.CandidateData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		return applyCandidate(b, e.Type, d)
+	case "killswitch_engaged":
+		b.Killswitch, b.KillswitchSeq = true, e.Seq
+	case "config_applied":
+		var d eventlog.ConfigData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		if d.ConfigSHA256 == "" {
+			return fmt.Errorf("missing config_sha256")
+		}
+		b.ConfigSHA256 = d.ConfigSHA256
+	case "killswitch_released":
+		b.Killswitch = false
+	}
+	// Remaining events (intent/factory/config/lesson/schedule/loop/conflict/import/tamper) carry
+	// records, not board state, in M2.
+	return nil
+}
+
+var active = []string{StatusQueued, StatusClaimed, StatusSubmitted, StatusVerifiedFail, StatusBlocked, StatusBlockedHuman}
+
+// from lists the legal source statuses and target status for each task event.
+var taskMoves = map[string]struct {
+	from []string
+	to   string
+}{
+	"claimed":           {[]string{StatusQueued}, StatusClaimed},
+	"submitted":         {[]string{StatusClaimed}, StatusSubmitted},
+	"checkpoint_passed": {[]string{StatusSubmitted}, StatusSubmitted},
+	"verified_pass":     {[]string{StatusSubmitted}, StatusVerifiedPass},
+	"verified_fail":     {[]string{StatusSubmitted}, StatusVerifiedFail},
+	"requeued":          {[]string{StatusClaimed, StatusSubmitted, StatusVerifiedFail, StatusBlocked}, StatusQueued},
+	"blocked":           {[]string{StatusQueued, StatusClaimed, StatusSubmitted, StatusVerifiedFail}, StatusBlocked},
+	"blocked_human":     {[]string{StatusQueued, StatusClaimed, StatusSubmitted, StatusVerifiedFail, StatusBlocked}, StatusBlockedHuman},
+	"unblocked":         {[]string{StatusBlocked, StatusBlockedHuman}, StatusQueued},
+	"claim_expired":     {[]string{StatusClaimed}, StatusQueued},
+	"result_invalid":    {[]string{StatusClaimed, StatusSubmitted}, StatusQueued},
+	"task_cancelled":    {active, StatusCancelled},
+}
+
+func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
+	id := d.TaskID
+	if id == "" {
+		return fmt.Errorf("missing task_id")
+	}
+	t := b.Tasks[id]
+	if e.Type == "task_queued" {
+		if t != nil && t.Status != StatusBlockedHuman && t.Status != StatusCancelled {
+			return fmt.Errorf("task %s already %s", id, t.Status)
+		}
+		nt := &Task{TaskID: id, Status: StatusQueued, LineageID: id, Tier: "AUTO"}
+		if t != nil {
+			c := *t
+			nt = &c
+			nt.Status, nt.LastError = StatusQueued, ""
+		}
+		setIf(&nt.PlanID, d.PlanID)
+		setIf(&nt.LineageID, d.LineageID)
+		setIf(&nt.Role, d.Role)
+		setIf(&nt.Stage, d.Stage)
+		setIf(&nt.Tier, d.Tier)
+		setIf(&nt.Workspace, d.Workspace)
+		b.Tasks[id] = nt
+		return nil
+	}
+	if t == nil {
+		return fmt.Errorf("unknown task %s", id)
+	}
+	mv, ok := taskMoves[e.Type]
+	if !ok {
+		return fmt.Errorf("no task move")
+	}
+	if !slices.Contains(mv.from, t.Status) {
+		return fmt.Errorf("task %s: illegal from %s", id, t.Status)
+	}
+	t.Status = mv.to
+	setIf(&t.RunID, d.RunID)
+	setIf(&t.Role, d.Role)
+	setIf(&t.Tier, d.Tier)
+	if d.ErrorCode != "" {
+		t.LastError = d.ErrorCode
+	}
+	switch e.Type {
+	case "claimed":
+		if d.Attempt > 0 {
+			t.Attempt = d.Attempt
+		} else {
+			t.Attempt++
+		}
+		t.ClaimedSeq, t.ClaimedAtUnix = e.Seq, e.TS.Unix()
+		t.ContractSHA256, t.LastError = d.ContractSHA256, ""
+		t.WorkerTokenSHA256 = d.WorkerTokenSHA256
+	case "submitted":
+		t.ArtifactsSHA256 = d.ArtifactsSHA256
+	case "verified_fail":
+		limit := d.MaxAttempts
+		if limit <= 0 {
+			limit = DefaultMaxAttempts
+		}
+		if t.Attempt >= limit {
+			t.Status = StatusBlockedHuman
+		}
+	case "unblocked":
+		t.LastError = ""
+	}
+	return nil
+}
+
+func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
+	id := d.EffectID
+	if id == "" {
+		return fmt.Errorf("missing effect_id")
+	}
+	ef := b.Effects[id]
+	if e.Type == "effect_proposed" {
+		if ef != nil {
+			return fmt.Errorf("effect %s already %s", id, ef.Status)
+		}
+		b.Effects[id] = &Effect{EffectID: id, Kind: d.Kind, TaskID: d.TaskID, Status: EffectProposed,
+			NeedsYes: d.NeedsYes, ParamsSHA256: d.ParamsSHA256, Reasons: d.Reasons}
+		return nil
+	}
+	if ef == nil {
+		return fmt.Errorf("unknown effect %s", id)
+	}
+	switch e.Type {
+	case "effect_denied":
+		if ef.Status != EffectProposed && ef.Status != EffectApproved {
+			return fmt.Errorf("effect %s: illegal from %s", id, ef.Status)
+		}
+		ef.Status, ef.Attempting, ef.Reasons = EffectDenied, false, d.Reasons
+	case "effect_approved":
+		// A yes (non-attempting approval) comes from a human, or from an agent only as an
+		// explicit self-approval (ApprovedVia=self). Whether self-approval is permitted is
+		// checked by the approve path against the applied config. The attempting marker is
+		// written by the executing process for any actor.
+		if !d.Attempting {
+			self := d.ApprovedVia == "self"
+			switch {
+			case e.Actor.Kind == "human" && !self:
+			case e.Actor.Kind == "agent" && self:
+			default:
+				return fmt.Errorf("effect %s: approval via %q from %s actor", id, d.ApprovedVia, e.Actor.Kind)
+			}
+		}
+		switch {
+		case ef.Status == EffectProposed && !d.Attempting:
+		case ef.Status == EffectProposed && !ef.NeedsYes:
+		case ef.Status == EffectApproved && d.Attempting:
+		default:
+			return fmt.Errorf("effect %s: illegal from %s", id, ef.Status)
+		}
+		ef.Status = EffectApproved
+		if !d.Attempting {
+			ef.ApprovedVia, ef.ApprovedBy = d.ApprovedVia, e.Actor.ID
+			ef.Justification, ef.JustificationSHA256 = d.Justification, d.JustificationSHA256
+		}
+		ef.Attempting = ef.Attempting || d.Attempting
+	case "effect_executed", "effect_failed":
+		if ef.Status != EffectApproved && (ef.Status != EffectProposed || ef.NeedsYes) {
+			return fmt.Errorf("effect %s: illegal from %s", id, ef.Status)
+		}
+		ef.Status, ef.Attempting = EffectExecuted, false
+		if e.Type == "effect_failed" {
+			ef.Status = EffectFailed
+		}
+		taskID := d.TaskID
+		if taskID == "" {
+			taskID = ef.TaskID
+		}
+		if t := b.Tasks[taskID]; e.Type == "effect_executed" && t != nil && t.Status == StatusVerifiedPass {
+			t.Status = StatusReleased
+		}
+	}
+	return nil
+}
+
+func applyPlan(b *Board, typ string, d eventlog.PlanData) error {
+	id := d.PlanID
+	if id == "" {
+		return fmt.Errorf("missing plan_id")
+	}
+	p := b.Plans[id]
+	if typ == "plan_added" {
+		np := &Plan{PlanID: id, Status: "draft", PlanSHA256: d.PlanSHA256}
+		if p != nil && p.Status == "approved" {
+			return fmt.Errorf("plan %s already approved", id)
+		}
+		b.Plans[id] = np
+		return nil
+	}
+	if p == nil {
+		return fmt.Errorf("unknown plan %s", id)
+	}
+	switch typ {
+	case "plan_reviewed":
+		p.Status = "reviewed"
+	case "plan_approved":
+		p.Status, p.Autonomous = "approved", d.Autonomous
+	case "plan_rejected":
+		p.Status = "rejected"
+	case "plan_autonomy_revoked":
+		p.Autonomous = false
+	}
+	return nil
+}
+
+func applyCandidate(b *Board, typ string, d eventlog.CandidateData) error {
+	id := d.CandidateID
+	if id == "" {
+		return fmt.Errorf("missing candidate_id")
+	}
+	c := b.Candidates[id]
+	if typ == "candidate_proposed" {
+		if c != nil {
+			return fmt.Errorf("candidate %s exists", id)
+		}
+		b.Candidates[id] = &Candidate{CandidateID: id, TargetKind: d.TargetKind, TargetID: d.TargetID, Status: "proposed"}
+		return nil
+	}
+	if typ == "eval_recorded" {
+		if c != nil {
+			c.Score = d.Score
+		}
+		return nil
+	}
+	if c == nil {
+		return fmt.Errorf("unknown candidate %s", id)
+	}
+	c.Status = map[string]string{"candidate_promoted": "promoted", "candidate_rejected": "rejected", "candidate_reverted": "reverted"}[typ]
+	return nil
+}
+
+func setIf(dst *string, v string) {
+	if v != "" {
+		*dst = v
+	}
+}

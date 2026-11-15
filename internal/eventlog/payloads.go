@@ -26,6 +26,7 @@ type EffectData struct {
 	Outcome      json.RawMessage `json:"outcome,omitempty"`
 	NeedsYes     bool            `json:"needs_yes,omitempty"`
 	Attempting   bool            `json:"attempting,omitempty"`
+	Approval
 }
 
 type PlanData struct {
@@ -54,6 +55,13 @@ type RunData struct {
 	InputTokens     int64   `json:"input_tokens,omitempty"`
 	OutputTokens    int64   `json:"output_tokens,omitempty"`
 	CostUSD         float64 `json:"cost_usd,omitempty"`
+	// Config record (M4): set on `claimed`. ConfigSHA256 = blob of the effective config the run
+	// used; AppliedSHA256 = the safety baseline in force; Overrides = "env:a.b=c" strings.
+	ConfigSHA256  string   `json:"config_sha256,omitempty"`
+	AppliedSHA256 string   `json:"applied_sha256,omitempty"`
+	Overrides     []string `json:"overrides,omitempty"`
+	// WorkerTokenSHA256 is the sha256 of the per-run EFK_WORKER_TOKEN (M4b); the token itself is never logged.
+	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
 	// MaxAttempts is copied from the applied config on verified_fail so replay never depends on today's config (M4).
 	MaxAttempts int `json:"max_attempts,omitempty"`
 }
@@ -81,4 +89,32 @@ type CandidateData struct {
 // KillswitchData carries the reason for killswitch_engaged / killswitch_released.
 type KillswitchData struct {
 	Reason string `json:"reason,omitempty"`
+	Approval
+}
+
+// Approval is the proof carried by events that needed a yes (approve package).
+// ApprovedVia "tty"/"chat" is a human yes; "self" is an agent approving its own effect with a
+// written justification (allowed only where the applied config permits it).
+type Approval struct {
+	ApprovedVia string `json:"approved_via,omitempty"` // "chat" | "tty" | "self"
+	Quote       string `json:"quote,omitempty"`
+	QuoteSHA256 string `json:"quote_sha256,omitempty"`
+	Confirm     string `json:"confirm,omitempty"`
+	// Caller audit for human approvals (not a credential; makes forgery visible later).
+	PPID       int    `json:"ppid,omitempty"`
+	ParentName string `json:"parent_name,omitempty"`
+	TTYPath    string `json:"tty_path,omitempty"`
+	// Self-approval: "agent:<run id>:<model>", the justification and its sha256.
+	Actor               string `json:"actor,omitempty"`
+	Justification       string `json:"justification,omitempty"`
+	JustificationSHA256 string `json:"justification_sha256,omitempty"`
+}
+
+// ConfigData is the payload of config_applied / config_reloaded / config_reload_failed.
+// ConfigSHA256 names the blob holding the canonical safety config.
+type ConfigData struct {
+	ConfigSHA256 string `json:"config_sha256,omitempty"`
+	Changes      int    `json:"changes,omitempty"`
+	Error        string `json:"error,omitempty"`
+	Approval
 }

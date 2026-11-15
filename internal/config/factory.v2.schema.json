@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://efk.dev/schema/factory.v2.schema.json",
+  "title": "EFK factory config v2 (.factory/efk.yaml)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": {"type": "string", "description": "Factory name.", "x-efk-class": "operational"},
+    "packs": {"type": "array", "items": {"type": "string"}, "description": "Enabled packs (sdlc, trading, marketing).", "x-efk-class": "safety"},
+    "roles": {
+      "type": "object",
+      "description": "Roles by id.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "stage": {"type": "string", "description": "Stage this role works in (PLAN, PRODUCE, VERIFY, RELEASE…).", "x-efk-class": "safety"},
+          "checks": {"type": "string", "description": "Id of the role whose work this role checks. Makes this role a checker.", "x-efk-class": "safety"},
+          "model": {"type": "string", "description": "Model id. Operational for producer roles; safety for checker roles (roles with `checks`).", "x-efk-class": "role-model"},
+          "harness": {"type": "string", "description": "Harness adapter that runs the role (claude-code, codex, pi, hermes…).", "x-efk-class": "safety"},
+          "effort": {"type": "string", "enum": ["low", "medium", "high"], "description": "Reasoning effort passed to the harness.", "x-efk-class": "operational"},
+          "command": {"type": "string", "description": "Custom worker command. Must not embed a model; use `model`.", "x-efk-class": "safety"},
+          "env_allow": {"type": "array", "items": {"type": "string"}, "description": "Env vars passed to the worker. Effect secrets are refused.", "x-efk-class": "safety"},
+          "skills": {"type": "array", "items": {"type": "string"}, "description": "Skills placed in the capsule.", "x-efk-class": "operational"},
+          "tools": {"type": "array", "items": {"type": "string"}, "description": "Tools/MCPs wired into the worker.", "x-efk-class": "safety"}
+        }
+      }
+    },
+    "effects": {
+      "type": "object",
+      "description": "Effect kinds by name (must be registered by an enabled pack).",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {"type": "boolean", "default": false, "description": "Allow agents to propose this kind.", "x-efk-class": "safety"},
+          "tier": {"type": "string", "description": "Approval tier for this kind.", "x-efk-class": "safety"},
+          "autonomous": {"type": "boolean", "default": false, "description": "Execute without a human yes when policy allows.", "x-efk-class": "safety"},
+          "self_approve": {"type": "string", "enum": ["true", "false", "inherit"], "default": "inherit", "description": "Whether an agent may approve its own effect of this kind with a written justification. inherit uses approvals.self_approve for the kind's reversibility.", "x-efk-class": "safety"}
+        }
+      }
+    },
+    "approvals": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who may say yes to an effect that needs approval.",
+      "properties": {
+        "self_approve": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Whether an agent may approve its own effect (efk approve --justify), by reversibility. Code policy (killswitch, limits, checks) still runs at propose and execute.",
+          "properties": {
+            "reversible": {"type": "boolean", "default": true, "description": "Agents may self-approve reversible effects.", "x-efk-class": "safety"},
+            "irreversible": {"type": "boolean", "default": false, "description": "Agents may self-approve irreversible effects.", "x-efk-class": "safety"},
+            "financial": {"type": "boolean", "default": false, "description": "Agents may self-approve financial effects.", "x-efk-class": "safety"}
+          }
+        },
+        "justification_min_chars": {"type": "integer", "minimum": 1, "default": 40, "description": "Minimum length of a self-approval justification.", "x-efk-class": "safety"}
+      }
+    },
+    "policies": {
+      "type": "object",
+      "description": "Policy limits by check id; values are read by code.",
+      "additionalProperties": {"type": "object"},
+      "x-efk-class": "safety"
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Verification gates.",
+      "properties": {
+        "commands": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Gate commands by name (test, lint, build…).", "x-efk-class": "safety"},
+        "baseline_red": {"type": "string", "enum": ["block", "allow"], "default": "block", "description": "What to do when gates fail on the base before any change.", "x-efk-class": "safety"}
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Release rules.",
+      "properties": {
+        "exit_codes": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Release command exit code → outcome.", "x-efk-class": "safety"}
+      }
+    },
+    "retries": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Retry rules.",
+      "properties": {
+        "max_attempts": {"type": "integer", "minimum": 1, "default": 2, "description": "Attempts before a task goes to blocked_human.", "x-efk-class": "safety"},
+        "backoff": {"type": "string", "default": "30s", "description": "Wait between attempts (Go duration).", "x-efk-class": "operational"}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Resource limits.",
+      "properties": {
+        "max_concurrent_gates": {"type": "integer", "minimum": 1, "default": 1, "description": "Gate runs allowed at once.", "x-efk-class": "operational"},
+        "min_free_disk_mb": {"type": "integer", "minimum": 0, "default": 2048, "description": "Refuse claims (DISK_LOW) below this free space.", "x-efk-class": "operational"},
+        "lock_wait_ms": {"type": "integer", "minimum": 1000, "maximum": 300000, "default": 30000, "description": "How long to wait for the board lock.", "x-efk-class": "operational"}
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Tool paths.",
+      "properties": {
+        "gh": {"type": "string", "default": "gh", "description": "Path to the gh CLI. Safety: it runs effects with their secrets.", "x-efk-class": "safety"}
+      }
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Paths.",
+      "properties": {
+        "factories": {"type": "string", "description": "Factory registry location.", "x-efk-class": "operational"}
+      }
+    }
+  }
+}

@@ -1,0 +1,109 @@
+package config
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+)
+
+func code(t *testing.T, err error) (string, string) {
+	t.Helper()
+	var e *efkerr.Error
+	if !errors.As(err, &e) {
+		t.Fatalf("want efkerr, got %v", err)
+	}
+	return e.Code, e.Message
+}
+
+const good = `name: demo
+roles:
+  engineer:
+    model: openai/gpt-5.3-codex
+  reviewer:
+    checks: engineer
+    model: claude-sonnet-5.5
+retries:
+  max_attempts: 3
+`
+
+func TestLoadGood(t *testing.T) {
+	c, err := Parse("efk.yaml", []byte(good), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Retries.MaxAttempts != 3 || c.Roles["reviewer"].Checks != "engineer" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestLoadUnknownKeyDidYouMean(t *testing.T) {
+	src := "name: x\nroles:\n  engineer:\n    modle: gpt-5\n    efort: low\nretris: {}\n"
+	_, err := Parse("efk.yaml", []byte(src), Options{})
+	c, msg := code(t, err)
+	for _, want := range []string{
+		`efk.yaml:4 unknown key "modle" (did you mean "model"?)`,
+		`efk.yaml:5 unknown key "efort" (did you mean "effort"?)`,
+		`efk.yaml:6 unknown key "retris" (did you mean "retries"?)`,
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("missing %q in %s", want, msg)
+		}
+	}
+	if c != "CONFIG_INVALID" {
+		t.Fatal(c)
+	}
+}
+
+func TestLoadSchemaTypeError(t *testing.T) {
+	_, err := Parse("efk.yaml", []byte("retries:\n  max_attempts: \"x\"\n"), Options{})
+	_, msg := code(t, err)
+	if !strings.Contains(msg, "efk.yaml:2 retries.max_attempts") {
+		t.Fatal(msg)
+	}
+}
+
+func TestSemanticCodes(t *testing.T) {
+	kinds := Options{Kinds: map[string][]string{"git.merge_pr": {"GH_MERGE_TOKEN"}}}
+	for want, src := range map[string]string{
+		"CONFIG_CHECKER_NOT_INDEPENDENT": "roles:\n  e: {model: claude-opus}\n  r: {checks: e, model: anthropic/claude-sonnet}\n",
+		"CONFIG_INVALID":                 "roles:\n  r: {checks: ghost, model: x}\n",
+		"CONFIG_MODEL_IN_COMMAND":        "roles:\n  e: {command: \"pi --model gpt-5\"}\n",
+		"EFFECT_UNKNOWN":                 "effects:\n  social.post: {enabled: true}\n",
+		"HARNESS_UNKNOWN":                "roles:\n  e: {harness: cursor}\n",
+		"HARNESS_MODEL_UNKNOWN":          "roles:\n  e: {harness: codex, model: claude-opus}\n",
+		"EFFECT_SECRET_IN_WORKER_ENV":    "effects:\n  git.merge_pr: {enabled: true}\nroles:\n  e: {env_allow: [PATH, GH_MERGE_TOKEN]}\n",
+	} {
+		_, err := Parse("efk.yaml", []byte(src), kinds)
+		if c, msg := code(t, err); c != want {
+			t.Errorf("%s: got %s (%s)", want, c, msg)
+		}
+	}
+	if _, err := Parse("efk.yaml", []byte("roles:\n  e: {model: claude-opus}\n  r: {checks: e}\n"), Options{}); err == nil {
+		t.Fatal("unset checker model must fail")
+	}
+}
+
+func TestSecretOnlyForEnabledKinds(t *testing.T) {
+	kinds := Options{Kinds: map[string][]string{"git.merge_pr": {"GH_MERGE_TOKEN"}}}
+	c, err := Parse("efk.yaml", []byte("effects:\n  git.merge_pr: {enabled: false}\nroles:\n  e: {env_allow: [GH_MERGE_TOKEN]}\n"), kinds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(WorkerSecrets(c, kinds.Kinds)) != 0 {
+		t.Fatal("disabled kind contributes no secrets")
+	}
+	c.Effects["git.merge_pr"] = EffectCfg{Enabled: true}
+	if WorkerSecrets(c, kinds.Kinds)["GH_MERGE_TOKEN"] != "git.merge_pr" {
+		t.Fatal("enabled kind secret missing")
+	}
+}
+
+func TestModelFamily(t *testing.T) {
+	for in, want := range map[string]string{"github-copilot/claude-sonnet-5.5": "anthropic", "gpt-5.3-codex": "openai", "o3": "openai"} {
+		if got := ModelFamily(in); got != want {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
+}

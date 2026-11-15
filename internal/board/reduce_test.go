@@ -1,0 +1,341 @@
+package board
+
+import (
+	"encoding/json"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+)
+
+func ev(seq uint64, typ string, data any) eventlog.Event {
+	var raw json.RawMessage
+	if data != nil {
+		raw, _ = json.Marshal(data)
+	}
+	return eventlog.Event{V: 3, Seq: seq, Type: typ, Data: raw, Hash: "h" + typ, OpID: "op" + typ, Actor: eventlog.Actor{Kind: "human", ID: "u"}}
+}
+
+// boardWithTask returns a board holding t1 in status with attempt.
+func boardWithTask(status string, attempt int) Board {
+	b := New()
+	b.Tasks["t1"] = &Task{TaskID: "t1", PlanID: "p1", Status: status, Attempt: attempt}
+	return b
+}
+
+func boardWithEffect(status string, needsYes bool) Board {
+	b := New()
+	b.Effects["e1"] = &Effect{EffectID: "e1", Kind: "k", Status: status, NeedsYes: needsYes}
+	return b
+}
+
+func task(id string) eventlog.TaskRef { return eventlog.TaskRef{TaskID: id} }
+
+func TestTaskTransitions(t *testing.T) {
+	rows := []struct {
+		name    string
+		from    string
+		attempt int
+		typ     string
+		data    any
+		want    string
+		wantErr bool
+	}{
+		{"queue new", "", 0, "task_queued", eventlog.TaskRef{TaskID: "t1", PlanID: "p1", Role: "engineer"}, StatusQueued, false},
+		{"queue duplicate", StatusQueued, 0, "task_queued", task("t1"), "", true},
+		{"requeue blocked_human", StatusBlockedHuman, 2, "task_queued", task("t1"), StatusQueued, false},
+		{"claim", StatusQueued, 0, "claimed", task("t1"), StatusClaimed, false},
+		{"claim twice", StatusClaimed, 1, "claimed", task("t1"), "", true},
+		{"submit", StatusClaimed, 1, "submitted", task("t1"), StatusSubmitted, false},
+		{"submit unclaimed", StatusQueued, 0, "submitted", task("t1"), "", true},
+		{"checkpoint", StatusSubmitted, 1, "checkpoint_passed", task("t1"), StatusSubmitted, false},
+		{"pass", StatusSubmitted, 1, "verified_pass", task("t1"), StatusVerifiedPass, false},
+		{"pass unsubmitted", StatusClaimed, 1, "verified_pass", task("t1"), "", true},
+		{"fail below default max", StatusSubmitted, 1, "verified_fail", task("t1"), StatusVerifiedFail, false},
+		{"fail at default max 2", StatusSubmitted, 2, "verified_fail", task("t1"), StatusBlockedHuman, false},
+		{"fail max_attempts 3 at 2", StatusSubmitted, 2, "verified_fail", eventlog.RunData{TaskRef: task("t1"), MaxAttempts: 3}, StatusVerifiedFail, false},
+		{"fail max_attempts 3 at 3", StatusSubmitted, 3, "verified_fail", eventlog.RunData{TaskRef: task("t1"), MaxAttempts: 3}, StatusBlockedHuman, false},
+		{"fail unsubmitted", StatusQueued, 0, "verified_fail", task("t1"), "", true},
+		{"requeue after fail", StatusVerifiedFail, 1, "requeued", task("t1"), StatusQueued, false},
+		{"requeue passed", StatusVerifiedPass, 1, "requeued", task("t1"), "", true},
+		{"release via effect", StatusVerifiedPass, 1, "effect_executed", eventlog.EffectData{TaskRef: task("t1"), EffectID: "e1"}, StatusReleased, false},
+		{"block", StatusClaimed, 1, "blocked", task("t1"), StatusBlocked, false},
+		{"block_human", StatusVerifiedFail, 1, "blocked_human", task("t1"), StatusBlockedHuman, false},
+		{"unblock", StatusBlocked, 1, "unblocked", task("t1"), StatusQueued, false},
+		{"unblock not blocked", StatusQueued, 0, "unblocked", task("t1"), "", true},
+		{"claim expired", StatusClaimed, 1, "claim_expired", task("t1"), StatusQueued, false},
+		{"claim expired not claimed", StatusQueued, 0, "claim_expired", task("t1"), "", true},
+		{"result invalid", StatusClaimed, 1, "result_invalid", task("t1"), StatusQueued, false},
+		{"cancel", StatusQueued, 0, "task_cancelled", task("t1"), StatusCancelled, false},
+		{"cancel released", StatusReleased, 1, "task_cancelled", task("t1"), "", true},
+		{"claim cancelled", StatusCancelled, 0, "claimed", task("t1"), "", true},
+		{"unknown task", "", 0, "claimed", task("t1"), "", true},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			b := New()
+			if r.from != "" {
+				b = boardWithTask(r.from, r.attempt)
+			}
+			if r.typ == "effect_executed" {
+				b.Effects["e1"] = &Effect{EffectID: "e1", Status: EffectApproved}
+			}
+			got, err := Reduce(b, ev(10, r.typ, r.data))
+			if r.wantErr {
+				if err == nil {
+					t.Fatalf("want error, got %s", got.Tasks["t1"].Status)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := got.Tasks["t1"].Status; s != r.want {
+				t.Fatalf("status %s want %s", s, r.want)
+			}
+		})
+	}
+}
+
+func TestClaimIncrementsAttempt(t *testing.T) {
+	got, err := Reduce(boardWithTask(StatusQueued, 1), ev(2, "claimed", task("t1")))
+	if err != nil || got.Tasks["t1"].Attempt != 2 {
+		t.Fatalf("%v %+v", err, got.Tasks["t1"])
+	}
+}
+
+func TestEffectTransitions(t *testing.T) {
+	ed := func(extra ...func(*eventlog.EffectData)) eventlog.EffectData {
+		d := eventlog.EffectData{EffectID: "e1", Kind: "k"}
+		for _, f := range extra {
+			f(&d)
+		}
+		return d
+	}
+	rows := []struct {
+		name     string
+		from     string
+		needsYes bool
+		typ      string
+		data     any
+		want     string
+		wantErr  bool
+	}{
+		{"propose", "", false, "effect_proposed", ed(), EffectProposed, false},
+		{"propose duplicate", EffectProposed, false, "effect_proposed", ed(), "", true},
+		{"deny proposed", EffectProposed, true, "effect_denied", ed(), EffectDenied, false},
+		{"deny approved", EffectApproved, true, "effect_denied", ed(), EffectDenied, false},
+		{"approve", EffectProposed, true, "effect_approved", ed(), EffectApproved, false},
+		{"approve attempting", EffectApproved, true, "effect_approved", ed(func(d *eventlog.EffectData) { d.Attempting = true }), EffectApproved, false},
+		{"approve denied", EffectDenied, true, "effect_approved", ed(), "", true},
+		{"execute approved", EffectApproved, true, "effect_executed", ed(), EffectExecuted, false},
+		{"execute proposed no yes", EffectProposed, false, "effect_executed", ed(), EffectExecuted, false},
+		{"execute proposed needs yes", EffectProposed, true, "effect_executed", ed(), "", true},
+		{"execute denied", EffectDenied, false, "effect_executed", ed(), "", true},
+		{"execute twice", EffectExecuted, false, "effect_executed", ed(), "", true},
+		{"fail approved", EffectApproved, true, "effect_failed", ed(), EffectFailed, false},
+		{"fail denied", EffectDenied, true, "effect_failed", ed(), "", true},
+		{"unknown effect", "", false, "effect_approved", ed(), "", true},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			b := New()
+			if r.from != "" {
+				b = boardWithEffect(r.from, r.needsYes)
+			}
+			got, err := Reduce(b, ev(10, r.typ, r.data))
+			if r.wantErr {
+				if err == nil {
+					t.Fatalf("want error, got %s", got.Effects["e1"].Status)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := got.Effects["e1"].Status; s != r.want {
+				t.Fatalf("status %s want %s", s, r.want)
+			}
+		})
+	}
+}
+
+func TestAttemptingFlag(t *testing.T) {
+	d := eventlog.EffectData{EffectID: "e1", Attempting: true}
+	got, err := Reduce(boardWithEffect(EffectApproved, true), ev(3, "effect_approved", d))
+	if err != nil || !got.Effects["e1"].Attempting {
+		t.Fatalf("%v %+v", err, got.Effects["e1"])
+	}
+	got, err = Reduce(got, ev(4, "effect_executed", eventlog.EffectData{EffectID: "e1"}))
+	if err != nil || got.Effects["e1"].Attempting {
+		t.Fatalf("%v %+v", err, got.Effects["e1"])
+	}
+}
+
+func TestKillswitch(t *testing.T) {
+	b, err := Reduce(New(), ev(1, "killswitch_engaged", eventlog.KillswitchData{Reason: "x"}))
+	if err != nil || !b.Killswitch {
+		t.Fatal("not engaged")
+	}
+	b, err = Reduce(b, ev(2, "killswitch_released", nil))
+	if err != nil || b.Killswitch {
+		t.Fatal("not released")
+	}
+}
+
+func TestHeadAndVersion(t *testing.T) {
+	b, err := Reduce(New(), ev(5, "task_queued", task("t1")))
+	if err != nil || b.HeadSeq != 5 || b.StateVersion != 5 || b.HeadHash != "htask_queued" || b.OpIDs["optask_queued"] != 5 {
+		t.Fatalf("%v %+v", err, b)
+	}
+	b2, err := Reduce(b, ev(6, "conflict_rejected", nil))
+	if err != nil || b2.HeadSeq != 6 || b2.StateVersion != 5 {
+		t.Fatalf("%v %+v", err, b2)
+	}
+	if _, ok := b2.OpIDs["opconflict_rejected"]; ok {
+		t.Fatal("conflict_rejected recorded op id")
+	}
+	b3, _ := Reduce(b2, ev(7, "eval_recorded", eventlog.CandidateData{CandidateID: "c1"}))
+	if b3.StateVersion != 5 || b3.HeadSeq != 7 {
+		t.Fatalf("%+v", b3)
+	}
+}
+
+func TestUnknownEventErrors(t *testing.T) {
+	if _, err := Reduce(New(), ev(1, "pr_merged", nil)); err == nil || !strings.Contains(err.Error(), "pr_merged") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPlansKitCandidates(t *testing.T) {
+	b := New()
+	steps := []eventlog.Event{
+		ev(1, "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "p1"}, PlanSHA256: "s"}),
+		ev(2, "plan_approved", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "p1"}}),
+		ev(3, "kit_installed", eventlog.KitData{ItemID: "k1", Type: "skill"}),
+		ev(4, "candidate_proposed", eventlog.CandidateData{CandidateID: "c1"}),
+		ev(5, "candidate_promoted", eventlog.CandidateData{CandidateID: "c1"}),
+	}
+	var err error
+	for _, e := range steps {
+		if b, err = Reduce(b, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b.Plans["p1"].Status != "approved" || b.Kit["k1"] == nil || b.Candidates["c1"].Status != "promoted" {
+		t.Fatalf("%+v", b)
+	}
+	b, err = Reduce(b, ev(6, "kit_removed", eventlog.KitData{ItemID: "k1"}))
+	if err != nil || b.Kit["k1"] != nil {
+		t.Fatal("kit not removed")
+	}
+	if _, err := Reduce(b, ev(7, "plan_approved", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "nope"}})); err == nil {
+		t.Fatal("unknown plan accepted")
+	}
+}
+
+func TestReduceDoesNotMutateInput(t *testing.T) {
+	b := boardWithTask(StatusQueued, 0)
+	b.Effects["e1"] = &Effect{EffectID: "e1", Status: EffectProposed}
+	before := b.Clone()
+	if _, err := Reduce(b, ev(2, "claimed", task("t1"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reduce(b, ev(3, "effect_approved", eventlog.EffectData{EffectID: "e1"})); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(b, before) {
+		t.Fatalf("input mutated: %+v", b.Tasks["t1"])
+	}
+}
+
+func BenchmarkClone(b *testing.B) {
+	bd := New()
+	for i := 0; i < 10000; i++ {
+		id := "t" + strconv.Itoa(i)
+		bd.Tasks[id] = &Task{TaskID: id, PlanID: "p", Role: "engineer", Status: StatusQueued}
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = bd.Clone()
+	}
+}
+
+func TestApplyErrorLeavesBoard(t *testing.T) {
+	b := boardWithTask(StatusQueued, 0)
+	before := b.Clone()
+	if err := Apply(&b, ev(9, "submitted", task("t1"))); err == nil {
+		t.Fatal("want error")
+	}
+	if !reflect.DeepEqual(b, before) {
+		t.Fatal("board changed on error")
+	}
+}
+
+// Review #295-6: a yes from a non-human actor is rejected by the reducer.
+func TestAgentApprovalRejected(t *testing.T) {
+	b := boardWithEffect(EffectProposed, true)
+	e := ev(5, "effect_approved", eventlog.EffectData{EffectID: "e1"})
+	e.Actor = eventlog.Actor{Kind: "agent", ID: "r1"}
+	if err := Apply(&b, e); err == nil {
+		t.Fatal("agent approval accepted")
+	}
+	e.Data, _ = json.Marshal(eventlog.EffectData{EffectID: "e1", Attempting: true})
+	b = boardWithEffect(EffectApproved, true)
+	if err := Apply(&b, e); err != nil {
+		t.Fatalf("attempt marker from agent: %v", err)
+	}
+}
+
+func TestConfigApplied(t *testing.T) {
+	b, err := Reduce(New(), ev(1, "config_applied", eventlog.ConfigData{ConfigSHA256: "abc", Changes: 2}))
+	if err != nil || b.ConfigSHA256 != "abc" {
+		t.Fatalf("%v %+v", err, b)
+	}
+	if _, err := Reduce(New(), ev(1, "config_applied", eventlog.ConfigData{})); err == nil {
+		t.Fatal("config_applied without sha must be rejected")
+	}
+	b, _ = Reduce(New(), ev(7, "killswitch_engaged", eventlog.KillswitchData{}))
+	if b.KillswitchSeq != 7 {
+		t.Fatal(b.KillswitchSeq)
+	}
+}
+
+// User decision 2026-11-15: an agent's yes is accepted only as an explicit self-approval.
+func TestAgentSelfApproval(t *testing.T) {
+	agent := eventlog.Actor{Kind: "agent", ID: "r1"}
+	b := boardWithEffect(EffectProposed, true)
+	e := ev(5, "effect_approved", eventlog.EffectData{EffectID: "e1", Approval: eventlog.Approval{ApprovedVia: "self",
+		Actor: "agent:r1:m", Justification: "why", JustificationSHA256: "h"}})
+	e.Actor = agent
+	if err := Apply(&b, e); err != nil {
+		t.Fatal(err)
+	}
+	ef := b.Effects["e1"]
+	if ef.Status != EffectApproved || ef.ApprovedVia != "self" || ef.ApprovedBy != "r1" || ef.Justification != "why" || ef.JustificationSHA256 != "h" {
+		t.Fatalf("%+v", ef)
+	}
+	b = boardWithEffect(EffectProposed, true)
+	e = ev(5, "effect_approved", eventlog.EffectData{EffectID: "e1", Approval: eventlog.Approval{ApprovedVia: "chat"}})
+	e.Actor = agent
+	if Apply(&b, e) == nil {
+		t.Fatal("agent posing as a human yes accepted")
+	}
+	e = ev(5, "effect_approved", eventlog.EffectData{EffectID: "e1", Approval: eventlog.Approval{ApprovedVia: "self"}})
+	if Apply(&b, e) == nil {
+		t.Fatal("self approval from a human actor accepted")
+	}
+}
+
+func TestClaimedRecordsWorkerTokenSHA(t *testing.T) {
+	b := boardWithTask(StatusQueued, 0)
+	d := eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t1", RunID: "r1"}, WorkerTokenSHA256: "abc"}
+	if err := Apply(&b, ev(1, "claimed", d)); err != nil {
+		t.Fatal(err)
+	}
+	if b.Tasks["t1"].WorkerTokenSHA256 != "abc" {
+		t.Fatal(b.Tasks["t1"])
+	}
+}

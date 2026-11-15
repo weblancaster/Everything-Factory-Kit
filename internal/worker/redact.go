@@ -1,0 +1,76 @@
+package worker
+
+import (
+	"bufio"
+	"io"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+// Secret patterns redacted from worker logs. Port of src/scrub.ts SECRET_* patterns (PEM blocks
+// are matched per line: a BEGIN line and everything after it on that line).
+var (
+	secretPlain = []*regexp.Regexp{
+		regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`),
+		regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+		regexp.MustCompile(`\bghp_[A-Za-z0-9]{20,}`),
+		regexp.MustCompile(`-----BEGIN.*`),
+		regexp.MustCompile(`\bxox[bp]-[A-Za-z0-9-]{10,}`),
+	}
+	secretKV = regexp.MustCompile(`(?i)\b(key|token|secret|password)(\s*[=:]\s*)["']?[A-Za-z0-9+/=_-]{32,}["']?`)
+)
+
+// Redact replaces known secret shapes in s with [REDACTED].
+func Redact(s string) string {
+	s = secretKV.ReplaceAllString(s, "${1}${2}[REDACTED]")
+	for _, p := range secretPlain {
+		s = p.ReplaceAllString(s, "[REDACTED]")
+	}
+	return s
+}
+
+// lockedWriter serialises line writes from stdout and stderr pumps.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) line(s string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, _ = io.WriteString(l.w, Redact(s))
+}
+
+var pemEnd = regexp.MustCompile(`-----END[^\n]*`)
+
+// pump copies r to w line by line, redacting each line. Inside a PEM block (BEGIN … END) every
+// line is replaced, including the END line.
+func pump(r io.Reader, w *lockedWriter, done func()) {
+	defer done()
+	br := bufio.NewReaderSize(r, 64*1024)
+	inPEM := false
+	for {
+		s, err := br.ReadString('\n')
+		switch {
+		case s == "":
+		case inPEM:
+			if pemEnd.MatchString(s) {
+				inPEM = false
+			}
+			nl := ""
+			if strings.HasSuffix(s, "\n") {
+				nl = "\n"
+			}
+			w.line("[REDACTED]" + nl)
+		default:
+			if b := strings.Index(s, "-----BEGIN"); b >= 0 && !pemEnd.MatchString(s[b:]) {
+				inPEM = true
+			}
+			w.line(s)
+		}
+		if err != nil {
+			return
+		}
+	}
+}
