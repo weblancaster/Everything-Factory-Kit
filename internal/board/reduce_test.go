@@ -288,3 +288,17 @@ func TestAgentApprovalRejected(t *testing.T) {
 		t.Fatalf("attempt marker from agent: %v", err)
 	}
 }
+
+func TestConfigApplied(t *testing.T) {
+	b, err := Reduce(New(), ev(1, "config_applied", eventlog.ConfigData{ConfigSHA256: "abc", Changes: 2}))
+	if err != nil || b.ConfigSHA256 != "abc" {
+		t.Fatalf("%v %+v", err, b)
+	}
+	if _, err := Reduce(New(), ev(1, "config_applied", eventlog.ConfigData{})); err == nil {
+		t.Fatal("config_applied without sha must be rejected")
+	}
+	b, _ = Reduce(New(), ev(7, "killswitch_engaged", eventlog.KillswitchData{}))
+	if b.KillswitchSeq != 7 {
+		t.Fatal(b.KillswitchSeq)
+	}
+}

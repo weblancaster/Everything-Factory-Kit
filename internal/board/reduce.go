@@ -88,7 +88,16 @@ func apply(b *Board, e eventlog.Event) error {
 		}
 		return applyCandidate(b, e.Type, d)
 	case "killswitch_engaged":
-		b.Killswitch = true
+		b.Killswitch, b.KillswitchSeq = true, e.Seq
+	case "config_applied":
+		var d eventlog.ConfigData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		if d.ConfigSHA256 == "" {
+			return fmt.Errorf("missing config_sha256")
+		}
+		b.ConfigSHA256 = d.ConfigSHA256
 	case "killswitch_released":
 		b.Killswitch = false
 	}

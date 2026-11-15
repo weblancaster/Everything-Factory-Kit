@@ -82,14 +82,18 @@ type Candidate struct {
 }
 
 type Board struct {
-	StateVersion uint64                `json:"state_version"`
-	HeadSeq      uint64                `json:"head_seq"`
-	HeadHash     string                `json:"head_hash"`
-	Plans        map[string]*Plan      `json:"plans"`
-	Tasks        map[string]*Task      `json:"tasks"`
-	Effects      map[string]*Effect    `json:"effects"`
-	Loops        map[string]*Loop      `json:"loops"`
-	Killswitch   bool                  `json:"killswitch"`
+	StateVersion uint64             `json:"state_version"`
+	HeadSeq      uint64             `json:"head_seq"`
+	HeadHash     string             `json:"head_hash"`
+	Plans        map[string]*Plan   `json:"plans"`
+	Tasks        map[string]*Task   `json:"tasks"`
+	Effects      map[string]*Effect `json:"effects"`
+	Loops        map[string]*Loop   `json:"loops"`
+	Killswitch   bool               `json:"killswitch"`
+	// KillswitchSeq is the seq of the last killswitch_engaged; approval tokens bind to it.
+	KillswitchSeq uint64 `json:"killswitch_seq,omitempty"`
+	// ConfigSHA256 is the blob of the last config_applied safety baseline ("" = never applied).
+	ConfigSHA256 string                `json:"config_sha256,omitempty"`
 	Kit          map[string]*KitItem   `json:"kit"`
 	Candidates   map[string]*Candidate `json:"candidates"`
 	OpIDs        map[string]uint64     `json:"op_ids"`

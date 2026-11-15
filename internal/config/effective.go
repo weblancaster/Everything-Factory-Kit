@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 )
 
 // Source of an effective value.
@@ -113,6 +115,9 @@ func Effective(file, applied *Config, ov []Override) (*Config, Sources, error) {
 		}
 	})
 	for _, o := range ov {
+		if Class(o.Path, cls) != Operational { // re-check against applied checkers too
+			return nil, nil, efkerr.New("CONFIG_OVERRIDE_FORBIDDEN", o.Path+" is a safety key; it changes only through `efk apply`")
+		}
 		set(m, strings.Split(o.Path, "."), o.Value)
 		src[o.Path] = o.Source
 	}
