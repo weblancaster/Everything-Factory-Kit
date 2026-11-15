@@ -39,21 +39,27 @@ func Applied(ctx context.Context, s store.Store, blobs eventlog.Blobs) (*Config,
 	if err != nil {
 		return nil, "", err
 	}
-	if b.ConfigSHA256 == "" {
-		return nil, "", nil
+	c, err := AppliedAt(b.ConfigSHA256, blobs)
+	return c, b.ConfigSHA256, err
+}
+
+// AppliedAt loads the baseline blob sha (from a board already in hand, e.g. inside Mutate).
+func AppliedAt(sha string, blobs eventlog.Blobs) (*Config, error) {
+	if sha == "" {
+		return nil, nil
 	}
-	body, err := blobs.Get(b.ConfigSHA256)
+	body, err := blobs.Get(sha)
 	if err != nil {
 		if errors.Is(err, eventlog.ErrTampered) {
-			return nil, "", efkerr.New("CONFIG_BASELINE_TAMPERED", err.Error())
+			return nil, efkerr.New("CONFIG_BASELINE_TAMPERED", err.Error())
 		}
-		return nil, "", efkerr.New("CONFIG_BASELINE_TAMPERED", fmt.Sprintf("applied config blob %s: %v", b.ConfigSHA256, err))
+		return nil, efkerr.New("CONFIG_BASELINE_TAMPERED", fmt.Sprintf("applied config blob %s: %v", sha, err))
 	}
 	var c Config
 	if err := json.Unmarshal(body, &c); err != nil {
-		return nil, "", efkerr.New("CONFIG_BASELINE_TAMPERED", err.Error())
+		return nil, efkerr.New("CONFIG_BASELINE_TAMPERED", err.Error())
 	}
-	return &c, b.ConfigSHA256, nil
+	return &c, nil
 }
 
 // Change is one safety leaf that differs between the file and the applied baseline.
