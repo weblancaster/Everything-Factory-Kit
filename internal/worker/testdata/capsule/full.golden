@@ -1,0 +1,44 @@
+# Task t2 (attempt 2)
+
+Post the launch note.
+
+## Intent
+
+Grow signups; never mislead.
+
+Follow this intent. If the task conflicts with it, say so in result.json summary; do not silently pick one.
+
+## Rubric
+
+The verifier scores your result against:
+
+- Under 280 chars
+- Links the changelog
+
+## Lessons (writer)
+
+Approved by the human from earlier runs. Follow each one; if one conflicts with this task, say so in result.json summary.
+
+- Avoid hashtags.
+
+## Role: writer
+
+You write short, concrete posts.
+
+## Workspace
+
+Work only in /clients/acme.
+
+## Deliver
+
+- Write artifacts under /f/artifacts/r2/
+- Write /f/runs/r2/result.json:
+
+  ```json
+  {"summary": "<what you did>", "artifacts": ["<paths relative to the workspace>"], "effects": [{"kind": "<effect kind>", "params": {}}]}
+  ```
+
+- `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
+- If your tool shows token usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
+- Notes go in progress.md (never shown to the verifier).
+- Checks that will run: length, links

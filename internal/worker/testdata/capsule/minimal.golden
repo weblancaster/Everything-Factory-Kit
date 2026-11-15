@@ -1,0 +1,22 @@
+# Task t1 (attempt 1)
+
+Add a health endpoint.
+
+## Role: engineer
+
+## Workspace
+
+Work only in /repo.
+
+## Deliver
+
+- Write artifacts under /repo/.factory/artifacts/r1/
+- Write /repo/.factory/runs/r1/result.json:
+
+  ```json
+  {"summary": "<what you did>", "artifacts": ["<paths relative to the workspace>"], "effects": [{"kind": "<effect kind>", "params": {}}]}
+  ```
+
+- `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
+- If your tool shows token usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
+- Notes go in progress.md (never shown to the verifier).

@@ -1,0 +1,37 @@
+package worker
+
+import (
+	"bytes"
+	_ "embed"
+	"text/template"
+)
+
+//go:embed capsule.md.tmpl
+var capsuleTmpl string
+
+var capsuleT = template.Must(template.New("capsule").Parse(capsuleTmpl))
+
+// Capsule is everything a worker is told for one run. Rendered to <run_dir>/capsule.md.
+type Capsule struct {
+	TaskID       string
+	Attempt      int
+	Description  string
+	Intent       string   // excerpt of the user's intent; empty = section omitted
+	Rubric       []string // what the verifier will score
+	Lessons      []string // human-approved lessons for this role
+	Role         string
+	RoleBody     string
+	Workspace    string
+	ArtifactsDir string
+	ResultPath   string
+	Checks       []string
+}
+
+// Render executes the capsule template.
+func (c Capsule) Render() ([]byte, error) {
+	var b bytes.Buffer
+	if err := capsuleT.Execute(&b, c); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}

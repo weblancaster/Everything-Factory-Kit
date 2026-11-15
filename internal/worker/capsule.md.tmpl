@@ -1,0 +1,55 @@
+# Task {{.TaskID}} (attempt {{.Attempt}})
+
+{{.Description}}
+{{- if .Intent}}
+
+## Intent
+
+{{.Intent}}
+
+Follow this intent. If the task conflicts with it, say so in result.json summary; do not silently pick one.
+{{- end}}
+{{- if .Rubric}}
+
+## Rubric
+
+The verifier scores your result against:
+{{range .Rubric}}
+- {{.}}
+{{- end}}
+{{- end}}
+{{- if .Lessons}}
+
+## Lessons ({{.Role}})
+
+Approved by the human from earlier runs. Follow each one; if one conflicts with this task, say so in result.json summary.
+{{range .Lessons}}
+- {{.}}
+{{- end}}
+{{- end}}
+
+## Role: {{.Role}}
+{{- if .RoleBody}}
+
+{{.RoleBody}}
+{{- end}}
+
+## Workspace
+
+Work only in {{.Workspace}}.
+
+## Deliver
+
+- Write artifacts under {{.ArtifactsDir}}/
+- Write {{.ResultPath}}:
+
+  ```json
+  {"summary": "<what you did>", "artifacts": ["<paths relative to the workspace>"], "effects": [{"kind": "<effect kind>", "params": {}}]}
+  ```
+
+- `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
+- If your tool shows token usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
+- Notes go in progress.md (never shown to the verifier).
+{{- if .Checks}}
+- Checks that will run: {{range $i, $c := .Checks}}{{if $i}}, {{end}}{{$c}}{{end}}
+{{- end}}
