@@ -12,6 +12,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 )
 
@@ -49,7 +50,13 @@ type SecretSource interface {
 	Get(name string) (string, error)
 }
 
-type Registry struct{ kinds map[string]Kind }
+type Registry struct {
+	kinds map[string]Kind
+	// Blobs stores param bodies (the log keeps only params_sha256).
+	Blobs eventlog.Blobs
+	// Env is passed to executors and reconcilers. Secrets live here, never in worker env.
+	Env ExecEnv
+}
 
 func NewRegistry() *Registry { return &Registry{kinds: map[string]Kind{}} }
 

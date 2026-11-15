@@ -33,6 +33,8 @@ var remediations = map[string]string{
 	"EFFECT_INVALID":         "Fix the effect params to match the kind's schema.",
 	"APPROVAL_REQUIRED":      "Run `efk pending` and approve the item.",
 	"APPROVAL_FROM_WORKER":   "Run approval from a human terminal or chat, not from a worker run.",
+	"EFFECT_IN_FLIGHT":       "Another process is executing this effect; wait, or restart the daemon so Recover reconciles it.",
+	"EFFECT_FAILED":          "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
 
 // Write prints err as JSON to w and returns the process exit code.
