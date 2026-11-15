@@ -1,0 +1,233 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/harness"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
+)
+
+// Next implements the minimal M4b `efk next --role R`: claim the oldest queued task of that role
+// (recording the config record + worker token sha on `claimed`), write its capsule, and run the
+// role's harness (or command) once. Submit/verify and the full work loop are M5.
+func Next(reg *effect.Registry) VerbFunc {
+	return func(args []string, out, errw io.Writer) error {
+		e := &cfgEnv{reg: reg}
+		fs := flag.NewFlagSet("next", flag.ContinueOnError)
+		fs.SetOutput(errw)
+		e.flags(fs)
+		role := fs.String("role", "", "role to claim work for")
+		timeout := fs.Duration("timeout", 30*time.Minute, "worker wall clock")
+		if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *role == "" {
+			return efkerr.New("USAGE", "efk next --role R [--dir D] [--config F] [--set k=v] [--timeout 30m]")
+		}
+		ctx := context.Background()
+		file, applied, appliedSHA, err := e.load(ctx)
+		if err != nil {
+			return err
+		}
+		ov, err := config.ParseOverrides(e.sets, os.Environ(), file)
+		if err != nil {
+			return err
+		}
+		printOverrides(errw, ov)
+		warnPending(errw, file, applied)
+		eff, _, err := config.Effective(file, applied, ov)
+		if err != nil {
+			return err
+		}
+		r, ok := eff.Roles[*role]
+		if !ok {
+			return efkerr.New("ROLE_NOT_FOUND", fmt.Sprintf("no role %q in the effective config", *role))
+		}
+		if (r.Harness == "") == (r.Command == "") {
+			return efkerr.New("WORKER_NO_COMMAND", fmt.Sprintf("roles.%s needs exactly one of harness or command (applied)", *role))
+		}
+		root, err := filepath.Abs(".")
+		if err != nil {
+			return err
+		}
+		dir, _ := filepath.Abs(e.dir)
+		tok, tokSHA, err := worker.MintToken()
+		if err != nil {
+			return err
+		}
+		var task *board.Task
+		runID := newRunID()
+		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
+		s := e.store()
+		err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+			task = oldestQueued(tx.Board, *role)
+			if task == nil {
+				return nil
+			}
+			d, err := config.ClaimFields(eff, appliedSHA, ov, *role, e.blobs())
+			if err != nil {
+				return err
+			}
+			d.TaskID, d.RunID, d.WorkerTokenSHA256, d.Workspace = task.TaskID, runID, tokSHA, root
+			_, err = tx.Emit("claimed", d)
+			return err
+		})
+		_ = s.Close(ctx)
+		if err != nil {
+			return err
+		}
+		if task == nil {
+			return writeJSON(out, map[string]any{"claimed": nil})
+		}
+		res, err := spawn(ctx, e, r, task, runID, runDir, artDir, root, tok, *timeout)
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, map[string]any{"run_id": runID, "task_id": task.TaskID, "code": res.Code, "timed_out": res.TimedOut})
+	}
+}
+
+func oldestQueued(b board.Board, role string) *board.Task {
+	var ids []string
+	for id, t := range b.Tasks {
+		if t.Status == board.StatusQueued && t.Role == role {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	sort.Strings(ids)
+	t := *b.Tasks[ids[0]]
+	return &t
+}
+
+func newRunID() string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return "r-" + time.Now().UTC().Format("20060102T150405") + "-" + hex.EncodeToString(b)
+}
+
+// spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,
+// interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN.
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, runDir, artDir, root, tok string, timeout time.Duration) (worker.Result, error) {
+	for _, d := range []string{runDir, artDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return worker.Result{}, err
+		}
+	}
+	capsulePath := filepath.Join(runDir, "capsule.md")
+	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: "Task " + t.TaskID + ".", Role: t.Role,
+		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json")}.Render()
+	if err != nil {
+		return worker.Result{}, err
+	}
+	if err := os.WriteFile(capsulePath, body, 0o644); err != nil {
+		return worker.Result{}, err
+	}
+	cfg, err := config.Load(e.file(), e.opts())
+	if err != nil {
+		return worker.Result{}, err
+	}
+	kinds := e.opts().Kinds
+	env, err := worker.Env(os.Environ(), r.EnvAllow, config.WorkerSecrets(cfg, kinds),
+		map[string]string{"EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok})
+	if err != nil {
+		return worker.Result{}, err
+	}
+	spec := worker.Spec{Dir: root, Env: env, Timeout: timeout}
+	if r.Harness != "" {
+		a, err := harness.Get(r.Harness)
+		if err != nil {
+			return worker.Result{}, err
+		}
+		sp, err := a.Build(harness.Invocation{Model: r.Model, Effort: r.Effort, CapsulePath: capsulePath, RunDir: runDir, Workspace: root})
+		if err != nil {
+			return worker.Result{}, err
+		}
+		for p, b := range sp.Files {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				return worker.Result{}, err
+			}
+			if err := os.WriteFile(p, b, 0o600); err != nil {
+				return worker.Result{}, err
+			}
+		}
+		spec.Argv = resolve(sp.Argv, env)
+	} else {
+		spec.Shell = worker.Interpolate(r.Command, worker.Vars{CapsulePath: capsulePath, RunDir: runDir, ArtifactsDir: artDir, Root: root, Model: r.Model})
+	}
+	logf, err := os.OpenFile(filepath.Join(runDir, "worker.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return worker.Result{}, err
+	}
+	defer func() { _ = logf.Close() }()
+	spec.Log = logf
+	return worker.Run(ctx, spec)
+}
+
+// resolve looks argv[0] up on the worker's PATH (exec uses the parent's PATH otherwise).
+func resolve(argv, env []string) []string {
+	path := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v
+		}
+	}
+	for _, d := range filepath.SplitList(path) {
+		p := filepath.Join(d, argv[0])
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+			return append([]string{p}, argv[1:]...)
+		}
+	}
+	return argv
+}
+
+// Runs implements `efk runs --by model`: claimed runs counted per model, one JSON line each.
+func Runs(args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("runs", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	dir := fs.String("dir", ".factory", "factory state dir")
+	by := fs.String("by", "", "group by: model")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *by != "model" {
+		return efkerr.New("USAGE", "efk runs --by model [--dir D]")
+	}
+	counts := map[string]int{}
+	err := eventlog.ReadFrom(context.Background(), filepath.Join(filepath.Clean(*dir), "events.jsonl"), 0, "", func(ev eventlog.Event, _ int64) error {
+		if ev.Type == "claimed" {
+			var d eventlog.RunData
+			if err := json.Unmarshal(ev.Data, &d); err == nil {
+				counts[d.Model]++
+			}
+		}
+		return nil
+	})
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	models := make([]string, 0, len(counts))
+	for m := range counts {
+		models = append(models, m)
+	}
+	sort.Strings(models)
+	for _, m := range models {
+		if err := writeJSON(out, map[string]any{"model": m, "runs": counts[m]}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
