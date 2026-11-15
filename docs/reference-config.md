@@ -31,4 +31,4 @@
 | `roles.*.skills` | array of string | operational |  | Skills placed in the capsule. |
 | `roles.*.stage` | string | safety |  | Stage this role works in (PLAN, PRODUCE, VERIFY, RELEASE…). |
 | `roles.*.tools` | array of string | safety |  | Tools/MCPs wired into the worker. |
-| `tools.gh` | string | operational | gh | Path to the gh CLI. |
+| `tools.gh` | string | safety | gh | Path to the gh CLI. Safety: it runs effects with their secrets. |

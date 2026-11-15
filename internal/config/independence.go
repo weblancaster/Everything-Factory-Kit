@@ -9,14 +9,41 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ModelFamily is the vendor family of a model id: last path segment, up to the first '-' or '.'
-// ("github-copilot/claude-sonnet-5.5" → "claude"). Port of src/model-family.ts.
+// ModelFamily is the vendor family of a model id, found by vendor tokens anywhere in the id
+// ("bedrock/anthropic.claude-sonnet-4" and "github-copilot/claude-sonnet-5.5" → "anthropic").
+// Unknown ids return "" and Semantic treats them as not independent (fail closed).
 func ModelFamily(model string) string {
-	tail := strings.ToLower(model[strings.LastIndex(model, "/")+1:])
-	if i := strings.IndexAny(tail, "-."); i > 0 {
-		return tail[:i]
+	toks := strings.FieldsFunc(strings.ToLower(model), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	for _, t := range toks {
+		for _, v := range vendors {
+			if v.match(t) {
+				return v.family
+			}
+		}
 	}
-	return tail
+	return ""
+}
+
+var openaiO = regexp.MustCompile(`^o\d+$`)
+
+var vendors = []struct {
+	family string
+	match  func(tok string) bool
+}{
+	{"anthropic", func(t string) bool { return t == "anthropic" || strings.HasPrefix(t, "claude") }},
+	{"openai", func(t string) bool {
+		return t == "openai" || strings.HasPrefix(t, "gpt") || t == "chatgpt" || t == "codex" || openaiO.MatchString(t)
+	}},
+	{"google", func(t string) bool {
+		return t == "google" || strings.HasPrefix(t, "gemini") || strings.HasPrefix(t, "gemma")
+	}},
+	{"meta", func(t string) bool { return t == "meta" || strings.HasPrefix(t, "llama") }},
+	{"mistral", func(t string) bool { return t == "mistral" || t == "mistralai" || t == "mixtral" || t == "codestral" }},
+	{"deepseek", func(t string) bool { return strings.HasPrefix(t, "deepseek") }},
+	{"qwen", func(t string) bool { return strings.HasPrefix(t, "qwen") || t == "alibaba" }},
+	{"xai", func(t string) bool { return t == "xai" || strings.HasPrefix(t, "grok") }},
 }
 
 var modelInCommand = regexp.MustCompile(`(^|\s)(--model|-m)(\s|=)|\{model\}`)
@@ -70,6 +97,8 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 			probs = append(probs, Problem{"CONFIG_INVALID", line("/roles/" + id + "/checks"), fmt.Sprintf("roles.%s.checks: no role %q", id, r.Checks)})
 		case r.Model == "" || checked.Model == "":
 			probs = append(probs, Problem{"CONFIG_CHECKER_NOT_INDEPENDENT", line("/roles/" + id + "/checks"), fmt.Sprintf("roles.%s checks %s but a model is unset; independence can't be proven", id, r.Checks)})
+		case ModelFamily(r.Model) == "" || ModelFamily(checked.Model) == "":
+			probs = append(probs, Problem{"CONFIG_CHECKER_NOT_INDEPENDENT", line("/roles/" + id + "/model"), fmt.Sprintf("roles.%s (%s) checks %s (%s): unknown model family; independence can't be proven", id, r.Model, r.Checks, checked.Model)})
 		case ModelFamily(r.Model) == ModelFamily(checked.Model):
 			probs = append(probs, Problem{"CONFIG_CHECKER_NOT_INDEPENDENT", line("/roles/" + id + "/model"), fmt.Sprintf("roles.%s (%s) checks %s (%s): same model family %q", id, r.Model, r.Checks, checked.Model, ModelFamily(r.Model))})
 		}

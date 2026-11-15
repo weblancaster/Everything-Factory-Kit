@@ -84,7 +84,7 @@ func TestSemanticCodes(t *testing.T) {
 }
 
 func TestModelFamily(t *testing.T) {
-	for in, want := range map[string]string{"github-copilot/claude-sonnet-5.5": "claude", "gpt-5.3-codex": "gpt", "o3": "o3"} {
+	for in, want := range map[string]string{"github-copilot/claude-sonnet-5.5": "anthropic", "gpt-5.3-codex": "openai", "o3": "openai"} {
 		if got := ModelFamily(in); got != want {
 			t.Errorf("%s: %s", in, got)
 		}

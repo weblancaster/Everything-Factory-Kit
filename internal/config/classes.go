@@ -16,10 +16,7 @@ func Class(path string, c *Config) string {
 	for _, p := range parts {
 		n = n.sub(p)
 		if n == nil {
-			if class == "" {
-				return Safety
-			}
-			break
+			return Safety // unknown, or segments past a scalar leaf (review #296-6)
 		}
 		if n.Class != "" {
 			class = n.Class

@@ -18,9 +18,9 @@ func TestClass(t *testing.T) {
 		"retries.backoff":            Operational,
 		"policies.trade.max_usd":     Safety,
 		"effects.git.merge_pr":       Safety,
-		"tools.gh":                   Operational,
+		"tools.gh":                   Safety, // review #296-4
 		"nope.key":                   Safety,
-		"limits.lock_wait_ms.nested": Operational,
+		"limits.lock_wait_ms.nested": Safety, // review #296-6
 	} {
 		if got := Class(path, c); got != want {
 			t.Errorf("%s: got %s want %s", path, got, want)

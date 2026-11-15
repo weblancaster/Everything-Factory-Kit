@@ -121,8 +121,29 @@ func Effective(file, applied *Config, ov []Override) (*Config, Sources, error) {
 		set(m, strings.Split(o.Path, "."), o.Value)
 		src[o.Path] = o.Source
 	}
+	// Overrides are re-validated as a whole: schema bounds (review #296-3) and checker
+	// independence on the merged config (review #296-1), never just on the file.
+	if len(ov) > 0 {
+		if probs := schemaProblemsValue(m); len(probs) > 0 {
+			return nil, nil, problemsErr("effective config", probs)
+		}
+	}
 	c, err := fromTree(m)
-	return c, src, err
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(ov) > 0 {
+		var ind []Problem
+		for _, p := range Semantic(c, nil, Options{}) {
+			if p.Code == "CONFIG_CHECKER_NOT_INDEPENDENT" {
+				ind = append(ind, p)
+			}
+		}
+		if len(ind) > 0 {
+			return nil, nil, problemsErr("effective config", ind)
+		}
+	}
+	return c, src, nil
 }
 
 // checkers returns a config whose roles mark every role that is a checker in any of cs, so a

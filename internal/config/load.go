@@ -156,6 +156,13 @@ func schemaProblems(top *yaml.Node) []Problem {
 	if err := top.Decode(&v); err != nil {
 		return []Problem{{Code: "CONFIG_INVALID", Line: top.Line, Msg: err.Error()}}
 	}
+	return validateValue(v, top)
+}
+
+// schemaProblemsValue validates an already-decoded tree (e.g. the merged effective config).
+func schemaProblemsValue(v any) []Problem { return validateValue(v, nil) }
+
+func validateValue(v any, top *yaml.Node) []Problem {
 	inst, err := toJSON(v)
 	if err != nil {
 		return []Problem{{Code: "CONFIG_INVALID", Msg: err.Error()}}
@@ -182,7 +189,11 @@ func schemaProblems(top *yaml.Node) []Problem {
 		if key != "" {
 			msg = key + ": " + msg
 		}
-		probs = append(probs, Problem{Code: "CONFIG_INVALID", Line: lineAt(top, u.InstanceLocation), Msg: msg})
+		ln := 0
+		if top != nil {
+			ln = lineAt(top, u.InstanceLocation)
+		}
+		probs = append(probs, Problem{Code: "CONFIG_INVALID", Line: ln, Msg: msg})
 	}
 	return probs
 }

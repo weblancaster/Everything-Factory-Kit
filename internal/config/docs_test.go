@@ -28,7 +28,7 @@ func TestDocs(t *testing.T) {
 	}
 	b, err := os.ReadFile("../../docs/reference-config.md")
 	if err != nil || string(b) != d {
-		t.Fatal("docs/reference-config.md is stale: run `go run ./cmd/efk config docs > docs/reference-config.md`")
+		t.Fatal("docs/reference-config.md is stale: run `EFK_UPDATE_DOCS=1 go test ./internal/config -run TestDocs`")
 	}
 }
 

@@ -86,7 +86,7 @@
       "additionalProperties": false,
       "description": "Tool paths.",
       "properties": {
-        "gh": {"type": "string", "default": "gh", "description": "Path to the gh CLI.", "x-efk-class": "operational"}
+        "gh": {"type": "string", "default": "gh", "description": "Path to the gh CLI. Safety: it runs effects with their secrets.", "x-efk-class": "safety"}
       }
     },
     "paths": {
