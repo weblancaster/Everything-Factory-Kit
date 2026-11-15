@@ -1,0 +1,50 @@
+// Package efkerr is EFK's error contract: one JSON object on stderr and a stable exit code.
+package efkerr
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+)
+
+type Error struct {
+	Code        string `json:"error_code"`
+	Message     string `json:"message"`
+	Remediation string `json:"remediation"`
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func New(code, msg string) *Error {
+	return &Error{Code: code, Message: msg, Remediation: remediations[code]}
+}
+
+var exitCodes = map[string]int{"BOARD_LOCKED": 75, "UNKNOWN_VERB": 2, "USAGE": 2}
+
+var remediations = map[string]string{
+	"BOARD_LOCKED":           "Wait and retry; the lock is released automatically when the holder exits.",
+	"UNKNOWN_VERB":           "Run `efk --help` for the list of verbs.",
+	"USAGE":                  "Run `efk <verb> --help`.",
+	"EVENT_LOG_CORRUPT":      "Restore .factory/events.jsonl from backup; mutations are refused until it verifies.",
+	"EVENT_LOG_TAMPERED":     "The hash chain is broken. Run `efk verify-log` to find the first bad seq; restore from backup.",
+	"STATE_VERSION_CONFLICT": "Re-read the board and retry.",
+	"POLICY_DENIED":          "The effect broke a policy limit. Read the reasons; change the proposal, not the policy.",
+	"EFFECT_UNKNOWN":         "Use an effect kind registered by an enabled pack (`efk effects`).",
+	"EFFECT_INVALID":         "Fix the effect params to match the kind's schema.",
+	"APPROVAL_REQUIRED":      "Run `efk pending` and approve the item.",
+	"APPROVAL_FROM_WORKER":   "Run approval from a human terminal or chat, not from a worker run.",
+}
+
+// Write prints err as JSON to w and returns the process exit code.
+func Write(w io.Writer, err error) int {
+	var e *Error
+	if !errors.As(err, &e) {
+		e = &Error{Code: "INTERNAL", Message: err.Error(), Remediation: "Re-run with EFK_DEBUG=1 and file an issue."}
+	}
+	b, _ := json.Marshal(e)
+	_, _ = w.Write(append(b, '\n'))
+	if c, ok := exitCodes[e.Code]; ok {
+		return c
+	}
+	return 1
+}
