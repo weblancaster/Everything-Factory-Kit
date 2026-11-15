@@ -339,3 +339,35 @@ func TestClaimedRecordsWorkerTokenSHA(t *testing.T) {
 		t.Fatal(b.Tasks["t1"])
 	}
 }
+
+func TestLegacyMovesOnlyForImporter(t *testing.T) {
+	rows := []struct{ from, typ, want string }{
+		{StatusVerifiedPass, "requeued", StatusQueued},
+		{StatusVerifiedPass, "blocked", StatusBlocked},
+		{StatusVerifiedPass, "blocked_human", StatusBlockedHuman},
+		{StatusVerifiedPass, "submitted", StatusSubmitted},
+		{StatusBlocked, "verified_pass", StatusVerifiedPass},
+	}
+	for _, r := range rows {
+		e := ev(5, r.typ, task("t1"))
+		if _, err := Reduce(boardWithTask(r.from, 1), e); err == nil {
+			t.Errorf("%s from %s allowed for a live actor", r.typ, r.from)
+		}
+		e.Actor = eventlog.Actor{Kind: "system", ID: ImportActorID}
+		nb, err := Reduce(boardWithTask(r.from, 1), e)
+		if err != nil || nb.Tasks["t1"].Status != r.want {
+			t.Errorf("import %s from %s: %v", r.typ, r.from, err)
+		}
+	}
+	// plan re-added after approval (v2 plan_revised) only for the importer
+	b := New()
+	b.Plans["p"] = &Plan{PlanID: "p", Status: "approved"}
+	e := ev(6, "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "p"}})
+	if _, err := Reduce(b, e); err == nil {
+		t.Error("re-add approved plan allowed live")
+	}
+	e.Actor = eventlog.Actor{Kind: "system", ID: ImportActorID}
+	if nb, err := Reduce(b, e); err != nil || nb.Plans["p"].Status != "draft" {
+		t.Errorf("import re-add: %v", err)
+	}
+}
