@@ -1,0 +1,84 @@
+package eventlog
+
+import "encoding/json"
+
+// Payloads: every field omitempty; large text is stored as *_sha256 with the body in Blobs.
+
+type TaskRef struct {
+	PlanID    string `json:"plan_id,omitempty"`
+	TaskID    string `json:"task_id,omitempty"`
+	RunID     string `json:"run_id,omitempty"`
+	LineageID string `json:"lineage_id,omitempty"`
+	Role      string `json:"role,omitempty"`
+	Stage     string `json:"stage,omitempty"`
+	Tier      string `json:"tier,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Attempt   int    `json:"attempt,omitempty"`
+}
+
+type EffectData struct {
+	TaskRef
+	EffectID     string          `json:"effect_id,omitempty"`
+	Kind         string          `json:"kind,omitempty"`
+	ParamsSHA256 string          `json:"params_sha256,omitempty"`
+	Reasons      []string        `json:"reasons,omitempty"`
+	Outcome      json.RawMessage `json:"outcome,omitempty"`
+	NeedsYes     bool            `json:"needs_yes,omitempty"`
+	Attempting   bool            `json:"attempting,omitempty"`
+}
+
+type PlanData struct {
+	TaskRef
+	PlanSHA256     string `json:"plan_sha256,omitempty"`
+	ApprovedVia    string `json:"approved_via,omitempty"`
+	Quote          string `json:"quote,omitempty"`
+	QuoteSHA256    string `json:"quote_sha256,omitempty"`
+	Autonomous     bool   `json:"autonomous,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	ReviewVerdict  string `json:"review_verdict,omitempty"`
+	ReviewedSHA256 string `json:"reviewed_sha256,omitempty"`
+	ReviewerModel  string `json:"reviewer_model,omitempty"`
+	NoteCount      int    `json:"note_count,omitempty"`
+}
+
+type RunData struct {
+	TaskRef
+	ContractSHA256  string  `json:"contract_sha256,omitempty"`
+	ArtifactsSHA256 string  `json:"artifacts_sha256,omitempty"`
+	Harness         string  `json:"harness,omitempty"`
+	Model           string  `json:"model,omitempty"`
+	GateStatus      string  `json:"gate_status,omitempty"`
+	ErrorCode       string  `json:"error_code,omitempty"`
+	DurationMS      int64   `json:"duration_ms,omitempty"`
+	InputTokens     int64   `json:"input_tokens,omitempty"`
+	OutputTokens    int64   `json:"output_tokens,omitempty"`
+	CostUSD         float64 `json:"cost_usd,omitempty"`
+	// MaxAttempts is copied from the applied config on verified_fail so replay never depends on today's config (M4).
+	MaxAttempts int `json:"max_attempts,omitempty"`
+}
+
+type KitData struct {
+	ItemID string `json:"item_id,omitempty"`
+	Type   string `json:"type,omitempty"`
+	Stage  string `json:"stage,omitempty"`
+	Trust  string `json:"trust,omitempty"`
+	Source string `json:"source,omitempty"`
+}
+
+type CandidateData struct {
+	CandidateID string  `json:"candidate_id,omitempty"`
+	TargetKind  string  `json:"target_kind,omitempty"` // "agent"|"skill"|"strategy"|"question"
+	TargetID    string  `json:"target_id,omitempty"`
+	FromSHA256  string  `json:"from_sha256,omitempty"`
+	ToSHA256    string  `json:"to_sha256,omitempty"`
+	Metric      string  `json:"metric,omitempty"`
+	Baseline    float64 `json:"baseline,omitempty"`
+	Score       float64 `json:"score,omitempty"`
+	N           int     `json:"n,omitempty"`
+}
+
+// KillswitchData carries the reason for killswitch_engaged / killswitch_released.
+type KillswitchData struct {
+	Reason string `json:"reason,omitempty"`
+}
