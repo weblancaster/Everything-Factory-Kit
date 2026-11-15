@@ -1,0 +1,283 @@
+package cli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/gate"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
+)
+
+// Result is what a worker writes to $EFK_RUN_DIR/result.json before `efk submit`.
+type Result struct {
+	Summary   string          `json:"summary"`
+	Artifacts []string        `json:"artifacts,omitempty"`
+	PR        *PRRef          `json:"pr,omitempty"`
+	Usage     json.RawMessage `json:"usage,omitempty"`
+}
+
+// PRRef is the pull request the worker opened and pushed (push is worker-side).
+type PRRef struct {
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	HeadSHA string `json:"head_sha"`
+}
+
+func dirFlag(fs *flag.FlagSet) *string { return fs.String("dir", ".factory", "factory state dir") }
+
+// Submit implements `efk submit` (worker only): validate result.json, record submitted.
+func Submit(args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	dir := dirFlag(fs)
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return efkerr.New("USAGE", "efk submit [--dir D] (run by the worker, with EFK_WORKER_TOKEN)")
+	}
+	tok := os.Getenv("EFK_WORKER_TOKEN")
+	if tok == "" {
+		return efkerr.New("WORKER_TOKEN_REQUIRED", "efk submit is run by a worker; EFK_WORKER_TOKEN is not set")
+	}
+	ctx := context.Background()
+	s := store.Open(filepath.Clean(*dir), store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	sha := worker.TokenSHA(tok)
+	var failure error
+	var res map[string]any
+	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		var t *board.Task
+		for _, c := range tx.Board.Tasks {
+			if c.WorkerTokenSHA256 == sha && c.Status == board.StatusClaimed {
+				t = c
+			}
+		}
+		if t == nil {
+			return efkerr.New("TASK_NOT_CLAIMED", "no claimed task holds this worker token")
+		}
+		ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
+		raw, r, verr := readResult(filepath.Join(filepath.Clean(*dir), "runs", t.RunID, "result.json"))
+		if verr != nil {
+			failure = verr
+			_, err := tx.Emit("result_invalid", eventlog.RunData{TaskRef: ref, ErrorCode: "RESULT_INVALID"})
+			return err
+		}
+		sum := sha256.Sum256(raw)
+		h := hex.EncodeToString(sum[:])
+		res = map[string]any{"task_id": t.TaskID, "run_id": t.RunID, "artifacts_sha256": h, "summary": r.Summary}
+		_, err := tx.Emit("submitted", eventlog.RunData{TaskRef: ref, ArtifactsSHA256: h})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if failure != nil {
+		return failure
+	}
+	return writeJSON(out, res)
+}
+
+// readResult returns the canonical (re-marshalled) bytes of a valid result.json.
+func readResult(p string) ([]byte, Result, error) {
+	var r Result
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, r, efkerr.New("RESULT_INVALID", "read "+p+": "+err.Error())
+	}
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return nil, r, efkerr.New("RESULT_INVALID", p+": "+err.Error())
+	}
+	if strings.TrimSpace(r.Summary) == "" {
+		return nil, r, efkerr.New("RESULT_INVALID", p+": summary is required")
+	}
+	c, _ := json.Marshal(r)
+	return c, r, nil
+}
+
+// LoadResult reads the result.json of a run (used by release).
+func LoadResult(dir, runID string) (Result, error) {
+	_, r, err := readResult(filepath.Join(filepath.Clean(dir), "runs", runID, "result.json"))
+	return r, err
+}
+
+// Verify implements `efk verify <task> [--base-dir D]`: EFK runs the applied gates (never the
+// worker) and records verified_pass / verified_fail{max_attempts} or blocked{BASELINE_RED}.
+func Verify(reg *effect.Registry) VerbFunc {
+	return func(args []string, out, errw io.Writer) error {
+		e := &cfgEnv{reg: reg}
+		fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+		fs.SetOutput(errw)
+		e.flags(fs)
+		baseDir := fs.String("base-dir", "", "clean checkout of the base branch, for the baseline gate run")
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return efkerr.New("USAGE", "efk verify <task_id> [--base-dir D] [--dir D]")
+		}
+		id := args[0]
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+			return efkerr.New("USAGE", "efk verify <task_id> [--base-dir D] [--dir D]")
+		}
+		if os.Getenv("EFK_WORKER_TOKEN") != "" {
+			return efkerr.New("VERIFY_FROM_WORKER", "a worker cannot verify its own (or any) task")
+		}
+		ctx := context.Background()
+		file, applied, _, err := e.load(ctx)
+		if err != nil {
+			return err
+		}
+		eff, _, err := config.Effective(file, applied, nil)
+		if err != nil {
+			return err
+		}
+		s := e.store()
+		defer func() { _ = s.Close(ctx) }()
+		b, err := s.Board(ctx)
+		if err != nil {
+			return err
+		}
+		t := b.Tasks[id]
+		if t == nil {
+			return efkerr.New("TASK_NOT_FOUND", "no task "+id)
+		}
+		if t.Status != board.StatusSubmitted {
+			return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s, verify needs submitted", id, t.Status))
+		}
+		ws := t.Workspace
+		if ws == "" {
+			ws, _ = filepath.Abs(".")
+		}
+		spec := gate.Spec{Commands: eff.Gates.Commands, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
+			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
+		ref := eventlog.TaskRef{TaskID: id, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
+		emit := func(typ string, d eventlog.RunData) error {
+			v := b.StateVersion
+			return s.Mutate(ctx, store.Meta{Actor: actor(ctx, s), ExpectVersion: &v}, func(tx *store.Tx) error {
+				_, err := tx.Emit(typ, d)
+				return err
+			})
+		}
+		gs := ""
+		if *baseDir != "" {
+			spec.Dir = *baseDir
+			br, err := gate.Run(ctx, spec)
+			if err != nil {
+				return err
+			}
+			if !br.OK() {
+				if eff.Gates.BaselineRed != "allow" {
+					if err := emit("blocked", eventlog.RunData{TaskRef: ref, ErrorCode: "BASELINE_RED", GateStatus: "baseline_red"}); err != nil {
+						return err
+					}
+					return efkerr.New("BASELINE_RED", "gates already fail on the base: "+strings.Join(br.Failed, ", "))
+				}
+				spec.Skip, gs = br.Failed, "baseline_red"
+			}
+		}
+		spec.Dir = ws
+		r, err := gate.Run(ctx, spec)
+		if err != nil {
+			return err
+		}
+		if r.OK() {
+			if gs == "" {
+				gs = "pass"
+			}
+			if err := emit("verified_pass", eventlog.RunData{TaskRef: ref, GateStatus: gs}); err != nil {
+				return err
+			}
+		} else {
+			if err := emit("verified_fail", eventlog.RunData{TaskRef: ref, GateStatus: "fail", ErrorCode: "GATE_FAILED", MaxAttempts: eff.Retries.MaxAttempts}); err != nil {
+				return err
+			}
+		}
+		return writeJSON(out, map[string]any{"task_id": id, "failed": r.Failed, "skipped": r.Skipped, "codes": r.Codes})
+	}
+}
+
+func gateEnv() []string {
+	var env []string
+	for _, k := range []string{"PATH", "HOME", "TMPDIR", "LANG"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
+var taskVerbs = map[string]struct {
+	event string
+	from  []string
+	human bool
+}{
+	"requeue": {"requeued", []string{board.StatusVerifiedFail, board.StatusBlocked}, false},
+	"unblock": {"unblocked", []string{board.StatusBlocked, board.StatusBlockedHuman}, true},
+	"cancel":  {"task_cancelled", []string{board.StatusQueued, board.StatusClaimed, board.StatusSubmitted, board.StatusVerifiedFail, board.StatusBlocked, board.StatusBlockedHuman}, true},
+}
+
+// TaskVerb implements `efk requeue|unblock|cancel <task> [--reason R]`.
+func TaskVerb(name string) VerbFunc {
+	v := taskVerbs[name]
+	return func(args []string, out, errw io.Writer) error {
+		fs := flag.NewFlagSet(name, flag.ContinueOnError)
+		fs.SetOutput(errw)
+		dir := dirFlag(fs)
+		usage := efkerr.New("USAGE", "efk "+name+" <task_id> [--dir D]")
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return usage
+		}
+		id := args[0]
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+			return usage
+		}
+		if v.human && os.Getenv("EFK_WORKER_TOKEN") != "" {
+			return efkerr.New("WORKER_FORBIDDEN", "efk "+name+" is not available to workers")
+		}
+		ctx := context.Background()
+		s := store.Open(filepath.Clean(*dir), store.Options{})
+		defer func() { _ = s.Close(ctx) }()
+		err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+			t := tx.Board.Tasks[id]
+			if t == nil {
+				return efkerr.New("TASK_NOT_FOUND", "no task "+id)
+			}
+			if !slices.Contains(v.from, t.Status) {
+				return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s; %s needs one of %s", id, t.Status, name, strings.Join(v.from, ", ")))
+			}
+			_, err := tx.Emit(v.event, eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: t.RunID}})
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, map[string]string{"task_id": id, "event": v.event})
+	}
+}
+
+// Board implements `efk board`: the derived board as JSON.
+func Board(args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("board", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	dir := dirFlag(fs)
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return efkerr.New("USAGE", "efk board [--dir D]")
+	}
+	b, err := store.Open(filepath.Clean(*dir), store.Options{}).Board(context.Background())
+	if err != nil {
+		return err
+	}
+	return writeJSON(out, b)
+}
