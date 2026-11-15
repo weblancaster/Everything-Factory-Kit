@@ -12,27 +12,17 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 )
 
-type Reversibility int
+// Reversibility is owned by policy (so policy need not import effect); aliased here.
+type Reversibility = policy.Reversibility
 
 const (
-	Reversible Reversibility = iota
-	Irreversible
-	Financial
+	Reversible   = policy.Reversible
+	Irreversible = policy.Irreversible
+	Financial    = policy.Financial
 )
-
-func (r Reversibility) String() string {
-	switch r {
-	case Reversible:
-		return "reversible"
-	case Irreversible:
-		return "irreversible"
-	case Financial:
-		return "financial"
-	}
-	return fmt.Sprintf("reversibility(%d)", int(r))
-}
 
 type Kind struct {
 	Name          string
