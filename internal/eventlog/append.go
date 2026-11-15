@@ -12,6 +12,16 @@ import (
 // Append seals e after prevHash and appends one fsynced line. Caller holds the store lock.
 // It returns the new file size (the offset after e).
 func Append(ctx context.Context, path string, e *Event, prevHash string) (int64, error) {
+	return appendLine(ctx, path, e, prevHash, true)
+}
+
+// AppendNoSync is Append without the fsync. Benchmarks only: the store reaches it
+// solely through an unexported option that only its tests can set.
+func AppendNoSync(ctx context.Context, path string, e *Event, prevHash string) (int64, error) {
+	return appendLine(ctx, path, e, prevHash, false)
+}
+
+func appendLine(ctx context.Context, path string, e *Event, prevHash string, sync bool) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -36,8 +46,10 @@ func Append(ctx context.Context, path string, e *Event, prevHash string) (int64,
 	if _, err := f.Write(append(b, '\n')); err != nil {
 		return 0, err
 	}
-	if err := f.Sync(); err != nil {
-		return 0, err
+	if sync {
+		if err := f.Sync(); err != nil {
+			return 0, err
+		}
 	}
 	st, err := f.Stat()
 	if err != nil {

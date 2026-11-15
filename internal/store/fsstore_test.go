@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -55,21 +56,77 @@ func TestMutateAndBoard(t *testing.T) {
 	}
 }
 
-func TestReadsAreIncremental(t *testing.T) {
+func TestReadsPerMutationBounded(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	var read int64
+	var maxRead, total int64
 	for i := 0; i < 1000; i++ {
 		s := Open(dir, Options{}) // new store each time = new CLI process
 		if err := s.Mutate(ctx, Meta{Actor: human}, queue(fmt.Sprint("t", i))); err != nil {
 			t.Fatal(err)
 		}
-		read += s.BytesRead()
+		r := s.BytesRead()
+		total += r
+		maxRead = max(maxRead, r)
 	}
 	st, _ := os.Stat(filepath.Join(dir, "events.jsonl"))
-	t.Logf("log %d bytes, read %d bytes over 1000 mutations", st.Size(), read)
-	if read >= 2*st.Size() {
-		t.Fatalf("read %d >= 2x log %d", read, st.Size())
+	t.Logf("log %d bytes; re-read max %d bytes/mutation, total %d over 1000 fresh-store mutations", st.Size(), maxRead, total)
+	if maxRead > snapshotMaxBytes {
+		t.Fatalf("max re-read %d > %d", maxRead, snapshotMaxBytes)
+	}
+}
+
+func TestSnapshotCadenceAndClose(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := Open(dir, Options{})
+	snapSeq := func() uint64 {
+		st, _ := os.Stat(filepath.Join(dir, "events.jsonl"))
+		snap, _ := LoadSnapshot(dir, st.Size())
+		return snap.Seq
+	}
+	for i := 0; i < snapshotEveryEvents-1; i++ {
+		_ = s.Mutate(ctx, Meta{Actor: human}, queue(fmt.Sprint("t", i)))
+	}
+	if got := snapSeq(); got != 0 {
+		t.Fatalf("snapshot at %d before cadence", got)
+	}
+	_ = s.Mutate(ctx, Meta{Actor: human}, queue("last"))
+	if got := snapSeq(); got != snapshotEveryEvents {
+		t.Fatalf("snapshot seq %d, want %d", got, snapshotEveryEvents)
+	}
+	_ = s.Mutate(ctx, Meta{Actor: human}, queue("tail"))
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapSeq(); got != snapshotEveryEvents+1 {
+		t.Fatalf("after Close snapshot seq %d", got)
+	}
+	fresh := Open(dir, Options{})
+	b, err := fresh.Board(ctx)
+	if err != nil || len(b.Tasks) != snapshotEveryEvents+1 || fresh.BytesRead() != 0 {
+		t.Fatalf("%v tasks=%d read=%d", err, len(b.Tasks), fresh.BytesRead())
+	}
+}
+
+func TestSnapshotByteBound(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := Open(dir, Options{noSync: true})
+	big := strings.Repeat("x", 64<<10) // ~64 KB per event → byte bound hits before 256 events
+	n := 0
+	for ; n < 40; n++ {
+		if err := s.Mutate(ctx, Meta{Actor: human}, func(tx *Tx) error {
+			_, err := tx.Emit("task_queued", eventlog.TaskRef{TaskID: fmt.Sprint("t", n), PlanID: big})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, _ := os.Stat(filepath.Join(dir, "events.jsonl"))
+	snap, _ := LoadSnapshot(dir, st.Size())
+	if snap.Seq == 0 || st.Size()-snap.Offset >= snapshotMaxBytes {
+		t.Fatalf("snap seq %d, tail %d bytes", snap.Seq, st.Size()-snap.Offset)
 	}
 }
 
@@ -245,35 +302,33 @@ func seedLog(tb testing.TB, dir string, n int) {
 	_ = f.Close()
 }
 
-// BenchmarkMutateAt100k: one mutation (fresh store = fresh CLI process) against a log of 100,000 events.
-func BenchmarkMutateAt100k(b *testing.B) {
+func benchMutate(b *testing.B, o Options, fresh bool) {
 	ctx := context.Background()
 	dir := b.TempDir()
 	seedLog(b, dir, 100000)
-	if err := Open(dir, Options{}).Mutate(ctx, Meta{Actor: human}, queue("warm")); err != nil {
-		b.Fatal(err)
-	}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if err := Open(dir, Options{}).Mutate(ctx, Meta{Actor: human}, queue(fmt.Sprint("n", i))); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-// BenchmarkMutateAt100kWarm: same, reusing one store (daemon).
-func BenchmarkMutateAt100kWarm(b *testing.B) {
-	ctx := context.Background()
-	dir := b.TempDir()
-	seedLog(b, dir, 100000)
-	s := Open(dir, Options{})
+	s := Open(dir, o)
 	if err := s.Mutate(ctx, Meta{Actor: human}, queue("warm")); err != nil {
 		b.Fatal(err)
 	}
+	if err := s.Close(ctx); err != nil { // clean shutdown → snapshot at head
+		b.Fatal(err)
+	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		if fresh {
+			s = Open(dir, o)
+		}
 		if err := s.Mutate(ctx, Meta{Actor: human}, queue(fmt.Sprint("n", i))); err != nil {
 			b.Fatal(err)
 		}
 	}
 }
+
+// BenchmarkMutateAt100k: long-lived store (daemon) against a 100,000-event log, with the fsync.
+func BenchmarkMutateAt100k(b *testing.B) { benchMutate(b, Options{}, false) }
+
+// BenchmarkMutateAt100kNoFsync: same, excluding the single per-event fsync. Budget < 5 ms/op.
+func BenchmarkMutateAt100kNoFsync(b *testing.B) { benchMutate(b, Options{noSync: true}, false) }
+
+// BenchmarkMutateAt100kCold: fresh store per op (short CLI call: snapshot load + ≤1 MB tail).
+func BenchmarkMutateAt100kCold(b *testing.B) { benchMutate(b, Options{}, true) }

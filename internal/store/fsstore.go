@@ -19,7 +19,18 @@ import (
 type Options struct {
 	// ClaimTTL expires claims older than this at the start of every Mutate. 0 disables the sweep.
 	ClaimTTL time.Duration
+
+	// noSync skips the per-event fsync. Unexported on purpose: only this package's
+	// benchmarks set it, to report mutation cost without the one fsync.
+	noSync bool
 }
+
+// Snapshot cadence: save when the tail since the last snapshot reaches either bound,
+// and on Close. A fresh process therefore re-reads at most ~snapshotMaxBytes.
+const (
+	snapshotEveryEvents = 256
+	snapshotMaxBytes    = 1 << 20
+)
 
 // FSStore keeps events.jsonl, snapshot.json and board.lock in Dir.
 type FSStore struct {
@@ -28,7 +39,8 @@ type FSStore struct {
 
 	mu        sync.Mutex
 	cache     *Snapshot // board at cache.Offset; owned by this store
-	lastSaved uint64
+	lastSaved uint64    // seq of the last saved/loaded snapshot
+	savedOff  int64     // log offset of that snapshot
 	bytesRead int64
 }
 
@@ -69,7 +81,7 @@ func (s *FSStore) catchUp(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		s.cache, s.lastSaved = &snap, snap.Seq
+		s.cache, s.lastSaved, s.savedOff = &snap, snap.Seq, snap.Offset
 	}
 	c := s.cache
 	err = eventlog.ReadFrom(ctx, s.logPath(), c.Offset, c.Hash, func(e eventlog.Event, next int64) error {
@@ -169,7 +181,11 @@ func (s *FSStore) Mutate(ctx context.Context, m Meta, fn func(tx *Tx) error) err
 		if err := board.Apply(&c.Board, e); err != nil { // atomic: board unchanged on error
 			return eventlog.Event{}, err
 		}
-		off, err := eventlog.Append(ctx, s.logPath(), &e, c.Hash)
+		appendFn := eventlog.Append
+		if s.opts.noSync {
+			appendFn = eventlog.AppendNoSync
+		}
+		off, err := appendFn(ctx, s.logPath(), &e, c.Hash)
 		if err != nil {
 			s.cache = nil // board is ahead of disk; reload next time
 			return eventlog.Event{}, err
@@ -220,13 +236,49 @@ func (s *FSStore) sweepClaims(now time.Time, emitAs func(eventlog.Actor, string,
 	return nil
 }
 
-// maybeSave writes a snapshot when events were appended. A failed save only costs
-// a longer replay next time, so its error is ignored.
+// maybeSave writes a snapshot once the unsnapshotted tail reaches snapshotEveryEvents
+// events or snapshotMaxBytes bytes. A failed save only costs a longer replay next
+// time, so its error is ignored. Caller holds s.mu.
 func (s *FSStore) maybeSave() {
-	if s.cache.Seq == s.lastSaved {
+	if s.cache.Seq-s.lastSaved < snapshotEveryEvents && s.cache.Offset-s.savedOff < snapshotMaxBytes {
+		return
+	}
+	s.save()
+}
+
+func (s *FSStore) save() {
+	if s.cache == nil || s.cache.Seq == s.lastSaved {
 		return
 	}
 	if SaveSnapshot(s.Dir, *s.cache) == nil {
-		s.lastSaved = s.cache.Seq
+		s.lastSaved, s.savedOff = s.cache.Seq, s.cache.Offset
 	}
+}
+
+// Close saves a snapshot of any unsnapshotted tail (clean shutdown). It takes the
+// board lock so it never writes a snapshot behind another process's appends.
+func (s *FSStore) Close(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cache == nil || s.cache.Seq == s.lastSaved {
+		return nil
+	}
+	lctx, cancel := context.WithTimeout(ctx, lockWait())
+	l, err := lock.Acquire(lctx, filepath.Join(s.Dir, "board.lock"))
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer l.Release()
+	if err := s.catchUp(ctx); err != nil {
+		return err
+	}
+	if s.cache.Seq == s.lastSaved {
+		return nil
+	}
+	if err := SaveSnapshot(s.Dir, *s.cache); err != nil {
+		return err
+	}
+	s.lastSaved, s.savedOff = s.cache.Seq, s.cache.Offset
+	return nil
 }
