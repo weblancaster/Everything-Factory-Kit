@@ -72,6 +72,12 @@ func listEffects(out io.Writer) error {
 // claimed event recorded that token's sha256, else "unknown-worker". EFK_RUN_ID alone also marks
 // an agent. Otherwise human. See internal/approve for the honest limit of this check.
 func actor(ctx context.Context, s store.Store) eventlog.Actor {
+	a := baseActor(ctx, s)
+	a.Model, a.Harness = identity(os.Stderr)
+	return a
+}
+
+func baseActor(ctx context.Context, s store.Store) eventlog.Actor {
 	if tok := os.Getenv("EFK_WORKER_TOKEN"); tok != "" {
 		a := eventlog.Actor{Kind: "agent", ID: "unknown-worker"}
 		if b, err := s.Board(ctx); err == nil {

@@ -86,7 +86,7 @@ func TestNextSpawnsHarnessWithClaimRecord(t *testing.T) {
 	if !strings.Contains(string(argv), "--model\ngithub-copilot/gpt-5.3-codex\n--thinking\nhigh\n") {
 		t.Fatalf("argv %s", argv)
 	}
-	if strings.Contains(string(env), "merge-secret") || strings.Contains(string(env), "OTHER_SECRET") || !strings.Contains(string(env), "EFK_RUN_ID="+res.RunID) {
+	if strings.Contains(string(env), "merge-secret") || strings.Contains(string(env), "OTHER_SECRET") || !strings.Contains(string(env), "EFK_RUN_ID="+res.RunID) || !strings.Contains(string(env), "EFK_ACTOR_HARNESS=pi") {
 		t.Fatalf("env %s", env)
 	}
 	var tok string

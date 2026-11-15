@@ -145,7 +145,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, 
 	}
 	kinds := e.opts().Kinds
 	env, err := worker.Env(os.Environ(), r.EnvAllow, config.WorkerSecrets(cfg, kinds),
-		map[string]string{"EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok})
+		map[string]string{"EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
 	if err != nil {
 		return worker.Result{}, err
 	}
