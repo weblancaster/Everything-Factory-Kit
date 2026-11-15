@@ -136,15 +136,15 @@ func Approve(reg *effect.Registry) VerbFunc {
 		if err := fs.Parse(args[1:]); err != nil {
 			return efkerr.New("USAGE", err.Error())
 		}
-		who := actor()
-		self := strings.TrimSpace(*justify) != ""
-		if self && who.Kind != "agent" {
-			return efkerr.New("USAGE", "--justify is for agents approving their own effect; a human approves with --confirm <token> from `efk pending`")
-		}
 		id := strings.TrimPrefix(args[0], "effect:")
 		ctx := context.Background()
 		s := e.store()
 		defer func() { _ = s.Close(ctx) }()
+		who := actor(ctx, s)
+		self := strings.TrimSpace(*justify) != ""
+		if self && who.Kind != "agent" {
+			return efkerr.New("USAGE", "--justify is for agents approving their own effect; a human approves with --confirm <token> from `efk pending`")
+		}
 		blobs := e.blobs()
 		var seq uint64
 		var proof eventlog.Approval
@@ -268,7 +268,7 @@ func Apply(reg *effect.Registry) VerbFunc {
 		defer func() { _ = s.Close(ctx) }()
 		blobs := e.blobs()
 		var res map[string]any
-		err = s.Mutate(ctx, store.Meta{Actor: actor()}, func(tx *store.Tx) error {
+		err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 			applied, err := config.AppliedAt(tx.Board.ConfigSHA256, blobs)
 			if err != nil {
 				return err

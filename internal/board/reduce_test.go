@@ -328,3 +328,14 @@ func TestAgentSelfApproval(t *testing.T) {
 		t.Fatal("self approval from a human actor accepted")
 	}
 }
+
+func TestClaimedRecordsWorkerTokenSHA(t *testing.T) {
+	b := boardWithTask(StatusQueued, 0)
+	d := eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t1", RunID: "r1"}, WorkerTokenSHA256: "abc"}
+	if err := Apply(&b, ev(1, "claimed", d)); err != nil {
+		t.Fatal(err)
+	}
+	if b.Tasks["t1"].WorkerTokenSHA256 != "abc" {
+		t.Fatal(b.Tasks["t1"])
+	}
+}

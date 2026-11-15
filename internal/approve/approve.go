@@ -11,6 +11,16 @@
 // self-approval on) is a human act. Caller audit (ppid, parent name, tty path) makes a forged
 // human yes visible after the fact. A Touch ID / OS-auth gate for apply and killswitch off is a
 // planned future item.
+//
+// Worker credential (M4b): every worker is spawned with EFK_WORKER_TOKEN, a per-run random token
+// whose sha256 is recorded on its `claimed` event. Any caller presenting a worker token is an
+// agent and is refused (APPROVAL_FROM_WORKER) regardless of TTY or quote; EFK_RUN_ID is refused
+// too. A human yes = no worker token AND (a real terminal OR --quote).
+//
+// Honest limit: a worker runs as the same OS user. One that unsets its own EFK_WORKER_TOKEN and
+// EFK_RUN_ID and invents a --quote is not stopped by this process. The real fix is OS-level
+// separation (workers as a different user or in a sandbox that can't reach approvals) — a future
+// item, not built.
 package approve
 
 import (
@@ -71,7 +81,7 @@ func (l Local) Approve(_ context.Context, r Request, in Input) (eventlog.Approva
 	if tty == nil {
 		tty = stdinTTY
 	}
-	if getenv("EFK_RUN_ID") != "" {
+	if getenv("EFK_WORKER_TOKEN") != "" || getenv("EFK_RUN_ID") != "" {
 		return eventlog.Approval{}, efkerr.New("APPROVAL_FROM_WORKER", fmt.Sprintf("%s: approval is refused from a worker run", r.What))
 	}
 	quote := strings.TrimSpace(in.Quote)

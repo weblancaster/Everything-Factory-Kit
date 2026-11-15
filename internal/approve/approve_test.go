@@ -61,6 +61,25 @@ func TestLocal(t *testing.T) {
 	}
 }
 
+func TestWorkerTokenRefusedRegardless(t *testing.T) {
+	req := Request{ID: "config", What: "config change", Content: []byte("v1")}
+	tok := Token(req.Content)
+	worker := func(k string) string {
+		if k == "EFK_WORKER_TOKEN" {
+			return "abc"
+		}
+		return ""
+	}
+	for _, tty := range []bool{true, false} {
+		tty := tty
+		_, err := Local{worker, func() bool { return tty }, nil}.Approve(context.Background(), req, Input{tok, "the human said yes"})
+		var e *efkerr.Error
+		if !errors.As(err, &e) || e.Code != "APPROVAL_FROM_WORKER" {
+			t.Fatalf("tty=%v: %v", tty, err)
+		}
+	}
+}
+
 func TestDevNullIsNotATTY(t *testing.T) {
 	f, err := os.Open(os.DevNull)
 	if err != nil {

@@ -60,6 +60,8 @@ type RunData struct {
 	ConfigSHA256  string   `json:"config_sha256,omitempty"`
 	AppliedSHA256 string   `json:"applied_sha256,omitempty"`
 	Overrides     []string `json:"overrides,omitempty"`
+	// WorkerTokenSHA256 is the sha256 of the per-run EFK_WORKER_TOKEN (M4b); the token itself is never logged.
+	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
 	// MaxAttempts is copied from the applied config on verified_fail so replay never depends on today's config (M4).
 	MaxAttempts int `json:"max_attempts,omitempty"`
 }

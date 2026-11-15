@@ -273,21 +273,21 @@ func selfRig(t *testing.T, cfg string, rev effect.Reversibility) *effect.Registr
 const why = "tests pass, the checker approved and this only relabels an issue"
 
 var (
-	worker = map[string]string{"EFK_RUN_ID": "r1", "EFK_MODEL": "openai/gpt-6"}
-	human  = map[string]string{"EFK_RUN_ID": "", "EFK_MODEL": ""}
+	workerEnv = map[string]string{"EFK_RUN_ID": "r1", "EFK_MODEL": "openai/gpt-6"}
+	human     = map[string]string{"EFK_RUN_ID": "", "EFK_MODEL": ""}
 )
 
 // User decision 2026-11-15: an agent self-approves a reversible effect with a justification.
 func TestSelfApproveReversible(t *testing.T) {
 	selfRig(t, cfgV1, effect.Reversible)
-	c, out, e := run(t, worker, "approve", "effect:e1", "--justify", why)
+	c, out, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why)
 	if c != 0 || !strings.Contains(out, `"approved_via":"self"`) {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
-	if c, _, e := run(t, worker, "approve", "effect:e2", "--justify", why); c == 0 || !strings.Contains(e, "JUSTIFICATION_REUSED") {
+	if c, _, e := run(t, workerEnv, "approve", "effect:e2", "--justify", why); c == 0 || !strings.Contains(e, "JUSTIFICATION_REUSED") {
 		t.Fatalf("reuse: %s", e)
 	}
-	if c, _, e := run(t, worker, "approve", "effect:e2", "--justify", "fine"); c == 0 || !strings.Contains(e, "JUSTIFICATION_TOO_SHORT") {
+	if c, _, e := run(t, workerEnv, "approve", "effect:e2", "--justify", "fine"); c == 0 || !strings.Contains(e, "JUSTIFICATION_TOO_SHORT") {
 		t.Fatalf("short: %s", e)
 	}
 	if c, _, e := run(t, human, "approve", "effect:e2", "--justify", why+" again"); c == 0 || !strings.Contains(e, "USAGE") {
@@ -310,28 +310,28 @@ func TestSelfApproveReversible(t *testing.T) {
 // Self-approval of irreversible/financial is off by default and only `efk apply` turns it on.
 func TestSelfApproveIrreversibleNeedsApply(t *testing.T) {
 	selfRig(t, cfgV1+"approvals:\n  self_approve: {irreversible: true}\n", effect.Irreversible)
-	if c, _, e := run(t, worker, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
 		t.Fatalf("file alone must not enable it: %s", e)
 	}
 	tok := token(t, "config")
 	if c, _, e := run(t, human, "apply", "--confirm", tok, "--quote", "apply it"); c != 0 {
 		t.Fatal(e)
 	}
-	if c, out, e := run(t, worker, "approve", "effect:e1", "--justify", why); c != 0 {
+	if c, out, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c != 0 {
 		t.Fatalf("%s %s", out, e)
 	}
 }
 
 func TestSelfApproveFinancialPerKindOverride(t *testing.T) {
 	selfRig(t, cfgV1+"effects:\n  k: {self_approve: \"true\"}\n", effect.Financial)
-	if c, _, e := run(t, worker, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
 		t.Fatalf("%s", e)
 	}
 	tok := token(t, "config")
 	if c, _, e := run(t, human, "apply", "--confirm", tok, "--quote", "apply it"); c != 0 {
 		t.Fatal(e)
 	}
-	if c, _, e := run(t, worker, "approve", "effect:e1", "--justify", why); c != 0 {
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c != 0 {
 		t.Fatal(e)
 	}
 }
@@ -342,7 +342,7 @@ func TestSelfApprovedStillPolicyChecked(t *testing.T) {
 	_ = reg
 	tok := token(t, "config")
 	_, _, _ = run(t, human, "apply", "--confirm", tok, "--quote", "apply it")
-	if c, _, e := run(t, worker, "approve", "effect:e1", "--justify", why); c != 0 {
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c != 0 {
 		t.Fatal(e)
 	}
 	s := store.Open(".factory", store.Options{})

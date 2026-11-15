@@ -14,6 +14,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
 // Effects lists the registered effect kinds and their reversibility, one JSON object per line.
@@ -67,8 +68,22 @@ func listEffects(out io.Writer) error {
 	return nil
 }
 
-// actor is the caller. A worker run (EFK_RUN_ID set by the runtime) is an agent; otherwise human.
-func actor() eventlog.Actor {
+// actor is the caller. A caller presenting EFK_WORKER_TOKEN is an agent: its id is the run whose
+// claimed event recorded that token's sha256, else "unknown-worker". EFK_RUN_ID alone also marks
+// an agent. Otherwise human. See internal/approve for the honest limit of this check.
+func actor(ctx context.Context, s store.Store) eventlog.Actor {
+	if tok := os.Getenv("EFK_WORKER_TOKEN"); tok != "" {
+		a := eventlog.Actor{Kind: "agent", ID: "unknown-worker"}
+		if b, err := s.Board(ctx); err == nil {
+			sha := worker.TokenSHA(tok)
+			for _, t := range b.Tasks {
+				if t.WorkerTokenSHA256 == sha && t.RunID != "" {
+					a.ID = t.RunID
+				}
+			}
+		}
+		return a
+	}
 	if id := os.Getenv("EFK_RUN_ID"); id != "" {
 		return eventlog.Actor{Kind: "agent", ID: id}
 	}
@@ -102,7 +117,7 @@ func Killswitch(args []string, out, errw io.Writer) error {
 	ctx := context.Background()
 	defer func() { _ = s.Close(ctx) }()
 	var seq uint64
-	if err := s.Mutate(ctx, store.Meta{Actor: actor()}, func(tx *store.Tx) error {
+	if err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 		typ, data := "killswitch_engaged", eventlog.KillswitchData{Reason: *reason}
 		if mode == "off" {
 			if !tx.Board.Killswitch {
