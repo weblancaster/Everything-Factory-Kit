@@ -34,6 +34,7 @@ var remediations = map[string]string{
 	"APPROVAL_REQUIRED":      "Run `efk pending` and approve the item.",
 	"APPROVAL_FROM_WORKER":   "Run approval from a human terminal or chat, not from a worker run.",
 	"EFFECT_IN_FLIGHT":       "Another process is executing this effect; wait, or restart the daemon so Recover reconciles it.",
+	"SECRET_NOT_FOUND":       "Store it with `security add-generic-password -s efk -a <name> -w` (macOS) or `secret-tool store --label efk service efk name <name>` (Linux), or set it in the daemon's env.",
 	"EFFECT_FAILED":          "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
 
