@@ -65,6 +65,8 @@ var remediations = map[string]string{
 	"ILLEGAL_TRANSITION":             "Check the task's status with `efk board`; the verb does not apply from that status.",
 	"BASELINE_RED":                   "The gates fail on the base branch already. Fix main first, then `efk unblock <task>`; or have a human set gates.baseline_red: allow via efk apply.",
 	"GATE_FAILED":                    "Read the gate output in the verify log, fix the change, and resubmit (efk requeue).",
+	"DISK_LOW":                       "Free disk space (old runs/ and artifacts/ dirs, build caches) or lower limits.min_free_disk_mb.",
+	"WORKER_GONE":                    "The worker process died without submitting; the task was requeued.",
 	"WORKER_NO_COMMAND":              "Set exactly one of roles.<id>.harness or roles.<id>.command, then `efk apply`.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }

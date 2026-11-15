@@ -25,5 +25,6 @@ func main() {
 	cli.Register("unblock", cli.TaskVerb("unblock"))
 	cli.Register("cancel", cli.TaskVerb("cancel"))
 	cli.Register("board", cli.Board)
+	cli.Register("sweep", cli.Sweep)
 	os.Exit(cli.Run(os.Args, os.Stdout, os.Stderr))
 }
