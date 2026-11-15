@@ -1,0 +1,11 @@
+[
+  "codex",
+  "exec",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--skip-git-repo-check",
+  "--model",
+  "gpt-5.3-codex",
+  "-c",
+  "model_reasoning_effort=\"high\"",
+  "Read the file /f/runs/r1/capsule.md and follow it exactly. Write result.json where it says, then stop."
+]

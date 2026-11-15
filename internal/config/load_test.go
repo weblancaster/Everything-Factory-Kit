@@ -71,6 +71,8 @@ func TestSemanticCodes(t *testing.T) {
 		"CONFIG_INVALID":                 "roles:\n  r: {checks: ghost, model: x}\n",
 		"CONFIG_MODEL_IN_COMMAND":        "roles:\n  e: {command: \"pi --model gpt-5\"}\n",
 		"EFFECT_UNKNOWN":                 "effects:\n  social.post: {enabled: true}\n",
+		"HARNESS_UNKNOWN":                "roles:\n  e: {harness: cursor}\n",
+		"HARNESS_MODEL_UNKNOWN":          "roles:\n  e: {harness: codex, model: claude-opus}\n",
 		"EFFECT_SECRET_IN_WORKER_ENV":    "effects:\n  git.merge_pr: {enabled: true}\nroles:\n  e: {env_allow: [PATH, GH_MERGE_TOKEN]}\n",
 	} {
 		_, err := Parse("efk.yaml", []byte(src), kinds)

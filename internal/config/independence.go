@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/harness"
 )
 
 // ModelFamily is the vendor family of a model id, found by vendor tokens anywhere in the id
@@ -80,6 +83,13 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 		for i, v := range r.EnvAllow {
 			if k, ok := secretOwner[v]; ok {
 				probs = append(probs, Problem{"EFFECT_SECRET_IN_WORKER_ENV", line(fmt.Sprintf("/roles/%s/env_allow/%d", id, i)), fmt.Sprintf("roles.%s.env_allow: %s is a secret of effect %s; workers never get effect secrets", id, v, k)})
+			}
+		}
+		if r.Harness != "" {
+			if a, err := harness.Get(r.Harness); err != nil {
+				probs = append(probs, Problem{"HARNESS_UNKNOWN", line("/roles/" + id + "/harness"), fmt.Sprintf("roles.%s.harness: %s", id, err.(*efkerr.Error).Message)})
+			} else if r.Model != "" && !a.KnownModel(r.Model) {
+				probs = append(probs, Problem{"HARNESS_MODEL_UNKNOWN", line("/roles/" + id + "/model"), fmt.Sprintf("roles.%s.model: %s is not a model %s can run", id, r.Model, r.Harness)})
 			}
 		}
 		if r.Checks == "" {

@@ -50,6 +50,9 @@ var remediations = map[string]string{
 	"APPROVAL_STALE":                 "The item changed since it was shown. Re-run `efk pending`, show the human the new item, and ask again.",
 	"KILLSWITCH_NOT_ENGAGED":         "Nothing to release; `efk killswitch on` engages it.",
 	"RUN_NOT_FOUND":                  "Check the run id; only runs claimed with a config record (M4+) can be shown.",
+	"HARNESS_UNKNOWN":                "Set roles.<id>.harness to one of: antigravity, claude-code, codex, hermes, pi.",
+	"HARNESS_MODEL_UNKNOWN":          "Pick a model this harness can run (e.g. claude-* for claude-code, gpt-*/o* for codex, provider/model for pi and hermes).",
+	"HARNESS_MCP_UNSUPPORTED":        "This harness has no per-run MCP flag; use claude-code, codex or pi for roles that need MCP servers.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
 

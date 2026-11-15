@@ -1,0 +1,10 @@
+[
+  "claude",
+  "-p",
+  "Read the file /f/runs/r1/capsule.md and follow it exactly. Write result.json where it says, then stop.",
+  "--dangerously-skip-permissions",
+  "--model",
+  "claude-sonnet-4.6",
+  "--effort",
+  "high"
+]
