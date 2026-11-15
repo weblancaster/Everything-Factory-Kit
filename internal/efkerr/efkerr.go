@@ -40,6 +40,7 @@ var remediations = map[string]string{
 	"CONFIG_CHECKER_NOT_INDEPENDENT": "Give the checker role a model from a different family than the role it checks, then `efk apply`.",
 	"CONFIG_MODEL_IN_COMMAND":        "Remove the model from roles.<id>.command and set roles.<id>.model instead.",
 	"EFFECT_SECRET_IN_WORKER_ENV":    "Remove the effect secret from roles.<id>.env_allow; only the kernel executor reads it.",
+	"CONFIG_OVERRIDE_FORBIDDEN":      "Only operational keys can be overridden; change safety keys in efk.yaml and run `efk apply`.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
 
