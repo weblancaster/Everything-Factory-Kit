@@ -106,8 +106,17 @@ loop:
 		}
 	}
 	killGroup(pgid, true) // stragglers that outlived the leader
+	// Drain output before closing: the group is dead, so the pipe hits EOF. Bound
+	// the wait in case a process escaped the group and still holds the pipe.
+	drained := make(chan struct{})
+	go func() { wg.Wait(); close(drained) }()
+	select {
+	case <-drained:
+	case <-time.After(2 * time.Second):
+		_ = outR.Close()
+		<-drained
+	}
 	_ = outR.Close()
-	wg.Wait()
 	var ee *exec.ExitError
 	switch {
 	case werr == nil:
