@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/approve"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
@@ -50,11 +51,11 @@ func actor() eventlog.Actor {
 }
 
 // killswitchUsage states plainly what the switch stops (review #295-8).
-const killswitchUsage = "efk killswitch on|off [--reason R] [--yes]: on denies every irreversible and financial effect " +
-	"(propose and execute); reversible effects still run"
+const killswitchUsage = "efk killswitch on [--reason R] | off --confirm <token> [--quote \"<human words>\"]: " +
+	"on denies every irreversible and financial effect (propose and execute); reversible effects still run"
 
-// Killswitch: `on` is allowed for any actor (stopping is always allowed); `off` needs a human
-// and explicit confirmation (--yes).
+// Killswitch: `on` is allowed for any actor (stopping is always allowed); `off` goes through
+// approve: the token from `efk pending` (bound to the engage event) plus a quote when not at a TTY.
 func Killswitch(args []string, out, errw io.Writer) error {
 	if len(args) == 0 || (args[0] != "on" && args[0] != "off") {
 		return efkerr.New("USAGE", killswitchUsage)
@@ -64,27 +65,27 @@ func Killswitch(args []string, out, errw io.Writer) error {
 	fs.SetOutput(errw)
 	dir := fs.String("dir", ".factory", "factory state dir")
 	reason := fs.String("reason", "", "why")
-	yes := fs.Bool("yes", false, "confirm releasing the killswitch (human only)")
+	confirm, quote := approvalFlags(fs)
 	if err := fs.Parse(args[1:]); err != nil {
 		return efkerr.New("USAGE", err.Error())
-	}
-	a := actor()
-	typ := "killswitch_engaged"
-	if mode == "off" {
-		if a.Kind != "human" {
-			return efkerr.New("APPROVAL_FROM_WORKER", "only a human can release the killswitch")
-		}
-		if !*yes {
-			return efkerr.New("APPROVAL_REQUIRED", "releasing the killswitch needs confirmation: re-run with --yes")
-		}
-		typ = "killswitch_released"
 	}
 	s := store.Open(filepath.Clean(*dir), store.Options{})
 	ctx := context.Background()
 	defer func() { _ = s.Close(ctx) }()
 	var seq uint64
-	if err := s.Mutate(ctx, store.Meta{Actor: a}, func(tx *store.Tx) error {
-		e, err := tx.Emit(typ, eventlog.KillswitchData{Reason: *reason})
+	if err := s.Mutate(ctx, store.Meta{Actor: actor()}, func(tx *store.Tx) error {
+		typ, data := "killswitch_engaged", eventlog.KillswitchData{Reason: *reason}
+		if mode == "off" {
+			if !tx.Board.Killswitch {
+				return efkerr.New("KILLSWITCH_NOT_ENGAGED", "the killswitch is not engaged")
+			}
+			proof, err := approver.Approve(ctx, killswitchItem(tx.Board).request(), approve.Input{Confirm: *confirm, Quote: *quote})
+			if err != nil {
+				return err
+			}
+			typ, data.Approval = "killswitch_released", proof
+		}
+		e, err := tx.Emit(typ, data)
 		seq = e.Seq
 		return err
 	}); err != nil {

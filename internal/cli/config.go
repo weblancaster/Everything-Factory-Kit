@@ -194,7 +194,7 @@ func Config(reg *effect.Registry) VerbFunc {
 // configAt prints the effective config recorded by the `claimed` event of run id.
 func configAt(ctx context.Context, e *cfgEnv, runID string, out io.Writer) error {
 	var sha string
-	err := eventlog.ReadFrom(ctx, filepath.Join(filepath.Clean(e.dir), "events.jsonl"), 0, "", func(ev eventlog.Event, _ int64) error {
+	err := eventlog.ReadFrom(ctx, filepath.Join(filepath.Clean(e.dir), "events.jsonl"), 0, "", 0, func(ev eventlog.Event, _ int64) error {
 		if ev.Type != "claimed" {
 			return nil
 		}

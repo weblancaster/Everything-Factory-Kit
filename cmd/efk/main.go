@@ -12,5 +12,9 @@ func main() {
 	cli.Register("verify-log", cli.VerifyLog)
 	cli.Register("effects", cli.Effects(effects))
 	cli.Register("killswitch", cli.Killswitch)
+	cli.Register("config", cli.Config(effects))
+	cli.Register("apply", cli.Apply(effects))
+	cli.Register("pending", cli.Pending(effects))
+	cli.Register("approve", cli.Approve)
 	os.Exit(cli.Run(os.Args, os.Stdout, os.Stderr))
 }

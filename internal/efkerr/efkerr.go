@@ -45,6 +45,8 @@ var remediations = map[string]string{
 	"APPROVAL_QUOTE_REQUIRED":        "Not at a terminal: pass --quote \"<the human's exact words>\" along with --confirm <token>.",
 	"APPROVAL_CONFIRM_REQUIRED":      "Run `efk pending`, show the human the item, and pass its --confirm <token>.",
 	"APPROVAL_STALE":                 "The item changed since it was shown. Re-run `efk pending`, show the human the new item, and ask again.",
+	"KILLSWITCH_NOT_ENGAGED":         "Nothing to release; `efk killswitch on` engages it.",
+	"RUN_NOT_FOUND":                  "Check the run id; only runs claimed with a config record (M4+) can be shown.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
 

@@ -47,20 +47,36 @@ func killswitch(t *testing.T) bool {
 
 func TestKillswitch(t *testing.T) {
 	t.Chdir(t.TempDir())
+	withTTY(t, false)
 	Register("killswitch", Killswitch)
+	Register("pending", Pending(effect.NewRegistry()))
 	worker := map[string]string{"EFK_RUN_ID": "r1"}
 	if c, _, e := run(t, worker, "killswitch", "on", "--reason", "drill"); c != 0 || !killswitch(t) {
 		t.Fatalf("worker on: %d %s", c, e) // stopping is always allowed, even for agents
 	}
-	if c, _, e := run(t, worker, "killswitch", "off", "--yes"); c == 0 || !strings.Contains(e, "APPROVAL_FROM_WORKER") || !killswitch(t) {
+	tok := token(t, "killswitch")
+	if c, _, e := run(t, worker, "killswitch", "off", "--confirm", tok, "--quote", "release"); c == 0 || !strings.Contains(e, "APPROVAL_FROM_WORKER") || !killswitch(t) {
 		t.Fatalf("worker off: %d %s", c, e)
 	}
 	t.Setenv("EFK_RUN_ID", "")
-	if c, _, e := run(t, nil, "killswitch", "off"); c == 0 || !strings.Contains(e, "APPROVAL_REQUIRED") || !killswitch(t) {
-		t.Fatalf("human off without --yes: %d %s", c, e)
+	if c, _, e := run(t, nil, "killswitch", "off", "--confirm", tok); c == 0 || !strings.Contains(e, "APPROVAL_QUOTE_REQUIRED") || !killswitch(t) {
+		t.Fatalf("non-tty off without quote: %d %s", c, e)
 	}
-	if c, _, e := run(t, nil, "killswitch", "off", "--yes"); c != 0 || killswitch(t) {
+	if c, _, e := run(t, nil, "killswitch", "off", "--yes"); c != 2 || !strings.Contains(e, "USAGE") {
+		t.Fatalf("--yes stopgap is gone: %d %s", c, e)
+	}
+	if c, _, e := run(t, nil, "killswitch", "off", "--confirm", "deadbeef", "--quote", "go"); c == 0 || !strings.Contains(e, "APPROVAL_STALE") {
+		t.Fatalf("stale: %d %s", c, e)
+	}
+	if c, _, e := run(t, nil, "killswitch", "off", "--confirm", tok, "--quote", "yes, release it"); c != 0 || killswitch(t) {
 		t.Fatalf("human off: %d %s", c, e)
+	}
+	if c, _, e := run(t, nil, "killswitch", "off", "--confirm", tok, "--quote", "again"); c == 0 || !strings.Contains(e, "KILLSWITCH_NOT_ENGAGED") {
+		t.Fatalf("%d %s", c, e)
+	}
+	run(t, nil, "killswitch", "on")
+	if tok2 := token(t, "killswitch"); tok2 == tok {
+		t.Fatal("a new engage must need a new token")
 	}
 	if c, _, e := run(t, nil, "killswitch", "sideways"); c != 2 || !strings.Contains(e, "USAGE") {
 		t.Fatalf("%d %s", c, e)
