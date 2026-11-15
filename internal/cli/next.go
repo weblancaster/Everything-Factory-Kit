@@ -207,7 +207,7 @@ func Runs(args []string, out, errw io.Writer) error {
 		return efkerr.New("USAGE", "efk runs --by model [--dir D]")
 	}
 	counts := map[string]int{}
-	err := eventlog.ReadFrom(context.Background(), filepath.Join(filepath.Clean(*dir), "events.jsonl"), 0, "", func(ev eventlog.Event, _ int64) error {
+	err := eventlog.ReadFrom(context.Background(), filepath.Join(filepath.Clean(*dir), "events.jsonl"), 0, "", 0, func(ev eventlog.Event, _ int64) error {
 		if ev.Type == "claimed" {
 			var d eventlog.RunData
 			if err := json.Unmarshal(ev.Data, &d); err == nil {
