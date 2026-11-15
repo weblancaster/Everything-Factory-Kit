@@ -1,0 +1,60 @@
+package approve
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+)
+
+func TestToken(t *testing.T) {
+	if Token([]byte("abc")) != "ba7816bf" {
+		t.Fatal(Token([]byte("abc")))
+	}
+}
+
+func TestLocal(t *testing.T) {
+	req := Request{ID: "config", What: "config change", Content: []byte("v1")}
+	tok := Token(req.Content)
+	env := func(run string) func(string) string {
+		return func(k string) string {
+			if k == "EFK_RUN_ID" {
+				return run
+			}
+			return ""
+		}
+	}
+	yes, no := func() bool { return true }, func() bool { return false }
+	cases := []struct {
+		name string
+		l    Local
+		in   Input
+		code string
+		via  string
+	}{
+		{"worker", Local{env("r1"), yes}, Input{tok, "ship it"}, "APPROVAL_FROM_WORKER", ""},
+		{"no tty no quote", Local{env(""), no}, Input{tok, ""}, "APPROVAL_QUOTE_REQUIRED", ""},
+		{"no tty blank quote", Local{env(""), no}, Input{tok, "   "}, "APPROVAL_QUOTE_REQUIRED", ""},
+		{"no confirm", Local{env(""), yes}, Input{"", ""}, "APPROVAL_CONFIRM_REQUIRED", ""},
+		{"stale", Local{env(""), yes}, Input{"deadbeef", ""}, "APPROVAL_STALE", ""},
+		{"tty", Local{env(""), yes}, Input{tok, ""}, "", "tty"},
+		{"chat", Local{env(""), no}, Input{" " + tok + " ", "yes, apply it"}, "", "chat"},
+	}
+	for _, c := range cases {
+		p, err := c.l.Approve(context.Background(), req, c.in)
+		var e *efkerr.Error
+		if c.code != "" {
+			if !errors.As(err, &e) || e.Code != c.code {
+				t.Errorf("%s: want %s got %v", c.name, c.code, err)
+			}
+			continue
+		}
+		if err != nil || p.ApprovedVia != c.via || p.Confirm != tok {
+			t.Errorf("%s: %v %+v", c.name, err, p)
+		}
+		if c.via == "chat" && (p.Quote != "yes, apply it" || len(p.QuoteSHA256) != 64) {
+			t.Errorf("chat proof: %+v", p)
+		}
+	}
+}

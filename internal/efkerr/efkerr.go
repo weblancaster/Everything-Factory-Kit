@@ -42,6 +42,9 @@ var remediations = map[string]string{
 	"EFFECT_SECRET_IN_WORKER_ENV":    "Remove the effect secret from roles.<id>.env_allow; only the kernel executor reads it.",
 	"CONFIG_OVERRIDE_FORBIDDEN":      "Only operational keys can be overridden; change safety keys in efk.yaml and run `efk apply`.",
 	"CONFIG_BASELINE_TAMPERED":       "The applied config blob no longer matches its hash. Restore .factory/blobs from backup, or re-run `efk apply` as a human.",
+	"APPROVAL_QUOTE_REQUIRED":        "Not at a terminal: pass --quote \"<the human's exact words>\" along with --confirm <token>.",
+	"APPROVAL_CONFIRM_REQUIRED":      "Run `efk pending`, show the human the item, and pass its --confirm <token>.",
+	"APPROVAL_STALE":                 "The item changed since it was shown. Re-run `efk pending`, show the human the new item, and ask again.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
 
