@@ -1,0 +1,121 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
+)
+
+func fakeGHBin(t *testing.T, script string) string {
+	t.Helper()
+	bin := t.TempDir()
+	rec := filepath.Join(bin, "rec")
+	sh := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + rec + "\nenv | grep GH_TOKEN >> " + rec + "\n" + script + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(sh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return rec
+}
+
+func releaseSetup(t *testing.T, tier string) {
+	t.Helper()
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n")
+	reg := effect.NewRegistry()
+	if err := sdlc.Register(reg, nil); err != nil {
+		t.Fatal(err)
+	}
+	Register("release", Release(reg, sdlc.PRGates{}))
+	Register("pending", Pending(reg))
+	seedClaimTier(t, "tok-1", tier)
+	writeResult(t, "r1", `{"summary":"s","pr":{"repo":"o/r","number":7,"head_sha":"abc123"}}`)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+		t.Fatal(e)
+	}
+	t.Setenv("EFK_WORKER_TOKEN", "")
+	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+}
+
+func TestReleaseMergesVerifiedTask(t *testing.T) {
+	releaseSetup(t, "AUTO")
+	rec := fakeGHBin(t, "exit 0")
+	t.Setenv("GH_MERGE_TOKEN", "merge-secret")
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "release", "t1"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
+		t.Fatalf("%d %s", c, e)
+	}
+	t.Setenv("EFK_WORKER_TOKEN", "")
+	c, out, e := run(t, nil, "release", "t1")
+	if c != 0 || !strings.Contains(out, `"status":"executed"`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if tk := task(t, "t1"); tk.Status != board.StatusReleased {
+		t.Fatalf("%+v", tk)
+	}
+	r, _ := os.ReadFile(rec)
+	if !strings.Contains(string(r), "--match-head-commit\nabc123") || !strings.Contains(string(r), "GH_TOKEN=merge-secret") {
+		t.Fatal(string(r))
+	}
+	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "ILLEGAL_TRANSITION") {
+		t.Fatalf("again: %d %s", c, e)
+	}
+}
+
+func TestReleaseRefusesUnverifiedAndNoPR(t *testing.T) {
+	workSetup(t, "")
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("release", Release(reg, sdlc.PRGates{}))
+	seedClaim(t, "tok-1")
+	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "ILLEGAL_TRANSITION") {
+		t.Fatalf("%d %s", c, e)
+	}
+	writeResult(t, "r1", `{"summary":"s"}`)
+	_, _, _ = run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit")
+	t.Setenv("EFK_WORKER_TOKEN", "")
+	_, _, _ = run(t, nil, "verify", "t1")
+	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "RESULT_NO_PR") {
+		t.Fatalf("%d %s", c, e)
+	}
+}
+
+func TestReleaseHumanTierNeedsYes(t *testing.T) {
+	releaseSetup(t, "HUMAN")
+	fakeGHBin(t, "exit 0")
+	t.Setenv("GH_MERGE_TOKEN", "m")
+	c, out, e := run(t, nil, "release", "t1")
+	if c == 0 || !strings.Contains(e, "APPROVAL_REQUIRED") {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	withTTY(t, true)
+	tok := token(t, "effect:merge-t1-a1")
+	if c, out, e := run(t, nil, "release", "t1", "--confirm", tok); c != 0 || task(t, "t1").Status != board.StatusReleased {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+}
+
+func seedClaimTier(t *testing.T, tok, tier string) {
+	t.Helper()
+	ctx := context.Background()
+	s := store.Open(".factory", store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	if err := s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "system", ID: "test"}}, func(tx *store.Tx) error {
+		if _, err := tx.Emit("task_queued", eventlog.TaskRef{TaskID: "t1", Role: "engineer", Tier: tier}); err != nil {
+			return err
+		}
+		_, err := tx.Emit("claimed", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t1", RunID: "r1"}, WorkerTokenSHA256: worker.TokenSHA(tok)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

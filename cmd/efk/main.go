@@ -5,10 +5,14 @@ import (
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/cli"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 )
 
 func main() {
-	effects := effect.NewRegistry() // packs register kinds here (M5+)
+	effects := effect.NewRegistry() // packs register kinds here
+	if err := sdlc.Register(effects, cli.AppliedExitCodes(".factory")); err != nil {
+		panic(err)
+	}
 	cli.Register("verify-log", cli.VerifyLog)
 	cli.Register("effects", cli.Effects(effects))
 	cli.Register("killswitch", cli.Killswitch)
@@ -26,5 +30,6 @@ func main() {
 	cli.Register("cancel", cli.TaskVerb("cancel"))
 	cli.Register("board", cli.Board)
 	cli.Register("sweep", cli.Sweep)
+	cli.Register("release", cli.Release(effects, sdlc.PRGates{}))
 	os.Exit(cli.Run(os.Args, os.Stdout, os.Stderr))
 }

@@ -65,10 +65,12 @@ var remediations = map[string]string{
 	"ILLEGAL_TRANSITION":             "Check the task's status with `efk board`; the verb does not apply from that status.",
 	"BASELINE_RED":                   "The gates fail on the base branch already. Fix main first, then `efk unblock <task>`; or have a human set gates.baseline_red: allow via efk apply.",
 	"GATES_EMPTY":                    "Add gates.commands (at least one that is green on the base) via efk apply; verify never passes with nothing run.",
-	"HEAD_MOVED":                     "Commit everything and stop changing the workspace while verify runs; the verified commit must be the PR head. Re-run efk verify.",
 	"GATE_FAILED":                    "Read the gate output in the verify log, fix the change, and resubmit (efk requeue).",
 	"DISK_LOW":                       "Free disk space (old runs/ and artifacts/ dirs, build caches) or lower limits.min_free_disk_mb.",
 	"WORKER_GONE":                    "The worker process died without submitting; the task was requeued.",
+	"MERGE_TOKEN_MISSING":            "Export GH_MERGE_TOKEN in EFK's own environment (the supervisor), never in a worker's env_allow.",
+	"HEAD_MOVED":                     "The PR or workspace head changed after verification (or the tree was dirty): commit everything, requeue the task so the new head is verified, then release again.",
+	"RESULT_NO_PR":                   "The worker must push its branch, open the PR and record pr {repo, number, head_sha} in result.json; requeue the task.",
 	"WORKER_NO_COMMAND":              "Set exactly one of roles.<id>.harness or roles.<id>.command, then `efk apply`.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }

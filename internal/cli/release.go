@@ -1,0 +1,135 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+)
+
+// MergeKind is the effect `efk release` proposes (registered by the sdlc pack).
+const MergeKind = "git.merge_pr"
+
+// envSecrets reads executor secrets from EFK's own environment (never a worker's).
+type envSecrets struct{}
+
+func (envSecrets) Get(n string) (string, error) {
+	if v := os.Getenv(n); v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("%s not set", n)
+}
+
+// Release implements `efk release <task> [--confirm T [--quote Q]]`: propose git.merge_pr for a
+// verified_pass task from the PR its worker recorded in result.json, bound to the verified
+// artifacts_sha256; a yes when the tier needs one; then execute through the effect pipeline.
+// effect_executed moves the task to released (reducer).
+func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
+	return func(args []string, out, errw io.Writer) error {
+		e := &cfgEnv{reg: reg}
+		fs := flag.NewFlagSet("release", flag.ContinueOnError)
+		fs.SetOutput(errw)
+		e.flags(fs)
+		confirm, quote := approvalFlags(fs)
+		usage := efkerr.New("USAGE", "efk release <task_id> [--confirm <token> [--quote \"<words>\"]] [--dir D]")
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return usage
+		}
+		id := args[0]
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+			return usage
+		}
+		if os.Getenv("EFK_WORKER_TOKEN") != "" {
+			return efkerr.New("WORKER_FORBIDDEN", "efk release is not available to workers (merge runs with EFK's token)")
+		}
+		if _, ok := reg.Get(MergeKind); !ok {
+			return efkerr.New("EFFECT_UNKNOWN", MergeKind+" is not registered (sdlc pack)")
+		}
+		ctx := context.Background()
+		reg.Blobs, reg.LockDir, reg.Env.Secrets = e.blobs(), filepath.Join(filepath.Clean(e.dir), "locks"), envSecrets{}
+		s := e.store()
+		defer func() { _ = s.Close(ctx) }()
+		b, err := s.Board(ctx)
+		if err != nil {
+			return err
+		}
+		t := b.Tasks[id]
+		if t == nil {
+			return efkerr.New("TASK_NOT_FOUND", "no task "+id)
+		}
+		if t.Status != board.StatusVerifiedPass {
+			return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s; release needs verified_pass", id, t.Status))
+		}
+		effectID := fmt.Sprintf("merge-%s-a%d", id, t.Attempt)
+		pol := &policy.Engine{}
+		for _, c := range checks {
+			pol.Add(c)
+		}
+		factsNow := func(ctx context.Context, nb board.Board) (policy.Facts, error) {
+			return policy.Facts{Board: nb, Now: time.Now()}, nil
+		}
+		m := store.Meta{Actor: actor(ctx, s)}
+		if b.Effects[effectID] == nil {
+			r, err := LoadResult(e.dir, t.RunID)
+			if err != nil {
+				return err
+			}
+			if r.PR == nil || r.PR.Number == 0 || r.PR.Repo == "" || r.PR.HeadSHA == "" {
+				return efkerr.New("RESULT_NO_PR", "result.json of run "+t.RunID+" names no pr {repo, number, head_sha}")
+			}
+			params, _ := json.Marshal(map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": r.PR.HeadSHA, "artifacts_sha256": t.ArtifactsSHA256})
+			v, err := effect.Propose(ctx, s, reg, pol, factsNow, m, policy.Proposal{EffectID: effectID, Kind: MergeKind, Params: params, Task: board.Task{TaskID: id}})
+			if err != nil {
+				return err
+			}
+			if !v.Allow {
+				return efkerr.New("POLICY_DENIED", effectID+": "+strings.Join(v.Reasons, "; "))
+			}
+		}
+		if *confirm != "" {
+			a := []string{"effect:" + effectID, "--dir", e.dir, "--confirm", *confirm}
+			if *quote != "" {
+				a = append(a, "--quote", *quote)
+			}
+			if err := Approve(reg)(a, io.Discard, errw); err != nil {
+				return err
+			}
+		}
+		if err := effect.Execute(ctx, s, reg, pol, factsNow, m, effectID); err != nil {
+			return err
+		}
+		nb, err := s.Board(ctx)
+		if err != nil {
+			return err
+		}
+		ef := nb.Effects[effectID]
+		return writeJSON(out, map[string]any{"task_id": id, "effect_id": effectID, "status": ef.Status, "task_status": nb.Tasks[id].Status})
+	}
+}
+
+// AppliedExitCodes returns the applied `release.exit_codes` under dir (nil if none/unreadable),
+// so the merge executor maps gh exit codes from the human-applied baseline, never the file.
+func AppliedExitCodes(dir string) func() map[string]string {
+	return func() map[string]string {
+		e := &cfgEnv{dir: dir}
+		ctx := context.Background()
+		s := e.store()
+		defer func() { _ = s.Close(ctx) }()
+		if applied, _, err := config.Applied(ctx, s, e.blobs()); err == nil && applied != nil {
+			return applied.Release.ExitCodes
+		}
+		return nil
+	}
+}
