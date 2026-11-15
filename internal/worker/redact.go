@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"regexp"
+	"strings"
 	"sync"
 )
 
@@ -41,13 +42,31 @@ func (l *lockedWriter) line(s string) {
 	_, _ = io.WriteString(l.w, Redact(s))
 }
 
-// pump copies r to w line by line, redacting each line.
+var pemEnd = regexp.MustCompile(`-----END[^\n]*`)
+
+// pump copies r to w line by line, redacting each line. Inside a PEM block (BEGIN … END) every
+// line is replaced, including the END line.
 func pump(r io.Reader, w *lockedWriter, done func()) {
 	defer done()
 	br := bufio.NewReaderSize(r, 64*1024)
+	inPEM := false
 	for {
 		s, err := br.ReadString('\n')
-		if s != "" {
+		switch {
+		case s == "":
+		case inPEM:
+			if pemEnd.MatchString(s) {
+				inPEM = false
+			}
+			nl := ""
+			if strings.HasSuffix(s, "\n") {
+				nl = "\n"
+			}
+			w.line("[REDACTED]" + nl)
+		default:
+			if b := strings.Index(s, "-----BEGIN"); b >= 0 && !pemEnd.MatchString(s[b:]) {
+				inPEM = true
+			}
 			w.line(s)
 		}
 		if err != nil {

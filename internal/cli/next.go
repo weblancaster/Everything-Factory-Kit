@@ -9,9 +9,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -38,7 +42,11 @@ func Next(reg *effect.Registry) VerbFunc {
 		if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *role == "" {
 			return efkerr.New("USAGE", "efk next --role R [--dir D] [--config F] [--set k=v] [--timeout 30m]")
 		}
-		ctx := context.Background()
+		// SIGINT/SIGTERM/SIGHUP cancel ctx, which makes worker.Run SIGTERM→SIGKILL the group: the
+		// worker (holding EFK_WORKER_TOKEN) never outlives efk next (review #298-2). SIGKILL of efk
+		// still orphans it; the pgid is recorded in runs/<id>/pgid for a later sweep.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
 		file, applied, appliedSHA, err := e.load(ctx)
 		if err != nil {
 			return err
@@ -59,6 +67,14 @@ func Next(reg *effect.Registry) VerbFunc {
 		}
 		if (r.Harness == "") == (r.Command == "") {
 			return efkerr.New("WORKER_NO_COMMAND", fmt.Sprintf("roles.%s needs exactly one of harness or command (applied)", *role))
+		}
+		if r.Harness != "" {
+			// Harness CLIs need PATH to be found and HOME to find their login (review #298-5).
+			for _, need := range []string{"PATH", "HOME"} {
+				if !slices.Contains(r.EnvAllow, need) {
+					return efkerr.New("WORKER_ENV_MISSING", fmt.Sprintf("roles.%s.env_allow must include %s for harness %s", *role, need, r.Harness))
+				}
+			}
 		}
 		root, err := filepath.Abs(".")
 		if err != nil {
@@ -126,7 +142,7 @@ func newRunID() string {
 // interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN.
 func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, runDir, artDir, root, tok string, timeout time.Duration) (worker.Result, error) {
 	for _, d := range []string{runDir, artDir} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o700); err != nil {
 			return worker.Result{}, err
 		}
 	}
@@ -136,7 +152,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, 
 	if err != nil {
 		return worker.Result{}, err
 	}
-	if err := os.WriteFile(capsulePath, body, 0o644); err != nil {
+	if err := os.WriteFile(capsulePath, body, 0o600); err != nil {
 		return worker.Result{}, err
 	}
 	cfg, err := config.Load(e.file(), e.opts())
@@ -160,7 +176,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, 
 			return worker.Result{}, err
 		}
 		for p, b := range sp.Files {
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 				return worker.Result{}, err
 			}
 			if err := os.WriteFile(p, b, 0o600); err != nil {
@@ -177,10 +193,15 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, 
 	}
 	defer func() { _ = logf.Close() }()
 	spec.Log = logf
+	spec.OnStart = func(pgid int) {
+		_ = os.WriteFile(filepath.Join(runDir, "pgid"), []byte(strconv.Itoa(pgid)), 0o600)
+	}
 	return worker.Run(ctx, spec)
 }
 
-// resolve looks argv[0] up on the worker's PATH (exec uses the parent's PATH otherwise).
+// resolve looks argv[0] up on the worker's PATH (exec uses the parent's PATH otherwise). Relative
+// PATH entries are skipped: the worker runs in the repo, so `bin` would be repo-controlled
+// (review #298-1, same rule as exec.LookPath's ErrDot).
 func resolve(argv, env []string) []string {
 	path := ""
 	for _, kv := range env {
@@ -189,6 +210,9 @@ func resolve(argv, env []string) []string {
 		}
 	}
 	for _, d := range filepath.SplitList(path) {
+		if !filepath.IsAbs(d) {
+			continue
+		}
 		p := filepath.Join(d, argv[0])
 		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
 			return append([]string{p}, argv[1:]...)

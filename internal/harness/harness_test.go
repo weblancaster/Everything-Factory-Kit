@@ -33,6 +33,12 @@ func TestGoldenArgv(t *testing.T) {
 		}
 		i := inv()
 		i.Model, i.Effort = models[id], "high"
+		if id == "antigravity" || id == "claude-code" {
+			i.Effort = "" // no verified effort flag (review #298-7)
+		}
+		if id == "antigravity" {
+			i.Model = "" // no verified model flag
+		}
 		sp, err := a.Build(i)
 		if err != nil {
 			t.Fatal(id, err)
@@ -109,17 +115,14 @@ func TestMCPWiring(t *testing.T) {
 		t.Fatalf("%v %s", sp.Argv, cfg)
 	}
 	cx, _ := Get("codex")
-	sp, _ = cx.Build(i)
+	noEnv := inv()
+	noEnv.MCP = []MCPServer{{Name: "broker", Command: "efk-paper", Args: []string{"--port", "0"}}}
+	sp, _ = cx.Build(noEnv)
 	j := strings.Join(sp.Argv, " ")
-	if !strings.Contains(j, `-c mcp_servers.broker.command="efk-paper"`) || !strings.Contains(j, `-c mcp_servers.broker.args=["--port","0"]`) || !strings.Contains(j, `-c mcp_servers.broker.env={X="1"}`) {
+	if !strings.Contains(j, `-c mcp_servers.broker.command="efk-paper"`) || !strings.Contains(j, `-c mcp_servers.broker.args=["--port","0"]`) {
 		t.Fatal(j)
 	}
-	pi, _ := Get("pi")
-	sp, _ = pi.Build(i)
-	if !strings.Contains(string(sp.Files["/repo/.pi/mcp.json"]), `"broker"`) {
-		t.Fatal(sp.Files)
-	}
-	for _, id := range []string{"hermes", "antigravity"} {
+	for _, id := range []string{"codex", "pi", "hermes", "antigravity"} {
 		a, _ := Get(id)
 		_, err := a.Build(i)
 		var e *efkerr.Error

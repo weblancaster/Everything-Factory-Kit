@@ -2,9 +2,5 @@
   "agy",
   "-p",
   "Read the file /f/runs/r1/capsule.md and follow it exactly. Write result.json where it says, then stop.",
-  "--dangerously-skip-permissions",
-  "--model",
-  "gemini-3-pro",
-  "--effort",
-  "high"
+  "--dangerously-skip-permissions"
 ]

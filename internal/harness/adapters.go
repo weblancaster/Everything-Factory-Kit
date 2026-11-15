@@ -6,7 +6,18 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 )
+
+// unverified refuses a setting whose CLI flag nobody has checked against the real binary's
+// --help (review #298-7); guessing a flag would fail every run of that harness.
+func unverified(id, setting, v string) error {
+	if v == "" {
+		return nil
+	}
+	return efkerr.New("HARNESS_FLAG_UNVERIFIED", id+": no verified flag for "+setting+"; leave roles.<id>."+setting+" unset")
+}
 
 // claude-code: `claude -p <prompt> --dangerously-skip-permissions` (adapters/claude-code.yaml).
 // Stdin is /dev/null, so without the bypass a permission prompt would hang to the wall clock.
@@ -26,7 +37,9 @@ func (claude) Detect(g func(string) string) []string {
 func (claude) Build(i Invocation) (Spawn, error) {
 	a := []string{"claude", "-p", prompt(i), "--dangerously-skip-permissions"}
 	a = opt(a, "--model", stripProvider(i.Model, "anthropic"))
-	a = opt(a, "--effort", i.Effort)
+	if err := unverified("claude-code", "effort", i.Effort); err != nil {
+		return Spawn{}, err
+	}
 	sp := Spawn{Argv: a}
 	if len(i.MCP) > 0 {
 		p := filepath.Join(i.RunDir, "mcp.json")
@@ -64,16 +77,8 @@ func (codex) Build(i Invocation) (Spawn, error) {
 		}
 		a = append(a, "-c", k+".command="+strconv.Quote(s.Command), "-c", k+".args="+string(args))
 		if len(s.Env) > 0 {
-			keys := make([]string, 0, len(s.Env))
-			for ek := range s.Env {
-				keys = append(keys, ek)
-			}
-			sort.Strings(keys)
-			kv := make([]string, len(keys))
-			for n, ek := range keys {
-				kv[n] = ek + "=" + strconv.Quote(s.Env[ek])
-			}
-			a = append(a, "-c", k+".env={"+strings.Join(kv, ",")+"}")
+			// -c values are visible in `ps`; secrets never go on argv.
+			return Spawn{}, efkerr.New("HARNESS_MCP_UNSUPPORTED", "codex: MCP server "+s.Name+" has env values; codex only takes them on argv, which leaks them")
 		}
 	}
 	return Spawn{Argv: append(a, prompt(i))}, nil
@@ -106,11 +111,12 @@ func (pi) Build(i Invocation) (Spawn, error) {
 	a = opt(a, "--model", i.Model)
 	a = opt(a, "--thinking", i.Effort)
 	a = append(a, "@"+i.CapsulePath, "Follow the attached capsule exactly ("+i.CapsulePath+"). Write result.json where it says, then stop.")
-	sp := Spawn{Argv: a}
 	if len(i.MCP) > 0 {
-		sp.Files = map[string][]byte{filepath.Join(i.Workspace, ".pi", "mcp.json"): mcpJSON(i.MCP)}
+		// pi reads MCP only from <workspace>/.pi/mcp.json: inside the repo, readable by the worker
+		// and committable. Refused until pi has a config-path flag.
+		return Spawn{}, efkerr.New("HARNESS_MCP_UNSUPPORTED", "pi reads MCP config only from the workspace; refused")
 	}
-	return sp, nil
+	return Spawn{Argv: a}, nil
 }
 
 // hermes: `hermes -z <prompt>` (adapters/hermes.yaml); -m and --reasoning apply to -z.
@@ -151,7 +157,11 @@ func (antigravity) Build(i Invocation) (Spawn, error) {
 		return Spawn{}, err
 	}
 	a := []string{"agy", "-p", prompt(i), "--dangerously-skip-permissions"}
-	a = opt(a, "--model", i.Model)
-	a = opt(a, "--effort", i.Effort)
+	if err := unverified("antigravity", "model", i.Model); err != nil {
+		return Spawn{}, err
+	}
+	if err := unverified("antigravity", "effort", i.Effort); err != nil {
+		return Spawn{}, err
+	}
 	return Spawn{Argv: a}, nil
 }

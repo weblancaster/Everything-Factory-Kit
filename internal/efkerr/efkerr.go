@@ -35,6 +35,8 @@ var remediations = map[string]string{
 	"SELF_APPROVE_DISABLED":          "Ask a human to approve it (`efk pending`, then `efk approve effect:<id> --confirm <token>`), or have a human enable self-approval for this kind with `efk apply`.",
 	"JUSTIFICATION_TOO_SHORT":        "Write a longer --justify: what the effect does, why it is needed now, and why it is safe.",
 	"JUSTIFICATION_REUSED":           "Write a justification specific to this effect; reusing one across effects in a run is refused.",
+	"WORKER_ENV_MISSING":             "Add PATH and HOME to roles.<role>.env_allow (harness CLIs need them to start and find their login), then efk apply.",
+	"HARNESS_FLAG_UNVERIFIED":        "Unset that roles.<role> setting; the harness flag for it has not been verified against the real CLI.",
 	"APPROVAL_FROM_WORKER":           "Run approval from a human terminal or chat, not from a worker run.",
 	"EFFECT_IN_FLIGHT":               "Another process is executing this effect; wait, or restart the daemon so Recover reconciles it.",
 	"SECRET_NOT_FOUND":               "Store it with `security add-generic-password -s efk -a <name> -w` (macOS) or `secret-tool store --label efk service efk name <name>` (Linux), or set it in the daemon's env.",
