@@ -47,7 +47,7 @@ func collect(t *testing.T, path string, off int64, prev string) ([]Event, int64,
 	t.Helper()
 	var got []Event
 	var last int64
-	err := ReadFrom(context.Background(), path, off, prev, func(e Event, next int64) error {
+	err := ReadFrom(context.Background(), path, off, prev, prevSeqAt(path, off), func(e Event, next int64) error {
 		got = append(got, e)
 		last = next
 		return nil
@@ -139,7 +139,7 @@ func TestReadHonoursContext(t *testing.T) {
 	writeLog(t, p, 3, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := ReadFrom(ctx, p, 0, "", func(Event, int64) error { return nil }); !errors.Is(err, context.Canceled) {
+	if err := ReadFrom(ctx, p, 0, "", 0, func(Event, int64) error { return nil }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -157,7 +157,7 @@ func TestReadMemoryBounded(t *testing.T) {
 	var maxHeap uint64
 	var ms runtime.MemStats
 	n := 0
-	err := ReadFrom(context.Background(), p, 0, "", func(e Event, _ int64) error {
+	err := ReadFrom(context.Background(), p, 0, "", 0, func(e Event, _ int64) error {
 		n++
 		if n%500 == 0 {
 			runtime.ReadMemStats(&ms)
@@ -174,4 +174,16 @@ func TestReadMemoryBounded(t *testing.T) {
 	if maxHeap >= 16<<20 {
 		t.Fatalf("HeapInuse %d >= 16 MB", maxHeap)
 	}
+}
+
+// prevSeqAt returns the seq of the last complete line ending at or before off (0 at offset 0).
+func prevSeqAt(path string, off int64) uint64 {
+	b, _ := os.ReadFile(path)
+	if off <= 0 || off > int64(len(b)) {
+		return 0
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b[:off]), "\n"), "\n")
+	var e Event
+	_ = json.Unmarshal([]byte(lines[len(lines)-1]), &e)
+	return e.Seq
 }
