@@ -46,22 +46,31 @@ func Append(ctx context.Context, path string, e *Event, prevHash string) (int64,
 	return st.Size(), nil
 }
 
-// truncateTornTail drops a trailing partial line (left by a crash mid-write).
+// truncateTornTail drops a trailing partial line (left by a crash mid-write), scanning
+// backwards in 1 MiB windows until it finds the last newline (or the start of the file).
 func truncateTornTail(f *os.File) error {
 	st, err := f.Stat()
 	if err != nil || st.Size() == 0 {
 		return err
 	}
-	n := st.Size()
-	if n > 1<<20 {
-		n = 1 << 20
-	}
-	buf := make([]byte, n)
-	if _, err := f.ReadAt(buf, st.Size()-n); err != nil && !errors.Is(err, io.EOF) {
+	const win = 1 << 20
+	end := st.Size()
+	buf := make([]byte, min(end, win))
+	if _, err := f.ReadAt(buf[:1], end-1); err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	if buf[len(buf)-1] == '\n' {
+	if buf[0] == '\n' {
 		return nil
 	}
-	return f.Truncate(st.Size() - n + int64(bytes.LastIndexByte(buf, '\n')+1))
+	for end > 0 {
+		n := min(end, win)
+		if _, err := f.ReadAt(buf[:n], end-n); err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			return f.Truncate(end - n + int64(i) + 1)
+		}
+		end -= n
+	}
+	return f.Truncate(0)
 }

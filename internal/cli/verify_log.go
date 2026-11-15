@@ -21,7 +21,7 @@ func VerifyLog(args []string, out, errw io.Writer) error {
 		return efkerr.New("USAGE", err.Error())
 	}
 	n, head := 0, ""
-	err := eventlog.ReadFrom(context.Background(), *path, 0, "", func(e eventlog.Event, _ int64) error {
+	err := eventlog.ReadFrom(context.Background(), *path, 0, "", 0, func(e eventlog.Event, _ int64) error {
 		n++
 		head = e.Hash
 		return nil
