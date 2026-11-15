@@ -32,24 +32,64 @@ func TestPlainErrorIsInternal(t *testing.T) {
 	}
 }
 
-func TestAllCodesHaveRemediation(t *testing.T) {
+// guardRoots are the source trees the remediation guard scans (relative to this package).
+var guardRoots = []string{"..", "../../cmd"}
+
+func TestGuardScansCmd(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "cmd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cmd", "x.go"), []byte("efkerr"+`.New("FAKE_CODE_X", "")`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := missingRemediations([]string{filepath.Join(dir, "cmd")})
+	if err != nil || len(missing) != 1 {
+		t.Fatalf("missing=%v err=%v", missing, err)
+	}
+	found := false
+	for _, r := range guardRoots {
+		if filepath.Clean(r) == filepath.Clean("../../cmd") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("guard roots %v do not include cmd/", guardRoots)
+	}
+}
+
+func missingRemediations(roots []string) ([]string, error) {
 	re := regexp.MustCompile(`efkerr\.New\("([A-Z_]+)"`)
-	err := filepath.WalkDir("..", func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
-			return err
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		for _, m := range re.FindAllSubmatch(b, -1) {
-			if remediations[string(m[1])] == "" {
-				t.Errorf("%s: code %s has no remediation", p, m[1])
+	var out []string
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
+				return err
 			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			for _, m := range re.FindAllSubmatch(b, -1) {
+				if remediations[string(m[1])] == "" {
+					out = append(out, p+": "+string(m[1]))
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
+	}
+	return out, nil
+}
+
+func TestAllCodesHaveRemediation(t *testing.T) {
+	missing, err := missingRemediations(guardRoots)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, m := range missing {
+		t.Errorf("%s has no remediation", m)
 	}
 }
