@@ -2,12 +2,14 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
 
 const snapshotFile = "snapshot.json"
@@ -89,4 +91,42 @@ func fillMaps(b *board.Board) {
 	if b.OpIDs == nil {
 		b.OpIDs = n.OpIDs
 	}
+}
+
+// lineEndingAt parses the complete log line that ends exactly at off (off includes its newline).
+func lineEndingAt(path string, off int64) (eventlog.Event, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return eventlog.Event{}, err
+	}
+	defer f.Close()
+	const win = 64 << 10
+	var line []byte
+	end := off
+	for {
+		n := min(end, win)
+		buf := make([]byte, n)
+		if _, err := f.ReadAt(buf, end-n); err != nil {
+			return eventlog.Event{}, err
+		}
+		line = append(buf, line...)
+		body := line[:len(line)-1]
+		if len(line) == 0 || line[len(line)-1] != '\n' {
+			return eventlog.Event{}, errors.New("offset is not a line end")
+		}
+		if i := bytes.LastIndexByte(body, '\n'); i >= 0 {
+			line = body[i+1:]
+			break
+		}
+		end -= n
+		if end == 0 {
+			line = body
+			break
+		}
+	}
+	var e eventlog.Event
+	if err := json.Unmarshal(line, &e); err != nil {
+		return eventlog.Event{}, err
+	}
+	return e, nil
 }

@@ -30,7 +30,7 @@ func queue(id string) func(tx *Tx) error {
 func logEvents(t *testing.T, dir string) []eventlog.Event {
 	t.Helper()
 	var es []eventlog.Event
-	if err := eventlog.ReadFrom(context.Background(), filepath.Join(dir, "events.jsonl"), 0, "", func(e eventlog.Event, _ int64) error {
+	if err := eventlog.ReadFrom(context.Background(), filepath.Join(dir, "events.jsonl"), 0, "", 0, func(e eventlog.Event, _ int64) error {
 		es = append(es, e)
 		return nil
 	}); err != nil {
