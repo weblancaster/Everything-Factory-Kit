@@ -10,21 +10,31 @@ import (
 
 // Reduce returns b with e applied. b is never mutated. Illegal transitions return an error.
 func Reduce(b Board, e eventlog.Event) (Board, error) {
-	if !eventlog.IsKnown(e.Type) {
-		return b, fmt.Errorf("seq %d: unknown event %q", e.Seq, e.Type)
-	}
 	n := b.Clone()
-	if err := apply(&n, e); err != nil {
-		return b, fmt.Errorf("seq %d %s: %w", e.Seq, e.Type, err)
-	}
-	n.HeadSeq, n.HeadHash = e.Seq, e.Hash
-	if !eventlog.NonMutating[e.Type] {
-		n.StateVersion = e.Seq
-	}
-	if e.OpID != "" && e.Type != "conflict_rejected" {
-		n.OpIDs[e.OpID] = e.Seq
+	if err := Apply(&n, e); err != nil {
+		return b, err
 	}
 	return n, nil
+}
+
+// Apply applies e to *b in place. On error *b is unchanged: every transition is checked
+// before anything is written. Owners of a private board (the store) use it to avoid a
+// full Clone per event.
+func Apply(b *Board, e eventlog.Event) error {
+	if !eventlog.IsKnown(e.Type) {
+		return fmt.Errorf("seq %d: unknown event %q", e.Seq, e.Type)
+	}
+	if err := apply(b, e); err != nil {
+		return fmt.Errorf("seq %d %s: %w", e.Seq, e.Type, err)
+	}
+	b.HeadSeq, b.HeadHash = e.Seq, e.Hash
+	if !eventlog.NonMutating[e.Type] {
+		b.StateVersion = e.Seq
+	}
+	if e.OpID != "" && e.Type != "conflict_rejected" {
+		b.OpIDs[e.OpID] = e.Seq
+	}
+	return nil
 }
 
 func decode(e eventlog.Event, v any) error {
