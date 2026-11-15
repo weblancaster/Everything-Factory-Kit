@@ -28,7 +28,7 @@ func withTTY(t *testing.T, tty bool) {
 // token returns the confirm token `efk pending` shows for item id.
 func token(t *testing.T, id string) string {
 	t.Helper()
-	c, out, e := run(t, nil, "pending")
+	c, out, e := run(t, map[string]string{"EFK_RUN_ID": ""}, "pending")
 	if c != 0 {
 		t.Fatalf("pending: %s", e)
 	}
@@ -67,7 +67,7 @@ func setup(t *testing.T, cfg string) {
 	Register("config", Config(reg))
 	Register("apply", Apply(reg))
 	Register("pending", Pending(reg))
-	Register("approve", Approve)
+	Register("approve", Approve(reg))
 }
 
 func writeCfg(t *testing.T, cfg string) {
@@ -227,5 +227,133 @@ func TestApproveEffect(t *testing.T) {
 	}
 	if c, _, e := run(t, nil, "approve", "effect:e1", "--confirm", tok, "--quote", "again"); c == 0 || !strings.Contains(e, "EFFECT_UNKNOWN") {
 		t.Fatal(e)
+	}
+}
+
+// selfRig proposes effect e1 of kind k (reversibility rev) on a fresh .factory and returns the registry.
+func selfRig(t *testing.T, cfg string, rev effect.Reversibility) *effect.Registry {
+	t.Helper()
+	setup(t, cfg)
+	reg := effect.NewRegistry()
+	reg.Blobs = eventlog.Blobs{Dir: filepath.Join(".factory", "blobs", "sha256")}
+	noop := func(context.Context, string, json.RawMessage, effect.ExecEnv) (json.RawMessage, error) {
+		return nil, nil
+	}
+	recon := func(context.Context, string, effect.ExecEnv) (bool, json.RawMessage, error) { return true, nil, nil }
+	if err := reg.Register(effect.Kind{Name: "k", Reversibility: rev, Schema: []byte(`{}`), Execute: noop, Reconcile: recon}); err != nil {
+		t.Fatal(err)
+	}
+	Register("approve", Approve(reg))
+	Register("config", Config(reg))
+	Register("apply", Apply(reg))
+	Register("pending", Pending(reg))
+	Register("effects", Effects(reg))
+	Register("approvals", Approvals)
+	s := store.Open(".factory", store.Options{})
+	ctx := context.Background()
+	facts := func(_ context.Context, b board.Board) (policy.Facts, error) { return policy.Facts{Board: b}, nil }
+	// a HUMAN-tier task, so even reversible effects need a yes
+	if err := s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "human", ID: "u"}}, func(tx *store.Tx) error {
+		_, err := tx.Emit("task_queued", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t1", PlanID: "p", Tier: "HUMAN"}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"e1", "e2"} {
+		v, err := effect.Propose(ctx, s, reg, &policy.Engine{}, facts, store.Meta{Actor: eventlog.Actor{Kind: "agent", ID: "r1"}},
+			policy.Proposal{EffectID: id, Kind: "k", Params: json.RawMessage(`{}`), Task: board.Task{TaskID: "t1"}})
+		if err != nil || !v.NeedsYes {
+			t.Fatal(err, v)
+		}
+	}
+	_ = s.Close(ctx)
+	return reg
+}
+
+const why = "tests pass, the checker approved and this only relabels an issue"
+
+var (
+	worker = map[string]string{"EFK_RUN_ID": "r1", "EFK_MODEL": "openai/gpt-6"}
+	human  = map[string]string{"EFK_RUN_ID": "", "EFK_MODEL": ""}
+)
+
+// User decision 2026-11-15: an agent self-approves a reversible effect with a justification.
+func TestSelfApproveReversible(t *testing.T) {
+	selfRig(t, cfgV1, effect.Reversible)
+	c, out, e := run(t, worker, "approve", "effect:e1", "--justify", why)
+	if c != 0 || !strings.Contains(out, `"approved_via":"self"`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if c, _, e := run(t, worker, "approve", "effect:e2", "--justify", why); c == 0 || !strings.Contains(e, "JUSTIFICATION_REUSED") {
+		t.Fatalf("reuse: %s", e)
+	}
+	if c, _, e := run(t, worker, "approve", "effect:e2", "--justify", "fine"); c == 0 || !strings.Contains(e, "JUSTIFICATION_TOO_SHORT") {
+		t.Fatalf("short: %s", e)
+	}
+	if c, _, e := run(t, human, "approve", "effect:e2", "--justify", why+" again"); c == 0 || !strings.Contains(e, "USAGE") {
+		t.Fatalf("a human must use --confirm: %s", e)
+	}
+	_, out, _ = run(t, human, "pending")
+	if !strings.Contains(out, `"self_approved":true`) || !strings.Contains(out, why) {
+		t.Fatalf("pending: %s", out)
+	}
+	_, out, _ = run(t, human, "effects", "--list")
+	if !strings.Contains(out, `"effect":"e1"`) || !strings.Contains(out, why) {
+		t.Fatalf("effects: %s", out)
+	}
+	c, out, e = run(t, human, "approvals", "--self")
+	if c != 0 || !strings.Contains(out, `"run":"r1"`) || !strings.Contains(out, `"model":"openai/gpt-6"`) || !strings.Contains(out, `"kind":"k"`) || !strings.Contains(out, why) {
+		t.Fatalf("approvals: %d %s %s", c, out, e)
+	}
+}
+
+// Self-approval of irreversible/financial is off by default and only `efk apply` turns it on.
+func TestSelfApproveIrreversibleNeedsApply(t *testing.T) {
+	selfRig(t, cfgV1+"approvals:\n  self_approve: {irreversible: true}\n", effect.Irreversible)
+	if c, _, e := run(t, worker, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
+		t.Fatalf("file alone must not enable it: %s", e)
+	}
+	tok := token(t, "config")
+	if c, _, e := run(t, human, "apply", "--confirm", tok, "--quote", "apply it"); c != 0 {
+		t.Fatal(e)
+	}
+	if c, out, e := run(t, worker, "approve", "effect:e1", "--justify", why); c != 0 {
+		t.Fatalf("%s %s", out, e)
+	}
+}
+
+func TestSelfApproveFinancialPerKindOverride(t *testing.T) {
+	selfRig(t, cfgV1+"effects:\n  k: {self_approve: \"true\"}\n", effect.Financial)
+	if c, _, e := run(t, worker, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
+		t.Fatalf("%s", e)
+	}
+	tok := token(t, "config")
+	if c, _, e := run(t, human, "apply", "--confirm", tok, "--quote", "apply it"); c != 0 {
+		t.Fatal(e)
+	}
+	if c, _, e := run(t, worker, "approve", "effect:e1", "--justify", why); c != 0 {
+		t.Fatal(e)
+	}
+}
+
+// Self-approval never bypasses policy: the killswitch still denies at execute.
+func TestSelfApprovedStillPolicyChecked(t *testing.T) {
+	reg := selfRig(t, cfgV1+"approvals:\n  self_approve: {irreversible: true}\n", effect.Irreversible)
+	_ = reg
+	tok := token(t, "config")
+	_, _, _ = run(t, human, "apply", "--confirm", tok, "--quote", "apply it")
+	if c, _, e := run(t, worker, "approve", "effect:e1", "--justify", why); c != 0 {
+		t.Fatal(e)
+	}
+	s := store.Open(".factory", store.Options{})
+	defer s.Close(context.Background())
+	_ = s.Mutate(context.Background(), store.Meta{Actor: eventlog.Actor{Kind: "agent", ID: "r1"}}, func(tx *store.Tx) error {
+		_, err := tx.Emit("killswitch_engaged", eventlog.KillswitchData{Reason: "stop"})
+		return err
+	})
+	facts := func(_ context.Context, b board.Board) (policy.Facts, error) { return policy.Facts{Board: b}, nil }
+	err := effect.Execute(context.Background(), s, reg, &policy.Engine{}, facts, store.Meta{Actor: eventlog.Actor{Kind: "agent", ID: "r1"}}, "e1")
+	if err == nil || !strings.Contains(err.Error(), "POLICY_DENIED") {
+		t.Fatalf("killswitch ignored for a self-approved effect: %v", err)
 	}
 }

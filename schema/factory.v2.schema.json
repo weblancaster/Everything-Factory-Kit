@@ -35,8 +35,27 @@
         "properties": {
           "enabled": {"type": "boolean", "default": false, "description": "Allow agents to propose this kind.", "x-efk-class": "safety"},
           "tier": {"type": "string", "description": "Approval tier for this kind.", "x-efk-class": "safety"},
-          "autonomous": {"type": "boolean", "default": false, "description": "Execute without a human yes when policy allows.", "x-efk-class": "safety"}
+          "autonomous": {"type": "boolean", "default": false, "description": "Execute without a human yes when policy allows.", "x-efk-class": "safety"},
+          "self_approve": {"type": "string", "enum": ["true", "false", "inherit"], "default": "inherit", "description": "Whether an agent may approve its own effect of this kind with a written justification. inherit uses approvals.self_approve for the kind's reversibility.", "x-efk-class": "safety"}
         }
+      }
+    },
+    "approvals": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who may say yes to an effect that needs approval.",
+      "properties": {
+        "self_approve": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Whether an agent may approve its own effect (efk approve --justify), by reversibility. Code policy (killswitch, limits, checks) still runs at propose and execute.",
+          "properties": {
+            "reversible": {"type": "boolean", "default": true, "description": "Agents may self-approve reversible effects.", "x-efk-class": "safety"},
+            "irreversible": {"type": "boolean", "default": false, "description": "Agents may self-approve irreversible effects.", "x-efk-class": "safety"},
+            "financial": {"type": "boolean", "default": false, "description": "Agents may self-approve financial effects.", "x-efk-class": "safety"}
+          }
+        },
+        "justification_min_chars": {"type": "integer", "minimum": 1, "default": 40, "description": "Minimum length of a self-approval justification.", "x-efk-class": "safety"}
       }
     },
     "policies": {

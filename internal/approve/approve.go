@@ -5,9 +5,12 @@
 // through a chat or non-terminal channel. Port of src/challenge.ts (confirmToken/assertConfirm/
 // humanApprovalProof).
 //
-// Worker detection is a stopgap until M4b: refuse when EFK_RUN_ID is set, and refuse a non-TTY
-// caller that gives no quote. M4b gives workers a separate, non-approving credential and approvals
-// then require the human credential, not just the absence of an env var.
+// Human approval is NOT cryptographically bound to a human: a process that can run efk can
+// produce the inputs. Agents may approve their own effects openly (Self, ApprovedVia "self") where
+// the applied config allows it, so the control that matters is that `efk apply` (which can turn
+// self-approval on) is a human act. Caller audit (ppid, parent name, tty path) makes a forged
+// human yes visible after the fact. A Touch ID / OS-auth gate for apply and killswitch off is a
+// planned future item.
 package approve
 
 import (
@@ -50,6 +53,14 @@ type Approver interface {
 type Local struct {
 	Getenv   func(string) string // default os.Getenv
 	StdinTTY func() bool         // default: stdin is a real terminal (termios / console mode)
+	Caller   func() Caller       // default currentCaller
+}
+
+// Caller is who invoked the approving command, recorded for audit.
+type Caller struct {
+	PPID   int
+	Parent string
+	TTY    string
 }
 
 func (l Local) Approve(_ context.Context, r Request, in Input) (eventlog.Approval, error) {
@@ -72,11 +83,50 @@ func (l Local) Approve(_ context.Context, r Request, in Input) (eventlog.Approva
 		return eventlog.Approval{}, efkerr.New("APPROVAL_CONFIRM_REQUIRED", fmt.Sprintf("%s needs --confirm %s (shown by `efk pending`)", r.What, "<token>"))
 	}
 	if given != want {
-		return eventlog.Approval{}, efkerr.New("APPROVAL_STALE", fmt.Sprintf("%s changed since it was shown (confirm %s != current %s)", r.What, given, want))
+		// Never print the current token: that would hand it to whoever guessed wrong.
+		return eventlog.Approval{}, efkerr.New("APPROVAL_STALE", fmt.Sprintf("%s changed since it was shown (or the token is wrong); run `efk pending` again", r.What))
 	}
-	if quote == "" {
-		return eventlog.Approval{ApprovedVia: "tty", Confirm: want}, nil
+	who := l.Caller
+	if who == nil {
+		who = currentCaller
 	}
-	s := sha256.Sum256([]byte(quote))
-	return eventlog.Approval{ApprovedVia: "chat", Quote: quote, QuoteSHA256: hex.EncodeToString(s[:]), Confirm: want}, nil
+	c := who()
+	a := eventlog.Approval{ApprovedVia: "tty", Confirm: want, PPID: c.PPID, ParentName: c.Parent, TTYPath: c.TTY}
+	if quote != "" {
+		s := sha256.Sum256([]byte(quote))
+		a.ApprovedVia, a.Quote, a.QuoteSHA256 = "chat", quote, hex.EncodeToString(s[:])
+	}
+	return a, nil
+}
+
+// SelfInput is an agent's request to approve its own effect.
+type SelfInput struct {
+	Allowed       bool // from the APPLIED config for this kind (config.SelfApproveAllowed)
+	MinChars      int
+	Justification string
+	RunID, Model  string
+	Used          map[string]bool // justification sha256s already used for other effects in this run
+}
+
+// Self turns an agent's justification into a self-approval proof. It never bypasses policy:
+// the effect pipeline still evaluates killswitch, limits and checks at execute.
+func Self(in SelfInput) (eventlog.Approval, error) {
+	if !in.Allowed {
+		return eventlog.Approval{}, efkerr.New("SELF_APPROVE_DISABLED", "agents may not approve this effect kind; a human must (efk pending)")
+	}
+	j := strings.TrimSpace(in.Justification)
+	if len([]rune(j)) < in.MinChars {
+		return eventlog.Approval{}, efkerr.New("JUSTIFICATION_TOO_SHORT", fmt.Sprintf("--justify needs at least %d characters explaining why this effect is safe and needed", in.MinChars))
+	}
+	h := sha(j)
+	if in.Used[h] {
+		return eventlog.Approval{}, efkerr.New("JUSTIFICATION_REUSED", "this justification was already used for another effect in this run; write one specific to this effect")
+	}
+	return eventlog.Approval{ApprovedVia: "self", Actor: "agent:" + in.RunID + ":" + in.Model,
+		Justification: j, JustificationSHA256: h}, nil
+}
+
+func sha(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
 }

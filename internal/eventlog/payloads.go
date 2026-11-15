@@ -90,12 +90,22 @@ type KillswitchData struct {
 	Approval
 }
 
-// Approval is the human proof carried by events that needed a yes (approve package).
+// Approval is the proof carried by events that needed a yes (approve package).
+// ApprovedVia "tty"/"chat" is a human yes; "self" is an agent approving its own effect with a
+// written justification (allowed only where the applied config permits it).
 type Approval struct {
-	ApprovedVia string `json:"approved_via,omitempty"` // "chat" | "tty"
+	ApprovedVia string `json:"approved_via,omitempty"` // "chat" | "tty" | "self"
 	Quote       string `json:"quote,omitempty"`
 	QuoteSHA256 string `json:"quote_sha256,omitempty"`
 	Confirm     string `json:"confirm,omitempty"`
+	// Caller audit for human approvals (not a credential; makes forgery visible later).
+	PPID       int    `json:"ppid,omitempty"`
+	ParentName string `json:"parent_name,omitempty"`
+	TTYPath    string `json:"tty_path,omitempty"`
+	// Self-approval: "agent:<run id>:<model>", the justification and its sha256.
+	Actor               string `json:"actor,omitempty"`
+	Justification       string `json:"justification,omitempty"`
+	JustificationSHA256 string `json:"justification_sha256,omitempty"`
 }
 
 // ConfigData is the payload of config_applied / config_reloaded / config_reload_failed.

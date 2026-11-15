@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -22,8 +24,12 @@ import (
 type pendingItem struct {
 	ID      string `json:"id"`
 	What    string `json:"what"`
-	Token   string `json:"token"`
+	Token   string `json:"token,omitempty"`
 	content []byte
+	// Self-approved effects waiting to execute are listed for visibility (no token: nothing to approve).
+	SelfApproved  bool   `json:"self_approved,omitempty"`
+	ApprovedBy    string `json:"approved_by,omitempty"`
+	Justification string `json:"justification,omitempty"`
 }
 
 func (p pendingItem) request() approve.Request {
@@ -62,6 +68,19 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 	return append(items, effects...)
 }
 
+// selfApprovedItems lists self-approved effects not yet executed, with their justification.
+func selfApprovedItems(b board.Board) []pendingItem {
+	var items []pendingItem
+	for id, ef := range b.Effects {
+		if ef.Status == board.EffectApproved && ef.ApprovedVia == "self" {
+			items = append(items, pendingItem{ID: "effect:" + id, What: "execute " + ef.Kind + " " + id + " (self-approved)",
+				SelfApproved: true, ApprovedBy: ef.ApprovedBy, Justification: ef.Justification})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items
+}
+
 func approvalFlags(fs *flag.FlagSet) (*string, *string) {
 	return fs.String("confirm", "", "token shown by `efk pending` for this item"),
 		fs.String("quote", "", "the human's exact words (required when not at a terminal)")
@@ -90,7 +109,7 @@ func Pending(reg *effect.Registry) VerbFunc {
 				return err
 			}
 		}
-		for _, it := range pendingItems(b, file, applied) {
+		for _, it := range append(pendingItems(b, file, applied), selfApprovedItems(b)...) {
 			if err := writeJSON(out, it); err != nil {
 				return err
 			}
@@ -99,47 +118,133 @@ func Pending(reg *effect.Registry) VerbFunc {
 	}
 }
 
-// Approve implements `efk approve effect:<id> --confirm T [--quote Q]`.
-func Approve(args []string, out, errw io.Writer) error {
-	usage := efkerr.New("USAGE", "efk approve effect:<id> --confirm <token> [--quote \"<human words>\"]  (config: efk apply; killswitch: efk killswitch off)")
-	if len(args) == 0 || !strings.HasPrefix(args[0], "effect:") {
-		return usage
-	}
-	e := &cfgEnv{}
-	fs := flag.NewFlagSet("approve", flag.ContinueOnError)
-	fs.SetOutput(errw)
-	e.flags(fs)
-	confirm, quote := approvalFlags(fs)
-	if err := fs.Parse(args[1:]); err != nil {
-		return efkerr.New("USAGE", err.Error())
-	}
-	id := strings.TrimPrefix(args[0], "effect:")
-	ctx := context.Background()
-	s := e.store()
-	defer func() { _ = s.Close(ctx) }()
-	var seq uint64
-	err := s.Mutate(ctx, store.Meta{Actor: actor()}, func(tx *store.Tx) error {
-		var item *pendingItem
-		for _, it := range pendingItems(tx.Board, nil, nil) {
-			if it.ID == args[0] {
-				item = &it
+// Approve implements `efk approve effect:<id> --confirm T [--quote Q]` for a human, and
+// `efk approve effect:<id> --justify "<why>"` for an agent approving its own effect (only where
+// the APPLIED config allows self-approval for the kind; see config.SelfApproveAllowed).
+func Approve(reg *effect.Registry) VerbFunc {
+	return func(args []string, out, errw io.Writer) error {
+		usage := efkerr.New("USAGE", "efk approve effect:<id> --confirm <token> [--quote \"<human words>\"] | effect:<id> --justify \"<why>\" (agents)  (config: efk apply; killswitch: efk killswitch off)")
+		if len(args) == 0 || !strings.HasPrefix(args[0], "effect:") {
+			return usage
+		}
+		e := &cfgEnv{reg: reg}
+		fs := flag.NewFlagSet("approve", flag.ContinueOnError)
+		fs.SetOutput(errw)
+		e.flags(fs)
+		confirm, quote := approvalFlags(fs)
+		justify := fs.String("justify", "", "agents: why this effect is safe and needed (self-approval)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return efkerr.New("USAGE", err.Error())
+		}
+		who := actor()
+		self := strings.TrimSpace(*justify) != ""
+		if self && who.Kind != "agent" {
+			return efkerr.New("USAGE", "--justify is for agents approving their own effect; a human approves with --confirm <token> from `efk pending`")
+		}
+		id := strings.TrimPrefix(args[0], "effect:")
+		ctx := context.Background()
+		s := e.store()
+		defer func() { _ = s.Close(ctx) }()
+		blobs := e.blobs()
+		var seq uint64
+		var proof eventlog.Approval
+		err := s.Mutate(ctx, store.Meta{Actor: who}, func(tx *store.Tx) error {
+			var item *pendingItem
+			for _, it := range pendingItems(tx.Board, nil, nil) {
+				if it.ID == args[0] {
+					item = &it
+				}
 			}
-		}
-		if item == nil {
-			return efkerr.New("EFFECT_UNKNOWN", "no effect awaiting approval: "+id)
-		}
-		proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote})
+			if item == nil {
+				return efkerr.New("EFFECT_UNKNOWN", "no effect awaiting approval: "+id)
+			}
+			var err error
+			if self {
+				proof, err = selfProof(tx.Board, blobs, reg, who, id, *justify)
+			} else {
+				proof, err = approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote})
+			}
+			if err != nil {
+				return err
+			}
+			ev, err := tx.Emit("effect_approved", eventlog.EffectData{EffectID: id, Approval: proof})
+			seq = ev.Seq
+			return err
+		})
 		if err != nil {
 			return err
 		}
-		ev, err := tx.Emit("effect_approved", eventlog.EffectData{EffectID: id, Approval: proof})
-		seq = ev.Seq
-		return err
-	})
-	if err != nil {
-		return err
+		return writeJSON(out, map[string]any{"approved": args[0], "seq": seq, "approved_via": proof.ApprovedVia})
 	}
-	return writeJSON(out, map[string]any{"approved": args[0], "seq": seq})
+}
+
+// selfProof checks self-approval against the APPLIED baseline (never the file) and the run's
+// earlier justifications, then builds the proof. Policy is not touched here: Execute re-checks it.
+func selfProof(b board.Board, blobs eventlog.Blobs, reg *effect.Registry, who eventlog.Actor, id, justification string) (eventlog.Approval, error) {
+	ef := b.Effects[id]
+	k, ok := reg.Get(ef.Kind)
+	if !ok {
+		return eventlog.Approval{}, efkerr.New("EFFECT_UNKNOWN", "unknown effect kind "+ef.Kind)
+	}
+	applied, err := config.AppliedAt(b.ConfigSHA256, blobs)
+	if err != nil {
+		return eventlog.Approval{}, err
+	}
+	used := map[string]bool{}
+	for oid, o := range b.Effects {
+		if oid != id && o.ApprovedVia == "self" && o.ApprovedBy == who.ID {
+			used[o.JustificationSHA256] = true
+		}
+	}
+	return approve.Self(approve.SelfInput{
+		Allowed:       config.SelfApproveAllowed(applied, k.Name, k.Reversibility.String()),
+		MinChars:      config.JustificationMinChars(applied),
+		Justification: justification,
+		RunID:         who.ID,
+		Model:         workerModel(),
+		Used:          used,
+	})
+}
+
+// workerModel is the model the runtime says this worker runs (best effort, for audit).
+func workerModel() string {
+	for _, k := range []string{"EFK_ACTOR_MODEL", "EFK_MODEL"} {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return "unknown"
+}
+
+// Approvals implements `efk approvals --self`: every self-approval in the log, for audit.
+func Approvals(args []string, out, errw io.Writer) error {
+	e := &cfgEnv{}
+	fs := flag.NewFlagSet("approvals", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	e.flags(fs)
+	selfOnly := fs.Bool("self", false, "list agent self-approvals (run, model, kind, justification)")
+	if err := fs.Parse(args); err != nil || !*selfOnly || fs.NArg() > 0 {
+		return efkerr.New("USAGE", "efk approvals --self [--dir D]")
+	}
+	kinds := map[string]string{}
+	return eventlog.ReadFrom(context.Background(), filepath.Join(filepath.Clean(e.dir), "events.jsonl"), 0, "", 0, func(ev eventlog.Event, _ int64) error {
+		var d eventlog.EffectData
+		if json.Unmarshal(ev.Data, &d) != nil {
+			return nil
+		}
+		if ev.Type == "effect_proposed" {
+			kinds[d.EffectID] = d.Kind
+		}
+		if ev.Type != "effect_approved" || d.ApprovedVia != "self" {
+			return nil
+		}
+		model := ""
+		if parts := strings.SplitN(d.Actor, ":", 3); len(parts) == 3 {
+			model = parts[2]
+		}
+		return writeJSON(out, map[string]any{"seq": ev.Seq, "effect": d.EffectID, "kind": kinds[d.EffectID],
+			"run": ev.Actor.ID, "model": model, "justification": d.Justification, "justification_sha256": d.JustificationSHA256})
+	})
 }
 
 // Apply implements `efk apply`: validate the file, then record its safety config as the applied

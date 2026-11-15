@@ -7,8 +7,13 @@
 
 | Key | Type | Class | Default | Description |
 | :-- | :-- | :-- | :-- | :-- |
+| `approvals.justification_min_chars` | integer | safety | 40 | Minimum length of a self-approval justification. |
+| `approvals.self_approve.financial` | boolean | safety | false | Agents may self-approve financial effects. |
+| `approvals.self_approve.irreversible` | boolean | safety | false | Agents may self-approve irreversible effects. |
+| `approvals.self_approve.reversible` | boolean | safety | true | Agents may self-approve reversible effects. |
 | `effects.*.autonomous` | boolean | safety | false | Execute without a human yes when policy allows. |
 | `effects.*.enabled` | boolean | safety | false | Allow agents to propose this kind. |
+| `effects.*.self_approve` | string (true\|false\|inherit) | safety | inherit | Whether an agent may approve its own effect of this kind with a written justification. inherit uses approvals.self_approve for the kind's reversibility. |
 | `effects.*.tier` | string | safety |  | Approval tier for this kind. |
 | `gates.baseline_red` | string (block\|allow) | safety | block | What to do when gates fail on the base before any change. |
 | `gates.commands` | object | safety |  | Gate commands by name (test, lint, build…). |

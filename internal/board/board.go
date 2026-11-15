@@ -58,6 +58,11 @@ type Effect struct {
 	Attempting   bool     `json:"attempting,omitempty"`
 	ParamsSHA256 string   `json:"params_sha256,omitempty"`
 	Reasons      []string `json:"reasons,omitempty"`
+	// Set by the yes: "tty" | "chat" (human) or "self" (agent, with its justification).
+	ApprovedVia         string `json:"approved_via,omitempty"`
+	ApprovedBy          string `json:"approved_by,omitempty"`
+	Justification       string `json:"justification,omitempty"`
+	JustificationSHA256 string `json:"justification_sha256,omitempty"`
 }
 
 type Loop struct {

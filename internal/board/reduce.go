@@ -218,10 +218,18 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 		}
 		ef.Status, ef.Attempting, ef.Reasons = EffectDenied, false, d.Reasons
 	case "effect_approved":
-		// A yes (non-attempting approval) must come from a human; the attempting marker is
+		// A yes (non-attempting approval) comes from a human, or from an agent only as an
+		// explicit self-approval (ApprovedVia=self). Whether self-approval is permitted is
+		// checked by the approve path against the applied config. The attempting marker is
 		// written by the executing process for any actor.
-		if !d.Attempting && e.Actor.Kind != "human" {
-			return fmt.Errorf("effect %s: approval from %s actor", id, e.Actor.Kind)
+		if !d.Attempting {
+			self := d.ApprovedVia == "self"
+			switch {
+			case e.Actor.Kind == "human" && !self:
+			case e.Actor.Kind == "agent" && self:
+			default:
+				return fmt.Errorf("effect %s: approval via %q from %s actor", id, d.ApprovedVia, e.Actor.Kind)
+			}
 		}
 		switch {
 		case ef.Status == EffectProposed && !d.Attempting:
@@ -231,6 +239,10 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 			return fmt.Errorf("effect %s: illegal from %s", id, ef.Status)
 		}
 		ef.Status = EffectApproved
+		if !d.Attempting {
+			ef.ApprovedVia, ef.ApprovedBy = d.ApprovedVia, e.Actor.ID
+			ef.Justification, ef.JustificationSHA256 = d.Justification, d.JustificationSHA256
+		}
 		ef.Attempting = ef.Attempting || d.Attempting
 	case "effect_executed", "effect_failed":
 		if ef.Status != EffectApproved && (ef.Status != EffectProposed || ef.NeedsYes) {

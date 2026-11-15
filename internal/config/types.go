@@ -4,17 +4,18 @@ package config
 // Config is the v2 factory config. The schema (factory.v2.schema.json) is the source of truth
 // for keys, defaults and classes; these types mirror it.
 type Config struct {
-	Name     string                    `yaml:"name,omitempty" json:"name,omitempty"`
-	Packs    []string                  `yaml:"packs,omitempty" json:"packs,omitempty"`
-	Roles    map[string]Role           `yaml:"roles,omitempty" json:"roles,omitempty"`
-	Effects  map[string]EffectCfg      `yaml:"effects,omitempty" json:"effects,omitempty"`
-	Policies map[string]map[string]any `yaml:"policies,omitempty" json:"policies,omitempty"`
-	Gates    Gates                     `yaml:"gates,omitempty" json:"gates,omitempty"`
-	Release  Release                   `yaml:"release,omitempty" json:"release,omitempty"`
-	Retries  Retries                   `yaml:"retries,omitempty" json:"retries,omitempty"`
-	Limits   Limits                    `yaml:"limits,omitempty" json:"limits,omitempty"`
-	Tools    Tools                     `yaml:"tools,omitempty" json:"tools,omitempty"`
-	Paths    Paths                     `yaml:"paths,omitempty" json:"paths,omitempty"`
+	Name      string                    `yaml:"name,omitempty" json:"name,omitempty"`
+	Packs     []string                  `yaml:"packs,omitempty" json:"packs,omitempty"`
+	Roles     map[string]Role           `yaml:"roles,omitempty" json:"roles,omitempty"`
+	Effects   map[string]EffectCfg      `yaml:"effects,omitempty" json:"effects,omitempty"`
+	Approvals Approvals                 `yaml:"approvals,omitempty" json:"approvals,omitempty"`
+	Policies  map[string]map[string]any `yaml:"policies,omitempty" json:"policies,omitempty"`
+	Gates     Gates                     `yaml:"gates,omitempty" json:"gates,omitempty"`
+	Release   Release                   `yaml:"release,omitempty" json:"release,omitempty"`
+	Retries   Retries                   `yaml:"retries,omitempty" json:"retries,omitempty"`
+	Limits    Limits                    `yaml:"limits,omitempty" json:"limits,omitempty"`
+	Tools     Tools                     `yaml:"tools,omitempty" json:"tools,omitempty"`
+	Paths     Paths                     `yaml:"paths,omitempty" json:"paths,omitempty"`
 }
 
 type Role struct {
@@ -33,6 +34,20 @@ type EffectCfg struct {
 	Enabled    bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	Tier       string `yaml:"tier,omitempty" json:"tier,omitempty"`
 	Autonomous bool   `yaml:"autonomous,omitempty" json:"autonomous,omitempty"`
+	// SelfApprove is "true", "false" or "inherit"/"" (use Approvals.SelfApprove).
+	SelfApprove string `yaml:"self_approve,omitempty" json:"self_approve,omitempty"`
+}
+
+// Approvals controls agent self-approval. Pointers distinguish unset (schema default) from false.
+type Approvals struct {
+	SelfApprove           SelfApprove `yaml:"self_approve,omitempty" json:"self_approve,omitempty"`
+	JustificationMinChars int         `yaml:"justification_min_chars,omitempty" json:"justification_min_chars,omitempty"`
+}
+
+type SelfApprove struct {
+	Reversible   *bool `yaml:"reversible,omitempty" json:"reversible,omitempty"`
+	Irreversible *bool `yaml:"irreversible,omitempty" json:"irreversible,omitempty"`
+	Financial    *bool `yaml:"financial,omitempty" json:"financial,omitempty"`
 }
 
 type Gates struct {

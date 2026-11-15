@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/approve"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
@@ -18,8 +19,11 @@ import (
 // Effects lists the registered effect kinds and their reversibility, one JSON object per line.
 func Effects(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, _ io.Writer) error {
+		if len(args) == 1 && args[0] == "--list" {
+			return listEffects(out)
+		}
 		if len(args) > 0 {
-			return efkerr.New("USAGE", "efk effects takes no arguments")
+			return efkerr.New("USAGE", "efk effects [--list]")
 		}
 		for _, k := range reg.Kinds() {
 			b, err := json.Marshal(struct {
@@ -36,6 +40,31 @@ func Effects(reg *effect.Registry) VerbFunc {
 		}
 		return nil
 	}
+}
+
+// listEffects prints every effect on the board, with how it was approved (and the agent's
+// justification for self-approvals).
+func listEffects(out io.Writer) error {
+	ctx := context.Background()
+	s := store.Open(".factory", store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	b, err := s.Board(ctx)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(b.Effects))
+	for id := range b.Effects {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		ef := b.Effects[id]
+		if err := writeJSON(out, map[string]any{"effect": id, "kind": ef.Kind, "status": ef.Status, "needs_yes": ef.NeedsYes,
+			"approved_via": ef.ApprovedVia, "approved_by": ef.ApprovedBy, "justification": ef.Justification}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // actor is the caller. A worker run (EFK_RUN_ID set by the runtime) is an agent; otherwise human.

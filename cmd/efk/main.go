@@ -15,6 +15,7 @@ func main() {
 	cli.Register("config", cli.Config(effects))
 	cli.Register("apply", cli.Apply(effects))
 	cli.Register("pending", cli.Pending(effects))
-	cli.Register("approve", cli.Approve)
+	cli.Register("approve", cli.Approve(effects))
+	cli.Register("approvals", cli.Approvals)
 	os.Exit(cli.Run(os.Args, os.Stdout, os.Stderr))
 }

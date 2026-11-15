@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
@@ -34,13 +35,13 @@ func TestLocal(t *testing.T) {
 		code string
 		via  string
 	}{
-		{"worker", Local{env("r1"), yes}, Input{tok, "ship it"}, "APPROVAL_FROM_WORKER", ""},
-		{"no tty no quote", Local{env(""), no}, Input{tok, ""}, "APPROVAL_QUOTE_REQUIRED", ""},
-		{"no tty blank quote", Local{env(""), no}, Input{tok, "   "}, "APPROVAL_QUOTE_REQUIRED", ""},
-		{"no confirm", Local{env(""), yes}, Input{"", ""}, "APPROVAL_CONFIRM_REQUIRED", ""},
-		{"stale", Local{env(""), yes}, Input{"deadbeef", ""}, "APPROVAL_STALE", ""},
-		{"tty", Local{env(""), yes}, Input{tok, ""}, "", "tty"},
-		{"chat", Local{env(""), no}, Input{" " + tok + " ", "yes, apply it"}, "", "chat"},
+		{"worker", Local{env("r1"), yes, nil}, Input{tok, "ship it"}, "APPROVAL_FROM_WORKER", ""},
+		{"no tty no quote", Local{env(""), no, nil}, Input{tok, ""}, "APPROVAL_QUOTE_REQUIRED", ""},
+		{"no tty blank quote", Local{env(""), no, nil}, Input{tok, "   "}, "APPROVAL_QUOTE_REQUIRED", ""},
+		{"no confirm", Local{env(""), yes, nil}, Input{"", ""}, "APPROVAL_CONFIRM_REQUIRED", ""},
+		{"stale", Local{env(""), yes, nil}, Input{"deadbeef", ""}, "APPROVAL_STALE", ""},
+		{"tty", Local{env(""), yes, nil}, Input{tok, ""}, "", "tty"},
+		{"chat", Local{env(""), no, nil}, Input{" " + tok + " ", "yes, apply it"}, "", "chat"},
 	}
 	for _, c := range cases {
 		p, err := c.l.Approve(context.Background(), req, c.in)
@@ -71,5 +72,14 @@ func TestDevNullIsNotATTY(t *testing.T) {
 	defer func() { os.Stdin = old }()
 	if stdinTTY() {
 		t.Fatal("/dev/null must not count as a terminal")
+	}
+}
+
+// Review #297-7 (user decision): the stale message must not leak the current token.
+func TestStaleDoesNotLeakToken(t *testing.T) {
+	req := Request{ID: "x", What: "x", Content: []byte("v1")}
+	_, err := Local{Getenv: func(string) string { return "" }, StdinTTY: func() bool { return true }}.Approve(context.Background(), req, Input{Confirm: "deadbeef"})
+	if err == nil || strings.Contains(err.Error(), Token(req.Content)) {
+		t.Fatalf("token leaked: %v", err)
 	}
 }

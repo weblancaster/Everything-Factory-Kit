@@ -302,3 +302,29 @@ func TestConfigApplied(t *testing.T) {
 		t.Fatal(b.KillswitchSeq)
 	}
 }
+
+// User decision 2026-11-15: an agent's yes is accepted only as an explicit self-approval.
+func TestAgentSelfApproval(t *testing.T) {
+	agent := eventlog.Actor{Kind: "agent", ID: "r1"}
+	b := boardWithEffect(EffectProposed, true)
+	e := ev(5, "effect_approved", eventlog.EffectData{EffectID: "e1", Approval: eventlog.Approval{ApprovedVia: "self",
+		Actor: "agent:r1:m", Justification: "why", JustificationSHA256: "h"}})
+	e.Actor = agent
+	if err := Apply(&b, e); err != nil {
+		t.Fatal(err)
+	}
+	ef := b.Effects["e1"]
+	if ef.Status != EffectApproved || ef.ApprovedVia != "self" || ef.ApprovedBy != "r1" || ef.Justification != "why" || ef.JustificationSHA256 != "h" {
+		t.Fatalf("%+v", ef)
+	}
+	b = boardWithEffect(EffectProposed, true)
+	e = ev(5, "effect_approved", eventlog.EffectData{EffectID: "e1", Approval: eventlog.Approval{ApprovedVia: "chat"}})
+	e.Actor = agent
+	if Apply(&b, e) == nil {
+		t.Fatal("agent posing as a human yes accepted")
+	}
+	e = ev(5, "effect_approved", eventlog.EffectData{EffectID: "e1", Approval: eventlog.Approval{ApprovedVia: "self"}})
+	if Apply(&b, e) == nil {
+		t.Fatal("self approval from a human actor accepted")
+	}
+}
