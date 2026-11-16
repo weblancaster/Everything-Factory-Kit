@@ -1,7 +1,11 @@
 ---
-name: efk-factory-setup
-description: Set up and run an Everything Factory Kit (efk, Go binary) factory in a repo.
+name: efk-index
+description: Everything Factory Kit (efk) skills index. Use when setting up or running an EFK factory, or when working as an EFK worker.
 ---
-# EFK factory setup
+# Everything Factory Kit — skills
 
-Follow `START-HERE.md` in this repo (also at https://everythingfactory.io/start).
+`efk install-self` installs these into your agent harness automatically. Skills:
+
+- [efk](SKILLS/efk/SKILL.md) — operate a factory (setup, plans, daemon, approvals, reset) and the worker rules.
+
+New to EFK? Start at [START-HERE.md](START-HERE.md).
