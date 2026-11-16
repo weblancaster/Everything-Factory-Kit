@@ -156,6 +156,13 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 				return efkerr.New("POLICY_DENIED", effectID+": "+strings.Join(v.Reasons, "; "))
 			}
 		}
+		// Pending CI is a wait, not a failed merge: keep the proposed effect (reused next time),
+		// execute nothing, record no effect_failed.
+		if pend, err := e.pendingChecks(ctx, s, reg, effectID); err != nil {
+			return err
+		} else if len(pend) > 0 {
+			return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: checks still running: %s", effectID, strings.Join(pend, ", ")))
+		}
 		if *confirm != "" {
 			a := []string{"effect:" + effectID, "--dir", e.dir, "--confirm", *confirm}
 			if *quote != "" {
@@ -265,4 +272,33 @@ func AppliedExitCodes(dir string) func() map[string]string {
 		}
 		return nil
 	}
+}
+
+// pendingChecks lists the still-running checks of the PR bound to the merge effect (none when
+// any check has failed: that stays CHECKS_NOT_GREEN, raised by the executor).
+func (e *cfgEnv) pendingChecks(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) ([]string, error) {
+	b, err := s.Board(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ef := b.Effects[effectID]
+	if ef == nil || ef.Status == board.EffectExecuted {
+		return nil, nil
+	}
+	raw, err := reg.Blobs.Get(ef.ParamsSHA256)
+	if err != nil {
+		return nil, err
+	}
+	var p sdlc.MergeParams
+	if err := json.Unmarshal(raw, &p); err != nil || p.Repo == "" {
+		return nil, nil
+	}
+	if err := sdlc.AuthCheck(ctx); err != nil {
+		return nil, err
+	}
+	i, err := sdlc.View(ctx, p.Repo, p.PR)
+	if err != nil {
+		return nil, err
+	}
+	return i.Pending(), nil
 }

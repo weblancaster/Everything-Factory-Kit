@@ -67,6 +67,7 @@ var remediations = map[string]string{
 	"RECONCILE_MISMATCH":             "The PR was merged at another head or closed; inspect it on GitHub, then requeue or cancel the task.",
 	"BASE_NOT_ALLOWED":               "Retarget the PR to an allowed base, or add the branch to sdlc.base_branches via efk apply.",
 	"CHECKS_NOT_GREEN":               "Wait for the PR's CI checks to pass (gh pr checks), then run efk release again.",
+	"CHECKS_PENDING":                 "The PR's CI checks are still running; wait for them to finish, then the daemon or efk release retries on its own.",
 	"REPO_NOT_ALLOWED":               "Add the repo (owner/name) to sdlc.repos in .factory/efk.yaml and have a human run efk apply.",
 	"GATES_EMPTY":                    "Add gates.commands (at least one that is green on the base) via efk apply; verify never passes with nothing run.",
 	"GATE_FAILED":                    "Read the gate output in the verify log, fix the change, and resubmit (efk requeue).",

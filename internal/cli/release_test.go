@@ -289,3 +289,45 @@ func TestReleaseOpensPRFromBranch(t *testing.T) {
 		t.Fatal(string(r))
 	}
 }
+
+func TestReleaseWaitsOnPendingChecks(t *testing.T) {
+	releaseSetup(t, "AUTO")
+	view := func(rollup string) string {
+		return `if [ "$2" = view ]; then echo '{"baseRefName":"main","statusCheckRollup":` + rollup + `}'; exit 0; fi`
+	}
+	pending := `[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]`
+	fakeGHBin(t, view(pending))
+	for i := 0; i < 3; i++ {
+		if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "CHECKS_PENDING") || task(t, "t1").Status != board.StatusVerifiedPass {
+			t.Fatalf("%d %s", c, e)
+		}
+	}
+	count := func() (n, failed int, status string) {
+		s := (&cfgEnv{dir: ".factory"}).store()
+		defer func() { _ = s.Close(context.Background()) }()
+		b, _ := s.Board(context.Background())
+		for _, ef := range b.Effects {
+			if ef.Kind == MergeKind {
+				n++
+				if ef.Status == board.EffectFailed {
+					failed++
+				}
+				status = ef.Status
+			}
+		}
+		return
+	}
+	if n, f, _ := count(); n != 1 || f != 0 {
+		t.Fatalf("effects=%d failed=%d", n, f)
+	}
+	rec := fakeGHBin(t, view(`[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]`)+"\nexit 0")
+	if c, out, e := run(t, nil, "release", "t1"); c != 0 || !strings.Contains(out, "merge-t1-a1") || task(t, "t1").Status != board.StatusReleased {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if n, f, st := count(); n != 1 || f != 0 || st != board.EffectExecuted {
+		t.Fatalf("effects=%d failed=%d status=%s", n, f, st)
+	}
+	if r, _ := os.ReadFile(rec); !strings.Contains(string(r), "merge\n") {
+		t.Fatal(string(r))
+	}
+}
