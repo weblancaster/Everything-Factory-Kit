@@ -1,8 +1,7 @@
 ---
-name: efk-factory-interview
-description: Start here to set up EFK and capture workflows.
+name: efk-factory-setup
+description: Set up and run an Everything Factory Kit (efk, Go binary) factory in a repo.
 ---
-# EFK factory interview
+# EFK factory setup
 
-Use `START-HERE.md` in this repo.
-It is the single setup + interview + import guide.
+Follow `START-HERE.md` in this repo (also at https://everythingfactory.io/start).

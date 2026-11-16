@@ -1,9 +1,0 @@
-id: p1
-tier: AUTO
-tasks:
-  - id: build
-    role: writer
-    description: Write post.md (300-1500 words) citing sources as [n], and sources.json listing each source.
-    checks: [post-rules]
-    rubric:
-      - { id: R1, criterion: The post matches the brief and every claim is backed by a cited source. }

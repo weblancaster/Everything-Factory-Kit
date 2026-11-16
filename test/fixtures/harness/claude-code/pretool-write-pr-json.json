@@ -1,7 +1,0 @@
-{
-  "tool_name": "Write",
-  "tool_input": {
-    "file_path": ".factory/artifacts/r1/pr.json"
-  },
-  "cwd": "/repo"
-}

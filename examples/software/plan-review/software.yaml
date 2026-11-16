@@ -1,7 +1,0 @@
-criteria:
-  - id: PR-2
-    criterion: every acceptance criterion is checkable from a diff, a named test or file:line
-  - id: PR-4
-    criterion: one task per sequenced task, and the PR base and prerequisites are stated
-  - id: PR-5
-    criterion: the plan matches the current code (cites paths that exist, does not duplicate shipped behaviour)
