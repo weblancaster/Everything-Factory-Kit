@@ -164,7 +164,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
 			return efkerr.New("USAGE", "efk verify <task_id> [--base-dir D] [--dir D]")
 		}
-		if os.Getenv("EFK_WORKER_TOKEN") != "" {
+		if isWorker() {
 			return efkerr.New("VERIFY_FROM_WORKER", "a worker cannot verify its own (or any) task")
 		}
 		ctx := context.Background()
@@ -341,7 +341,7 @@ func TaskVerb(name string) VerbFunc {
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
 			return usage
 		}
-		if v.human && os.Getenv("EFK_WORKER_TOKEN") != "" {
+		if v.human && isWorker() {
 			return efkerr.New("WORKER_FORBIDDEN", "efk "+name+" is not available to workers")
 		}
 		ctx := context.Background()

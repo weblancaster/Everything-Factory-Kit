@@ -69,7 +69,7 @@ func daemonService(args []string, out, errw io.Writer) error {
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
 		return efkerr.New("USAGE", "efk daemon install|uninstall|status [--dir D]")
 	}
-	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot manage the daemon service")
 	}
 	sp, err := serviceFor(*dir)

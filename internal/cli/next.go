@@ -197,7 +197,11 @@ func newRunID() string {
 
 // spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,
 // interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN.
-func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration) (worker.Result, error) {
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration, efkDir ...string) (worker.Result, error) {
+	factory := e.absDir()
+	if len(efkDir) == 1 {
+		factory = efkDir[0] // shadow runs: a throwaway EFK_DIR, so `efk` inside reaches no real board
+	}
 	for _, d := range []string{runDir, artDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return worker.Result{}, err
@@ -226,7 +230,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 		return worker.Result{}, err
 	}
 	env, err := worker.Env(os.Environ(), r.EnvAllow, config.WorkerSecrets(cfg, kinds),
-		map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_DIR": e.absDir(), "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
+		map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_DIR": factory, "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
 	if err != nil {
 		return worker.Result{}, err
 	}

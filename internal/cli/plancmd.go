@@ -95,7 +95,7 @@ func produceRole(c *config.Config) string {
 }
 
 func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer) error {
-	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot add plans; propose follow-up work in result.json summary")
 	}
 	ctx := context.Background()

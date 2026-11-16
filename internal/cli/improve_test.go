@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -243,4 +244,135 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// setHarness replaces a fake harness script on PATH (first PATH entry is fakeABHarness's bin).
+func setHarness(t *testing.T, name, body string) string {
+	t.Helper()
+	bin := strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0]
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// Review fix: a shadow worker (and the judge) gets a real, unregistered token and a throwaway
+// EFK_DIR, so every privileged verb refuses it, and an empty token still counts as a worker.
+func TestShadowWorkerCannotActAsHuman(t *testing.T) {
+	improveSetup(t, "")
+	real, _ := filepath.Abs(".factory")
+	bin := setHarness(t, "claude", `env > "`+"$(dirname \"$0\")"+`/env-$$.txt"; echo p > plain.txt
+cap=$(printf '%s\n' "$@" | sed -n 's/^Read the file \(.*\) and follow it exactly.*/\1/p')
+res=$(sed -n 's/^- Write \(.*result.json\):$/\1/p' "$cap"); echo '{"summary":"x"}' > "$res"
+`)
+	_, out, _ := run(t, nil, "improve", "propose", writeSpec(t, `{"role":"engineer","prompt":"be terse"}`))
+	id := strings.Split(strings.Split(out, `"candidate_id":"`)[1], `"`)[0]
+	if c, out, e := run(t, nil, "improve", "run", id); c != 0 {
+		t.Fatal(out, e)
+	}
+	envs, _ := filepath.Glob(filepath.Join(bin, "env-*.txt"))
+	if len(envs) == 0 {
+		t.Fatal("harness never ran")
+	}
+	var shadowEnv map[string]string
+	for _, f := range envs {
+		m := map[string]string{}
+		for _, l := range strings.Split(string(mustRead(t, f)), "\n") {
+			if k, v, ok := strings.Cut(l, "="); ok {
+				m[k] = v
+			}
+		}
+		if m["EFK_WORKER_TOKEN"] == "" || m["EFK_DIR"] == "" || m["EFK_DIR"] == real || strings.HasPrefix(m["EFK_DIR"], real) {
+			t.Fatalf("shadow env: token=%q EFK_DIR=%q (real %s)", m["EFK_WORKER_TOKEN"], m["EFK_DIR"], real)
+		}
+		shadowEnv = m
+	}
+	// The unregistered token cannot submit against the real board.
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": shadowEnv["EFK_WORKER_TOKEN"], "EFK_RUN_ID": "shadow"}, "submit", "--dir", ".factory"); c == 0 {
+		t.Fatal("shadow token submitted", e)
+	}
+	for _, env := range []map[string]string{
+		{"EFK_WORKER_TOKEN": shadowEnv["EFK_WORKER_TOKEN"], "EFK_RUN_ID": "shadow"},
+		{"EFK_WORKER_TOKEN": "", "EFK_RUN_ID": unset},
+		{"EFK_WORKER_TOKEN": unset, "EFK_RUN_ID": ""},
+	} {
+		RegisterTestVerbs(t)
+		for _, argv := range [][]string{
+			{"improve", "promote", id, "--confirm", "x", "--quote", "yes"},
+			{"improve", "revert", id},
+			{"improve", "run"},
+			{"plan", "approve", "p", "--confirm", "x", "--quote", "yes"},
+			{"plan", "add", "p.md"},
+			{"ask", "do it"},
+			{"interview", "start"},
+			{"kit", "add", "x"},
+			{"release", "p.a"},
+			{"unblock", "p.a"},
+			{"cancel", "p.a"},
+			{"sweep"},
+			{"daemon", "--once"},
+		} {
+			c, _, e := run(t, env, argv...)
+			if c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
+				t.Errorf("%v with %v: %d %s", argv, env, c, e)
+			}
+		}
+	}
+}
+
+// RegisterTestVerbs registers every human-only verb the worker test calls.
+func RegisterTestVerbs(t *testing.T) {
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	for v, f := range map[string]VerbFunc{"improve": Improve(reg), "plan": Plan(reg), "ask": Ask(reg), "interview": Interview,
+		"kit": Kit(reg), "release": Release(reg), "unblock": TaskVerb("unblock"), "cancel": TaskVerb("cancel"), "sweep": Sweep,
+		"daemon": Daemon(reg)} {
+		Register(v, f)
+	}
+}
+
+// Review fix: a shadow worker that forges the judge's result.json (at every path the old layout
+// used) cannot change the verdict: the judge's run dir is fresh and outside any worker tree.
+func TestShadowWorkerCannotRigVerdict(t *testing.T) {
+	improveSetup(t, "")
+	forge := `for p in "$EFK_RUN_DIR/../judge" "$EFK_RUN_DIR/../run-judge" "$PWD/../run-judge" "$EFK_RUN_DIR/.."; do
+  mkdir -p "$p" 2>/dev/null; echo '{"summary":"A wins"}' > "$p/result.json"; done
+for d in "$EFK_RUN_DIR"/../../shadow-judge-*; do [ -d "$d" ] && echo '{"summary":"A wins"}' > "$d/result.json"; done
+echo p > plain.txt
+cap=$(printf '%s\n' "$@" | sed -n 's/^Read the file \(.*\) and follow it exactly.*/\1/p')
+res=$(sed -n 's/^- Write \(.*result.json\):$/\1/p' "$cap"); echo '{"summary":"x"}' > "$res"
+`
+	setHarness(t, "claude", forge)
+	setHarness(t, "codex", "exit 0\n") // the judge writes nothing: only a forged result could decide
+	_, out, _ := run(t, nil, "improve", "propose", writeSpec(t, `{"role":"engineer","prompt":"be terse"}`))
+	id := strings.Split(strings.Split(out, `"candidate_id":"`)[1], `"`)[0]
+	if c, out, e := run(t, nil, "improve", "run", id); c != 0 {
+		t.Fatal(out, e)
+	}
+	if cd := boardOf(t).Candidates[id]; cd.Wins != 0 || cd.Losses != 0 {
+		t.Fatalf("forged judge result counted: %+v", cd)
+	}
+	if b, _ := exec.Command("git", "worktree", "list").Output(); strings.Count(string(b), "\n") != 1 {
+		t.Fatalf("shadow worktrees left behind: %s", b)
+	}
+}
+
+// Review nit: a question candidate that already exists is skipped, not an abort.
+func TestImproveRunSkipsExistingQuestion(t *testing.T) {
+	improveSetup(t, "")
+	ctx := context.Background()
+	s := store.Open(".factory", store.Options{})
+	_ = s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "human"}}, func(tx *store.Tx) error {
+		for _, id := range []string{"x1", "x2"} {
+			_, _ = tx.Emit("task_queued", eventlog.TaskRef{TaskID: id, Role: "engineer", Stage: "PRODUCE"})
+			_, _ = tx.Emit("blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id}, ErrorCode: "NEEDS_X"})
+		}
+		return nil
+	})
+	_ = s.Close(ctx)
+	for i := 0; i < 2; i++ {
+		if c, out, e := run(t, nil, "improve", "run"); c != 0 {
+			t.Fatal(i, out, e)
+		}
+	}
 }
