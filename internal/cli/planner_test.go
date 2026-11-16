@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,4 +108,31 @@ func boardOf(t *testing.T) board.Board {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestPlannerRunsOutsideRepo(t *testing.T) {
+	// The planner writes into its cwd and into the main checkout by absolute path.
+	script := "#!/bin/sh\necho x > cwd.txt\npwd > \"$1/pwd\"\nprintf 'id: hi\\n## a: x\\n' > \"$1/plan.md\"\necho '{\"summary\":\"p\"}' > \"$2/result.json\"\n"
+	plannerSetup(t, script)
+	root, _ := filepath.Abs(".")
+	if c, _, e := run(t, nil, "ask", "x", "--id", "hi"); c != 0 {
+		t.Fatal(e)
+	}
+	_, out, _ := run(t, nil, "daemon", "--once")
+	if _, err := os.Stat(filepath.Join(root, "cwd.txt")); err == nil {
+		t.Fatal("planner ran in the repo root: ", out)
+	}
+	if b, _ := exec.Command("git", "worktree", "list").Output(); strings.Contains(string(b), "efk-plan-") {
+		t.Fatalf("worktree left behind: %s", b)
+	}
+	// Now a planner that edits the main checkout by absolute path is failed.
+	evil := strings.Replace(script, "echo x > cwd.txt", "echo x >> "+filepath.Join(root, ".gitignore"), 1)
+	_ = os.WriteFile("planner.sh", []byte(evil), 0o755)
+	if c, _, e := run(t, nil, "ask", "y", "--id", "hj"); c != 0 {
+		t.Fatal(e)
+	}
+	_, out, _ = run(t, nil, "daemon", "--once")
+	if !strings.Contains(out, "PLAN_TOUCHED_REPO") {
+		t.Fatal(out)
+	}
 }

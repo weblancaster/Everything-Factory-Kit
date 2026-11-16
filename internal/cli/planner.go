@@ -108,16 +108,7 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 	s := e.store()
 	defer func() { _ = s.Close(ctx) }()
 	ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
-	fail := func(code, msg string) (map[string]any, error) {
-		err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
-			_, err := tx.Emit("verified_fail", eventlog.RunData{TaskRef: ref, ErrorCode: code})
-			return err
-		})
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedFail, "error_code": code, "reason": msg}, nil
-	}
+	fail := func(code, msg string) (map[string]any, error) { return failPlan(e, t, code, msg) }
 	if body == nil {
 		return fail("PLAN_MISSING", "the planner wrote no plan.md / plan.yaml in its artifacts dir")
 	}
@@ -155,6 +146,22 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 	}
 	return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedPass, "draft_plan": p.ID, "plan_sha256": sha,
 		"next": "efk plan show " + p.ID + "; efk pending; efk plan approve " + p.ID + " --confirm <token>"}, nil
+}
+
+// failPlan records a PLAN run as verified_fail with code.
+func failPlan(e *cfgEnv, t *board.Task, code, msg string) (map[string]any, error) {
+	ctx := context.Background()
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
+	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		_, err := tx.Emit("verified_fail", eventlog.RunData{TaskRef: ref, ErrorCode: code})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedFail, "error_code": code, "reason": msg}, nil
 }
 
 // draftPlanItems lists planner-written plans awaiting a human yes (token binds id + plan sha).

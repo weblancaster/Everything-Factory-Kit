@@ -26,7 +26,8 @@ import (
 // Daemon implements `efk daemon [--once] [--interval 30s]`: the factory loop. Each tick drives
 // every task one step with the same verbs a human would run:
 //
-//	queued (PLAN)     → `efk next --task` in the repo root (the planner writes a plan, not code)
+//	queued (PLAN)     → `efk next --task` in a throwaway detached worktree (the planner writes a plan, not code);
+//	                    if the main checkout changed anyway, the run fails with PLAN_TOUCHED_REPO
 //	submitted (PLAN)  → its plan.md becomes a draft plan (plan_added) awaiting `efk plan approve`
 //	queued (PRODUCE)  → git worktree .worktrees/<task> on branch efk/<task> → `efk next --task`
 //	submitted         → `efk verify` (EFK runs the gates, never the worker)
@@ -154,7 +155,7 @@ func (d *daemon) tick(ctx context.Context) error {
 			step = "produce"
 			if r.Stage == "PLAN" {
 				step = "plan"
-				res, err = d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--settle", "--timeout", d.timeout.String())
+				res, err = d.plan(t)
 			} else {
 				res, err = d.produce(t)
 			}
@@ -201,4 +202,45 @@ func (d *daemon) produce(t *board.Task) (map[string]any, error) {
 		}
 	}
 	return d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
+}
+
+// plan runs a PLAN-stage worker in a throwaway detached worktree outside the repo (removed after),
+// so a planner harness never runs in the main checkout. If the main checkout's `git status
+// --porcelain` changes across the run anyway, the run fails verification with PLAN_TOUCHED_REPO.
+func (d *daemon) plan(t *board.Task) (map[string]any, error) {
+	before, err := porcelain()
+	if err != nil {
+		return nil, efkerr.New("WORKSPACE_FAILED", "git status: "+err.Error())
+	}
+	parent, err := os.MkdirTemp("", "efk-plan-")
+	if err != nil {
+		return nil, err
+	}
+	ws := filepath.Join(parent, t.TaskID)
+	defer func() {
+		_ = exec.Command("git", "worktree", "remove", "--force", ws).Run()
+		_ = os.RemoveAll(parent)
+		_ = exec.Command("git", "worktree", "prune").Run()
+	}()
+	if b, err := exec.Command("git", "worktree", "add", "-q", "--detach", ws, "HEAD").CombinedOutput(); err != nil {
+		return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
+	}
+	res, err := d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
+	after, perr := porcelain()
+	if perr == nil && after == before {
+		return res, err
+	}
+	b, berr := d.e.store().Board(context.Background())
+	if berr != nil {
+		return res, berr
+	}
+	if cur := b.Tasks[t.TaskID]; cur != nil && cur.Status == board.StatusSubmitted {
+		return failPlan(d.e, cur, "PLAN_TOUCHED_REPO", "the planner changed the main checkout (git status --porcelain differs)")
+	}
+	return res, efkerr.New("PLAN_TOUCHED_REPO", "the planner changed the main checkout (git status --porcelain differs)")
+}
+
+func porcelain() (string, error) {
+	b, err := exec.Command("git", "status", "--porcelain").Output()
+	return string(b), err
 }
