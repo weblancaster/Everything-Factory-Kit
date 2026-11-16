@@ -4,20 +4,25 @@ import (
 	"flag"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/skills"
 )
 
-// InstallSelf implements `efk install-self [--to DIR]`: copy the running binary to DIR/efk
-// (default ~/.local/bin) atomically, mode 0755.
+// InstallSelf implements `efk install-self [--to DIR] [--skills SPEC] [--json]`: copy the running
+// binary to DIR/efk (default ~/.local/bin) atomically, mode 0755, then install EFK's agent skills
+// into the detected/present harnesses. Skill failures are reported, never change the exit code.
 func InstallSelf(args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("install-self", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	home, _ := os.UserHomeDir()
 	to := fs.String("to", filepath.Join(home, ".local", "bin"), "install directory")
+	_ = fs.Bool("json", false, "accepted for the desktop app; output is always JSON")
+	skillsSpec := fs.String("skills", "auto", "agent skills: auto (detected harness plus installed harnesses) | none | comma list of harness ids")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-		return efkerr.New("USAGE", "efk install-self [--to DIR]")
+		return efkerr.New("USAGE", "efk install-self [--to DIR] [--skills auto|none|ID,...] [--json]")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -60,5 +65,13 @@ func InstallSelf(args []string, out, errw io.Writer) error {
 	if replaced != "" {
 		res["replaced"] = replaced // e.g. an old TypeScript-era `dist/cli.js` link
 	}
+	if ids := skills.Targets(*skillsSpec, home, os.Getenv, exec.LookPath, dirExists); len(ids) > 0 {
+		res["skills"] = skills.Install(ids, home, os.Getenv)
+	} else {
+		res["skills"] = []skills.Result{}
+		res["skills_hint"] = "no agent harness detected; run efk skills install --harness <id>"
+	}
 	return writeJSON(out, res)
 }
+
+func dirExists(d string) bool { _, err := os.Stat(d); return err == nil }

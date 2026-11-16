@@ -1,0 +1,26 @@
+---
+name: efk
+description: Use when operating Everything Factory Kit (efk) in a repo — setup, plans, daemon, approvals, reset — or when running as an EFK worker inside a capsule.
+---
+# EFK
+
+EFK is one Go binary, `efk`. Every verb prints JSON. Two modes; know which one you are in.
+
+| Mode | How you know | You may | You may not |
+|---|---|---|---|
+| Operator | A human asked you to set up or run EFK | interview, init, plan, task, daemon, board, pending, kit, reset/uninstall dry runs | approve, apply, confirm, or edit `.factory/` (except `efk.yaml`) for the human |
+| Worker | You were told to work from a capsule file | work in the capsule's workspace, commit on its branch, write result.json | push, run `gh`, merge, run `efk daemon`/`apply`/`reset` |
+
+## Operator quick path
+1. `efk --version`; check `git`, `gh auth status`, and the harness CLI.
+2. `efk interview start` → ask each question in plain words → `efk interview answer <id> "<exact words>"` → `efk interview done`.
+3. `efk init --from-intent .factory/intent.yaml` (or `efk init`). Review `.factory/efk.yaml` with the human.
+4. `efk pending` → give the human the token. They run `efk apply --confirm <token>`. If you relay their yes, use `--quote "<their exact words>"`.
+5. `efk plan add plan.md` (one `## <task-id>: <title>` per task) → `efk daemon --once` → `efk board`.
+
+Details: references/operator.md. Worker rules: references/worker.md. Errors: references/errors.md.
+
+## Hard rules
+- Approvals are the human's. Silence or "maybe" is a no.
+- No tokens in env or config; EFK uses the human's `gh` login.
+- `efk reset` / `efk uninstall` without `--confirm` are dry runs; show the actions to the human first.

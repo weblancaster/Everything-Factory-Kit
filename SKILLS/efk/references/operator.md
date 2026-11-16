@@ -1,0 +1,86 @@
+# EFK operator guide
+
+You run commands; every approval is the human's, typed in their own terminal. Every verb takes `--dir D` (factory state dir, default `.factory`).
+
+## Install
+
+```sh
+make build                 # Go 1.27+; produces dist/efk
+./dist/efk install-self    # copies it to ~/.local/bin/efk (or --to DIR)
+```
+
+`install-self` also installs this skill into your agent harness (`--skills none` to skip). Re-install later with `efk skills install --harness <id>`; see what is installed with `efk skills list`.
+
+Check: `efk --version`. Also needed: `git`, `gh` (logged in: `gh auth status`), and the agent CLI the factory will use (e.g. `claude`, `codex`, `pi`).
+
+## Interview
+
+Ask the questions EFK gives you, one at a time, in plain words; record the human's exact answer:
+
+```sh
+efk interview start              # prints the first question as JSON
+efk interview answer <id> "<the human's words>"   # prints the next one; repeat until done
+efk interview done               # writes .factory/intent.yaml
+```
+
+Lost your place: `efk interview next --json`. You may add follow-up questions (never answers or config): `efk interview clarify --prompt`, run that prompt yourself, then `efk interview clarify reply.json`.
+
+## Init and config review
+
+In the human's repo (a git checkout with a GitHub `origin`):
+
+```sh
+efk init            # or: efk init --from-intent .factory/intent.yaml; refuses if .factory/efk.yaml exists
+```
+
+Open `.factory/efk.yaml` with the human and set:
+- `roles.engineer.harness` and `roles.engineer.model`
+- the test command under `gates.commands`
+- the merge tier `git.merge_pr.tier`: AUTO merges green PRs; REVIEWED/HUMAN wait for the human in `efk pending`.
+
+Check it with `efk config check`.
+
+## Apply
+
+```sh
+efk pending                      # shows {"id":"config", "token": ...}
+```
+
+Ask the human to run `efk apply --confirm <token>` in their terminal. Never run it for them without their explicit yes; when you relay a yes, pass their exact words with `--quote "<words>"`. Changes to `.factory/efk.yaml` apply only after `efk apply`.
+
+## Give it work
+
+- Plan file: one `## <task-id>: <title>` heading per task, the body is the task description. `efk plan add plan.md`.
+- One task: `efk task add <id> "<description>"`.
+- Let the planner write the plan: `efk ask "<request>"`, run `efk daemon --once` twice, check `efk plan show <id>`, then get the human's yes with `efk pending` → `efk plan approve <id> --confirm <token>`.
+
+## Run
+
+```sh
+efk daemon --once                # one step per task; repeat, or run `efk daemon`
+efk daemon install               # always-on (launchd / systemd --user)
+efk daemon status
+efk daemon uninstall
+```
+
+One daemon per factory.
+
+## Inspect
+
+- `efk board` — status of every task.
+- `efk pending` — anything waiting on the human, each with a token and the exact command.
+- `efk effects` — registered effect kinds.
+
+## Tools
+
+```sh
+efk kit suggest                  # ranked for this factory's packs and stages
+efk kit add <id>
+```
+
+## Start over
+
+- `efk reset` — wipes factory state (board, events, runs, task worktrees, local `efk/*` branches, daemon service). Keeps `.factory/efk.yaml` and `intent.yaml`; the applied settings are removed, so `efk apply` is needed after.
+- `efk uninstall` — like reset, but also removes `.factory/`, EFK worktrees, and EFK's `.gitignore` lines. Leaves the `efk` binary in place.
+- Without `--confirm` both are dry runs listing every action and a token. Show the actions to the human; they run `efk reset --confirm <token>` (or `efk uninstall --confirm <token>`). `--force` in the preview discards dirty worktrees and unpushed `efk/*` branches — only with the human's yes.
+- Run from the repo root.

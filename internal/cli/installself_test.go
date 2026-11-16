@@ -10,7 +10,7 @@ import (
 func TestInstallSelf(t *testing.T) {
 	to := filepath.Join(t.TempDir(), "bin")
 	Register("install-self", InstallSelf)
-	c, out, e := run(t, map[string]string{"PATH": to}, "install-self", "--to", to)
+	c, out, e := run(t, map[string]string{"PATH": to, "HOME": t.TempDir(), "HERMES_HOME": ""}, "install-self", "--to", to, "--skills", "none")
 	if c != 0 || !strings.Contains(out, `"on_path":true`) {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
@@ -27,11 +27,45 @@ func TestInstallSelfReportsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	Register("install-self", InstallSelf)
-	c, out, e := run(t, map[string]string{"PATH": to}, "install-self", "--to", to)
+	c, out, e := run(t, map[string]string{"PATH": to, "HOME": t.TempDir(), "HERMES_HOME": ""}, "install-self", "--to", to, "--skills", "none")
 	if c != 0 || !strings.Contains(out, `"replaced":"symlink to /old/dist/cli.js"`) {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
 	if st, _ := os.Lstat(filepath.Join(to, "efk")); st.Mode()&os.ModeSymlink != 0 {
 		t.Fatal("still a symlink")
+	}
+}
+
+func TestInstallSelfInstallsSkillForDetectedHarness(t *testing.T) {
+	home := t.TempDir()
+	to := filepath.Join(home, "bin")
+	Register("install-self", InstallSelf)
+	c, out, e := run(t, map[string]string{"PATH": to, "HOME": home, "HERMES_HOME": filepath.Join(home, ".hermes")}, "install-self", "--to", to)
+	if c != 0 || !strings.Contains(out, `"harness":"hermes"`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".hermes", "skills", "efk", "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallSelfSkillsNone(t *testing.T) {
+	home := t.TempDir()
+	to := filepath.Join(home, "bin")
+	Register("install-self", InstallSelf)
+	c, out, e := run(t, map[string]string{"PATH": to, "HOME": home, "HERMES_HOME": filepath.Join(home, ".hermes")}, "install-self", "--to", to, "--skills", "none")
+	if c != 0 || strings.Contains(out, `"harness"`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+}
+
+// The desktop app passes --json; it must be accepted.
+func TestInstallSelfAcceptsJSONFlag(t *testing.T) {
+	home := t.TempDir()
+	to := filepath.Join(home, "bin")
+	Register("install-self", InstallSelf)
+	c, out, e := run(t, map[string]string{"PATH": to, "HOME": home, "HERMES_HOME": ""}, "install-self", "--to", to, "--json", "--skills", "none")
+	if c != 0 || !strings.Contains(out, `"installed"`) {
+		t.Fatalf("%d %s %s", c, out, e)
 	}
 }

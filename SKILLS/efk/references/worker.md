@@ -1,0 +1,19 @@
+# EFK worker rules
+
+You were started by EFK with a capsule (task, role, workspace, where to write results). Follow it.
+
+- Work only in the capsule's workspace.
+- Write artifacts under the capsule's artifacts dir.
+- If the capsule names a branch, commit your work on that branch in the workspace. Do not push and do not run `gh`: EFK pushes the branch and opens the PR after its own gates pass. Add `"branch": "<branch>"` to result.json.
+- Write result.json at the path the capsule gives:
+
+  ```json
+  {"summary": "<what you did>", "artifacts": ["<paths relative to the workspace>"], "effects": [{"kind": "<effect kind>", "params": {}}], "branch": "<branch>"}
+  ```
+
+- `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
+- If your tool shows usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
+- Notes go in progress.md (never shown to the verifier).
+- EFK runs the gates (`gates.commands`), not you. Running tests yourself to check your work is fine; passing is decided by EFK.
+- If the task conflicts with the capsule's Intent or Lessons, say so in the result.json summary; do not silently pick one.
+- Never run `efk daemon`, `efk apply`, `efk reset`, `efk uninstall` or any approval verb from a worker run; EFK refuses with `WORKER_FORBIDDEN`.
