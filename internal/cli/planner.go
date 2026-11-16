@@ -168,9 +168,16 @@ func failPlan(e *cfgEnv, t *board.Task, code, msg string) (map[string]any, error
 func draftPlanItems(b board.Board) []pendingItem {
 	var items []pendingItem
 	for id, p := range b.Plans {
-		if p.Status == "draft" {
-			c := []byte("plan:" + id + ":" + p.PlanSHA256)
-			items = append(items, pendingItem{ID: "plan:" + id, What: "approve plan " + id + " (efk plan show " + id + ")", Token: approve.Token(c), content: c})
+		if p.Status == "draft" || p.Status == "reviewed" {
+			verdict := ""
+			it := pendingItem{ID: "plan:" + id, What: "approve plan " + id + " (efk plan show " + id + ")"}
+			if p.Review != nil {
+				verdict = p.Review.Verdict
+				it.ReviewVerdict, it.Blockers = verdict, p.Review.BlockerCount
+			}
+			it.content = []byte("plan:" + id + ":" + p.PlanSHA256 + ":" + verdict)
+			it.Token = approve.Token(it.content)
+			items = append(items, it)
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
@@ -219,8 +226,9 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote string, out io.Writer) erro
 			return err
 		}
 		ref.Tier = p.Tier
+		override := pl.Review != nil && pl.Review.Verdict == "BLOCK"
 		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: pl.PlanSHA256, ApprovedVia: proof.ApprovedVia,
-			Quote: proof.Quote, QuoteSHA256: proof.QuoteSHA256}); err != nil {
+			Quote: proof.Quote, QuoteSHA256: proof.QuoteSHA256, Override: override}); err != nil {
 			return err
 		}
 		for _, t := range p.Tasks {

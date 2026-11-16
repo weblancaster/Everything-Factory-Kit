@@ -306,6 +306,9 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 	p := b.Plans[id]
 	if typ == "plan_added" {
 		np := &Plan{PlanID: id, Status: "draft", PlanSHA256: d.PlanSHA256}
+		if !imported(b, e) && strings.HasPrefix(d.Reason, "planner:") {
+			np.Origin = "planner"
+		}
 		if p != nil && p.Status == "approved" && !imported(b, e) {
 			return fmt.Errorf("plan %s already approved", id)
 		}
@@ -315,13 +318,24 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 	if p == nil {
 		return fmt.Errorf("unknown plan %s", id)
 	}
+	imp := imported(b, e)
 	switch typ {
 	case "plan_reviewed":
+		if p.Status != "draft" && !imp {
+			return fmt.Errorf("plan %s is %s; review needs draft", id, p.Status)
+		}
 		p.Status = "reviewed"
-	case "plan_approved":
-		p.Status, p.Autonomous = "approved", d.Autonomous
-	case "plan_rejected":
-		p.Status = "rejected"
+		p.Review = &PlanReview{Verdict: d.ReviewVerdict, ReviewedSHA256: d.ReviewedSHA256, ReviewerModel: d.ReviewerModel,
+			FindingsSHA256: d.FindingsSHA256, NoteCount: d.NoteCount, BlockerCount: d.BlockerCount}
+	case "plan_approved", "plan_rejected":
+		if p.Status != "draft" && p.Status != "reviewed" && !imp {
+			return fmt.Errorf("plan %s is %s; %s needs draft or reviewed", id, p.Status, typ)
+		}
+		if typ == "plan_approved" {
+			p.Status, p.Autonomous = "approved", d.Autonomous
+		} else {
+			p.Status = "rejected"
+		}
 	case "plan_autonomy_revoked":
 		p.Autonomous = false
 	}

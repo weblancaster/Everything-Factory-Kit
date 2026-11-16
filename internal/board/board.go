@@ -29,6 +29,19 @@ type Plan struct {
 	Status     string `json:"status"`
 	PlanSHA256 string `json:"plan_sha256,omitempty"`
 	Autonomous bool   `json:"autonomous,omitempty"`
+	// Origin is "planner" for a plan a planner task wrote; "" for a human-added plan.
+	Origin string      `json:"origin,omitempty"`
+	Review *PlanReview `json:"review,omitempty"`
+}
+
+// PlanReview is the recorded outcome of a plan review (plan_reviewed).
+type PlanReview struct {
+	Verdict        string `json:"verdict,omitempty"`
+	ReviewedSHA256 string `json:"reviewed_sha256,omitempty"`
+	ReviewerModel  string `json:"reviewer_model,omitempty"`
+	FindingsSHA256 string `json:"findings_sha256,omitempty"`
+	NoteCount      int    `json:"note_count,omitempty"`
+	BlockerCount   int    `json:"blocker_count,omitempty"`
 }
 
 type Task struct {

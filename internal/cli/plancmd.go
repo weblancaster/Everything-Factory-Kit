@@ -196,5 +196,9 @@ func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 			status[t.ID] = bt.Status
 		}
 	}
-	return writeJSON(out, map[string]any{"plan": p, "status": b.Plans[id].Status, "tasks": status})
+	res := map[string]any{"plan": p, "status": b.Plans[id].Status, "tasks": status}
+	if r := b.Plans[id].Review; r != nil {
+		res["review"] = r
+	}
+	return writeJSON(out, res)
 }

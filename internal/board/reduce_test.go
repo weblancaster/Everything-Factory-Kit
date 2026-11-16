@@ -401,3 +401,46 @@ func TestLegacyMovesOnlyWithinImportRange(t *testing.T) {
 		t.Fatal(nb.ImportEndSeq)
 	}
 }
+
+func TestPlanReviewReduce(t *testing.T) {
+	pd := func(d eventlog.PlanData) eventlog.PlanData { d.PlanID = "p"; return d }
+	b := New()
+	b, err := Reduce(b, ev(1, "plan_added", pd(eventlog.PlanData{Reason: "planner:t"})))
+	if err != nil || b.Plans["p"].Origin != "planner" {
+		t.Fatalf("origin: %v %+v", err, b.Plans["p"])
+	}
+	if hb, _ := Reduce(New(), ev(1, "plan_added", pd(eventlog.PlanData{}))); hb.Plans["p"].Origin != "" {
+		t.Error("human plan has origin")
+	}
+	b, err = Reduce(b, ev(2, "plan_reviewed", pd(eventlog.PlanData{ReviewVerdict: "BLOCK", FindingsSHA256: "X", BlockerCount: 2, NoteCount: 3, ReviewedSHA256: "r", ReviewerModel: "m"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := b.Plans["p"]; p.Status != "reviewed" || p.Review == nil || p.Review.Verdict != "BLOCK" || p.Review.FindingsSHA256 != "X" || p.Review.BlockerCount != 2 {
+		t.Errorf("review not reduced: %+v", p)
+	}
+	if _, err := Reduce(b, ev(3, "plan_reviewed", pd(eventlog.PlanData{}))); err == nil {
+		t.Error("re-review of reviewed plan allowed")
+	}
+	ab, _ := Reduce(b, ev(3, "plan_approved", pd(eventlog.PlanData{})))
+	if _, err := Reduce(ab, ev(4, "plan_reviewed", pd(eventlog.PlanData{}))); err == nil {
+		t.Error("review of approved plan allowed")
+	}
+	rb, _ := Reduce(b, ev(3, "plan_rejected", pd(eventlog.PlanData{})))
+	if _, err := Reduce(rb, ev(4, "plan_approved", pd(eventlog.PlanData{}))); err == nil {
+		t.Error("approve of rejected plan allowed")
+	}
+	imp := eventlog.Actor{Kind: "system", ID: ImportActorID}
+	rb.ImportEndSeq = 5
+	e := ev(4, "plan_approved", pd(eventlog.PlanData{}))
+	e.Actor = imp
+	if nb, err := Reduce(rb, e); err != nil || nb.Plans["p"].Status != "approved" {
+		t.Errorf("import approve: %v", err)
+	}
+	ab.ImportEndSeq = 5
+	e = ev(4, "plan_reviewed", pd(eventlog.PlanData{}))
+	e.Actor = imp
+	if _, err := Reduce(ab, e); err != nil {
+		t.Errorf("import review: %v", err)
+	}
+}
