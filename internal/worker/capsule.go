@@ -25,6 +25,8 @@ type Capsule struct {
 	ArtifactsDir string
 	ResultPath   string
 	Checks       []string
+	// Branch, when set, is the git branch the worker commits on (EFK pushes it).
+	Branch string
 }
 
 // Render executes the capsule template.

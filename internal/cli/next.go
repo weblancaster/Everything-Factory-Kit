@@ -38,8 +38,11 @@ func Next(reg *effect.Registry) VerbFunc {
 		e.flags(fs)
 		role := fs.String("role", "", "role to claim work for")
 		timeout := fs.Duration("timeout", 30*time.Minute, "worker wall clock")
+		only := fs.String("task", "", "claim this queued task (default: the oldest queued for the role)")
+		wsFlag := fs.String("workspace", "", "worker workspace (default: the current directory)")
+		settle := fs.Bool("settle", false, "after the worker exits: submit its result.json, or block the task (NO_RESULT)")
 		if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *role == "" {
-			return efkerr.New("USAGE", "efk next --role R [--dir D] [--config F] [--set k=v] [--timeout 30m]")
+			return efkerr.New("USAGE", "efk next --role R [--task T] [--workspace W] [--dir D] [--config F] [--set k=v] [--timeout 30m]")
 		}
 		// SIGINT/SIGTERM/SIGHUP cancel ctx, which makes worker.Run SIGTERM→SIGKILL the group: the
 		// worker (holding EFK_WORKER_TOKEN) never outlives efk next (review #298-2). SIGKILL of efk
@@ -80,7 +83,10 @@ func Next(reg *effect.Registry) VerbFunc {
 				return efkerr.New("DISK_LOW", fmt.Sprintf("%d MB free under %s, limits.min_free_disk_mb is %d", free, e.dir, min))
 			}
 		}
-		root, err := filepath.Abs(".")
+		if *wsFlag == "" {
+			*wsFlag = "."
+		}
+		root, err := filepath.Abs(*wsFlag)
 		if err != nil {
 			return err
 		}
@@ -96,6 +102,13 @@ func Next(reg *effect.Registry) VerbFunc {
 		s := e.store()
 		err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 			task = oldestQueued(tx.Board, *role)
+			if *only != "" {
+				task = nil
+				if t := tx.Board.Tasks[*only]; t != nil && t.Status == board.StatusQueued && t.Role == *role {
+					c := *t
+					task = &c
+				}
+			}
 			if task == nil {
 				return nil
 			}
@@ -119,8 +132,42 @@ func Next(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
-		return writeJSON(out, map[string]any{"run_id": runID, "task_id": task.TaskID, "code": res.Code, "timed_out": res.TimedOut})
+		status := ""
+		if *settle {
+			status = settleRun(e.dir, task.TaskID, runID, tok)
+		}
+		return writeJSON(out, map[string]any{"run_id": runID, "task_id": task.TaskID, "code": res.Code, "timed_out": res.TimedOut, "status": status})
 	}
+}
+
+// settleRun closes a finished run that is still claimed: a result.json the worker wrote but did
+// not submit is submitted for it; no result at all blocks the task (NO_RESULT) for a human,
+// instead of looping the same failing worker. Returns the task status afterwards.
+func settleRun(dir, taskID, runID, tok string) string {
+	ctx := context.Background()
+	s := store.Open(filepath.Clean(dir), store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	b, err := s.Board(ctx)
+	if err != nil || b.Tasks[taskID] == nil {
+		return ""
+	}
+	if t := b.Tasks[taskID]; t.Status == board.StatusClaimed && t.RunID == runID {
+		if _, err := os.Stat(filepath.Join(filepath.Clean(dir), "runs", runID, "result.json")); err == nil {
+			_ = submitAs(dir, tok, io.Discard)
+		} else {
+			_ = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+				if t := tx.Board.Tasks[taskID]; t == nil || t.Status != board.StatusClaimed || t.RunID != runID {
+					return nil
+				}
+				_, err := tx.Emit("blocked", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: taskID, RunID: runID}, ErrorCode: "NO_RESULT"})
+				return err
+			})
+		}
+	}
+	if b, err = s.Board(ctx); err != nil {
+		return ""
+	}
+	return b.Tasks[taskID].Status
 }
 
 func oldestQueued(b board.Board, role string) *board.Task {
@@ -157,7 +204,8 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 		desc = "Task " + t.TaskID + "."
 	}
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role,
-		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json")}.Render()
+		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
+		Branch: gitOutIn(root, "symbolic-ref", "-q", "--short", "HEAD")}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}
@@ -174,7 +222,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 		return worker.Result{}, err
 	}
 	env, err := worker.Env(os.Environ(), r.EnvAllow, config.WorkerSecrets(cfg, kinds),
-		map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
+		map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_DIR": e.absDir(), "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
 	if err != nil {
 		return worker.Result{}, err
 	}

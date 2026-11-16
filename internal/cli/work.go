@@ -43,7 +43,13 @@ type PRRef struct {
 	HeadSHA string `json:"head_sha"`
 }
 
-func dirFlag(fs *flag.FlagSet) *string { return fs.String("dir", ".factory", "factory state dir") }
+func dirFlag(fs *flag.FlagSet) *string {
+	d := ".factory"
+	if v := os.Getenv("EFK_DIR"); v != "" { // set for workers, whose cwd is their workspace
+		d = v
+	}
+	return fs.String("dir", d, "factory state dir")
+}
 
 // Submit implements `efk submit` (worker only): validate result.json, record submitted.
 func Submit(args []string, out, errw io.Writer) error {
@@ -57,8 +63,14 @@ func Submit(args []string, out, errw io.Writer) error {
 	if tok == "" {
 		return efkerr.New("WORKER_TOKEN_REQUIRED", "efk submit is run by a worker; EFK_WORKER_TOKEN is not set")
 	}
+	return submitAs(*dir, tok, out)
+}
+
+// submitAs records the result.json of the run holding tok. `efk next` calls it after the worker
+// exits when the worker wrote result.json but did not run `efk submit` itself.
+func submitAs(dir, tok string, out io.Writer) error {
 	ctx := context.Background()
-	s := store.Open(filepath.Clean(*dir), store.Options{})
+	s := store.Open(filepath.Clean(dir), store.Options{})
 	defer func() { _ = s.Close(ctx) }()
 	sha := worker.TokenSHA(tok)
 	var failure error
@@ -74,14 +86,14 @@ func Submit(args []string, out, errw io.Writer) error {
 			return efkerr.New("TASK_NOT_CLAIMED", "no claimed task holds this worker token")
 		}
 		ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
-		raw, r, verr := readResult(filepath.Join(filepath.Clean(*dir), "runs", t.RunID, "result.json"))
+		raw, r, verr := readResult(filepath.Join(filepath.Clean(dir), "runs", t.RunID, "result.json"))
 		if verr != nil {
 			failure = verr
 			_, err := tx.Emit("result_invalid", eventlog.RunData{TaskRef: ref, ErrorCode: "RESULT_INVALID"})
 			return err
 		}
 		// The exact bytes are kept as a blob: release reads the result by this hash, never the file.
-		h, err := (eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}).Put(raw)
+		h, err := (eventlog.Blobs{Dir: filepath.Join(filepath.Clean(dir), "blobs", "sha256")}).Put(raw)
 		if err != nil {
 			return err
 		}
