@@ -56,7 +56,7 @@ const prCreateSchema = `{"type":"object","additionalProperties":false,"required"
 // code → outcome: "merged" | "merged_externally" | "head_moved" | "failed").
 func Register(r *effect.Registry, exitCodes func() map[string]string) error {
 	if err := r.Register(effect.Kind{Name: MergeKind, Pack: Pack, Reversibility: effect.Reversible, Schema: []byte(mergeSchema),
-		Secrets: []string{MergeSecret}, Execute: mergeExec(exitCodes)}); err != nil {
+		Secrets: []string{MergeSecret}, Execute: mergeExec(exitCodes), Reconcile: mergeReconcile}); err != nil {
 		return err
 	}
 	return r.Register(effect.Kind{Name: PRCreateKind, Pack: Pack, Reversibility: effect.Reversible, Schema: []byte(prCreateSchema),
@@ -111,6 +111,49 @@ func mergeExec(exitCodes func() map[string]string) effect.Executor {
 		}
 		return nil, fmt.Errorf("gh pr merge exit %d", code)
 	}
+}
+
+// mergeReconcile settles an interrupted merge from GitHub's view of the PR: MERGED at the bound
+// head → executed; OPEN → never happened (effect_failed, so a new attempt can be proposed);
+// MERGED at another head or CLOSED → failed with a reason a human must read.
+func mergeReconcile(ctx context.Context, _ string, env effect.ExecEnv) (bool, json.RawMessage, error) {
+	var p MergeParams
+	if err := json.Unmarshal(env.Params, &p); err != nil || p.Repo == "" {
+		return false, nil, fmt.Errorf("reconcile: bound params unavailable")
+	}
+	tok, err := token(env)
+	if err != nil {
+		return false, nil, err
+	}
+	out, _, code, err := gh(ctx, tok, "pr", "view", strconv.Itoa(p.PR), "--repo", p.Repo, "--json", "state,mergeCommit,headRefOid")
+	if err != nil {
+		return false, nil, err
+	}
+	if code != 0 {
+		return false, nil, fmt.Errorf("gh pr view exit %d", code) // unknown: stay in flight, retry later
+	}
+	var v struct {
+		State       string `json:"state"`
+		HeadRefOid  string `json:"headRefOid"`
+		MergeCommit *struct {
+			Oid string `json:"oid"`
+		} `json:"mergeCommit"`
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		return false, nil, fmt.Errorf("gh pr view: %w", err)
+	}
+	switch {
+	case v.State == "MERGED" && v.HeadRefOid == p.HeadSHA:
+		oc := map[string]any{"merged": true, "reconciled": true}
+		if v.MergeCommit != nil {
+			oc["merge_commit"] = v.MergeCommit.Oid
+		}
+		b, _ := json.Marshal(oc)
+		return true, b, nil
+	case v.State == "OPEN":
+		return false, nil, effect.ErrNotExecuted
+	}
+	return false, nil, efkerr.New("RECONCILE_MISMATCH", fmt.Sprintf("%s#%d is %s at head %s, bound head %s", p.Repo, p.PR, v.State, v.HeadRefOid, p.HeadSHA))
 }
 
 // classify maps gh's exit code (configured release.exit_codes first) and stderr to an outcome.

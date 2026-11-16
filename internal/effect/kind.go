@@ -47,6 +47,8 @@ type Reconciler func(ctx context.Context, effectID string, env ExecEnv) (done bo
 type ExecEnv struct {
 	Workspace string
 	Secrets   SecretSource
+	// Params is set for Reconcile calls only: the bound params of the interrupted effect.
+	Params json.RawMessage
 }
 
 type SecretSource interface {

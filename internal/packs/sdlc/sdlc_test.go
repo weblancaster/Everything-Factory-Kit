@@ -3,6 +3,7 @@ package sdlc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,5 +134,32 @@ func TestPRGatesCheck(t *testing.T) {
 		if ok, _ := c.Evaluate(q, policy.Facts{}); ok {
 			t.Fatal(name)
 		}
+	}
+}
+
+func TestMergeReconcile(t *testing.T) {
+	r := reg(t, nil)
+	k, _ := r.Get(MergeKind)
+	if k.Reconcile == nil {
+		t.Fatal("git.merge_pr has no Reconcile")
+	}
+	env := r.Env
+	env.Params = json.RawMessage(mp)
+	rec := fakeGH(t, 0, "", `{"state":"MERGED","headRefOid":"abc123","mergeCommit":{"oid":"m1"}}`)
+	done, out, err := k.Reconcile(context.Background(), "e1", env)
+	if !done || err != nil || !strings.Contains(string(out), `"merged":true`) {
+		t.Fatal(done, string(out), err)
+	}
+	argv, _ := os.ReadFile(rec + ".argv")
+	if string(argv) != "pr\nview\n7\n--repo\no/r\n--json\nstate,mergeCommit,headRefOid\n" {
+		t.Fatalf("%q", argv)
+	}
+	fakeGH(t, 0, "", `{"state":"OPEN","headRefOid":"abc123"}`)
+	if _, _, err := k.Reconcile(context.Background(), "e1", env); !errors.Is(err, effect.ErrNotExecuted) {
+		t.Fatal(err)
+	}
+	fakeGH(t, 0, "", `{"state":"MERGED","headRefOid":"other"}`)
+	if done, _, err := k.Reconcile(context.Background(), "e1", env); done || err == nil {
+		t.Fatal("merged at another head counted as ours")
 	}
 }

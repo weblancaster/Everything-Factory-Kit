@@ -11,6 +11,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
@@ -178,4 +179,56 @@ func TestReleaseMergesVerifiedSHA(t *testing.T) {
 	if !strings.Contains(string(r), "--match-head-commit\n"+gitT(t, "rev-parse", "HEAD")+"\n") {
 		t.Fatal(string(r))
 	}
+}
+
+// crashMidMerge records the in-flight marker of the merge and stops, as a SIGKILLed release would.
+func crashMidMerge(t *testing.T) {
+	t.Helper()
+	fakeGHBin(t, "exit 1") // propose path only; never reached for execution here
+	ctx := context.Background()
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	reg.Blobs = eventlog.Blobs{Dir: filepath.Join(".factory", "blobs", "sha256")}
+	b, _ := store.Open(".factory", store.Options{}).Board(ctx)
+	tk := b.Tasks["t1"]
+	params := `{"repo":"o/r","pr":7,"head_sha":"` + tk.VerifiedSHA + `","artifacts_sha256":"` + tk.ArtifactsSHA256 + `"}`
+	s := store.Open(".factory", store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	m := store.Meta{Actor: eventlog.Actor{Kind: "human", ID: "test"}}
+	if _, err := effect.Propose(ctx, s, reg, &policy.Engine{}, func(_ context.Context, nb board.Board) (policy.Facts, error) { return policy.Facts{Board: nb}, nil }, m,
+		policy.Proposal{EffectID: "merge-t1-a1", Kind: sdlc.MergeKind, Params: []byte(params), Task: board.Task{TaskID: "t1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Mutate(ctx, m, func(tx *store.Tx) error {
+		_, err := tx.Emit("effect_approved", eventlog.EffectData{EffectID: "merge-t1-a1", Attempting: true})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReleaseReconcilesCrashedMerge(t *testing.T) {
+	t.Run("merged", func(t *testing.T) {
+		releaseSetup(t, "AUTO")
+		crashMidMerge(t)
+		head := gitT(t, "rev-parse", "HEAD")
+		rec := fakeGHBin(t, `case "$2" in view) echo '{"state":"MERGED","headRefOid":"`+head+`","mergeCommit":{"oid":"m"}}';; *) exit 3;; esac`)
+		t.Setenv("GH_MERGE_TOKEN", "m")
+		if c, out, e := run(t, nil, "release", "t1"); c != 0 || task(t, "t1").Status != board.StatusReleased {
+			t.Fatalf("%d %s %s", c, out, e)
+		}
+		if r, _ := os.ReadFile(rec); strings.Contains(string(r), "merge\n") {
+			t.Fatal("merged twice: " + string(r))
+		}
+	})
+	t.Run("open", func(t *testing.T) {
+		releaseSetup(t, "AUTO")
+		crashMidMerge(t)
+		fakeGHBin(t, `case "$2" in view) echo '{"state":"OPEN","headRefOid":"x"}';; *) exit 0;; esac`)
+		t.Setenv("GH_MERGE_TOKEN", "m")
+		c, out, e := run(t, nil, "release", "t1")
+		if c != 0 || !strings.Contains(out, "merge-t1-a1-r2") || task(t, "t1").Status != board.StatusReleased {
+			t.Fatalf("%d %s %s", c, out, e)
+		}
+	})
 }

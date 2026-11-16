@@ -70,18 +70,38 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		reg.Blobs, reg.LockDir, reg.Env.Secrets = e.blobs(), filepath.Join(filepath.Clean(e.dir), "locks"), envSecrets{}
 		s := e.store()
 		defer func() { _ = s.Close(ctx) }()
+		m := store.Meta{Actor: actor(ctx, s)}
+		// Settle any merge left in flight by a crashed release before deciding anything.
+		before, err := s.Board(ctx)
+		if err != nil {
+			return err
+		}
+		if err := effect.Recover(ctx, s, reg, m); err != nil {
+			return err
+		}
 		b, err := s.Board(ctx)
 		if err != nil {
 			return err
 		}
 		t := b.Tasks[id]
+		if t != nil && t.Status == board.StatusReleased && before.Tasks[id] != nil && before.Tasks[id].Status == board.StatusVerifiedPass {
+			for eid, ef := range b.Effects {
+				if ef.TaskID == id && ef.Kind == MergeKind && ef.Status == board.EffectExecuted {
+					return writeJSON(out, map[string]any{"task_id": id, "effect_id": eid, "status": ef.Status, "task_status": t.Status, "reconciled": true})
+				}
+			}
+		}
 		if t == nil {
 			return efkerr.New("TASK_NOT_FOUND", "no task "+id)
 		}
 		if t.Status != board.StatusVerifiedPass {
 			return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s; release needs verified_pass", id, t.Status))
 		}
+		// A failed merge (e.g. reconciled as never executed) gets a fresh effect id on retry.
 		effectID := fmt.Sprintf("merge-%s-a%d", id, t.Attempt)
+		for n := 2; b.Effects[effectID] != nil && b.Effects[effectID].Status == board.EffectFailed; n++ {
+			effectID = fmt.Sprintf("merge-%s-a%d-r%d", id, t.Attempt, n)
+		}
 		pol := &policy.Engine{}
 		for _, c := range checks {
 			pol.Add(c)
@@ -89,7 +109,6 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		factsNow := func(ctx context.Context, nb board.Board) (policy.Facts, error) {
 			return policy.Facts{Board: nb, Now: time.Now()}, nil
 		}
-		m := store.Meta{Actor: actor(ctx, s)}
 		if b.Effects[effectID] == nil {
 			// Never today's result.json: the bytes recorded at submit, by their hash.
 			r, err := SubmittedResult(e.blobs(), t.ArtifactsSHA256)
