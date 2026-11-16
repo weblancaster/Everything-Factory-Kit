@@ -12,6 +12,7 @@ git clone https://github.com/weblancaster/Everything-Factory-Kit.git
 cd Everything-Factory-Kit
 make build                 # Go 1.27+; produces dist/efk (static, no runtime deps)
 ./dist/efk install-self    # copies it to ~/.local/bin/efk (or --to DIR)
+# also installs the efk skill into your agent harness (--skills none to skip)
 ```
 
 ## Walkthrough (from scratch to a merged PR)
