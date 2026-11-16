@@ -1,0 +1,275 @@
+// Package interview is the deterministic question graph that turns a human's answers into an
+// intent (goals, constraints, never-without-me list, success metrics, cadence, pack answers).
+// The graph is data (questions/*.yaml, one file per pack); the human's own harness drives it with
+// `efk interview next --json` / `efk interview answer`. Nothing here calls a model: an LLM may
+// only add *questions* (ParseClarify), never intent fields or config.
+package interview
+
+import (
+	"embed"
+	"fmt"
+	"io/fs"
+	"slices"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+)
+
+//go:embed questions/*.yaml
+var questionFS embed.FS
+
+// Question is one node of the graph. Field names where the answer lands in the Intent:
+// a top-level intent key, "pack.<key>" (Intent.Pack[<pack>][<key>]) or "clarifications".
+type Question struct {
+	ID       string   `yaml:"id" json:"id"`
+	Pack     string   `yaml:"-" json:"pack"`
+	Kind     string   `yaml:"kind" json:"kind"` // text | list
+	Field    string   `yaml:"field" json:"field"`
+	Text     string   `yaml:"text" json:"text"`
+	Choices  []string `yaml:"choices,omitempty" json:"choices,omitempty"`
+	Optional bool     `yaml:"optional,omitempty" json:"optional,omitempty"`
+	Why      string   `yaml:"-" json:"why,omitempty"`
+}
+
+// Set is the question set of one pack ("generic" is asked first, always).
+type Set struct {
+	Pack      string     `yaml:"pack"`
+	Milestone string     `yaml:"milestone"`
+	Questions []Question `yaml:"questions"`
+}
+
+var sets = func() map[string]Set {
+	m, err := loadSets(questionFS)
+	if err != nil {
+		panic("interview: embedded questions: " + err.Error())
+	}
+	return m
+}()
+
+func loadSets(fsys fs.FS) (map[string]Set, error) {
+	files, err := fs.Glob(fsys, "questions/*.yaml")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]Set{}
+	seen := map[string]bool{}
+	for _, f := range files {
+		b, err := fs.ReadFile(fsys, f)
+		if err != nil {
+			return nil, err
+		}
+		var s Set
+		if err := yaml.Unmarshal(b, &s); err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		for i := range s.Questions {
+			q := &s.Questions[i]
+			q.Pack = s.Pack
+			if q.ID == "" || q.Text == "" || seen[q.ID] || (q.Kind != "text" && q.Kind != "list") {
+				return nil, fmt.Errorf("%s: bad question %q", f, q.ID)
+			}
+			seen[q.ID] = true
+		}
+		out[s.Pack] = s
+	}
+	return out, nil
+}
+
+// Packs lists every pack with a question set (generic excluded), sorted.
+func Packs() []string {
+	var ps []string
+	for p := range sets {
+		if p != "generic" {
+			ps = append(ps, p)
+		}
+	}
+	sort.Strings(ps)
+	return ps
+}
+
+// Milestone is the roadmap milestone that ships pack p ("" if unknown).
+func Milestone(p string) string { return sets[p].Milestone }
+
+// Intent is what the interview produces (.factory/intent.yaml).
+type Intent struct {
+	Packs          []string                     `yaml:"packs" json:"packs"`
+	Goals          []string                     `yaml:"goals" json:"goals"`
+	Constraints    []string                     `yaml:"constraints,omitempty" json:"constraints,omitempty"`
+	NeverWithoutMe []string                     `yaml:"never_without_me,omitempty" json:"never_without_me,omitempty"`
+	SuccessMetrics []string                     `yaml:"success_metrics,omitempty" json:"success_metrics,omitempty"`
+	Cadence        string                       `yaml:"cadence,omitempty" json:"cadence,omitempty"`
+	Harnesses      []string                     `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
+	Pack           map[string]map[string]string `yaml:"pack,omitempty" json:"pack,omitempty"`
+	Clarifications []string                     `yaml:"clarifications,omitempty" json:"clarifications,omitempty"`
+}
+
+// ParseIntent decodes intent.yaml strictly (unknown keys are an error).
+func ParseIntent(b []byte) (Intent, error) {
+	var in Intent
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&in); err != nil {
+		return in, efkerr.New("INTENT_INVALID", err.Error())
+	}
+	if len(in.Packs) == 0 {
+		return in, efkerr.New("INTENT_INVALID", "intent names no packs")
+	}
+	return in, nil
+}
+
+// State is an interview in progress (.factory/interview/state.json).
+type State struct {
+	Answers map[string]string `json:"answers"`
+	// Extra holds questions added after the graph: LLM clarifications and the clarification loop.
+	Extra []Question `json:"extra,omitempty"`
+}
+
+// NewState is an empty interview.
+func NewState() *State { return &State{Answers: map[string]string{}} }
+
+// Questions is the full ordered graph for the answers so far: generic, then each chosen pack's
+// set, then the ambiguity rules that currently fire, then extra questions. Deterministic.
+func (s *State) Questions() []Question {
+	qs := slices.Clone(sets["generic"].Questions)
+	for _, p := range splitList(s.Answers["packs"]) {
+		qs = append(qs, sets[p].Questions...)
+	}
+	qs = append(qs, s.ambiguities(qs)...)
+	return append(qs, s.Extra...)
+}
+
+// Next returns the first unanswered question, or nil when the interview is done.
+func (s *State) Next() *Question {
+	for _, q := range s.Questions() {
+		if _, ok := s.Answers[q.ID]; !ok {
+			return &q
+		}
+	}
+	return nil
+}
+
+// Answer records text for question id. The id must be in the current graph; required questions
+// need a non-empty answer and choices are enforced.
+func (s *State) Answer(id, text string) error {
+	var q *Question
+	for _, c := range s.Questions() {
+		if c.ID == id {
+			q = &c
+			break
+		}
+	}
+	if q == nil {
+		return efkerr.New("INTERVIEW_QUESTION_UNKNOWN", "no question "+id+" in this interview")
+	}
+	text = strings.TrimSpace(text)
+	vals := []string{text}
+	if q.Kind == "list" {
+		vals = splitList(text)
+	} else if text == "" || strings.EqualFold(text, "none") {
+		vals = nil
+	}
+	if len(vals) == 0 && !q.Optional {
+		return efkerr.New("INTERVIEW_ANSWER_INVALID", id+" needs an answer")
+	}
+	for _, v := range vals {
+		if len(q.Choices) > 0 && !slices.ContainsFunc(q.Choices, func(c string) bool { return strings.EqualFold(c, v) }) {
+			return efkerr.New("INTERVIEW_ANSWER_INVALID", fmt.Sprintf("%s: %q is not one of %s", id, v, strings.Join(q.Choices, ", ")))
+		}
+	}
+	s.Answers[id] = text
+	return nil
+}
+
+// splitList splits on newlines, commas and semicolons; "none" and blanks are dropped.
+func splitList(s string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == ',' || r == ';' }) {
+		f = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(f), "-*• "))
+		if f != "" && !strings.EqualFold(f, "none") {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// Intent folds the answers into an intent, in graph order (later answers to the same field
+// append for lists and replace for text).
+func (s *State) Intent() Intent {
+	in := Intent{}
+	for _, q := range s.Questions() {
+		a, ok := s.Answers[q.ID]
+		if !ok {
+			continue
+		}
+		set(&in, q, a)
+	}
+	return in
+}
+
+func set(in *Intent, q Question, a string) {
+	list := splitList(a)
+	if len(q.Choices) > 0 {
+		for i, v := range list {
+			for _, c := range q.Choices {
+				if strings.EqualFold(c, v) {
+					list[i] = c
+				}
+			}
+		}
+	}
+	text := strings.TrimSpace(a)
+	if strings.EqualFold(text, "none") {
+		text = ""
+	}
+	for _, c := range q.Choices {
+		if strings.EqualFold(c, text) {
+			text = c
+		}
+	}
+	switch f := q.Field; {
+	case f == "packs":
+		in.Packs = appendNew(in.Packs, list...)
+	case f == "goals":
+		in.Goals = append(in.Goals, list...)
+	case f == "constraints":
+		in.Constraints = append(in.Constraints, list...)
+	case f == "never_without_me":
+		in.NeverWithoutMe = append(in.NeverWithoutMe, list...)
+	case f == "success_metrics":
+		in.SuccessMetrics = append(in.SuccessMetrics, list...)
+	case f == "cadence":
+		in.Cadence = text
+	case f == "harnesses":
+		in.Harnesses = appendNew(in.Harnesses, list...)
+	case f == "clarifications":
+		if text != "" {
+			in.Clarifications = append(in.Clarifications, q.Text+" → "+text)
+		}
+	case strings.HasPrefix(f, "pack."):
+		if text == "" {
+			return
+		}
+		if in.Pack == nil {
+			in.Pack = map[string]map[string]string{}
+		}
+		if in.Pack[q.Pack] == nil {
+			in.Pack[q.Pack] = map[string]string{}
+		}
+		in.Pack[q.Pack][strings.TrimPrefix(f, "pack.")] = text
+	}
+}
+
+func appendNew(xs []string, add ...string) []string {
+	for _, a := range add {
+		if !slices.Contains(xs, a) {
+			xs = append(xs, a)
+		}
+	}
+	return xs
+}
+
+// Done reports whether every question in the graph has an answer.
+func (s *State) Done() bool { return s.Next() == nil }

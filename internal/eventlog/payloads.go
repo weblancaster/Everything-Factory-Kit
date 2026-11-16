@@ -120,3 +120,12 @@ type ConfigData struct {
 	Error        string `json:"error,omitempty"`
 	Approval
 }
+
+// IntentData is the payload of intent_recorded / factory_compiled: the blob holding the intent
+// (or compiled draft) and the packs it names.
+type IntentData struct {
+	IntentSHA256 string   `json:"intent_sha256,omitempty"`
+	DraftSHA256  string   `json:"draft_sha256,omitempty"`
+	Packs        []string `json:"packs,omitempty"`
+	Source       string   `json:"source,omitempty"`
+}

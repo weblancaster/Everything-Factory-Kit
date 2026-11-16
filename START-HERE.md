@@ -16,7 +16,20 @@ make build                 # Go 1.27+; produces dist/efk (static, no runtime dep
 Check: `efk --version`. Also needed: `git`, `gh` (logged in: `gh auth status`), and the agent
 CLI the factory will use (e.g. `claude`, `codex`, `pi`).
 
-## 2) Set up the repo
+## 2) Interview the human (optional, recommended)
+
+Ask the questions EFK gives you, one at a time, in plain words; record the human's exact answer:
+
+```sh
+efk interview start              # prints the first question as JSON
+efk interview answer <id> "<the human's words>"   # prints the next one; repeat until done
+efk interview done               # writes .factory/intent.yaml
+```
+
+You may add follow-up questions (never answers or config): `efk interview clarify --prompt`,
+run that prompt yourself, then `efk interview clarify reply.json`.
+
+## 2b) Set up the repo
 
 In the human's repo (a git checkout with a GitHub `origin`):
 

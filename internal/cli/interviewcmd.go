@@ -1,0 +1,214 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+)
+
+const interviewUsage = "efk interview start | next [--json] | answer <id> \"<text>\" | show | clarify --prompt | clarify <file|-> | done  [--dir D]"
+
+// Interview implements `efk interview …`. The human's own harness drives it: `next --json`
+// returns the next question, `answer` records the human's words, `done` writes
+// <dir>/intent.yaml and records intent_recorded. Deterministic; no model is called here.
+// `clarify` ingests a planner-LLM ambiguity pass, which may only add questions.
+func Interview(args []string, out, errw io.Writer) error {
+	usage := efkerr.New("USAGE", interviewUsage)
+	if len(args) == 0 {
+		return usage
+	}
+	sub, rest := args[0], args[1:]
+	var pos []string
+	for len(rest) > 0 && !strings.HasPrefix(rest[0], "--") {
+		pos, rest = append(pos, rest[0]), rest[1:]
+	}
+	fs := flag.NewFlagSet("interview", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	dir := dirFlag(fs)
+	_ = fs.Bool("json", true, "JSON output (always on)")
+	prompt := fs.Bool("prompt", false, "clarify: print the prompt for the planner role")
+	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 {
+		return usage
+	}
+	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+		return efkerr.New("WORKER_FORBIDDEN", "workers cannot drive the interview")
+	}
+	iv := ivFiles{dir: filepath.Clean(*dir)}
+	switch {
+	case sub == "start" && len(pos) == 0:
+		if _, err := os.Stat(iv.state()); err == nil {
+			return efkerr.New("INTERVIEW_EXISTS", iv.state()+" exists")
+		}
+		if err := iv.save(interview.NewState()); err != nil {
+			return err
+		}
+		return iv.next(out)
+	case sub == "next" && len(pos) == 0:
+		return iv.next(out)
+	case sub == "answer" && len(pos) == 2:
+		s, err := iv.load()
+		if err != nil {
+			return err
+		}
+		if err := s.Answer(pos[0], pos[1]); err != nil {
+			return err
+		}
+		if err := iv.save(s); err != nil {
+			return err
+		}
+		return iv.next(out)
+	case sub == "show" && len(pos) == 0:
+		s, err := iv.load()
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, map[string]any{"done": s.Done(), "answers": s.Answers, "intent": s.Intent()})
+	case sub == "clarify" && *prompt && len(pos) == 0:
+		s, err := iv.load()
+		if err != nil {
+			return err
+		}
+		return writeJSON(out, map[string]any{"prompt": clarifyPrompt(s.Intent())})
+	case sub == "clarify" && len(pos) == 1:
+		return iv.clarify(pos[0], out)
+	case sub == "done" && len(pos) == 0:
+		return iv.done(out)
+	}
+	return usage
+}
+
+type ivFiles struct{ dir string }
+
+func (f ivFiles) state() string  { return filepath.Join(f.dir, "interview", "state.json") }
+func (f ivFiles) intent() string { return filepath.Join(f.dir, "intent.yaml") }
+
+func (f ivFiles) load() (*interview.State, error) {
+	b, err := os.ReadFile(f.state())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, efkerr.New("INTERVIEW_NOT_STARTED", "no "+f.state())
+	} else if err != nil {
+		return nil, err
+	}
+	s := interview.NewState()
+	if err := json.Unmarshal(b, s); err != nil {
+		return nil, efkerr.New("INTERVIEW_NOT_STARTED", f.state()+": "+err.Error())
+	}
+	if s.Answers == nil {
+		s.Answers = map[string]string{}
+	}
+	return s, nil
+}
+
+func (f ivFiles) save(s *interview.State) error {
+	if err := os.MkdirAll(filepath.Dir(f.state()), 0o755); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(s, "", "  ")
+	tmp := f.state() + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, f.state())
+}
+
+func (f ivFiles) next(out io.Writer) error {
+	s, err := f.load()
+	if err != nil {
+		return err
+	}
+	q := s.Next()
+	if q == nil {
+		return writeJSON(out, map[string]any{"done": true, "next": "efk interview done"})
+	}
+	return writeJSON(out, map[string]any{"done": false, "question": q,
+		"answer_with": fmt.Sprintf("efk interview answer %s \"<the human's words>\"", q.ID)})
+}
+
+func (f ivFiles) clarify(src string, out io.Writer) error {
+	s, err := f.load()
+	if err != nil {
+		return err
+	}
+	var b []byte
+	if src == "-" {
+		b, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	} else {
+		b, err = os.ReadFile(src)
+	}
+	if err != nil {
+		return efkerr.New("INTERVIEW_CLARIFY_INVALID", err.Error())
+	}
+	qs, err := interview.ParseClarify(b, s)
+	if err != nil {
+		return err
+	}
+	n := s.AddExtra(qs)
+	if err := f.save(s); err != nil {
+		return err
+	}
+	return writeJSON(out, map[string]any{"added": n})
+}
+
+func (f ivFiles) done(out io.Writer) error {
+	s, err := f.load()
+	if err != nil {
+		return err
+	}
+	if q := s.Next(); q != nil {
+		return efkerr.New("INTERVIEW_INCOMPLETE", "unanswered: "+q.ID)
+	}
+	body, err := yaml.Marshal(s.Intent())
+	if err != nil {
+		return err
+	}
+	body = append([]byte("# Recorded by `efk interview done`. Compile with `efk init --from-intent "+f.intent()+"`.\n"), body...)
+	sha, err := recordIntent(f.dir, body)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(f.intent(), body, 0o644); err != nil {
+		return err
+	}
+	return writeJSON(out, map[string]any{"intent": f.intent(), "intent_sha256": sha, "packs": s.Intent().Packs})
+}
+
+// recordIntent stores body as a blob and appends intent_recorded.
+func recordIntent(dir string, body []byte) (string, error) {
+	ctx := context.Background()
+	sha, err := (eventlog.Blobs{Dir: filepath.Join(dir, "blobs", "sha256")}).Put(body)
+	if err != nil {
+		return "", err
+	}
+	in, err := interview.ParseIntent(body)
+	if err != nil {
+		return "", err
+	}
+	s := store.Open(dir, store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		_, err := tx.Emit("intent_recorded", eventlog.IntentData{IntentSHA256: sha, Packs: in.Packs})
+		return err
+	})
+	return sha, err
+}
+
+func clarifyPrompt(in interview.Intent) string {
+	b, _ := yaml.Marshal(in)
+	return "You are the planner. Read this draft factory intent and list what is ambiguous or missing.\n" +
+		"Reply with ONLY this JSON, at most " + fmt.Sprint(interview.MaxClarify) + " questions, each ending in '?':\n" +
+		`{"questions":[{"text":"<question for the human>","why":"<what is unclear>"}]}` + "\n" +
+		"Do not propose config, roles or answers; EFK rejects anything but questions.\n\n" + string(b)
+}
