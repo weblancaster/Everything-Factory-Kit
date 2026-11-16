@@ -10,3 +10,8 @@ dist
 .factory/artifacts/
 .hermes/
 dist/
+
+# v2 -> Go cutover archive and local planning notes (never committed)
+.factory-v2-archive/
+plans/
+factory/history/
