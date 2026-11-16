@@ -93,6 +93,13 @@ var remediations = map[string]string{
 	"IMPORT_TARGET_NOT_EMPTY":        "Pass --to a new or empty dir; import-v2 never writes into an existing factory (re-running the same import is a no-op).",
 	"IMPORT_MAPPING_FAILED":          "A v2 event has no legal v3 move; report the seq and event with `--dry-run` output so the mapping can be extended.",
 	"WORKER_NO_COMMAND":              "Set exactly one of roles.<id>.harness or roles.<id>.command, then `efk apply`.",
+	"INTERVIEW_EXISTS":               "An interview is already in progress: continue with `efk interview next`, or delete .factory/interview/ to start over.",
+	"INTERVIEW_NOT_STARTED":          "Run `efk interview start` first.",
+	"INTERVIEW_QUESTION_UNKNOWN":     "Answer the id `efk interview next --json` returned.",
+	"INTERVIEW_ANSWER_INVALID":       "Ask the human again; required questions need an answer and choices must match.",
+	"INTERVIEW_INCOMPLETE":           "Keep asking: `efk interview next --json`, then `efk interview answer <id> \"<words>\"`.",
+	"INTERVIEW_CLARIFY_INVALID":      "The ambiguity pass may only return {\"questions\":[{\"text\":\"...?\",\"why\":\"...\"}]}; re-run the planner with `efk interview clarify --prompt`.",
+	"INTENT_INVALID":                 "Fix intent.yaml: known keys only (packs, goals, constraints, never_without_me, success_metrics, cadence, harnesses, pack, clarifications) and at least one pack.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
 

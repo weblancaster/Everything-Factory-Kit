@@ -32,6 +32,7 @@ func main() {
 	cli.Register("import-v2", cli.ImportV2)
 	cli.Register("sweep", cli.Sweep)
 	cli.Register("init", cli.Init)
+	cli.Register("interview", cli.Interview)
 	cli.Register("install-self", cli.InstallSelf)
 	cli.Register("plan", cli.Plan(effects))
 	cli.Register("task", cli.TaskAdd(effects))

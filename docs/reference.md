@@ -9,6 +9,8 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | Verb | What it does |
 | :-- | :-- |
 | `init [--test CMD]` | Scaffold `.factory/efk.yaml` (sdlc template, repo/base from git) and `.gitignore` lines. Refuses if `.factory` exists. |
+| `interview start \| next [--json] \| answer <id> "<text>" \| show \| done` | Deterministic intent interview your agent drives: `next` returns the next question (generic, then each chosen pack's set, then ambiguity follow-ups); `answer` records the human's words; `done` writes `.factory/intent.yaml` and records `intent_recorded`. |
+| `interview clarify --prompt` / `interview clarify <file\|->` | Optional planner-LLM ambiguity pass: print its prompt, then ingest its reply. Only `{"questions":[{"text","why"}]}` is accepted; it can add questions, never config or intent fields. |
 | `install-self [--to DIR]` | Copy the running binary to `~/.local/bin/efk` (atomic, 0755). |
 | `config check \| show [--effective] [--sources] \| diff \| docs \| at <run_id>` | Inspect config; `docs` prints [reference-config.md](reference-config.md). |
 | `pending` | Everything waiting on the human, each with a `token` and the exact command. |
@@ -84,6 +86,13 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `IMPORT_MAPPING_FAILED` | A v2 event has no legal v3 move; report the seq and event with `--dry-run` output so the mapping can be extended. |
 | `IMPORT_SOURCE_INVALID` | Point --from at a v2 .factory dir whose events.jsonl parses with strictly increasing seq (run the v2 `efk doctor` first). |
 | `IMPORT_TARGET_NOT_EMPTY` | Pass --to a new or empty dir; import-v2 never writes into an existing factory (re-running the same import is a no-op). |
+| `INTENT_INVALID` | Fix intent.yaml: known keys only (packs, goals, constraints, never_without_me, success_metrics, cadence, harnesses, pack, clarifications) and at least one pack. |
+| `INTERVIEW_ANSWER_INVALID` | Ask the human again; required questions need an answer and choices must match. |
+| `INTERVIEW_CLARIFY_INVALID` | The ambiguity pass may only return {"questions":[{"text":"...?","why":"..."}]}; re-run the planner with `efk interview clarify --prompt`. |
+| `INTERVIEW_EXISTS` | An interview is already in progress: continue with `efk interview next`, or delete .factory/interview/ to start over. |
+| `INTERVIEW_INCOMPLETE` | Keep asking: `efk interview next --json`, then `efk interview answer <id> "<words>"`. |
+| `INTERVIEW_NOT_STARTED` | Run `efk interview start` first. |
+| `INTERVIEW_QUESTION_UNKNOWN` | Answer the id `efk interview next --json` returned. |
 | `JUSTIFICATION_REUSED` | Write a justification specific to this effect; reusing one across effects in a run is refused. |
 | `JUSTIFICATION_TOO_SHORT` | Write a longer --justify: what the effect does, why it is needed now, and why it is safe. |
 | `KILLSWITCH_NOT_ENGAGED` | Nothing to release; `efk killswitch on` engages it. |
