@@ -1,0 +1,8 @@
+packs: [trading]
+goals: [paper-trade a momentum strategy]
+success_metrics: [sharpe above 1]
+pack:
+  trading:
+    capital: 10000 USD
+    risk: low
+    symbols: SPY, QQQ

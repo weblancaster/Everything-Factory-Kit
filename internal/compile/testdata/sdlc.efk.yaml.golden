@@ -1,0 +1,42 @@
+# EFK factory config, compiled from your intent. Safety keys only take effect after `efk apply`.
+# Reference: docs/reference-config.md
+# goal: ship small reviewed PRs
+# goal: keep main green
+# never without you: force-push
+# success metric: PRs merged per week
+name: "widget"
+packs: [sdlc]
+roles:
+  # PLAN: turns a goal or `efk ask` request into a plan file (plans still need approval).
+  planner:
+    stage: PLAN
+    harness: claude-code
+    model: claude-sonnet-4-5
+    env_allow: [PATH, HOME]
+  # PRODUCE: one harness run per task; commits on a branch, never pushes.
+  engineer:
+    stage: PRODUCE
+    harness: claude-code
+    model: claude-sonnet-4-5
+    env_allow: [PATH, HOME]
+  # VERIFY: checks the engineer's work with a model of another family.
+  reviewer:
+    stage: VERIFY
+    checks: engineer
+    harness: codex
+    model: gpt-5
+    env_allow: [PATH, HOME]
+effects:
+  # Push + PR + merge are EFK effects run with your own `gh auth login` (no tokens).
+  gh.pr_create: {enabled: true}
+  git.merge_pr: {enabled: true, tier: HUMAN}
+gates:
+  # EFK runs these (never the worker) on the worker's committed branch before release.
+  commands:
+    build: "make build"
+    lint: "make lint"
+    test: "make test"
+sdlc:
+  repos: [acme/widget]
+  base_branches: [main]
+# Suggested tools (after `efk apply`): efk kit add gh-cli; efk kit add git-cli; efk kit add github-mcp

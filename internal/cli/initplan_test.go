@@ -3,6 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,13 +14,27 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 )
 
+func gitPath(t *testing.T) string {
+	p, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git")
+	}
+	return p
+}
+
 func TestInitScaffoldsAndRefuses(t *testing.T) {
 	t.Chdir(t.TempDir())
 	gitT(t, "init", "-q", "-b", "trunk")
 	gitT(t, "remote", "add", "origin", "git@github.com:acme/widget.git")
 	_ = os.WriteFile(".gitignore", []byte("node_modules\n.factory\n"), 0o644)
 	_ = os.WriteFile("go.mod", []byte("module x\n"), 0o644)
-	Register("init", Init)
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("init", Init(reg))
+	bin := t.TempDir()
+	_ = os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Dir(gitPath(t)))
 	c, out, e := run(t, nil, "init")
 	if c != 0 {
 		t.Fatal(e)
@@ -37,11 +53,19 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 			t.Fatalf("missing %q:\n%s", want, raw)
 		}
 	}
+	c2, err := config.Parse("x", raw, config.Options{})
+	if err != nil || c2.Roles["planner"].Stage != "PLAN" || c2.Roles["engineer"].Harness != "pi" ||
+		c2.Roles["reviewer"].Checks != "engineer" || c2.Roles["reviewer"].Harness != "codex" {
+		t.Fatalf("roles: %v\n%s", err, raw)
+	}
+	// An intent for a pack that is not built yet names the pack and its milestone.
+	_ = os.WriteFile("trading.yaml", []byte("packs: [trading]\ngoals: [x]\n"), 0o644)
+	if c, _, e := run(t, nil, "init", "--dir", "other", "--from-intent", "trading.yaml"); c == 0 || !strings.Contains(e, "PACK_NOT_AVAILABLE") || !strings.Contains(e, "M8") {
+		t.Fatal(e)
+	}
 	if strings.Contains(string(raw), "TOKEN") {
 		t.Fatal("template mentions a token")
 	}
-	reg := effect.NewRegistry()
-	_ = sdlc.Register(reg, nil)
 	if _, err := config.Load(".factory/efk.yaml", (&cfgEnv{reg: reg}).opts()); err != nil {
 		t.Fatalf("scaffold does not validate: %v", err)
 	}

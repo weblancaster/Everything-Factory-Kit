@@ -8,7 +8,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 
 | Verb | What it does |
 | :-- | :-- |
-| `init [--test CMD]` | Scaffold `.factory/efk.yaml` (sdlc template, repo/base from git) and `.gitignore` lines. Refuses if `.factory` exists. |
+| `init [--test CMD] [--from-intent FILE]` | Compile `.factory/efk.yaml` from an intent (default: the sdlc pack): harnesses detected on PATH → `planner` + `engineer` + a `reviewer` that `checks: engineer` with another model family; gates from Makefile targets (lint/test/build/e2e), else package.json scripts, else go.mod/Cargo.toml; `sdlc.repos` from a github.com origin (https or ssh). Only installed packs compile (`PACK_NOT_AVAILABLE` names the pack + milestone). Adds `.gitignore` lines. Refuses if `.factory/efk.yaml` exists. |
 | `interview start \| next [--json] \| answer <id> "<text>" \| show \| done` | Deterministic intent interview your agent drives: `next` returns the next question (generic, then each chosen pack's set, then ambiguity follow-ups); `answer` records the human's words; `done` writes `.factory/intent.yaml` and records `intent_recorded`. |
 | `interview clarify --prompt` / `interview clarify <file\|->` | Optional planner-LLM ambiguity pass: print its prompt, then ingest its reply. Only `{"questions":[{"text","why"}]}` is accepted; it can add questions, never config or intent fields. |
 | `install-self [--to DIR]` | Copy the running binary to `~/.local/bin/efk` (atomic, 0755). |
@@ -100,6 +100,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `MCP_CALL_FAILED` | The MCP server dropped or rejected the call; rerun with the server's own logs. |
 | `MCP_CONNECT_FAILED` | Check the kit entry's kernel_mcp command is installed and on PATH, and its OAuth secret is set. |
 | `MCP_TOOL_ERROR` | The tool reported an error; read its message and fix the arguments or account state. |
+| `PACK_NOT_AVAILABLE` | That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them). |
 | `PLAN_EXISTS` | Plan ids are unique; give the new plan another id (`id:` line or file name). |
 | `PLAN_INVALID` | Fix the plan file: one `## [id:] title` heading per task (or YAML {id, tasks: [{id, role, description}]}); roles must exist in the applied config. |
 | `PLAN_NOT_FOUND` | List plans with `efk board`. |

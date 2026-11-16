@@ -2,66 +2,94 @@ package cli
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"flag"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"slices"
+	"sort"
 	"strings"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/compile"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
 )
-
-//go:embed templates/sdlc.efk.yaml
-var sdlcTemplate string
 
 // GitignoreLines are what `efk init` appends: runtime state stays out of git.
 var GitignoreLines = []string{".factory/", ".worktrees/"}
 
-var ghRemote = regexp.MustCompile(`github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+// Init implements `efk init [--dir D] [--test CMD] [--from-intent F]`: compile <dir>/efk.yaml
+// from an intent (default: the sdlc pack) plus what it detects — harnesses on PATH (planner,
+// engineer, an independent reviewer), gates from Makefile/package.json/go.mod, the GitHub repo
+// from origin — and add the runtime dirs to .gitignore. Only installed packs compile; others
+// fail with PACK_NOT_AVAILABLE. Refuses when <dir>/efk.yaml already exists.
+func Init(reg *effect.Registry) VerbFunc {
+	return func(args []string, out, errw io.Writer) error {
+		fs := flag.NewFlagSet("init", flag.ContinueOnError)
+		fs.SetOutput(errw)
+		dir := dirFlag(fs)
+		test := fs.String("test", "", "test gate command (default: detected from Makefile | package.json | go.mod)")
+		from := fs.String("from-intent", "", "compile this intent.yaml (from `efk interview done`)")
+		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+			return efkerr.New("USAGE", "efk init [--dir D] [--test CMD] [--from-intent FILE]")
+		}
+		d := filepath.Clean(*dir)
+		cfg := filepath.Join(d, "efk.yaml")
+		if _, err := os.Stat(cfg); err == nil {
+			return efkerr.New("FACTORY_EXISTS", cfg+" already exists; edit it and run `efk apply`")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		in := compile.Defaults()
+		if *from != "" {
+			b, err := os.ReadFile(*from)
+			if err != nil {
+				return efkerr.New("INTENT_INVALID", err.Error())
+			}
+			if in, err = interview.ParseIntent(b); err != nil {
+				return err
+			}
+		}
+		root, _ := filepath.Abs(".")
+		env := compile.Env{Installed: installedPacks(reg), LookPath: exec.LookPath, Root: root, Name: filepath.Base(root),
+			Origin: gitOut("config", "--get", "remote.origin.url"), Base: detectBase(), Test: *test}
+		body, err := compile.Compile(in, env)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(cfg, body, 0o644); err != nil {
+			return err
+		}
+		added, err := appendGitignore(".gitignore", GitignoreLines)
+		if err != nil {
+			return err
+		}
+		res := map[string]any{"config": cfg, "repo": compile.Repo(env.Origin), "base": env.Base, "gitignore_added": added,
+			"harnesses": compile.DetectHarnesses(in.Harnesses, env.LookPath), "gates": compile.DetectGates(root),
+			"next": "review " + cfg + ", then: efk apply; efk plan add <plan.md>; efk daemon --once"}
+		if in.Pack["sdlc"]["repo"] != "" {
+			res["repo"] = in.Pack["sdlc"]["repo"]
+		}
+		return writeJSON(out, res)
+	}
+}
 
-// Init implements `efk init [--dir D]`: scaffold <dir>/efk.yaml from the embedded sdlc template
-// (repo + base branch detected from git) and add the runtime dirs to .gitignore. Refuses when the
-// factory dir already exists.
-func Init(args []string, out, errw io.Writer) error {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	fs.SetOutput(errw)
-	dir := dirFlag(fs)
-	test := fs.String("test", "", "gate command (default: detected: make test | go test ./... | npm test)")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-		return efkerr.New("USAGE", "efk init [--dir D] [--test CMD]")
+// installedPacks lists the packs that registered effect kinds.
+func installedPacks(reg *effect.Registry) []string {
+	var ps []string
+	for _, k := range reg.Kinds() {
+		if k.Pack != "" && !slices.Contains(ps, k.Pack) {
+			ps = append(ps, k.Pack)
+		}
 	}
-	d := filepath.Clean(*dir)
-	if _, err := os.Stat(d); err == nil {
-		return efkerr.New("FACTORY_EXISTS", d+" already exists; edit "+filepath.Join(d, "efk.yaml")+" and run `efk apply`")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	root, _ := filepath.Abs(".")
-	repo, base := detectRepo(), detectBase()
-	if *test == "" {
-		*test = detectTest()
-	}
-	body := strings.NewReplacer("{{NAME}}", yamlScalar(filepath.Base(root)), "{{REPO}}", repo, "{{BASE}}", base, "{{TEST}}", *test).Replace(sdlcTemplate)
-	if repo == "" {
-		body = strings.Replace(body, "repos: []", "repos: []  # add owner/repo (no github.com origin found)", 1)
-	}
-	if err := os.MkdirAll(d, 0o755); err != nil {
-		return err
-	}
-	cfg := filepath.Join(d, "efk.yaml")
-	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
-		return err
-	}
-	added, err := appendGitignore(".gitignore", GitignoreLines)
-	if err != nil {
-		return err
-	}
-	return writeJSON(out, map[string]any{"config": cfg, "repo": repo, "base": base, "gitignore_added": added,
-		"next": "review " + cfg + ", then: efk apply; efk plan add <plan.md>; efk daemon --once"})
+	sort.Strings(ps)
+	return ps
 }
 
 func yamlScalar(s string) string {
@@ -78,13 +106,6 @@ func gitOutIn(dir string, args ...string) string {
 	return strings.TrimSpace(string(b))
 }
 
-func detectRepo() string {
-	if m := ghRemote.FindStringSubmatch(gitOut("config", "--get", "remote.origin.url")); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
 func detectBase() string {
 	if b := strings.TrimPrefix(gitOut("symbolic-ref", "--short", "refs/remotes/origin/HEAD"), "origin/"); b != "" {
 		return b
@@ -93,15 +114,6 @@ func detectBase() string {
 		return b
 	}
 	return "main"
-}
-
-func detectTest() string {
-	for _, c := range []struct{ file, cmd string }{{"Makefile", "make test"}, {"go.mod", "go test ./..."}, {"package.json", "npm test"}, {"Cargo.toml", "cargo test"}} {
-		if _, err := os.Stat(c.file); err == nil {
-			return c.cmd
-		}
-	}
-	return "true  # replace with your test command"
 }
 
 // appendGitignore adds each missing line, returning those it added.

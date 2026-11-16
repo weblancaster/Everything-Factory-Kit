@@ -27,6 +27,8 @@ esac
 exit 0
 GH
 chmod +x "$W/bin/gh"
+# Fake harnesses so init compiles the same roles on any machine (CI has none installed).
+for h in pi hermes; do printf '#!/bin/sh\nexit 0\n' > "$W/bin/$h"; chmod +x "$W/bin/$h"; done
 export PATH="$W/bin:$PATH" E2E_GH_LOG="$W/gh.log"
 
 git init -q --bare "$W/remote.git"
@@ -50,7 +52,11 @@ FW
 chmod +x "$W/bin/fake-worker"
 python3 - <<'PY'
 p=".factory/efk.yaml"; s=open(p).read()
-s=s.replace("    harness: claude-code\n    model: claude-sonnet-4-5\n", '    command: "fake-worker {run_dir}"\n')
+import re
+s=re.sub(r"(  engineer:\n    stage: PRODUCE\n)    harness: .*\n(    model: .*\n)", r'\1    command: "fake-worker {run_dir}"\n', s)
+# A command worker has no model, so the compiled reviewer can't prove independence; e2e drops it.
+s=re.sub(r"  # VERIFY:.*\n  reviewer:\n(    .*\n)+", "", s)
+assert "fake-worker" in s and "reviewer" not in s, s
 s=s.replace("tier: REVIEWED","tier: AUTO")
 open(p,"w").write(s)
 PY

@@ -1,0 +1,265 @@
+// Package compile turns an intent (from `efk interview`) plus what it can detect about the repo
+// and the machine into a draft factory config (.factory/efk.yaml). Pure and deterministic given
+// its Env: it never writes files, never calls a model, and only targets installed packs.
+// The draft is a *proposal*: safety keys take effect only after the human's `efk apply`.
+package compile
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/kit"
+)
+
+// Env is everything the compiler may look at besides the intent.
+type Env struct {
+	Installed []string                     // packs with registered effect kinds (e.g. [sdlc])
+	LookPath  func(string) (string, error) // exec.LookPath in production; fakes in tests
+	Root      string                       // repo root: Makefile / package.json / go.mod are read here
+	Name      string                       // factory name (default: base of Root)
+	Origin    string                       // `git config remote.origin.url`
+	Base      string                       // base branch (default main)
+	Test      string                       // explicit test gate (efk init --test) overrides detection
+}
+
+// Harnesses EFK can detect on PATH, in default preference order, with the binary each runs.
+var detectOrder = []struct{ id, bin string }{{"pi", "pi"}, {"hermes", "hermes"}, {"claude-code", "claude"}, {"codex", "codex"}}
+
+// models are the defaults per harness, preferred first; a checker picks one of another family.
+var models = map[string][]string{
+	"claude-code": {"claude-sonnet-4-5"},
+	"codex":       {"gpt-5"},
+	"pi":          {"anthropic/claude-sonnet-4-5", "openai/gpt-5"},
+	"hermes":      {"anthropic/claude-sonnet-4-5", "openai/gpt-5"},
+	"antigravity": {"gemini-2.5-pro", "claude-sonnet-4-5"},
+}
+
+var ghRemote = regexp.MustCompile(`github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+
+// Repo returns owner/name from a GitHub origin URL (https or ssh form), else "".
+func Repo(origin string) string {
+	if m := ghRemote.FindStringSubmatch(strings.TrimSpace(origin)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// DetectHarnesses lists the harness ids found on PATH: the intent's preference order first,
+// then the default order.
+func DetectHarnesses(pref []string, lookPath func(string) (string, error)) []string {
+	var found []string
+	for _, d := range detectOrder {
+		if _, err := lookPath(d.bin); err == nil {
+			found = append(found, d.id)
+		}
+	}
+	var out []string
+	for _, p := range pref {
+		if slices.Contains(found, p) && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, f := range found {
+		if !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+type role struct{ harness, model, note string }
+
+// pickRoles chooses the producer (planner + engineer) and an independent reviewer.
+func pickRoles(found []string) (prod, rev role) {
+	if len(found) == 0 {
+		prod = role{"claude-code", models["claude-code"][0], "no supported harness (pi, hermes, claude, codex) found on PATH; install one or change this"}
+	} else {
+		prod = role{found[0], models[found[0]][0], ""}
+	}
+	fam := config.ModelFamily(prod.model)
+	// Prefer a different harness for the checker, then another model on the same harness.
+	cands := slices.DeleteFunc(slices.Clone(found), func(h string) bool { return h == prod.harness })
+	for _, h := range append(cands, prod.harness) {
+		for _, m := range models[h] {
+			if f := config.ModelFamily(m); f != "" && f != fam {
+				return prod, role{h, m, ""}
+			}
+		}
+	}
+	if fam == "openai" {
+		return prod, role{"claude-code", "claude-sonnet-4-5", "the reviewer must use another model family than the engineer; claude was not found on PATH"}
+	}
+	return prod, role{"codex", "gpt-5", "the reviewer must use another model family than the engineer; codex was not found on PATH"}
+}
+
+var makeTarget = regexp.MustCompile(`(?m)^([A-Za-z0-9_.-]+)\s*:`)
+
+// DetectGates returns gate name → command from the repo: Makefile targets lint/test/build/e2e,
+// else package.json scripts, else go.mod / Cargo.toml tests.
+func DetectGates(root string) map[string]string {
+	g := map[string]string{}
+	want := []string{"lint", "test", "build", "e2e"}
+	if b, err := os.ReadFile(filepath.Join(root, "Makefile")); err == nil {
+		for _, m := range makeTarget.FindAllStringSubmatch(string(b), -1) {
+			if slices.Contains(want, m[1]) {
+				g[m[1]] = "make " + m[1]
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "package.json")); err == nil {
+		for _, s := range want {
+			if _, ok := g[s]; !ok && regexp.MustCompile(`"scripts"\s*:\s*\{[^}]*"`+s+`"\s*:`).Match(b) {
+				g[s] = "npm run " + s
+				if s == "test" {
+					g[s] = "npm test"
+				}
+			}
+		}
+	}
+	if _, ok := g["test"]; !ok {
+		for _, c := range []struct{ file, cmd string }{{"go.mod", "go test ./..."}, {"Cargo.toml", "cargo test"}} {
+			if _, err := os.Stat(filepath.Join(root, c.file)); err == nil {
+				g["test"] = c.cmd
+				break
+			}
+		}
+	}
+	return g
+}
+
+// Compile renders the draft config for in. Every pack the intent names must be installed;
+// otherwise PACK_NOT_AVAILABLE names the pack and the milestone that ships it.
+func Compile(in interview.Intent, env Env) ([]byte, error) {
+	for _, p := range in.Packs {
+		if !slices.Contains(env.Installed, p) {
+			ms := interview.Milestone(p)
+			if ms == "" {
+				ms = "an unscheduled milestone"
+			}
+			return nil, efkerr.New("PACK_NOT_AVAILABLE", fmt.Sprintf("the %s pack is not built yet (planned for %s); installed: %s", p, ms, strings.Join(env.Installed, ", ")))
+		}
+	}
+	if len(in.Packs) == 0 {
+		return nil, efkerr.New("INTENT_INVALID", "intent names no packs")
+	}
+	if env.LookPath == nil {
+		env.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	}
+	if env.Base == "" {
+		env.Base = "main"
+	}
+	if env.Name == "" {
+		env.Name = filepath.Base(env.Root)
+	}
+	sd := in.Pack["sdlc"]
+	repo := sd["repo"]
+	if repo == "" {
+		repo = Repo(env.Origin)
+	}
+	tier := sd["merge_tier"]
+	if tier == "" {
+		tier = "REVIEWED"
+	}
+	gates := DetectGates(env.Root)
+	if env.Test != "" {
+		gates["test"] = env.Test
+	}
+	prod, rev := pickRoles(DetectHarnesses(in.Harnesses, env.LookPath))
+
+	var b strings.Builder
+	w := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	w("# EFK factory config, compiled from your intent. Safety keys only take effect after `efk apply`.")
+	w("# Reference: docs/reference-config.md")
+	for _, gl := range in.Goals {
+		w("# goal: %s", oneLine(gl))
+	}
+	for _, n := range in.NeverWithoutMe {
+		w("# never without you: %s", oneLine(n))
+	}
+	for _, m := range in.SuccessMetrics {
+		w("# success metric: %s", oneLine(m))
+	}
+	w("name: %s", quote(env.Name))
+	w("packs: [%s]", strings.Join(in.Packs, ", "))
+	w("roles:")
+	writeRole := func(id, stage, checks, comment string, r role) {
+		w("  # %s", comment)
+		if r.note != "" {
+			w("  # NOTE: %s", r.note)
+		}
+		w("  %s:", id)
+		w("    stage: %s", stage)
+		if checks != "" {
+			w("    checks: %s", checks)
+		}
+		w("    harness: %s", r.harness)
+		w("    model: %s", r.model)
+		w("    env_allow: [PATH, HOME]")
+	}
+	writeRole("planner", "PLAN", "", "PLAN: turns a goal or `efk ask` request into a plan file (plans still need approval).", prod)
+	writeRole("engineer", "PRODUCE", "", "PRODUCE: one harness run per task; commits on a branch, never pushes.", prod)
+	writeRole("reviewer", "VERIFY", "engineer", "VERIFY: checks the engineer's work with a model of another family.", rev)
+	w("effects:")
+	w("  # Push + PR + merge are EFK effects run with your own `gh auth login` (no tokens).")
+	w("  gh.pr_create: {enabled: true}")
+	w("  git.merge_pr: {enabled: true, tier: %s}", tier)
+	w("gates:")
+	w("  # EFK runs these (never the worker) on the worker's committed branch before release.")
+	w("  commands:")
+	if len(gates) == 0 {
+		w("    test: \"true\"  # no Makefile/package.json/go.mod found: replace with your test command")
+	}
+	for _, k := range sortedKeys(gates) {
+		w("    %s: %s", k, quote(gates[k]))
+	}
+	w("sdlc:")
+	if repo == "" {
+		w("  repos: []  # add owner/repo (no github.com origin found)")
+	} else {
+		w("  repos: [%s]", repo)
+	}
+	w("  base_branches: [%s]", env.Base)
+	if sug := kit.Suggest(in.Packs, []string{"PLAN", "PRODUCE", "VERIFY", "RELEASE"}, nil); len(sug) > 0 {
+		w("# Suggested tools (after `efk apply`): %s", suggestIDs(sug))
+	}
+	return []byte(b.String()), nil
+}
+
+func suggestIDs(s []kit.Suggestion) string {
+	var ids []string
+	for i, x := range s {
+		if i == 3 {
+			break
+		}
+		ids = append(ids, "efk kit add "+x.ID)
+	}
+	return strings.Join(ids, "; ")
+}
+
+func sortedKeys(m map[string]string) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func quote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// Defaults is the intent plain `efk init` compiles: the sdlc pack and nothing else.
+func Defaults() interview.Intent {
+	return interview.Intent{Packs: []string{"sdlc"}, Goals: []string{"ship changes to this repo through reviewed, gated pull requests"}}
+}
