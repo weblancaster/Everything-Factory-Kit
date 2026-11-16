@@ -90,7 +90,7 @@ func TestPlanTeardown(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"stop_service " + serviceFileForTest, "remove_worktree .worktrees/p1.t1",
-		"delete_branch efk/p1.t1", "remove_path .worktrees", "remove_path .factory", "strip_gitignore .gitignore"}
+		"delete_branch efk/p1.t1", "remove_empty_dir .worktrees", "remove_path .factory", "strip_gitignore .gitignore"}
 	if !reflect.DeepEqual(ops(u), want) {
 		t.Fatalf("uninstall plan\n got %v\nwant %v", ops(u), want)
 	}
@@ -215,8 +215,12 @@ func TestStrayWorktreeDirIgnored(t *testing.T) {
 	if err := execTeardown(".factory", as, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(".worktrees"); !os.IsNotExist(err) {
-		t.Fatal(".worktrees survived uninstall")
+	// junk/ wasn't created by EFK: uninstall keeps it (and so .worktrees/) rather than guessing.
+	if _, err := os.Stat(".worktrees/junk"); err != nil {
+		t.Fatal("stray dir under .worktrees was deleted")
+	}
+	if _, err := os.Stat(".worktrees/p1.t1"); !os.IsNotExist(err) {
+		t.Fatal("efk worktree survived uninstall")
 	}
 }
 
@@ -354,5 +358,69 @@ func TestTeardownStopsServiceBeforeLock(t *testing.T) {
 	}
 	if _, err := os.Stat(serviceFileForTest); !os.IsNotExist(err) {
 		t.Fatal("service file survived")
+	}
+}
+
+// Review #316: a missing base ref must fail closed (block without --force), not report 0 unpushed.
+func TestUnpushedFailsClosedWhenBaseMissing(t *testing.T) {
+	t.Chdir(t.TempDir())
+	withService(t, "darwin")
+	gitT(t, "init", "-q", "-b", "master")
+	gitT(t, "commit", "-q", "--allow-empty", "-m", "root")
+	gitT(t, "branch", "efk/x")
+	gitT(t, "checkout", "-q", "efk/x")
+	gitT(t, "commit", "-q", "--allow-empty", "-m", "only here")
+	gitT(t, "checkout", "-q", "--detach", "master")
+	mustWrite(t, ".factory/efk.yaml", "name: demo\n")
+	as, err := planTeardown(".factory", "uninstall", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := execTeardown(".factory", as, false); err == nil || !strings.Contains(err.Error(), "TEARDOWN_DIRTY") {
+		t.Fatalf("want TEARDOWN_DIRTY for unverifiable branch, got %v (plan %v)", err, as)
+	}
+	if out := gitT(t, "branch", "--list", "efk/x"); out == "" {
+		t.Fatal("branch deleted")
+	}
+}
+
+// Review #316: only efk/* worktrees are EFK's; a user worktree and user files under .worktrees stay.
+func TestUninstallLeavesUserWorktreesAndFiles(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	gitT(t, "worktree", "add", "-q", "-b", "feature/foo", ".worktrees/mine", "HEAD")
+	mustWrite(t, ".worktrees/notes.txt", "mine\n")
+	as, _ := planTeardown(".factory", "uninstall", false)
+	for _, a := range as {
+		if strings.Contains(a.Path, "mine") || a.Path == ".worktrees" && a.Op == "remove_path" {
+			t.Fatalf("plan touches user content: %+v", a)
+		}
+	}
+	if err := execTeardown(".factory", as, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{".worktrees/mine", ".worktrees/notes.txt"} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s removed", p)
+		}
+	}
+	if _, err := os.Stat(".worktrees/p1.t1"); !os.IsNotExist(err) {
+		t.Fatal("efk worktree survived")
+	}
+}
+
+// Review #316: --dir must point at a real factory (efk.yaml) and never at the repo root.
+func TestTeardownRefusesNonFactoryDir(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	mustWrite(t, "docs/a.md", "x")
+	for _, d := range []string{"docs", "."} {
+		if _, err := planTeardown(d, "reset", false); err == nil || !strings.Contains(err.Error(), "NOT_INITIALIZED") {
+			t.Fatalf("--dir %s: want NOT_INITIALIZED, got %v", d, err)
+		}
+	}
+	mustWrite(t, "efk.yaml", "name: x\n") // even with efk.yaml, the repo root itself is refused
+	if _, err := planTeardown(".", "uninstall", false); err == nil {
+		t.Fatal("--dir . must be refused")
 	}
 }

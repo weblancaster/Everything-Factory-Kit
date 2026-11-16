@@ -58,8 +58,13 @@ type teardownAction struct {
 
 // planTeardown lists what reset/uninstall would do, in execution order. Read-only.
 func planTeardown(dir, mode string, keepLog bool) ([]teardownAction, error) {
-	if _, err := os.Stat(dir); err != nil {
-		return nil, efkerr.New("NOT_INITIALIZED", "no factory dir "+dir)
+	// Only a real factory dir (holds efk.yaml) and never the repo root: a typo'd --dir must not
+	// turn reset/uninstall into "delete this folder".
+	if _, err := os.Stat(filepath.Join(dir, "efk.yaml")); err != nil {
+		return nil, efkerr.New("NOT_INITIALIZED", "no factory in "+dir+" (no efk.yaml)")
+	}
+	if samePath(dir, ".") {
+		return nil, efkerr.New("NOT_INITIALIZED", "--dir "+dir+" is the repo root, not a factory dir")
 	}
 	var as []teardownAction
 	if sp, err := serviceFor(dir); err == nil {
@@ -77,14 +82,17 @@ func planTeardown(dir, mode string, keepLog bool) ([]teardownAction, error) {
 	base := detectBase()
 	for _, b := range efkBranches() {
 		a := teardownAction{Op: "delete_branch", Path: b}
-		if n := unpushed(b, base); n > 0 {
+		if n := unpushed(b, base); n < 0 {
+			a.Note = "unpushed: unknown (could not compare with " + base + " or remotes)"
+		} else if n > 0 {
 			a.Note = fmt.Sprintf("unpushed: %d commits not on %s or any remote", n, base)
 		}
 		as = append(as, a)
 	}
 	if mode == "uninstall" {
 		if _, err := os.Stat(".worktrees"); err == nil {
-			as = append(as, teardownAction{Op: "remove_path", Path: ".worktrees"})
+			// rmdir only: succeeds when EFK's worktrees were all that lived there.
+			as = append(as, teardownAction{Op: "remove_empty_dir", Path: ".worktrees"})
 		}
 		as = append(as, teardownAction{Op: "remove_path", Path: dir})
 		if b, err := os.ReadFile(".gitignore"); err == nil {
@@ -111,7 +119,8 @@ func planTeardown(dir, mode string, keepLog bool) ([]teardownAction, error) {
 	return as, nil
 }
 
-// efkWorktrees lists registered git worktrees under ./.worktrees (relative paths, git's order).
+// efkWorktrees lists registered git worktrees under ./.worktrees on an efk/* branch (relative
+// paths, git's order). Worktrees on any other branch are the user's and are never touched.
 func efkWorktrees() []string {
 	out, err := exec.Command("git", "worktree", "list", "--porcelain").Output()
 	if err != nil {
@@ -123,9 +132,17 @@ func efkWorktrees() []string {
 	}
 	pre := filepath.Join(root, ".worktrees") + string(filepath.Separator)
 	var ws []string
-	for _, l := range strings.Split(string(out), "\n") {
-		p, ok := strings.CutPrefix(l, "worktree ")
-		if !ok {
+	for _, rec := range strings.Split(string(out), "\n\n") { // one blank-line-separated record per worktree
+		var p string
+		efk := false
+		for _, l := range strings.Split(rec, "\n") {
+			if v, ok := strings.CutPrefix(l, "worktree "); ok {
+				p = v
+			} else if v, ok := strings.CutPrefix(l, "branch "); ok {
+				efk = strings.HasPrefix(v, "refs/heads/efk/")
+			}
+		}
+		if p == "" || !efk {
 			continue
 		}
 		if rp, err := filepath.EvalSymlinks(p); err == nil {
@@ -160,13 +177,20 @@ func efkBranches() []string {
 	return strings.Fields(string(b))
 }
 
-// unpushed counts commits on b that are on neither base nor any remote-tracking ref (0 on error).
+// unpushed counts commits on b that are on neither base nor any remote-tracking ref. It fails
+// closed: -1 when that can't be determined (base missing, git error), so the branch needs --force.
 func unpushed(b, base string) int {
+	if exec.Command("git", "rev-parse", "--verify", "-q", base+"^{commit}").Run() != nil {
+		return -1
+	}
 	out, err := exec.Command("git", "rev-list", "--count", b, "--not", base, "--remotes").Output()
 	if err != nil {
-		return 0
+		return -1
 	}
-	n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return -1
+	}
 	return n
 }
 
@@ -200,6 +224,10 @@ func execTeardown(dir string, as []teardownAction, force bool) error {
 				if exec.Command("git", "rev-parse", "--verify", "-q", "refs/heads/"+a.Path).Run() == nil {
 					err = fmt.Errorf("git branch -D %s: %v: %s", a.Path, e, bytes.TrimSpace(b))
 				}
+			}
+		case "remove_empty_dir":
+			if e := os.Remove(a.Path); e != nil && !os.IsNotExist(e) {
+				a.Note = "kept: not empty (holds files EFK did not create)"
 			}
 		case "remove_path":
 			err = os.RemoveAll(a.Path)
