@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -199,7 +198,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, 
 	defer func() { _ = logf.Close() }()
 	spec.Log = logf
 	spec.OnStart = func(pgid int) {
-		_ = os.WriteFile(filepath.Join(runDir, "pgid"), []byte(strconv.Itoa(pgid)), 0o600)
+		_ = os.WriteFile(filepath.Join(runDir, "pgid"), worker.PgidRecord(pgid), 0o600)
 	}
 	res, err := worker.Run(ctx, spec)
 	// Run SIGKILLs the group before returning, so the pgid is now free for reuse: drop the file

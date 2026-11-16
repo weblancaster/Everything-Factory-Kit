@@ -28,7 +28,7 @@ func orphan(t *testing.T, runID string) int {
 	t.Cleanup(func() { worker.KillGroup(cmd.Process.Pid) })
 	d := filepath.Join(".factory", "runs", runID)
 	_ = os.MkdirAll(d, 0o700)
-	_ = os.WriteFile(filepath.Join(d, "pgid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	_ = os.WriteFile(filepath.Join(d, "pgid"), worker.PgidRecord(cmd.Process.Pid), 0o600)
 	return cmd.Process.Pid
 }
 
@@ -74,5 +74,33 @@ func TestNextRefusesLowDisk(t *testing.T) {
 	}
 	if task(t, "t1").Status != board.StatusQueued {
 		t.Fatal("claimed despite low disk")
+	}
+}
+
+// A pgid file whose leader start time doesn't match (pid reused) is never signalled.
+func TestSweepIgnoresReusedPid(t *testing.T) {
+	t.Chdir(t.TempDir())
+	Register("sweep", Sweep)
+	pg := orphan(t, "r-gone")
+	_ = os.WriteFile(filepath.Join(".factory", "runs", "r-gone", "pgid"), []byte(strconv.Itoa(pg)+"\nMon Jan  1 00:00:00 2001\n"), 0o600)
+	if c, out, e := run(t, nil, "sweep"); c != 0 || strings.Contains(out, "r-gone") {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if !worker.GroupAlive(pg) {
+		t.Fatal("killed a group whose leader is not the recorded process")
+	}
+}
+
+// Gate groups orphaned by a SIGKILLed verify are reaped once their slot lock is free.
+func TestSweepKillsOrphanGateGroup(t *testing.T) {
+	t.Chdir(t.TempDir())
+	Register("sweep", Sweep)
+	pg := orphan(t, "unused")
+	_ = os.RemoveAll(filepath.Join(".factory", "runs"))
+	_ = os.MkdirAll(filepath.Join(".factory", "locks"), 0o755)
+	_ = os.WriteFile(filepath.Join(".factory", "locks", "gate-0.pgid"), worker.PgidRecord(pg), 0o600)
+	if c, out, e := run(t, nil, "sweep"); c != 0 || !strings.Contains(out, "gate-0") || !waitDead(pg) {
+		t.Fatalf("%d %s %s", c, out, e)
 	}
 }

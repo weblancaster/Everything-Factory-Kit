@@ -38,11 +38,14 @@ func (r Result) OK() bool { return len(r.Failed) == 0 }
 // Run holds one slot for the whole gate set and runs commands in name order.
 func Run(ctx context.Context, s Spec) (Result, error) {
 	res := Result{Codes: map[string]int{}}
-	l, err := slot(ctx, s.LockDir, max(s.Slots, 1))
+	l, i, err := slot(ctx, s.LockDir, max(s.Slots, 1))
 	if err != nil {
 		return res, err
 	}
 	defer func() { _ = l.Release() }()
+	// The running gate's group is recorded so `efk sweep` can reap it if efk itself is SIGKILLed.
+	pgFile := PgidPath(s.LockDir, i)
+	defer func() { _ = os.Remove(pgFile) }()
 	names := make([]string, 0, len(s.Commands))
 	for n := range s.Commands {
 		names = append(names, n)
@@ -60,7 +63,9 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		if s.Log != nil {
 			_, _ = fmt.Fprintf(s.Log, "== gate %s\n", n)
 		}
-		r, err := worker.Run(ctx, worker.Spec{Shell: s.Commands[n], Dir: s.Dir, Env: s.Env, Log: s.Log, Timeout: to})
+		r, err := worker.Run(ctx, worker.Spec{Shell: s.Commands[n], Dir: s.Dir, Env: s.Env, Log: s.Log, Timeout: to,
+			OnStart: func(pg int) { _ = os.WriteFile(pgFile, worker.PgidRecord(pg), 0o600) }})
+		_ = os.Remove(pgFile)
 		if err != nil {
 			return res, err
 		}
@@ -77,22 +82,39 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 }
 
 // slot takes the first free of n file locks, polling until one frees or ctx ends.
-func slot(ctx context.Context, dir string, n int) (*lock.Lock, error) {
+func slot(ctx context.Context, dir string, n int) (*lock.Lock, int, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for {
 		for i := range n {
 			try, cancel := context.WithCancel(ctx)
 			cancel()
-			if l, err := lock.Acquire(try, filepath.Join(dir, fmt.Sprintf("gate-%d.lock", i))); err == nil {
-				return l, nil
+			if l, err := lock.Acquire(try, SlotPath(dir, i)); err == nil {
+				return l, i, nil
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// SlotPath is the lock file of gate slot i; PgidPath records the group running in that slot.
+func SlotPath(dir string, i int) string { return filepath.Join(dir, fmt.Sprintf("gate-%d.lock", i)) }
+
+func PgidPath(dir string, i int) string { return filepath.Join(dir, fmt.Sprintf("gate-%d.pgid", i)) }
+
+// SlotFree reports whether nobody holds slot i's lock (non-blocking probe).
+func SlotFree(dir string, i int) bool {
+	try, cancel := context.WithCancel(context.Background())
+	cancel()
+	l, err := lock.Acquire(try, SlotPath(dir, i))
+	if err != nil {
+		return false
+	}
+	_ = l.Release()
+	return true
 }
