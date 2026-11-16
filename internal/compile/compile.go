@@ -28,6 +28,8 @@ type Env struct {
 	Origin    string                       // `git config remote.origin.url`
 	Base      string                       // base branch (default main)
 	Test      string                       // explicit test gate (efk init --test) overrides detection
+	// ListModels returns the models a harness reports (nil when it can't list); nil func = defaults only.
+	ListModels func(harness string) []string
 }
 
 // Harnesses EFK can detect on PATH, in default preference order, with the binary each runs.
@@ -77,18 +79,78 @@ func DetectHarnesses(pref []string, lookPath func(string) (string, error)) []str
 
 type role struct{ harness, model, note string }
 
+// ParsePiModels reads `pi --list-models` (header, then "provider  model  ...") as provider/model.
+func ParsePiModels(out string) []string {
+	var ms []string
+	for i, ln := range strings.Split(out, "\n") {
+		f := strings.Fields(ln)
+		if i == 0 || len(f) < 2 {
+			continue
+		}
+		ms = append(ms, f[0]+"/"+f[1])
+	}
+	return ms
+}
+
+// rank orders listed models for agent work: strong general models first, small ones last.
+func rank(m string) int {
+	l := strings.ToLower(m)
+	for _, small := range []string{"haiku", "mini", "flash", "nano", "lite"} {
+		if strings.Contains(l, small) {
+			return 9
+		}
+	}
+	for i, k := range []string{"sonnet", "opus", "gpt", "gemini"} {
+		if strings.Contains(l, k) {
+			return i
+		}
+	}
+	return 8
+}
+
+// candidates returns the harness's models to try, best first: listed ones when it can list, else defaults.
+func candidates(h string, list func(string) []string) []string {
+	if list != nil {
+		if ms := list(h); len(ms) > 0 {
+			ms = slices.Clone(ms)
+			// Same rank: newest first (higher version sorts later as text).
+			slices.SortStableFunc(ms, func(a, b string) int {
+				if d := rank(a) - rank(b); d != 0 {
+					return d
+				}
+				return strings.Compare(b, a)
+			})
+			return ms
+		}
+	}
+	return models[h]
+}
+
 // pickRoles chooses the producer (planner + engineer) and an independent reviewer.
-func pickRoles(found []string) (prod, rev role) {
+func pickRoles(found []string, list func(string) []string) (prod, rev role) {
+	models := func(h string) []string { return candidates(h, list) }
 	if len(found) == 0 {
-		prod = role{"claude-code", models["claude-code"][0], "no supported harness (pi, hermes, claude, codex) found on PATH; install one or change this"}
+		prod = role{"claude-code", models("claude-code")[0], "no supported harness (pi, hermes, claude, codex) found on PATH; install one or change this"}
 	} else {
-		prod = role{found[0], models[found[0]][0], ""}
+		prod = role{found[0], models(found[0])[0], ""}
 	}
 	fam := config.ModelFamily(prod.model)
 	// Prefer a different harness for the checker, then another model on the same harness.
 	cands := slices.DeleteFunc(slices.Clone(found), func(h string) bool { return h == prod.harness })
-	for _, h := range append(cands, prod.harness) {
-		for _, m := range models[h] {
+	cands = append(cands, prod.harness)
+	// Harnesses that listed their models are verified choices; try them before unverified defaults.
+	listed := func(h string) bool { return list != nil && len(list(h)) > 0 }
+	slices.SortStableFunc(cands, func(a, b string) int {
+		switch {
+		case listed(a) && !listed(b):
+			return -1
+		case listed(b) && !listed(a):
+			return 1
+		}
+		return 0
+	})
+	for _, h := range cands {
+		for _, m := range models(h) {
 			if f := config.ModelFamily(m); f != "" && f != fam {
 				return prod, role{h, m, ""}
 			}
@@ -172,7 +234,7 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	if env.Test != "" {
 		gates["test"] = env.Test
 	}
-	prod, rev := pickRoles(DetectHarnesses(in.Harnesses, env.LookPath))
+	prod, rev := pickRoles(DetectHarnesses(in.Harnesses, env.LookPath), env.ListModels)
 
 	var b strings.Builder
 	w := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
