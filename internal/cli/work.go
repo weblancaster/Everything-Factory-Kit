@@ -24,7 +24,9 @@ import (
 
 // Result is what a worker writes to $EFK_RUN_DIR/result.json before `efk submit`.
 type Result struct {
-	Summary   string   `json:"summary"`
+	Summary string `json:"summary"`
+	// Title is the optional conventional-commit PR title (<type>(<scope>): <desc>, <= 72 chars).
+	Title     string   `json:"title,omitempty"`
 	Artifacts []string `json:"artifacts,omitempty"`
 	PR        *PRRef   `json:"pr,omitempty"`
 	// Branch is the local branch (in the workspace) holding the worker's commits. EFK pushes it
