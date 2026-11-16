@@ -96,13 +96,16 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			if err != nil {
 				return err
 			}
-			if r.PR == nil || r.PR.Number == 0 || r.PR.Repo == "" || r.PR.HeadSHA == "" {
-				return efkerr.New("RESULT_NO_PR", "result.json of run "+t.RunID+" names no pr {repo, number, head_sha}")
+			if r.PR == nil || r.PR.Number == 0 || r.PR.Repo == "" {
+				return efkerr.New("RESULT_NO_PR", "result.json of run "+t.RunID+" names no pr {repo, number}")
+			}
+			if t.VerifiedSHA == "" {
+				return efkerr.New("HEAD_MOVED", "task "+id+" has no verified_sha; re-verify it")
 			}
 			if !slices.Contains(eff.SDLC.Repos, r.PR.Repo) {
 				return efkerr.New("REPO_NOT_ALLOWED", r.PR.Repo+" is not in the applied sdlc.repos")
 			}
-			params, _ := json.Marshal(map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": r.PR.HeadSHA, "artifacts_sha256": t.ArtifactsSHA256})
+			params, _ := json.Marshal(map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": t.VerifiedSHA, "artifacts_sha256": t.ArtifactsSHA256})
 			v, err := effect.Propose(ctx, s, reg, pol, factsNow, m, policy.Proposal{EffectID: effectID, Kind: MergeKind, Params: params, Task: board.Task{TaskID: id}})
 			if err != nil {
 				return err

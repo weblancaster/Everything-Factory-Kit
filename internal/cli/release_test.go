@@ -153,3 +153,29 @@ func TestReleaseRefusesRepoNotAllowed(t *testing.T) {
 		t.Fatal("gh ran")
 	}
 }
+
+// The merge is bound to the commit EFK verified, never the worker's claimed head.
+func TestReleaseMergesVerifiedSHA(t *testing.T) {
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n"+sdlcCfg)
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("release", Release(reg, sdlc.PRGates{}))
+	seedClaimTier(t, "tok-1", "AUTO")
+	writeResult(t, "r1", `{"summary":"s","pr":{"repo":"o/r","number":7}}`)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+		t.Fatal(e)
+	}
+	t.Setenv("EFK_WORKER_TOKEN", "")
+	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	rec := fakeGHBin(t, "exit 0")
+	t.Setenv("GH_MERGE_TOKEN", "m")
+	if c, out, e := run(t, nil, "release", "t1"); c != 0 {
+		t.Fatalf("%s %s", out, e)
+	}
+	r, _ := os.ReadFile(rec)
+	if !strings.Contains(string(r), "--match-head-commit\n"+gitT(t, "rev-parse", "HEAD")+"\n") {
+		t.Fatal(string(r))
+	}
+}
