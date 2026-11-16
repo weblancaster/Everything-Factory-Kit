@@ -41,6 +41,9 @@ type PlanData struct {
 	ReviewedSHA256 string `json:"reviewed_sha256,omitempty"`
 	ReviewerModel  string `json:"reviewer_model,omitempty"`
 	NoteCount      int    `json:"note_count,omitempty"`
+	FindingsSHA256 string `json:"findings_sha256,omitempty"`
+	BlockerCount   int    `json:"blocker_count,omitempty"`
+	Override       bool   `json:"override,omitempty"`
 }
 
 type RunData struct {

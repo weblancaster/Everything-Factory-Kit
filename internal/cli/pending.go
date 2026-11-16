@@ -26,6 +26,9 @@ type pendingItem struct {
 	What    string `json:"what"`
 	Token   string `json:"token,omitempty"`
 	content []byte
+	// Review fields are set for a reviewed plan.
+	ReviewVerdict string `json:"review_verdict,omitempty"`
+	Blockers      int    `json:"blockers,omitempty"`
 	// Self-approved effects waiting to execute are listed for visibility (no token: nothing to approve).
 	SelfApproved  bool   `json:"self_approved,omitempty"`
 	ApprovedBy    string `json:"approved_by,omitempty"`
