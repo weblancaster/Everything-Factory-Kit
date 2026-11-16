@@ -26,6 +26,8 @@ import (
 // Daemon implements `efk daemon [--once] [--interval 30s]`: the factory loop. Each tick drives
 // every task one step with the same verbs a human would run:
 //
+//	queued (PLAN)     → `efk next --task` in the repo root (the planner writes a plan, not code)
+//	submitted (PLAN)  → its plan.md becomes a draft plan (plan_added) awaiting `efk plan approve`
 //	queued (PRODUCE)  → git worktree .worktrees/<task> on branch efk/<task> → `efk next --task`
 //	submitted         → `efk verify` (EFK runs the gates, never the worker)
 //	verified_fail     → `efk requeue` while attempts remain (the reducer blocks for a human after)
@@ -146,18 +148,31 @@ func (d *daemon) tick(ctx context.Context) error {
 		switch t.Status {
 		case board.StatusQueued:
 			r, ok := applied.Roles[t.Role]
-			if !ok || (r.Stage != "" && r.Stage != "PRODUCE") {
+			if !ok || (r.Stage != "" && r.Stage != "PRODUCE" && r.Stage != "PLAN") {
 				continue
 			}
 			step = "produce"
-			res, err = d.produce(t)
+			if r.Stage == "PLAN" {
+				step = "plan"
+				res, err = d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--settle", "--timeout", d.timeout.String())
+			} else {
+				res, err = d.produce(t)
+			}
 		case board.StatusSubmitted:
+			if t.Stage == "PLAN" {
+				step = "ingest_plan"
+				res, err = ingestPlan(d.e, t)
+				break
+			}
 			step = "verify"
 			res, err = d.call(Verify(d.reg), id)
 		case board.StatusVerifiedFail:
 			step = "requeue"
 			res, err = d.call(TaskVerb("requeue"), id)
 		case board.StatusVerifiedPass:
+			if t.Stage == "PLAN" {
+				continue // the draft plan it produced waits for a human; nothing to release
+			}
 			step = "release"
 			res, err = d.call(Release(d.reg, d.checks...), id)
 		default:

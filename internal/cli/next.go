@@ -208,7 +208,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc st
 	}
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
-		Branch: gitOutIn(root, "symbolic-ref", "-q", "--short", "HEAD")}.Render()
+		Branch: branchFor(r, root)}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}
@@ -323,4 +323,12 @@ func Runs(args []string, out, errw io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// branchFor is the branch a worker commits on; PLAN roles write a plan artifact, not commits.
+func branchFor(r config.Role, root string) string {
+	if r.Stage == "PLAN" {
+		return ""
+	}
+	return gitOutIn(root, "symbolic-ref", "-q", "--short", "HEAD")
 }

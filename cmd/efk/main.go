@@ -35,6 +35,7 @@ func main() {
 	cli.Register("interview", cli.Interview)
 	cli.Register("install-self", cli.InstallSelf)
 	cli.Register("plan", cli.Plan(effects))
+	cli.Register("ask", cli.Ask(effects))
 	cli.Register("task", cli.TaskAdd(effects))
 	cli.Register("kit", cli.Kit(effects))
 	cli.Register("daemon", cli.Daemon(effects, sdlc.PRGates{}))

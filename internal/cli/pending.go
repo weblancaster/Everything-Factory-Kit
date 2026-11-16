@@ -65,7 +65,7 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 		}
 	}
 	sort.Slice(effects, func(i, j int) bool { return effects[i].ID < effects[j].ID })
-	return append(items, effects...)
+	return append(append(items, draftPlanItems(b)...), effects...)
 }
 
 // selfApprovedItems lists self-approved effects not yet executed, with their justification.

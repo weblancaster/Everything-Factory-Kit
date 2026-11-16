@@ -99,6 +99,8 @@ var remediations = map[string]string{
 	"INTERVIEW_ANSWER_INVALID":       "Ask the human again; required questions need an answer and choices must match.",
 	"INTERVIEW_INCOMPLETE":           "Keep asking: `efk interview next --json`, then `efk interview answer <id> \"<words>\"`.",
 	"INTERVIEW_CLARIFY_INVALID":      "The ambiguity pass may only return {\"questions\":[{\"text\":\"...?\",\"why\":\"...\"}]}; re-run the planner with `efk interview clarify --prompt`.",
+	"PLAN_ROLE_MISSING":              "Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`.",
+	"PLAN_MISSING":                   "The planner must write plan.md in its artifacts dir; `efk requeue <task>` to try again.",
 	"PACK_NOT_AVAILABLE":             "That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them).",
 	"INTENT_INVALID":                 "Fix intent.yaml: known keys only (packs, goals, constraints, never_without_me, success_metrics, cadence, harnesses, pack, clarifications) and at least one pack.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
