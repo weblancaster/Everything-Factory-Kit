@@ -183,10 +183,15 @@ func (s *State) Answer(id, text string) error {
 	return nil
 }
 
-// splitList splits on newlines, commas and semicolons; "none" and blanks are dropped.
+// splitList splits a multi-line answer on newlines only, and a single-line answer on commas
+// and semicolons; "none" and blanks are dropped.
 func splitList(s string) []string {
 	var out []string
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == ',' || r == ';' }) {
+	sep := func(r rune) bool { return r == '\n' || r == ',' || r == ';' }
+	if strings.Contains(strings.TrimSpace(s), "\n") {
+		sep = func(r rune) bool { return r == '\n' }
+	}
+	for _, f := range strings.FieldsFunc(s, sep) {
 		f = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(f), "-*• "))
 		if f != "" && !strings.EqualFold(f, "none") {
 			out = append(out, f)

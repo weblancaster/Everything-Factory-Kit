@@ -153,3 +153,35 @@ func TestParseIntentStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSplitList(t *testing.T) {
+	multi := "- Brainstorm ideas to improve EFK, Plan tasks.\n- Open a PR, review the PR, and merge the PR."
+	for _, c := range []struct {
+		in   string
+		want []string
+	}{
+		{multi, []string{"Brainstorm ideas to improve EFK, Plan tasks.", "Open a PR, review the PR, and merge the PR."}},
+		{"sdlc, marketing", []string{"sdlc", "marketing"}},
+		{"a; b", []string{"a", "b"}},
+		{"none", nil},
+		{"a\n\n- \nnone\nb", []string{"a", "b"}},
+	} {
+		if got := splitList(c.in); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("splitList(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestIntentMultiLineGoals(t *testing.T) {
+	s := NewState()
+	if err := s.Answer("packs", "sdlc"); err != nil {
+		t.Fatal(err)
+	}
+	goals := "- Brainstorm ideas to improve EFK, Plan tasks.\n- Open a PR, review the PR, and merge the PR."
+	if err := s.Answer("goals", goals); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Intent().Goals; len(got) != 2 {
+		t.Fatalf("goals = %q", got)
+	}
+}
