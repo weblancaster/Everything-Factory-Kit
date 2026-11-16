@@ -17,6 +17,9 @@
 | `effects.*.tier` | string | safety |  | Approval tier for this kind. |
 | `gates.baseline_red` | string (block\|allow) | safety | block | What to do when gates fail on the base before any change. |
 | `gates.commands` | object | safety |  | Gate commands by name (test, lint, build…). |
+| `improve.auto_promote` | boolean | safety | true | Promote an agent candidate without asking once it wins improve.min_wins blind comparisons with no rise in gate failures. Promotions never change safety keys, effects, gates or approvals. |
+| `improve.min_wins` | integer | safety | 3 | Blind A/B wins a candidate needs before promotion. |
+| `improve.shadow_tasks` | integer | operational | 5 | Recorded tasks replayed per efk improve run. |
 | `limits.lock_wait_ms` | integer | operational | 30000 | How long to wait for the board lock. |
 | `limits.max_concurrent_gates` | integer | operational | 1 | Gate runs allowed at once. |
 | `limits.min_free_disk_mb` | integer | operational | 2048 | Refuse claims (DISK_LOW) below this free space. |

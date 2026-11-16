@@ -117,6 +117,16 @@
         "gh": {"type": "string", "default": "gh", "description": "Path to the gh CLI. Safety: it runs effects with their secrets.", "x-efk-class": "safety"}
       }
     },
+    "improve": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Improve loop (efk improve): candidates change only a role's prompt and skills.",
+      "properties": {
+        "auto_promote": {"type": "boolean", "default": true, "description": "Promote an agent candidate without asking once it wins improve.min_wins blind comparisons with no rise in gate failures. Promotions never change safety keys, effects, gates or approvals.", "x-efk-class": "safety"},
+        "min_wins": {"type": "integer", "minimum": 1, "default": 3, "description": "Blind A/B wins a candidate needs before promotion.", "x-efk-class": "safety"},
+        "shadow_tasks": {"type": "integer", "minimum": 1, "default": 5, "description": "Recorded tasks replayed per efk improve run.", "x-efk-class": "operational"}
+      }
+    },
     "paths": {
       "type": "object",
       "additionalProperties": false,
