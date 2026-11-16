@@ -141,38 +141,67 @@ func mergeExec(exitCodes func() map[string]string) effect.Executor {
 	}
 }
 
+type checkRef struct {
+	Name       string `json:"name"`
+	Context    string `json:"context"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	State      string `json:"state"`
+}
+
 // PRInfo is the part of `gh pr view --json baseRefName,statusCheckRollup` release relies on.
 type PRInfo struct {
-	Base   string `json:"baseRefName"`
-	Checks []struct {
-		Name       string `json:"name"`
-		Context    string `json:"context"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		State      string `json:"state"`
-	} `json:"statusCheckRollup"`
+	Base   string     `json:"baseRefName"`
+	Checks []checkRef `json:"statusCheckRollup"`
+}
+
+func (c checkRef) label() string {
+	if c.Name != "" {
+		return c.Name
+	}
+	return c.Context
+}
+
+// pending reports a check that has not finished yet (as opposed to finished unsuccessfully).
+func (c checkRef) pending() bool {
+	if c.State != "" { // StatusContext
+		return c.State == "PENDING" || c.State == "EXPECTED"
+	}
+	return c.Status != "COMPLETED" // CheckRun still QUEUED / IN_PROGRESS / ...
+}
+
+func (c checkRef) green() bool {
+	if c.State != "" {
+		return c.State == "SUCCESS"
+	}
+	return c.Status == "COMPLETED" && (c.Conclusion == "SUCCESS" || c.Conclusion == "NEUTRAL" || c.Conclusion == "SKIPPED")
 }
 
 // NotGreen lists checks that are not finished successfully (neutral/skipped count as green).
 func (i PRInfo) NotGreen() []string {
 	var bad []string
 	for _, c := range i.Checks {
-		name := c.Name
-		if name == "" {
-			name = c.Context
-		}
-		ok := false
-		switch {
-		case c.State != "": // StatusContext
-			ok = c.State == "SUCCESS"
-		default: // CheckRun
-			ok = c.Status == "COMPLETED" && (c.Conclusion == "SUCCESS" || c.Conclusion == "NEUTRAL" || c.Conclusion == "SKIPPED")
-		}
-		if !ok {
-			bad = append(bad, name)
+		if !c.green() {
+			bad = append(bad, c.label())
 		}
 	}
 	return bad
+}
+
+// Pending lists checks still running; it is empty when any check has failed, because a failure
+// is final (CHECKS_NOT_GREEN) whatever else is still running.
+func (i PRInfo) Pending() []string {
+	var pend []string
+	for _, c := range i.Checks {
+		switch {
+		case c.green():
+		case c.pending():
+			pend = append(pend, c.label())
+		default:
+			return nil
+		}
+	}
+	return pend
 }
 
 // View reads base branch and check rollup of repo#pr under the ambient login.

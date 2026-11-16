@@ -180,7 +180,7 @@ func (d *daemon) tick(ctx context.Context) error {
 			continue
 		}
 		d.log(step, id, err, res)
-		if err != nil {
+		if err != nil && !isChecksPending(err) {
 			d.skip[id] = t.Status
 		}
 	}
@@ -243,4 +243,10 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 func porcelain() (string, error) {
 	b, err := exec.Command("git", "status", "--porcelain").Output()
 	return string(b), err
+}
+
+// isChecksPending: CI still running is a wait; the task is retried on a later tick.
+func isChecksPending(err error) bool {
+	var e *efkerr.Error
+	return errors.As(err, &e) && e.Code == "CHECKS_PENDING"
 }
