@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
@@ -194,5 +195,61 @@ func TestVerifyBaselineRed(t *testing.T) {
 				t.Fatalf("%d %s %s %+v", c, out, e, tk)
 			}
 		})
+	}
+}
+
+func emitOther(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	s := store.Open(".factory", store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	if err := s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "system", ID: "test"}}, func(tx *store.Tx) error {
+		_, err := tx.Emit("task_queued", eventlog.TaskRef{TaskID: "other", Role: "engineer"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A concurrent, unrelated board write during the gate run must not discard the verdict.
+func TestVerifySurvivesConcurrentBoardWrite(t *testing.T) {
+	workSetup(t, "gates:\n  commands:\n    test: \"sleep 0.4\"\n")
+	seedClaim(t, "tok-1")
+	submitted(t, "tok-1", "r1")
+	done := make(chan struct{})
+	go func() { time.Sleep(100 * time.Millisecond); emitOther(t); close(done) }()
+	c, _, e := run(t, nil, "verify", "t1")
+	<-done
+	if c != 0 || task(t, "t1").Status != board.StatusVerifiedPass {
+		t.Fatalf("%d %s %+v", c, e, task(t, "t1"))
+	}
+}
+
+// A second verifier for the same submission must not record a second verdict.
+func TestVerifySecondVerifierRejected(t *testing.T) {
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n")
+	seedClaim(t, "tok-1")
+	submitted(t, "tok-1", "r1")
+	ctx := context.Background()
+	b, _ := store.Open(".factory", store.Options{}).Board(ctx)
+	stale := *b.Tasks["t1"]
+	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	s := store.Open(".factory", store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	err := recordVerdict(ctx, s, eventlog.Actor{Kind: "system", ID: "test"}, &stale, "verified_fail", eventlog.RunData{GateStatus: "fail"})
+	if err == nil || !strings.Contains(err.Error(), "ILLEGAL_TRANSITION") {
+		t.Fatalf("second verdict: %v", err)
+	}
+	n := 0
+	_ = s.Tail(ctx, 0, func(ev eventlog.Event) error {
+		if strings.HasPrefix(ev.Type, "verified_") {
+			n++
+		}
+		return nil
+	})
+	if n != 1 {
+		t.Fatalf("%d verdicts", n)
 	}
 }

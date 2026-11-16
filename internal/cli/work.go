@@ -164,11 +164,8 @@ func Verify(reg *effect.Registry) VerbFunc {
 			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
 		ref := eventlog.TaskRef{TaskID: id, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
 		emit := func(typ string, d eventlog.RunData) error {
-			v := b.StateVersion
-			return s.Mutate(ctx, store.Meta{Actor: actor(ctx, s), ExpectVersion: &v}, func(tx *store.Tx) error {
-				_, err := tx.Emit(typ, d)
-				return err
-			})
+			d.TaskRef = ref
+			return recordVerdict(ctx, s, actor(ctx, s), t, typ, d)
 		}
 		gs := ""
 		if *baseDir != "" {
@@ -206,6 +203,24 @@ func Verify(reg *effect.Registry) VerbFunc {
 		}
 		return writeJSON(out, map[string]any{"task_id": id, "failed": r.Failed, "skipped": r.Skipped, "codes": r.Codes})
 	}
+}
+
+// recordVerdict appends a verify verdict only if the task is still submitted under the same run.
+// Unrelated board writes during the (long) gate run don't discard the verdict; a second verifier,
+// a requeue or a cancel in the meantime does (ILLEGAL_TRANSITION).
+func recordVerdict(ctx context.Context, s store.Store, a eventlog.Actor, seen *board.Task, typ string, d eventlog.RunData) error {
+	return s.Mutate(ctx, store.Meta{Actor: a}, func(tx *store.Tx) error {
+		cur := tx.Board.Tasks[seen.TaskID]
+		if cur == nil || cur.Status != board.StatusSubmitted || cur.RunID != seen.RunID {
+			st := "missing"
+			if cur != nil {
+				st = cur.Status + " (run " + cur.RunID + ")"
+			}
+			return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s changed during verify: now %s, verified run %s", seen.TaskID, st, seen.RunID))
+		}
+		_, err := tx.Emit(typ, d)
+		return err
+	})
 }
 
 func gateEnv() []string {
