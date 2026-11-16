@@ -31,7 +31,7 @@ func Sweep(args []string, out, errw io.Writer) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return efkerr.New("USAGE", "efk sweep [--dir D]")
 	}
-	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "efk sweep is not available to workers")
 	}
 	d := filepath.Clean(*dir)

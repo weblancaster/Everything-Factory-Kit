@@ -88,6 +88,16 @@ type Candidate struct {
 	TargetID    string  `json:"target_id,omitempty"`
 	Status      string  `json:"status"`
 	Score       float64 `json:"score,omitempty"`
+	// SpecSHA256 is the blob of the candidate (improve.Spec or question text).
+	SpecSHA256 string `json:"spec_sha256,omitempty"`
+	// PrevID is the candidate this one superseded on promotion; revert restores it.
+	PrevID string `json:"prev_id,omitempty"`
+	// Blind A/B tallies from shadow runs, and gate/result failures per side.
+	Wins        int `json:"wins,omitempty"`
+	Losses      int `json:"losses,omitempty"`
+	Ties        int `json:"ties,omitempty"`
+	FailsCand   int `json:"fails_candidate,omitempty"`
+	FailsIncumb int `json:"fails_incumbent,omitempty"`
 }
 
 type Board struct {

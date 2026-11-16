@@ -28,7 +28,7 @@ func withTTY(t *testing.T, tty bool) {
 // token returns the confirm token `efk pending` shows for item id.
 func token(t *testing.T, id string) string {
 	t.Helper()
-	c, out, e := run(t, map[string]string{"EFK_RUN_ID": ""}, "pending")
+	c, out, e := run(t, map[string]string{"EFK_RUN_ID": unset}, "pending")
 	if c != 0 {
 		t.Fatalf("pending: %s", e)
 	}
@@ -274,7 +274,7 @@ const why = "tests pass, the checker approved and this only relabels an issue"
 
 var (
 	workerEnv = map[string]string{"EFK_RUN_ID": "r1", "EFK_MODEL": "openai/gpt-6"}
-	human     = map[string]string{"EFK_RUN_ID": "", "EFK_MODEL": ""}
+	human     = map[string]string{"EFK_RUN_ID": unset, "EFK_MODEL": ""}
 )
 
 // User decision 2026-11-15: an agent self-approves a reversible effect with a justification.

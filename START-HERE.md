@@ -31,6 +31,10 @@ run that prompt yourself, then `efk interview clarify reply.json`.
 
 ## 2b) Set up the repo
 
+To improve a role: write `{"role":"engineer","prompt":"..."}` to a file, then `efk improve propose <file>` and `efk improve run`.
+Winners are promoted automatically (`improve.auto_promote`, `improve.min_wins`). Undo with `efk improve revert <id>`.
+
+
 To let the planner write the plan: `efk ask "<request>"`, run `efk daemon --once` twice, check `efk plan show <id>`,
 then get the human's yes with `efk pending` → `efk plan approve <id> --confirm <token>`.
 

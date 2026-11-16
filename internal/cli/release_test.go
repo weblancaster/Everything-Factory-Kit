@@ -55,7 +55,7 @@ func releaseSetupCfg(t *testing.T, tier, extra string) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
 		t.Fatal(e)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
 		t.Fatal(e)
 	}
@@ -67,7 +67,7 @@ func TestReleaseMergesVerifiedTask(t *testing.T) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "release", "t1"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
 		t.Fatalf("%d %s", c, e)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	c, out, e := run(t, nil, "release", "t1")
 	if c != 0 || !strings.Contains(out, `"status":"executed"`) {
 		t.Fatalf("%d %s %s", c, out, e)
@@ -95,7 +95,7 @@ func TestReleaseRefusesUnverifiedAndNoPR(t *testing.T) {
 	}
 	writeResult(t, "r1", `{"summary":"s"}`)
 	_, _, _ = run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit")
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	_, _, _ = run(t, nil, "verify", "t1")
 	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "RESULT_NO_PR") {
 		t.Fatalf("%d %s", c, e)
@@ -168,7 +168,7 @@ func TestReleaseMergesVerifiedSHA(t *testing.T) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
 		t.Fatal(e)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
 		t.Fatal(e)
 	}
@@ -272,7 +272,7 @@ func TestReleaseOpensPRFromBranch(t *testing.T) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
 		t.Fatal(e)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
 		t.Fatal(e)
 	}

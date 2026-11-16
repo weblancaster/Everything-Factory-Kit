@@ -58,7 +58,7 @@ func Ask(reg *effect.Registry) VerbFunc {
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
 			return usage
 		}
-		if os.Getenv("EFK_WORKER_TOKEN") != "" {
+		if isWorker() {
 			return efkerr.New("WORKER_FORBIDDEN", "workers cannot ask for plans")
 		}
 		ctx := context.Background()
@@ -180,7 +180,7 @@ func draftPlanItems(b board.Board) []pendingItem {
 // approvePlan is `efk plan approve <id> --confirm T [--quote Q]` / `efk plan reject <id>`:
 // a human decision on a draft plan. Approval queues its tasks in the same write.
 func (e *cfgEnv) decidePlan(verb, id, confirm, quote string, out io.Writer) error {
-	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot approve or reject plans")
 	}
 	ctx := context.Background()

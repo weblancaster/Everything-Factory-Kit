@@ -136,7 +136,7 @@ func submitted(t *testing.T, tok, runID string) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": tok}, "submit"); c != 0 {
 		t.Fatal(e)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 }
 
 func TestVerifyPassFailAndRetryLimit(t *testing.T) {
@@ -146,7 +146,7 @@ func TestVerifyPassFailAndRetryLimit(t *testing.T) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "verify", "t1"); c == 0 || !strings.Contains(e, "VERIFY_FROM_WORKER") {
 		t.Fatalf("%d %s", c, e)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	if c, out, e := run(t, nil, "verify", "t1"); c != 0 || !strings.Contains(out, `"failed":["test"]`) {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
@@ -166,7 +166,7 @@ func TestVerifyPassFailAndRetryLimit(t *testing.T) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "x"}, "unblock", "t1"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
 		t.Fatalf("%d %s", c, e)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	if c, _, e := run(t, nil, "unblock", "t1"); c != 0 || task(t, "t1").Status != board.StatusQueued {
 		t.Fatal(e)
 	}
@@ -320,7 +320,7 @@ func TestVerifyTestsCommittedTree(t *testing.T) {
 		if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
 			t.Fatal(e)
 		}
-		t.Setenv("EFK_WORKER_TOKEN", "")
+		unsetEnv(t, "EFK_WORKER_TOKEN")
 		if c, _, e := run(t, nil, "verify", "t1"); c == 0 || !strings.Contains(e, "HEAD_MOVED") {
 			t.Fatalf("%d %s", c, e)
 		}
@@ -333,7 +333,7 @@ func TestVerifyTestsCommittedTree(t *testing.T) {
 		if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
 			t.Fatal(e)
 		}
-		t.Setenv("EFK_WORKER_TOKEN", "")
+		unsetEnv(t, "EFK_WORKER_TOKEN")
 		if c, _, e := run(t, nil, "verify", "t1"); c != 0 || lastData(t, "verified_pass").VerifiedSHA != head {
 			t.Fatalf("%d %s %+v", c, e, lastData(t, "verified_pass"))
 		}

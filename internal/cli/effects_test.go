@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -11,10 +12,23 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
+// unset as an env value in run removes the variable (present-but-empty still marks a worker).
+const unset = "<efk-test-unset>"
+
+// unsetEnv removes k for the rest of the test (restored after).
+func unsetEnv(t *testing.T, k string) {
+	t.Helper()
+	t.Setenv(k, "")
+	_ = os.Unsetenv(k)
+}
+
 func run(t *testing.T, env map[string]string, args ...string) (int, string, string) {
 	t.Helper()
 	for k, v := range env {
 		t.Setenv(k, v)
+		if v == unset {
+			_ = os.Unsetenv(k)
+		}
 	}
 	var out, errb bytes.Buffer
 	c := Run(append([]string{"efk"}, args...), &out, &errb)

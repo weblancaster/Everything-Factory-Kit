@@ -54,7 +54,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
 			return usage
 		}
-		if os.Getenv("EFK_WORKER_TOKEN") != "" {
+		if isWorker() {
 			return efkerr.New("WORKER_FORBIDDEN", "efk release is not available to workers (merge runs under EFK's own gh login)")
 		}
 		if _, ok := reg.Get(MergeKind); !ok {

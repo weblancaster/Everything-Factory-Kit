@@ -43,7 +43,7 @@ func Interview(args []string, out, errw io.Writer) error {
 	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 {
 		return usage
 	}
-	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot drive the interview")
 	}
 	iv := ivFiles{dir: filepath.Clean(*dir)}

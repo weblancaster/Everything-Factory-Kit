@@ -51,7 +51,7 @@ func TestWorkerTokenIsAgentAndNeverApproves(t *testing.T) {
 	if a := lastActor(t); a.Kind != "agent" || a.ID != "r1" {
 		t.Fatalf("%+v", a)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	tok := token(t, "killswitch")
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "forged"}, "killswitch", "off", "--confirm", tok, "--quote", "yes release"); c == 0 || !strings.Contains(e, "APPROVAL_FROM_WORKER") {
 		t.Fatalf("%d %s", c, e)
@@ -59,7 +59,7 @@ func TestWorkerTokenIsAgentAndNeverApproves(t *testing.T) {
 	if a := lastActor(t); a.Kind != "agent" {
 		t.Fatalf("%+v", a)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	if c, _, e := run(t, nil, "killswitch", "off", "--confirm", tok); c != 0 {
 		t.Fatalf("human tty off: %s", e)
 	}

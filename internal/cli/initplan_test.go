@@ -88,7 +88,7 @@ func TestPlanAddQueuesTasks(t *testing.T) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "x"}, "plan", "add", "p.md"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
 		t.Fatalf("%d %s", c, e)
 	}
-	t.Setenv("EFK_WORKER_TOKEN", "")
+	unsetEnv(t, "EFK_WORKER_TOKEN")
 	c, out, e := run(t, nil, "plan", "add", "p.md")
 	if c != 0 || !strings.Contains(out, `"queued":["p.a","p.b"]`) {
 		t.Fatalf("%d %s %s", c, out, e)

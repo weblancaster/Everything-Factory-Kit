@@ -103,7 +103,7 @@ func installedKit(b board.Board) []string {
 }
 
 func (e *cfgEnv) kitChange(verb, id string, out io.Writer) error {
-	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot change the kit")
 	}
 	ent, err := kit.Find(id)

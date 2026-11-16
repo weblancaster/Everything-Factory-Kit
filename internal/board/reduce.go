@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
@@ -337,19 +338,48 @@ func applyCandidate(b *Board, typ string, d eventlog.CandidateData) error {
 		if c != nil {
 			return fmt.Errorf("candidate %s exists", id)
 		}
-		b.Candidates[id] = &Candidate{CandidateID: id, TargetKind: d.TargetKind, TargetID: d.TargetID, Status: "proposed"}
-		return nil
-	}
-	if typ == "eval_recorded" {
-		if c != nil {
-			c.Score = d.Score
-		}
+		b.Candidates[id] = &Candidate{CandidateID: id, TargetKind: d.TargetKind, TargetID: d.TargetID, Status: "proposed", SpecSHA256: d.ToSHA256}
 		return nil
 	}
 	if c == nil {
+		if typ == "eval_recorded" {
+			return nil
+		}
 		return fmt.Errorf("unknown candidate %s", id)
 	}
-	c.Status = map[string]string{"candidate_promoted": "promoted", "candidate_rejected": "rejected", "candidate_reverted": "reverted"}[typ]
+	switch typ {
+	case "eval_recorded":
+		c.Score = d.Score
+		switch {
+		case strings.HasPrefix(d.Metric, "ab:") && d.Score == 1:
+			c.Wins++
+		case strings.HasPrefix(d.Metric, "ab:") && d.Score == 0:
+			c.Losses++
+		case strings.HasPrefix(d.Metric, "ab:"):
+			c.Ties++
+		case strings.HasPrefix(d.Metric, "fail:"):
+			c.FailsCand += int(d.Score)
+			c.FailsIncumb += int(d.Baseline)
+		}
+	case "candidate_promoted":
+		// One live candidate per target: the one it replaces is superseded (revert restores it).
+		for oid, o := range b.Candidates {
+			if oid != id && o.Status == "promoted" && o.TargetKind == c.TargetKind && o.TargetID == c.TargetID {
+				o.Status, c.PrevID = "superseded", oid
+			}
+		}
+		c.Status = "promoted"
+	case "candidate_reverted":
+		if c.Status != "promoted" {
+			return fmt.Errorf("candidate %s is %s, not promoted", id, c.Status)
+		}
+		c.Status = "reverted"
+		if p := b.Candidates[c.PrevID]; p != nil && p.Status == "superseded" {
+			p.Status = "promoted"
+		}
+	case "candidate_rejected":
+		c.Status = "rejected"
+	}
 	return nil
 }
 

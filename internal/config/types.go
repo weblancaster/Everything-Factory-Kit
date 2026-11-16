@@ -16,6 +16,7 @@ type Config struct {
 	Retries   Retries                   `yaml:"retries,omitempty" json:"retries,omitempty"`
 	Limits    Limits                    `yaml:"limits,omitempty" json:"limits,omitempty"`
 	Tools     Tools                     `yaml:"tools,omitempty" json:"tools,omitempty"`
+	Improve   Improve                   `yaml:"improve,omitempty" json:"improve,omitempty"`
 	Paths     Paths                     `yaml:"paths,omitempty" json:"paths,omitempty"`
 }
 
@@ -82,4 +83,10 @@ type Tools struct {
 
 type Paths struct {
 	Factories string `yaml:"factories,omitempty" json:"factories,omitempty"`
+}
+
+type Improve struct {
+	AutoPromote *bool `yaml:"auto_promote,omitempty" json:"auto_promote,omitempty"`
+	MinWins     int   `yaml:"min_wins,omitempty" json:"min_wins,omitempty"`
+	ShadowTasks int   `yaml:"shadow_tasks,omitempty" json:"shadow_tasks,omitempty"`
 }

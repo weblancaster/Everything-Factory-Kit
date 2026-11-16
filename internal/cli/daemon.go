@@ -50,7 +50,7 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 			return efkerr.New("USAGE", "efk daemon [--once] [--interval 30s] [--timeout 30m] [--dir D] | install | uninstall | status")
 		}
-		if os.Getenv("EFK_WORKER_TOKEN") != "" {
+		if isWorker() {
 			return efkerr.New("WORKER_FORBIDDEN", "workers cannot run the daemon")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
