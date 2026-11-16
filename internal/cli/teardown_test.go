@@ -115,3 +115,102 @@ func TestPlanTeardownNotInitialized(t *testing.T) {
 		t.Fatalf("want NOT_INITIALIZED, got %v", err)
 	}
 }
+
+func TestExecTeardownUninstall(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	as, _ := planTeardown(".factory", "uninstall", false)
+	if err := execTeardown(".factory", as, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{".factory", ".worktrees", serviceFileForTest} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists", p)
+		}
+	}
+	if b := gitT(t, "branch", "--list", "efk/*"); strings.TrimSpace(b) != "" {
+		t.Fatalf("branches left: %q", b)
+	}
+	if b, _ := os.ReadFile(".gitignore"); strings.Contains(string(b), ".factory") {
+		t.Fatalf(".gitignore not stripped: %q", b)
+	}
+}
+
+func TestExecTeardownResetKeepsConfig(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "linux")
+	as, _ := planTeardown(".factory", "reset", false)
+	if err := execTeardown(".factory", as, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{".factory/efk.yaml", ".factory/intent.yaml"} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("reset removed %s", p)
+		}
+	}
+	for _, p := range []string{".factory/events.jsonl", ".factory/blobs", ".factory/runs", serviceFileForTest} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s survived reset", p)
+		}
+	}
+	if b, _ := os.ReadFile(".gitignore"); !strings.Contains(string(b), ".factory/") {
+		t.Fatal("reset must keep .gitignore lines")
+	}
+}
+
+func TestExecTeardownRefusesDirty(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	mustWrite(t, ".worktrees/p1.t1/wip.go", "package x\n")
+	as, _ := planTeardown(".factory", "uninstall", false)
+	err := execTeardown(".factory", as, false)
+	if err == nil || !strings.Contains(err.Error(), "TEARDOWN_DIRTY") {
+		t.Fatalf("want TEARDOWN_DIRTY, got %v", err)
+	}
+	if _, err := os.Stat(".factory/efk.yaml"); err != nil {
+		t.Fatal("refusal must change nothing")
+	}
+	if err := execTeardown(".factory", as, true); err != nil { // --force
+		t.Fatal(err)
+	}
+}
+
+func TestExecTeardownRefusesUnpushed(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	gitT(t, "-C", ".worktrees/p1.t1", "commit", "-q", "--allow-empty", "-m", "wip")
+	as, _ := planTeardown(".factory", "uninstall", false)
+	found := false
+	for _, a := range as {
+		found = found || (a.Op == "delete_branch" && strings.Contains(a.Note, "unpushed: 1"))
+	}
+	if !found {
+		t.Fatalf("no unpushed note: %+v", as)
+	}
+	if err := execTeardown(".factory", as, false); err == nil || !strings.Contains(err.Error(), "TEARDOWN_DIRTY") {
+		t.Fatalf("want TEARDOWN_DIRTY, got %v", err)
+	}
+	if b := gitT(t, "branch", "--list", "efk/*"); b == "" {
+		t.Fatal("refusal must keep the branch")
+	}
+}
+
+func TestStrayWorktreeDirIgnored(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	if err := os.MkdirAll(".worktrees/junk", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	as, _ := planTeardown(".factory", "uninstall", false)
+	for _, a := range as {
+		if a.Path == ".worktrees/junk" {
+			t.Fatalf("stray dir planned as worktree: %+v", as)
+		}
+	}
+	if err := execTeardown(".factory", as, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(".worktrees"); !os.IsNotExist(err) {
+		t.Fatal(".worktrees survived uninstall")
+	}
+}

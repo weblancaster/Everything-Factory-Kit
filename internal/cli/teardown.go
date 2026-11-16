@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -156,4 +157,52 @@ func unpushed(b, base string) int {
 	}
 	n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
 	return n
+}
+
+// execTeardown runs the actions in order. Work that exists nowhere else (a dirty worktree or an
+// unpushed branch) refuses the whole run before any change unless force. Each step tolerates
+// "already gone" so a half-finished run can be rerun.
+func execTeardown(dir string, as []teardownAction, force bool) error {
+	if !force {
+		for _, a := range as {
+			if (a.Op == "remove_worktree" || a.Op == "delete_branch") && a.Note != "" {
+				return efkerr.New("TEARDOWN_DIRTY", a.Path+" holds work that exists nowhere else ("+a.Note+")")
+			}
+		}
+	}
+	for _, a := range as {
+		var err error
+		switch a.Op {
+		case "stop_service":
+			var sp serviceSpec
+			if sp, err = serviceFor(dir); err == nil {
+				err = stopService(sp)
+			}
+		case "remove_worktree":
+			if b, e := exec.Command("git", "worktree", "remove", "--force", a.Path).CombinedOutput(); e != nil {
+				if _, serr := os.Stat(a.Path); serr == nil {
+					err = fmt.Errorf("git worktree remove %s: %v: %s", a.Path, e, bytes.TrimSpace(b))
+				}
+			}
+		case "delete_branch":
+			if b, e := exec.Command("git", "branch", "-D", a.Path).CombinedOutput(); e != nil {
+				if exec.Command("git", "rev-parse", "--verify", "-q", "refs/heads/"+a.Path).Run() == nil {
+					err = fmt.Errorf("git branch -D %s: %v: %s", a.Path, e, bytes.TrimSpace(b))
+				}
+			}
+		case "remove_path":
+			err = os.RemoveAll(a.Path)
+		case "strip_gitignore":
+			var b []byte
+			if b, err = os.ReadFile(a.Path); err == nil {
+				s, _ := stripGitignore(string(b))
+				err = os.WriteFile(a.Path, []byte(s), 0o644)
+			}
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return efkerr.New("TEARDOWN_FAILED", a.Op+" "+a.Path+": "+err.Error())
+		}
+	}
+	_ = exec.Command("git", "worktree", "prune").Run()
+	return nil
 }
