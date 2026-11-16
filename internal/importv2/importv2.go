@@ -16,6 +16,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -31,15 +32,51 @@ type Options struct {
 
 // Report summarises an import (or a dry run).
 type Report struct {
-	Source          string         `json:"source"`
-	V2Lines         int            `json:"v2_lines"`
-	V2HeadSHA256    string         `json:"v2_head_sha256"`
-	Events          int            `json:"v3_events"`
-	Mapped          map[string]int `json:"mapped"`
-	Skipped         map[string]int `json:"skipped"`
-	Statuses        map[string]int `json:"task_statuses"`
-	AlreadyImported bool           `json:"already_imported,omitempty"`
-	DryRun          bool           `json:"dry_run,omitempty"`
+	Source       string         `json:"source"`
+	V2Lines      int            `json:"v2_lines"`
+	V2HeadSHA256 string         `json:"v2_head_sha256"`
+	Events       int            `json:"v3_events"`
+	Mapped       map[string]int `json:"mapped"`
+	Skipped      map[string]int `json:"skipped"`
+	Statuses     map[string]int `json:"task_statuses"`
+	// SkippedApprovals lists v2 approvals that are deliberately NOT migrated (role, workflow,
+	// lesson, skill_referenced, config_applied): re-approve them in v3 if still wanted.
+	SkippedApprovals []SkippedApproval `json:"skipped_approvals"`
+	AlreadyImported  bool              `json:"already_imported,omitempty"`
+	DryRun           bool              `json:"dry_run,omitempty"`
+}
+
+// SkippedApproval names one unmigrated v2 approval: its event, subject id and the sha256 of
+// its v2 line (so it can be found in the read-only source log).
+type SkippedApproval struct {
+	Seq    int64  `json:"seq"`
+	Event  string `json:"event"`
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+}
+
+// approvalPrefixes are the v2 event families whose approvals are not migrated.
+var approvalPrefixes = []string{"role_", "workflow_", "lesson_", "skill_referenced", "config_applied"}
+
+func skippedApproval(raw []byte, e v2) (SkippedApproval, bool) {
+	hit := false
+	for _, p := range approvalPrefixes {
+		hit = hit || strings.HasPrefix(e.Event, p)
+	}
+	if !hit {
+		return SkippedApproval{}, false
+	}
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	id := ""
+	for _, k := range []string{"role", "workflow_id", "workflow", "lesson_id", "skill_id", "skill", "config_sha256", "id"} {
+		if v, ok := m[k].(string); ok && v != "" {
+			id = v
+			break
+		}
+	}
+	sum := sha256.Sum256(raw)
+	return SkippedApproval{Seq: e.Seq, Event: e.Event, ID: id, SHA256: hex.EncodeToString(sum[:])}, true
 }
 
 // Anchor is the payload of the first v3 event.
@@ -92,8 +129,8 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	rep := Report{Source: src, Mapped: map[string]int{}, Skipped: map[string]int{}, Statuses: map[string]int{}, DryRun: o.DryRun}
-	lines, head, err := readSource(filepath.Join(src, "events.jsonl"))
+	rep := Report{Source: src, Mapped: map[string]int{}, Skipped: map[string]int{}, Statuses: map[string]int{}, DryRun: o.DryRun, SkippedApprovals: []SkippedApproval{}}
+	lines, head, err := readSource(filepath.Join(src, "events.jsonl"), &rep)
 	if err != nil {
 		return rep, err
 	}
@@ -109,6 +146,9 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		parent = ""
 	} else if err := os.MkdirAll(parent, 0o755); err != nil {
 		return rep, err
+	}
+	if !o.DryRun {
+		removeStale(parent)
 	}
 	tmp, err := os.MkdirTemp(parent, ".import-v2-")
 	if err != nil {
@@ -139,7 +179,21 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	return rep, os.Rename(tmp, o.To)
 }
 
-func readSource(path string) ([]v2, string, error) {
+// removeStale deletes .import-v2-* temp dirs a killed import left next to the target (older
+// than an hour, so a concurrent import's live temp dir is never touched).
+func removeStale(parent string) {
+	ents, _ := os.ReadDir(parent)
+	for _, d := range ents {
+		if !d.IsDir() || !strings.HasPrefix(d.Name(), ".import-v2-") {
+			continue
+		}
+		if fi, err := d.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
+			_ = os.RemoveAll(filepath.Join(parent, d.Name()))
+		}
+	}
+}
+
+func readSource(path string, rep *Report) ([]v2, string, error) {
 	f, err := os.Open(path) // O_RDONLY
 	if err != nil {
 		return nil, "", efkerr.New("IMPORT_SOURCE_INVALID", err.Error())
@@ -159,6 +213,9 @@ func readSource(path string) ([]v2, string, error) {
 				return nil, "", efkerr.New("IMPORT_SOURCE_INVALID", fmt.Sprintf("%s:%d: seq not strictly increasing", path, n))
 			}
 			out, last = append(out, e), t
+			if sa, ok := skippedApproval(t, e); ok {
+				rep.SkippedApprovals = append(rep.SkippedApprovals, sa)
+			}
 		}
 		if rerr == io.EOF {
 			break

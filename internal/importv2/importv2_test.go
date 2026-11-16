@@ -3,10 +3,12 @@ package importv2
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
@@ -155,5 +157,37 @@ func TestCorruptSourceRefused(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(src, "events.jsonl"), []byte("{\"seq\":2}\n{\"seq\":1}\n"), 0o644)
 	if _, err := Run(context.Background(), Options{From: src, To: filepath.Join(t.TempDir(), "v")}); err == nil || !strings.Contains(err.Error(), "IMPORT_SOURCE_INVALID") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSkippedApprovalsReported(t *testing.T) {
+	for _, dry := range []bool{true, false} {
+		rep, err := Run(context.Background(), Options{From: srcDir(t), To: filepath.Join(t.TempDir(), "v3"), DryRun: dry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.SkippedApprovals) != 1 {
+			t.Fatalf("dry=%v %+v", dry, rep.SkippedApprovals)
+		}
+		a := rep.SkippedApprovals[0]
+		lines := strings.Split(strings.TrimSpace(v2log), "\n")
+		sum := sha256.Sum256([]byte(lines[len(lines)-1]))
+		if a.Seq != 23 || a.Event != "role_approved" || a.ID != "engineer" || a.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Fatalf("%+v", a)
+		}
+	}
+}
+
+func TestStaleTempDirsRemoved(t *testing.T) {
+	parent := t.TempDir()
+	stale := filepath.Join(parent, ".import-v2-123")
+	_ = os.Mkdir(stale, 0o755)
+	old := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(stale, old, old)
+	if _, err := Run(context.Background(), Options{From: srcDir(t), To: filepath.Join(parent, "v3")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("stale temp dir kept")
 	}
 }
