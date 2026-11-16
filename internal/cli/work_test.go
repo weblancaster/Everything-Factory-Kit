@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,6 +60,26 @@ func workSetup(t *testing.T, gates string) {
 	if c, _, e := run(t, nil, "apply", "--confirm", token(t, "config")); c != 0 {
 		t.Fatal(e)
 	}
+	_ = os.WriteFile(".gitignore", []byte(".factory/\n"), 0o644)
+	gitT(t, "init", "-q")
+	commitAll(t)
+}
+
+func gitT(t *testing.T, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+	b, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, b)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func commitAll(t *testing.T) string {
+	t.Helper()
+	gitT(t, "add", "-A")
+	gitT(t, "commit", "-q", "--allow-empty", "-m", "c")
+	return gitT(t, "rev-parse", "HEAD")
 }
 
 func writeResult(t *testing.T, runID, body string) {
@@ -152,6 +173,7 @@ func TestVerifyPassFailAndRetryLimit(t *testing.T) {
 	seedReclaim(t, "tok-3")
 	submitted(t, "tok-3", "r2")
 	_ = os.WriteFile("ok", nil, 0o644)
+	commitAll(t)
 	if c, out, e := run(t, nil, "verify", "t1"); c != 0 || task(t, "t1").Status != board.StatusVerifiedPass {
 		t.Fatalf("%s %s", out, e)
 	}
@@ -269,6 +291,51 @@ func TestVerifyGatesEmptyNeverPasses(t *testing.T) {
 		submitted(t, "tok-1", "r1")
 		if c, _, e := run(t, nil, "verify", "t1", "--base-dir", t.TempDir()); c == 0 || !strings.Contains(e, "GATES_EMPTY") || task(t, "t1").Status == board.StatusVerifiedPass {
 			t.Fatalf("%d %s %+v", c, e, task(t, "t1"))
+		}
+	})
+}
+
+func TestVerifyTestsCommittedTree(t *testing.T) {
+	t.Run("dirty", func(t *testing.T) {
+		workSetup(t, "gates:\n  commands:\n    test: \"true\"\n")
+		seedClaim(t, "tok-1")
+		submitted(t, "tok-1", "r1")
+		_ = os.WriteFile("wip", nil, 0o644)
+		if c, _, e := run(t, nil, "verify", "t1"); c == 0 || !strings.Contains(e, "HEAD_MOVED") || task(t, "t1").Status != board.StatusSubmitted {
+			t.Fatalf("%d %s", c, e)
+		}
+	})
+	t.Run("moved during gates", func(t *testing.T) {
+		workSetup(t, "gates:\n  commands:\n    test: \"git -c user.name=x -c user.email=x@x commit -q --allow-empty -m sneak\"\n")
+		seedClaim(t, "tok-1")
+		submitted(t, "tok-1", "r1")
+		if c, _, e := run(t, nil, "verify", "t1"); c == 0 || !strings.Contains(e, "HEAD_MOVED") || task(t, "t1").Status != board.StatusSubmitted {
+			t.Fatalf("%d %s", c, e)
+		}
+	})
+	t.Run("pr head differs", func(t *testing.T) {
+		workSetup(t, "gates:\n  commands:\n    test: \"true\"\n")
+		seedClaim(t, "tok-1")
+		writeResult(t, "r1", `{"summary":"s","pr":{"repo":"o/r","number":1,"head_sha":"deadbeef"}}`)
+		if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+			t.Fatal(e)
+		}
+		t.Setenv("EFK_WORKER_TOKEN", "")
+		if c, _, e := run(t, nil, "verify", "t1"); c == 0 || !strings.Contains(e, "HEAD_MOVED") {
+			t.Fatalf("%d %s", c, e)
+		}
+	})
+	t.Run("pass records verified_sha", func(t *testing.T) {
+		workSetup(t, "gates:\n  commands:\n    test: \"true\"\n")
+		head := gitT(t, "rev-parse", "HEAD")
+		seedClaim(t, "tok-1")
+		writeResult(t, "r1", `{"summary":"s","effects":[{"kind":"later"}]}`)
+		if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+			t.Fatal(e)
+		}
+		t.Setenv("EFK_WORKER_TOKEN", "")
+		if c, _, e := run(t, nil, "verify", "t1"); c != 0 || lastData(t, "verified_pass").VerifiedSHA != head {
+			t.Fatalf("%d %s %+v", c, e, lastData(t, "verified_pass"))
 		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +30,8 @@ type Result struct {
 	Artifacts []string        `json:"artifacts,omitempty"`
 	PR        *PRRef          `json:"pr,omitempty"`
 	Usage     json.RawMessage `json:"usage,omitempty"`
+	// Effects is accepted (and hashed with the rest) but not acted on until a later milestone.
+	Effects json.RawMessage `json:"effects,omitempty"`
 }
 
 // PRRef is the pull request the worker opened and pushed (push is worker-side).
@@ -163,6 +166,13 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if ws == "" {
 			ws, _ = filepath.Abs(".")
 		}
+		head, err := cleanHead(ctx, ws)
+		if err != nil {
+			return err
+		}
+		if r, lerr := LoadResult(e.dir, t.RunID); lerr == nil && r.PR != nil && r.PR.HeadSHA != "" && r.PR.HeadSHA != head {
+			return efkerr.New("HEAD_MOVED", fmt.Sprintf("result.json pr.head_sha %s is not the workspace HEAD %s", r.PR.HeadSHA, head))
+		}
 		spec := gate.Spec{Commands: eff.Gates.Commands, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
 			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
 		ref := eventlog.TaskRef{TaskID: id, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
@@ -195,11 +205,19 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
+		// The gates must have tested exactly the committed tree: no edits, no new commits meanwhile.
+		if after, err := cleanHead(ctx, ws); err != nil || after != head {
+			msg := fmt.Sprintf("workspace HEAD %s changed or got dirty during the gate run", head)
+			if err != nil {
+				msg += ": " + err.Error()
+			}
+			return efkerr.New("HEAD_MOVED", msg)
+		}
 		if r.OK() {
 			if gs == "" {
 				gs = "pass"
 			}
-			if err := emit("verified_pass", eventlog.RunData{TaskRef: ref, GateStatus: gs}); err != nil {
+			if err := emit("verified_pass", eventlog.RunData{TaskRef: ref, GateStatus: gs, VerifiedSHA: head}); err != nil {
 				return err
 			}
 		} else {
@@ -227,6 +245,28 @@ func recordVerdict(ctx context.Context, s store.Store, a eventlog.Actor, seen *b
 		_, err := tx.Emit(typ, d)
 		return err
 	})
+}
+
+// cleanHead returns `git rev-parse HEAD` of ws, refusing (HEAD_MOVED) if the tree has any
+// uncommitted or untracked change: verify only ever vouches for a commit.
+func cleanHead(ctx context.Context, ws string) (string, error) {
+	git := func(args ...string) (string, error) {
+		c := exec.CommandContext(ctx, "git", append([]string{"-C", ws}, args...)...)
+		b, err := c.Output()
+		return strings.TrimSpace(string(b)), err
+	}
+	head, err := git("rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", efkerr.New("HEAD_MOVED", ws+" is not a git checkout with a commit; verify tests a committed tree")
+	}
+	st, err := git("status", "--porcelain")
+	if err != nil {
+		return "", err
+	}
+	if st != "" {
+		return "", efkerr.New("HEAD_MOVED", ws+" has uncommitted changes; commit them first:\n"+st)
+	}
+	return head, nil
 }
 
 func gateEnv() []string {
