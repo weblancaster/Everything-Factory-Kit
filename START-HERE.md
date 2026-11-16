@@ -34,7 +34,7 @@ run that prompt yourself, then `efk interview clarify reply.json`.
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh
-efk init            # refuses if .factory/ already exists
+efk init            # or: efk init --from-intent .factory/intent.yaml; refuses if .factory/efk.yaml exists
 ```
 
 Open `.factory/efk.yaml` with the human and set: the engineer role's `harness` and `model`, the

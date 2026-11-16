@@ -50,7 +50,11 @@ FW
 chmod +x "$W/bin/fake-worker"
 python3 - <<'PY'
 p=".factory/efk.yaml"; s=open(p).read()
-s=s.replace("    harness: claude-code\n    model: claude-sonnet-4-5\n", '    command: "fake-worker {run_dir}"\n')
+import re
+s=re.sub(r"(  engineer:\n    stage: PRODUCE\n)    harness: .*\n(    model: .*\n)", r'\1    command: "fake-worker {run_dir}"\n', s)
+# A command worker has no model, so the compiled reviewer can't prove independence; e2e drops it.
+s=re.sub(r"  # VERIFY:.*\n  reviewer:\n(    .*\n)+", "", s)
+assert "fake-worker" in s and "reviewer" not in s, s
 s=s.replace("tier: REVIEWED","tier: AUTO")
 open(p,"w").write(s)
 PY

@@ -31,7 +31,7 @@ func main() {
 	cli.Register("board", cli.Board)
 	cli.Register("import-v2", cli.ImportV2)
 	cli.Register("sweep", cli.Sweep)
-	cli.Register("init", cli.Init)
+	cli.Register("init", cli.Init(effects))
 	cli.Register("interview", cli.Interview)
 	cli.Register("install-self", cli.InstallSelf)
 	cli.Register("plan", cli.Plan(effects))
