@@ -81,6 +81,15 @@
         "exit_codes": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Release command exit code → outcome.", "x-efk-class": "safety"}
       }
     },
+    "sdlc": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "SDLC pack rules.",
+      "properties": {
+        "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "default": [], "description": "Repos (owner/name) efk release may merge into. Empty refuses every merge (REPO_NOT_ALLOWED).", "x-efk-class": "safety"},
+        "base_branches": {"type": "array", "items": {"type": "string"}, "default": ["main"], "description": "Base branches efk release may merge into (BASE_NOT_ALLOWED otherwise).", "x-efk-class": "safety"}
+      }
+    },
     "retries": {
       "type": "object",
       "additionalProperties": false,

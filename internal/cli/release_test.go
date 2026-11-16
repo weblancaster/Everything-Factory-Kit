@@ -27,9 +27,16 @@ func fakeGHBin(t *testing.T, script string) string {
 	return rec
 }
 
+const sdlcCfg = "sdlc:\n  repos: [o/r]\n"
+
 func releaseSetup(t *testing.T, tier string) {
 	t.Helper()
-	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n")
+	releaseSetupCfg(t, tier, sdlcCfg)
+}
+
+func releaseSetupCfg(t *testing.T, tier, extra string) {
+	t.Helper()
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n"+extra)
 	reg := effect.NewRegistry()
 	if err := sdlc.Register(reg, nil); err != nil {
 		t.Fatal(err)
@@ -37,7 +44,7 @@ func releaseSetup(t *testing.T, tier string) {
 	Register("release", Release(reg, sdlc.PRGates{}))
 	Register("pending", Pending(reg))
 	seedClaimTier(t, "tok-1", tier)
-	writeResult(t, "r1", `{"summary":"s","pr":{"repo":"o/r","number":7,"head_sha":"abc123"}}`)
+	writeResult(t, "r1", `{"summary":"s","pr":{"repo":"o/r","number":7,"head_sha":"`+gitT(t, "rev-parse", "HEAD")+`"}}`)
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
 		t.Fatal(e)
 	}
@@ -63,7 +70,7 @@ func TestReleaseMergesVerifiedTask(t *testing.T) {
 		t.Fatalf("%+v", tk)
 	}
 	r, _ := os.ReadFile(rec)
-	if !strings.Contains(string(r), "--match-head-commit\nabc123") || !strings.Contains(string(r), "GH_TOKEN=merge-secret") {
+	if !strings.Contains(string(r), "--match-head-commit\n"+gitT(t, "rev-parse", "HEAD")) || !strings.Contains(string(r), "GH_TOKEN=merge-secret") {
 		t.Fatal(string(r))
 	}
 	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "ILLEGAL_TRANSITION") {
@@ -72,7 +79,7 @@ func TestReleaseMergesVerifiedTask(t *testing.T) {
 }
 
 func TestReleaseRefusesUnverifiedAndNoPR(t *testing.T) {
-	workSetup(t, "")
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n")
 	reg := effect.NewRegistry()
 	_ = sdlc.Register(reg, nil)
 	Register("release", Release(reg, sdlc.PRGates{}))
@@ -117,5 +124,32 @@ func seedClaimTier(t *testing.T, tok, tier string) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Release binds the result recorded at submit (blob by artifacts_sha256), never today's file.
+func TestReleaseIgnoresResultRewrittenAfterVerify(t *testing.T) {
+	releaseSetup(t, "AUTO")
+	rec := fakeGHBin(t, "exit 0")
+	t.Setenv("GH_MERGE_TOKEN", "m")
+	writeResult(t, "r1", `{"summary":"s","pr":{"repo":"evil/other","number":99,"head_sha":"deadbeef"}}`)
+	if c, out, e := run(t, nil, "release", "t1"); c != 0 {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	r, _ := os.ReadFile(rec)
+	if strings.Contains(string(r), "evil/other") || strings.Contains(string(r), "99") || !strings.Contains(string(r), "o/r") {
+		t.Fatal(string(r))
+	}
+}
+
+func TestReleaseRefusesRepoNotAllowed(t *testing.T) {
+	releaseSetupCfg(t, "AUTO", "")
+	rec := fakeGHBin(t, "exit 0")
+	t.Setenv("GH_MERGE_TOKEN", "m")
+	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "REPO_NOT_ALLOWED") {
+		t.Fatalf("%d %s", c, e)
+	}
+	if _, err := os.Stat(rec); err == nil {
+		t.Fatal("gh ran")
 	}
 }

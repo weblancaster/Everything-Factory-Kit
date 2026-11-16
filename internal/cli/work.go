@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -78,10 +76,13 @@ func Submit(args []string, out, errw io.Writer) error {
 			_, err := tx.Emit("result_invalid", eventlog.RunData{TaskRef: ref, ErrorCode: "RESULT_INVALID"})
 			return err
 		}
-		sum := sha256.Sum256(raw)
-		h := hex.EncodeToString(sum[:])
+		// The exact bytes are kept as a blob: release reads the result by this hash, never the file.
+		h, err := (eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}).Put(raw)
+		if err != nil {
+			return err
+		}
 		res = map[string]any{"task_id": t.TaskID, "run_id": t.RunID, "artifacts_sha256": h, "summary": r.Summary}
-		_, err := tx.Emit("submitted", eventlog.RunData{TaskRef: ref, ArtifactsSHA256: h})
+		_, err = tx.Emit("submitted", eventlog.RunData{TaskRef: ref, ArtifactsSHA256: h})
 		return err
 	})
 	if err != nil {
@@ -112,7 +113,20 @@ func readResult(p string) ([]byte, Result, error) {
 	return c, r, nil
 }
 
-// LoadResult reads the result.json of a run (used by release).
+// SubmittedResult returns the result recorded at submit (the blob named by artifacts_sha256).
+func SubmittedResult(blobs eventlog.Blobs, sha string) (Result, error) {
+	var r Result
+	b, err := blobs.Get(sha)
+	if err != nil {
+		return r, efkerr.New("RESULT_INVALID", "submitted result blob "+sha+": "+err.Error())
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return r, efkerr.New("RESULT_INVALID", "submitted result blob "+sha+": "+err.Error())
+	}
+	return r, nil
+}
+
+// LoadResult reads the result.json of a run (used by verify for the head check).
 func LoadResult(dir, runID string) (Result, error) {
 	_, r, err := readResult(filepath.Join(filepath.Clean(dir), "runs", runID, "result.json"))
 	return r, err

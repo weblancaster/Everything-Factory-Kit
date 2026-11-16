@@ -12,6 +12,7 @@ type Config struct {
 	Policies  map[string]map[string]any `yaml:"policies,omitempty" json:"policies,omitempty"`
 	Gates     Gates                     `yaml:"gates,omitempty" json:"gates,omitempty"`
 	Release   Release                   `yaml:"release,omitempty" json:"release,omitempty"`
+	SDLC      SDLC                      `yaml:"sdlc,omitempty" json:"sdlc,omitempty"`
 	Retries   Retries                   `yaml:"retries,omitempty" json:"retries,omitempty"`
 	Limits    Limits                    `yaml:"limits,omitempty" json:"limits,omitempty"`
 	Tools     Tools                     `yaml:"tools,omitempty" json:"tools,omitempty"`
@@ -57,6 +58,11 @@ type Gates struct {
 
 type Release struct {
 	ExitCodes map[string]string `yaml:"exit_codes,omitempty" json:"exit_codes,omitempty"`
+}
+
+type SDLC struct {
+	Repos        []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+	BaseBranches []string `yaml:"base_branches,omitempty" json:"base_branches,omitempty"`
 }
 
 type Retries struct {

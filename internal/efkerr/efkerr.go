@@ -64,6 +64,7 @@ var remediations = map[string]string{
 	"TASK_NOT_FOUND":                 "Use a task id from `efk board`.",
 	"ILLEGAL_TRANSITION":             "Check the task's status with `efk board`; the verb does not apply from that status.",
 	"BASELINE_RED":                   "The gates fail on the base branch already. Fix main first, then `efk unblock <task>`; or have a human set gates.baseline_red: allow via efk apply.",
+	"REPO_NOT_ALLOWED":               "Add the repo (owner/name) to sdlc.repos in .factory/efk.yaml and have a human run efk apply.",
 	"GATES_EMPTY":                    "Add gates.commands (at least one that is green on the base) via efk apply; verify never passes with nothing run.",
 	"GATE_FAILED":                    "Read the gate output in the verify log, fix the change, and resubmit (efk requeue).",
 	"DISK_LOW":                       "Free disk space (old runs/ and artifacts/ dirs, build caches) or lower limits.min_free_disk_mb.",

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +59,14 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			return efkerr.New("EFFECT_UNKNOWN", MergeKind+" is not registered (sdlc pack)")
 		}
 		ctx := context.Background()
+		file, applied, _, err := e.load(ctx)
+		if err != nil {
+			return err
+		}
+		eff, _, err := config.Effective(file, applied, nil)
+		if err != nil {
+			return err
+		}
 		reg.Blobs, reg.LockDir, reg.Env.Secrets = e.blobs(), filepath.Join(filepath.Clean(e.dir), "locks"), envSecrets{}
 		s := e.store()
 		defer func() { _ = s.Close(ctx) }()
@@ -82,12 +91,16 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		}
 		m := store.Meta{Actor: actor(ctx, s)}
 		if b.Effects[effectID] == nil {
-			r, err := LoadResult(e.dir, t.RunID)
+			// Never today's result.json: the bytes recorded at submit, by their hash.
+			r, err := SubmittedResult(e.blobs(), t.ArtifactsSHA256)
 			if err != nil {
 				return err
 			}
 			if r.PR == nil || r.PR.Number == 0 || r.PR.Repo == "" || r.PR.HeadSHA == "" {
 				return efkerr.New("RESULT_NO_PR", "result.json of run "+t.RunID+" names no pr {repo, number, head_sha}")
+			}
+			if !slices.Contains(eff.SDLC.Repos, r.PR.Repo) {
+				return efkerr.New("REPO_NOT_ALLOWED", r.PR.Repo+" is not in the applied sdlc.repos")
 			}
 			params, _ := json.Marshal(map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": r.PR.HeadSHA, "artifacts_sha256": t.ArtifactsSHA256})
 			v, err := effect.Propose(ctx, s, reg, pol, factsNow, m, policy.Proposal{EffectID: effectID, Kind: MergeKind, Params: params, Task: board.Task{TaskID: id}})
