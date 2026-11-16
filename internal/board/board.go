@@ -46,7 +46,9 @@ type Task struct {
 	ClaimedAtUnix   int64  `json:"claimed_at_unix,omitempty"`
 	ContractSHA256  string `json:"contract_sha256,omitempty"`
 	ArtifactsSHA256 string `json:"artifacts_sha256,omitempty"`
-	LastError       string `json:"last_error,omitempty"`
+	// VerifiedSHA is the commit the gates passed on (verified_pass); release merges exactly this.
+	VerifiedSHA string `json:"verified_sha,omitempty"`
+	LastError   string `json:"last_error,omitempty"`
 	// WorkerTokenSHA256 identifies the current run's worker credential (set on claimed).
 	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
 }

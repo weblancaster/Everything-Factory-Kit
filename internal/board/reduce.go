@@ -180,7 +180,9 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		t.ContractSHA256, t.LastError = d.ContractSHA256, ""
 		t.WorkerTokenSHA256 = d.WorkerTokenSHA256
 	case "submitted":
-		t.ArtifactsSHA256 = d.ArtifactsSHA256
+		t.ArtifactsSHA256, t.VerifiedSHA = d.ArtifactsSHA256, ""
+	case "verified_pass":
+		t.VerifiedSHA = d.VerifiedSHA
 	case "verified_fail":
 		limit := d.MaxAttempts
 		if limit <= 0 {

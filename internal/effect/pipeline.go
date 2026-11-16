@@ -263,7 +263,11 @@ func recoverOne(ctx context.Context, s store.Store, reg *Registry, m store.Meta,
 			}
 			return nil
 		}
-		done, out, rerr := k.Reconcile(ctx, id, reg.Env)
+		env := reg.Env
+		if body, err := reg.Blobs.Get(ef.ParamsSHA256); err == nil {
+			env.Params = body
+		}
+		done, out, rerr := k.Reconcile(ctx, id, env)
 		if errors.Is(rerr, ErrNotExecuted) {
 			err := record(ctx, s, step(m, "recover:"+id), id, nil, ErrNotExecuted)
 			if err != nil && !isCode(err, "EFFECT_FAILED") {

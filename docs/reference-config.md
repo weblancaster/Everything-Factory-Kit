@@ -36,4 +36,6 @@
 | `roles.*.skills` | array of string | operational |  | Skills placed in the capsule. |
 | `roles.*.stage` | string | safety |  | Stage this role works in (PLAN, PRODUCE, VERIFY, RELEASE…). |
 | `roles.*.tools` | array of string | safety |  | Tools/MCPs wired into the worker. |
+| `sdlc.base_branches` | array of string | safety | ["main"] | Base branches efk release may merge into (BASE_NOT_ALLOWED otherwise). |
+| `sdlc.repos` | array of string | safety | [] | Repos (owner/name) efk release may merge into. Empty refuses every merge (REPO_NOT_ALLOWED). |
 | `tools.gh` | string | safety | gh | Path to the gh CLI. Safety: it runs effects with their secrets. |
