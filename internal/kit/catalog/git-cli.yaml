@@ -1,0 +1,10 @@
+id: git-cli
+type: cli
+stages: [PRODUCE, RELEASE]
+domains: [sdlc]
+trust: official
+status: stable
+source: https://git-scm.com
+provides: [vcs.commit, vcs.branch]
+requires: [cli:git]
+why: Workers commit on their task branch; EFK pushes.

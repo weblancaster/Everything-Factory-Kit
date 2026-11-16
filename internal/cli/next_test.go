@@ -27,14 +27,16 @@ func fakeHarness(t *testing.T, name string) string {
 	return rec
 }
 
-func queue(t *testing.T, ids ...string) {
+func queue(t *testing.T, ids ...string) { t.Helper(); queueRole(t, "engineer", ids...) }
+
+func queueRole(t *testing.T, role string, ids ...string) {
 	t.Helper()
 	ctx := context.Background()
 	s := store.Open(".factory", store.Options{})
 	defer func() { _ = s.Close(ctx) }()
 	if err := s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "system", ID: "t"}}, func(tx *store.Tx) error {
 		for _, id := range ids {
-			if _, err := tx.Emit("task_queued", eventlog.TaskRef{TaskID: id, Role: "engineer"}); err != nil {
+			if _, err := tx.Emit("task_queued", eventlog.TaskRef{TaskID: id, Role: role}); err != nil {
 				return err
 			}
 		}

@@ -81,6 +81,8 @@ var remediations = map[string]string{
 	"WORKSPACE_FAILED":               "Check `git worktree list`; remove a stale .worktrees/<task> with `git worktree remove --force` and retry.",
 	"SERVICE_FAILED":                 "Check launchctl/systemctl output; run `efk daemon` in a terminal to see the error directly.",
 	"SERVICE_UNSUPPORTED":            "Run `efk daemon` under your own supervisor (tmux, a service manager).",
+	"KIT_UNKNOWN":                    "Run `efk kit list` for catalogue ids.",
+	"SKILL_AUDIT_FAILED":             "Fix or drop the flagged files; EFK installs only skills that pass the audit.",
 	"GH_AUTH_MISSING":                "Run `gh auth login` as the user EFK runs as (the daemon uses the same login); EFK never takes GitHub tokens.",
 	"HEAD_MOVED":                     "The PR or workspace head changed after verification (or the tree was dirty): commit everything, requeue the task so the new head is verified, then release again.",
 	"RESULT_NO_PR":                   "The worker must push its branch, open the PR and record pr {repo, number, head_sha} in result.json; requeue the task.",

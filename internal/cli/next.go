@@ -23,6 +23,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/harness"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/kit"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
@@ -96,6 +97,7 @@ func Next(reg *effect.Registry) VerbFunc {
 			return err
 		}
 		var task *board.Task
+		var kitIDs []string
 		var desc string
 		runID := newRunID()
 		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
@@ -117,6 +119,7 @@ func Next(reg *effect.Registry) VerbFunc {
 				return err
 			}
 			desc = taskDescription(tx.Board, e.blobs(), task)
+			kitIDs = installedKit(tx.Board)
 			d.TaskID, d.RunID, d.WorkerTokenSHA256, d.Workspace = task.TaskID, runID, tokSHA, root
 			_, err = tx.Emit("claimed", d)
 			return err
@@ -128,7 +131,7 @@ func Next(reg *effect.Registry) VerbFunc {
 		if task == nil {
 			return writeJSON(out, map[string]any{"claimed": nil})
 		}
-		res, err := spawn(ctx, e, r, task, desc, runID, runDir, artDir, root, tok, *timeout)
+		res, err := spawn(ctx, e, r, task, desc, kitIDs, runID, runDir, artDir, root, tok, *timeout)
 		if err != nil {
 			return err
 		}
@@ -193,7 +196,7 @@ func newRunID() string {
 
 // spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,
 // interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN.
-func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, runID, runDir, artDir, root, tok string, timeout time.Duration) (worker.Result, error) {
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc string, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration) (worker.Result, error) {
 	for _, d := range []string{runDir, artDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return worker.Result{}, err
@@ -232,7 +235,8 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 		if err != nil {
 			return worker.Result{}, err
 		}
-		sp, err := a.Build(harness.Invocation{Model: r.Model, Effort: r.Effort, CapsulePath: capsulePath, RunDir: runDir, Workspace: root})
+		sp, err := a.Build(harness.Invocation{Model: r.Model, Effort: r.Effort, CapsulePath: capsulePath, RunDir: runDir, Workspace: root,
+			MCP: kit.WorkerServers(kitIDs, r.Stage)})
 		if err != nil {
 			return worker.Result{}, err
 		}

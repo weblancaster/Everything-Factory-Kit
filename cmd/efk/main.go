@@ -35,6 +35,7 @@ func main() {
 	cli.Register("install-self", cli.InstallSelf)
 	cli.Register("plan", cli.Plan(effects))
 	cli.Register("task", cli.TaskAdd(effects))
+	cli.Register("kit", cli.Kit(effects))
 	cli.Register("daemon", cli.Daemon(effects, sdlc.PRGates{}))
 	cli.Register("release", cli.Release(effects, sdlc.PRGates{}))
 	os.Exit(cli.Run(os.Args, os.Stdout, os.Stderr))

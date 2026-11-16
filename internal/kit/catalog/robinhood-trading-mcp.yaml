@@ -1,0 +1,13 @@
+id: robinhood-trading-mcp
+type: mcp
+stages: [PLAN, PRODUCE, RELEASE]
+domains: [trading]
+trust: official
+status: beta
+source: https://agent.robinhood.com/mcp/trading
+provides: [market.quotes, account.read, trade.order]
+requires: [oauth:robinhood]
+effect_gate: trade.order
+worker_mcp: {command: robinhood-mcp, args: [--tools, "market.quotes,account.read"]}
+kernel_mcp: {command: robinhood-mcp, args: [--tools, trade.order]}
+why: Quotes and account reads for analysts; orders only through the kernel's trade.order effect.

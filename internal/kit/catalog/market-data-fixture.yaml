@@ -1,0 +1,10 @@
+id: market-data-fixture
+type: mcp
+stages: [PLAN, PRODUCE]
+domains: [trading]
+trust: verified
+status: beta
+source: builtin:fixture
+provides: [market.quotes, market.bars]
+worker_mcp: {command: efk, args: [kit, serve-fixture, market-data]}
+why: Deterministic quotes and bars for paper trading and backtests.

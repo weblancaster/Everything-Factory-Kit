@@ -1,0 +1,11 @@
+id: linkedin-posting
+type: cli
+stages: [RELEASE]
+domains: [marketing]
+trust: community
+status: experimental
+source: https://learn.microsoft.com/linkedin/
+provides: [social.post.linkedin]
+requires: [oauth:linkedin]
+effect_gate: social.post
+why: Posts to LinkedIn only through the kernel's social.post effect after approval.

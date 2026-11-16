@@ -1,0 +1,10 @@
+id: golangci-lint
+type: check
+stages: [VERIFY]
+domains: [sdlc]
+trust: verified
+status: stable
+source: https://golangci-lint.run
+provides: [check.lint]
+requires: [cli:golangci-lint]
+why: Lint gate for Go repos.
