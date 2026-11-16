@@ -1,0 +1,11 @@
+id: x-posting
+type: cli
+stages: [RELEASE]
+domains: [marketing]
+trust: verified
+status: beta
+source: https://github.com/xdevplatform/xurl
+provides: [social.post.x]
+requires: [cli:xurl]
+effect_gate: social.post
+why: Posts to X only through the kernel's social.post effect after approval.

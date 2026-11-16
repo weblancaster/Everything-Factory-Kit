@@ -1,0 +1,9 @@
+id: social-research
+type: skill
+stages: [PLAN]
+domains: [marketing]
+trust: community
+status: beta
+source: https://github.com/anthropics/skills
+provides: [research.audience]
+why: Audience and competitor research notes for campaign planning.

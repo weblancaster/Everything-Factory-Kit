@@ -1,0 +1,10 @@
+id: eslint
+type: check
+stages: [VERIFY]
+domains: [sdlc]
+trust: verified
+status: stable
+source: https://eslint.org
+provides: [check.lint]
+requires: [cli:npx]
+why: Lint gate for JavaScript/TypeScript repos.

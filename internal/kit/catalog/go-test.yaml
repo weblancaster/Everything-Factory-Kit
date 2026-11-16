@@ -1,0 +1,10 @@
+id: go-test
+type: check
+stages: [VERIFY]
+domains: [sdlc]
+trust: official
+status: stable
+source: https://pkg.go.dev/cmd/go
+provides: [check.test]
+requires: [cli:go]
+why: "Deterministic gate for Go repos (go test)."

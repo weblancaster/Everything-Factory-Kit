@@ -1,0 +1,11 @@
+id: gh-cli
+type: cli
+stages: [RELEASE]
+domains: [sdlc]
+trust: official
+status: stable
+source: https://cli.github.com
+provides: [pr.create, pr.merge, pr.read]
+requires: [cli:gh]
+effect_gate: git.merge_pr
+why: EFK's release effects open and merge PRs with your gh login; workers never get it.

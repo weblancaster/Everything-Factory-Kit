@@ -1,0 +1,11 @@
+id: github-mcp
+type: mcp
+stages: [PLAN, PRODUCE]
+domains: [sdlc]
+trust: official
+status: stable
+source: https://github.com/github/github-mcp-server
+provides: [issues.read, code.search]
+requires: [cli:github-mcp-server]
+worker_mcp: {command: github-mcp-server, args: [stdio, --read-only, --toolsets, "issues,repos"]}
+why: Read issues and code search while planning and producing (read-only toolsets).
