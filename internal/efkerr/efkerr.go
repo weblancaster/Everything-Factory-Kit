@@ -88,6 +88,7 @@ var remediations = map[string]string{
 	"SERVICE_UNSUPPORTED":            "Run `efk daemon` under your own supervisor (tmux, a service manager).",
 	"KIT_UNKNOWN":                    "Run `efk kit list` for catalogue ids.",
 	"SKILL_AUDIT_FAILED":             "Fix or drop the flagged files; EFK installs only skills that pass the audit.",
+	"SKILL_INSTALL_FAILED":           "Check the named directory is writable and not a skill you own, then rerun efk skills install --harness <id>.",
 	"MCP_CONNECT_FAILED":             "Check the kit entry's kernel_mcp command is installed and on PATH, and its OAuth secret is set.",
 	"MCP_CALL_FAILED":                "The MCP server dropped or rejected the call; rerun with the server's own logs.",
 	"MCP_TOOL_ERROR":                 "The tool reported an error; read its message and fix the arguments or account state.",
