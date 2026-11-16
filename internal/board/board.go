@@ -106,6 +106,9 @@ type Board struct {
 	Kit          map[string]*KitItem   `json:"kit"`
 	Candidates   map[string]*Candidate `json:"candidates"`
 	OpIDs        map[string]uint64     `json:"op_ids"`
+	// ImportEndSeq is the last seq written by `efk import-v2` (from the seq-1 imported_v2 anchor);
+	// only events up to it may use the v2 legacy moves.
+	ImportEndSeq uint64 `json:"import_end_seq,omitempty"`
 }
 
 // New returns an empty board with every map non-nil.

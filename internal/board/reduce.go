@@ -98,6 +98,17 @@ func apply(b *Board, e eventlog.Event) error {
 			return fmt.Errorf("missing config_sha256")
 		}
 		b.ConfigSHA256 = d.ConfigSHA256
+	case "imported_v2":
+		// Only a log that starts with the anchor is an import; a later imported_v2 unlocks nothing.
+		var d struct {
+			V3Events uint64 `json:"v3_events"`
+		}
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		if e.Seq == 1 {
+			b.ImportEndSeq = d.V3Events
+		}
 	case "killswitch_released":
 		b.Killswitch = false
 	}
@@ -139,7 +150,11 @@ var legacyFrom = map[string][]string{
 	"verified_pass": {StatusBlocked},      // v2 unblock restoring a passed task
 }
 
-func imported(e eventlog.Event) bool { return e.Actor.Kind == "system" && e.Actor.ID == ImportActorID }
+// imported reports whether e may use the legacy moves: written by import-v2 AND within the
+// event range the seq-1 anchor recorded. A later event claiming the import actor gets nothing.
+func imported(b *Board, e eventlog.Event) bool {
+	return e.Actor.Kind == "system" && e.Actor.ID == ImportActorID && e.Seq <= b.ImportEndSeq
+}
 
 func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	id := d.TaskID
@@ -173,7 +188,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if !ok {
 		return fmt.Errorf("no task move")
 	}
-	if !slices.Contains(mv.from, t.Status) && !(imported(e) && slices.Contains(legacyFrom[e.Type], t.Status)) {
+	if !slices.Contains(mv.from, t.Status) && !(imported(b, e) && slices.Contains(legacyFrom[e.Type], t.Status)) {
 		return fmt.Errorf("task %s: illegal from %s", id, t.Status)
 	}
 	t.Status = mv.to
@@ -289,7 +304,7 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 	p := b.Plans[id]
 	if typ == "plan_added" {
 		np := &Plan{PlanID: id, Status: "draft", PlanSHA256: d.PlanSHA256}
-		if p != nil && p.Status == "approved" && !imported(e) {
+		if p != nil && p.Status == "approved" && !imported(b, e) {
 			return fmt.Errorf("plan %s already approved", id)
 		}
 		b.Plans[id] = np

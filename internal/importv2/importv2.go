@@ -47,6 +47,9 @@ type Anchor struct {
 	V2HeadSHA256 string `json:"v2_head_sha256"`
 	V2Lines      int    `json:"v2_lines"`
 	Source       string `json:"source"`
+	// V3Events is how many v3 events (anchor included) the import wrote; the reducer allows
+	// the v2 legacy moves only for import-actor events with seq <= it.
+	V3Events uint64 `json:"v3_events"`
 }
 
 // v2 is the subset of a v2/v1 envelope the mapping reads (v1 lines lack v/actor/op_id: upcast).
@@ -228,35 +231,54 @@ func (w *writer) emit(ts time.Time, typ string, data any) error {
 	return nil
 }
 
+// build maps twice: first to count the events (anchor's v3_events must cover them all), then
+// for real with that count sealed into the anchor.
 func build(ctx context.Context, dir, src string, lines []v2, rep *Report) (board.Board, error) {
+	probe := *rep
+	probe.Mapped, probe.Skipped = map[string]int{}, map[string]int{}
+	w, err := mapAll(ctx, dir, src, lines, &probe, math.MaxInt64)
+	if err != nil {
+		return w.b, err
+	}
+	if w, err = mapAll(ctx, dir, src, lines, rep, w.seq); err != nil {
+		return w.b, err
+	}
+	return w.b, writeLog(dir, w)
+}
+
+func mapAll(ctx context.Context, dir, src string, lines []v2, rep *Report, total uint64) (*writer, error) {
 	w := &writer{b: board.New(), rep: rep}
 	blobs := eventlog.Blobs{Dir: filepath.Join(dir, "blobs", "sha256")}
-	if err := w.emit(lines[0].TS, "imported_v2", Anchor{V2HeadSHA256: rep.V2HeadSHA256, V2Lines: rep.V2Lines, Source: src}); err != nil {
-		return w.b, err
+	if err := w.emit(lines[0].TS, "imported_v2", Anchor{V2HeadSHA256: rep.V2HeadSHA256, V2Lines: rep.V2Lines, Source: src, V3Events: total}); err != nil {
+		return w, err
 	}
 	ts := map[string]string{} // task_id → TS-reducer status
 	for _, e := range lines {
 		if err := ctx.Err(); err != nil {
-			return w.b, err
+			return w, err
 		}
 		if err := mapOne(w, blobs, ts, e); err != nil {
-			return w.b, fmt.Errorf("v2 seq %d %s: %w", e.Seq, e.Event, err)
+			return w, fmt.Errorf("v2 seq %d %s: %w", e.Seq, e.Event, err)
 		}
 	}
+	return w, nil
+}
+
+func writeLog(dir string, w *writer) error {
 	path := filepath.Join(dir, "events.jsonl")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
 	if err != nil {
-		return w.b, err
+		return err
 	}
 	if _, err := f.Write(w.buf.Bytes()); err != nil {
 		_ = f.Close()
-		return w.b, err
+		return err
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		return w.b, err
+		return err
 	}
-	return w.b, f.Close()
+	return f.Close()
 }
 
 func ref(e v2) eventlog.TaskRef {
