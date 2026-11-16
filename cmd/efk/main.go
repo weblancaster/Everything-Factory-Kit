@@ -29,6 +29,7 @@ func main() {
 	cli.Register("unblock", cli.TaskVerb("unblock"))
 	cli.Register("cancel", cli.TaskVerb("cancel"))
 	cli.Register("board", cli.Board)
+	cli.Register("import-v2", cli.ImportV2)
 	cli.Register("sweep", cli.Sweep)
 	cli.Register("release", cli.Release(effects, sdlc.PRGates{}))
 	os.Exit(cli.Run(os.Args, os.Stdout, os.Stderr))

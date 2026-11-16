@@ -339,3 +339,65 @@ func TestClaimedRecordsWorkerTokenSHA(t *testing.T) {
 		t.Fatal(b.Tasks["t1"])
 	}
 }
+
+func TestLegacyMovesOnlyForImporter(t *testing.T) {
+	rows := []struct{ from, typ, want string }{
+		{StatusVerifiedPass, "requeued", StatusQueued},
+		{StatusVerifiedPass, "blocked", StatusBlocked},
+		{StatusVerifiedPass, "blocked_human", StatusBlockedHuman},
+		{StatusVerifiedPass, "submitted", StatusSubmitted},
+		{StatusBlocked, "verified_pass", StatusVerifiedPass},
+	}
+	for _, r := range rows {
+		e := ev(5, r.typ, task("t1"))
+		if _, err := Reduce(boardWithTask(r.from, 1), e); err == nil {
+			t.Errorf("%s from %s allowed for a live actor", r.typ, r.from)
+		}
+		e.Actor = eventlog.Actor{Kind: "system", ID: ImportActorID}
+		ib := boardWithTask(r.from, 1)
+		ib.ImportEndSeq = 5
+		nb, err := Reduce(ib, e)
+		if err != nil || nb.Tasks["t1"].Status != r.want {
+			t.Errorf("import %s from %s: %v", r.typ, r.from, err)
+		}
+	}
+	// plan re-added after approval (v2 plan_revised) only for the importer
+	b := New()
+	b.ImportEndSeq = 6
+	b.Plans["p"] = &Plan{PlanID: "p", Status: "approved"}
+	e := ev(6, "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "p"}})
+	if _, err := Reduce(b, e); err == nil {
+		t.Error("re-add approved plan allowed live")
+	}
+	e.Actor = eventlog.Actor{Kind: "system", ID: ImportActorID}
+	if nb, err := Reduce(b, e); err != nil || nb.Plans["p"].Status != "draft" {
+		t.Errorf("import re-add: %v", err)
+	}
+}
+
+func TestLegacyMovesOnlyWithinImportRange(t *testing.T) {
+	imp := eventlog.Actor{Kind: "system", ID: ImportActorID}
+	b := New()
+	a := ev(1, "imported_v2", map[string]any{"v2_head_sha256": "h", "v3_events": 3})
+	a.Actor = imp
+	if err := Apply(&b, a); err != nil || b.ImportEndSeq != 3 {
+		t.Fatal(err, b.ImportEndSeq)
+	}
+	b.Tasks["t1"] = &Task{TaskID: "t1", Status: StatusVerifiedPass, Attempt: 1}
+	e := ev(4, "requeued", task("t1"))
+	e.Actor = imp
+	if _, err := Reduce(b, e); err == nil {
+		t.Fatal("system/import-v2 event after the import range used a legacy move")
+	}
+	e.Seq = 3
+	if _, err := Reduce(b, e); err != nil {
+		t.Fatal(err)
+	}
+	// an imported_v2 that is not the log's first event sets no range
+	nb := New()
+	a.Seq = 9
+	_ = Apply(&nb, a)
+	if nb.ImportEndSeq != 0 {
+		t.Fatal(nb.ImportEndSeq)
+	}
+}

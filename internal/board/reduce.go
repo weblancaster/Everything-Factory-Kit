@@ -65,7 +65,7 @@ func apply(b *Board, e eventlog.Event) error {
 		if err := decode(e, &d); err != nil {
 			return err
 		}
-		return applyPlan(b, e.Type, d)
+		return applyPlan(b, e, d)
 	case "kit_suggested", "kit_installed", "kit_removed":
 		var d eventlog.KitData
 		if err := decode(e, &d); err != nil {
@@ -98,6 +98,17 @@ func apply(b *Board, e eventlog.Event) error {
 			return fmt.Errorf("missing config_sha256")
 		}
 		b.ConfigSHA256 = d.ConfigSHA256
+	case "imported_v2":
+		// Only a log that starts with the anchor is an import; a later imported_v2 unlocks nothing.
+		var d struct {
+			V3Events uint64 `json:"v3_events"`
+		}
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		if e.Seq == 1 {
+			b.ImportEndSeq = d.V3Events
+		}
 	case "killswitch_released":
 		b.Killswitch = false
 	}
@@ -125,6 +136,24 @@ var taskMoves = map[string]struct {
 	"claim_expired":     {[]string{StatusClaimed}, StatusQueued},
 	"result_invalid":    {[]string{StatusClaimed, StatusSubmitted}, StatusQueued},
 	"task_cancelled":    {active, StatusCancelled},
+}
+
+// ImportActorID is the actor of events written by `efk import-v2`. Only those events may use
+// legacyFrom: moves the v2 reducer allowed (it set status from the event) that live v3 refuses.
+const ImportActorID = "import-v2"
+
+var legacyFrom = map[string][]string{
+	"requeued":      {StatusVerifiedPass},
+	"blocked":       {StatusVerifiedPass},
+	"blocked_human": {StatusVerifiedPass},
+	"submitted":     {StatusVerifiedPass}, // v2 reverify
+	"verified_pass": {StatusBlocked},      // v2 unblock restoring a passed task
+}
+
+// imported reports whether e may use the legacy moves: written by import-v2 AND within the
+// event range the seq-1 anchor recorded. A later event claiming the import actor gets nothing.
+func imported(b *Board, e eventlog.Event) bool {
+	return e.Actor.Kind == "system" && e.Actor.ID == ImportActorID && e.Seq <= b.ImportEndSeq
 }
 
 func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
@@ -159,7 +188,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if !ok {
 		return fmt.Errorf("no task move")
 	}
-	if !slices.Contains(mv.from, t.Status) {
+	if !slices.Contains(mv.from, t.Status) && !(imported(b, e) && slices.Contains(legacyFrom[e.Type], t.Status)) {
 		return fmt.Errorf("task %s: illegal from %s", id, t.Status)
 	}
 	t.Status = mv.to
@@ -266,7 +295,8 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 	return nil
 }
 
-func applyPlan(b *Board, typ string, d eventlog.PlanData) error {
+func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
+	typ := e.Type
 	id := d.PlanID
 	if id == "" {
 		return fmt.Errorf("missing plan_id")
@@ -274,7 +304,7 @@ func applyPlan(b *Board, typ string, d eventlog.PlanData) error {
 	p := b.Plans[id]
 	if typ == "plan_added" {
 		np := &Plan{PlanID: id, Status: "draft", PlanSHA256: d.PlanSHA256}
-		if p != nil && p.Status == "approved" {
+		if p != nil && p.Status == "approved" && !imported(b, e) {
 			return fmt.Errorf("plan %s already approved", id)
 		}
 		b.Plans[id] = np
