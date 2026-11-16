@@ -24,15 +24,19 @@ import (
 
 // Result is what a worker writes to $EFK_RUN_DIR/result.json before `efk submit`.
 type Result struct {
-	Summary   string          `json:"summary"`
-	Artifacts []string        `json:"artifacts,omitempty"`
-	PR        *PRRef          `json:"pr,omitempty"`
-	Usage     json.RawMessage `json:"usage,omitempty"`
+	Summary   string   `json:"summary"`
+	Artifacts []string `json:"artifacts,omitempty"`
+	PR        *PRRef   `json:"pr,omitempty"`
+	// Branch is the local branch (in the workspace) holding the worker's commits. EFK pushes it
+	// and opens the PR (gh.pr_create effect) at release; the worker never pushes.
+	Branch  string          `json:"branch,omitempty"`
+	Commits []string        `json:"commits,omitempty"`
+	Usage   json.RawMessage `json:"usage,omitempty"`
 	// Effects is accepted (and hashed with the rest) but not acted on until a later milestone.
 	Effects json.RawMessage `json:"effects,omitempty"`
 }
 
-// PRRef is the pull request the worker opened and pushed (push is worker-side).
+// PRRef names an already-open pull request (e.g. opened by a human); otherwise use Branch.
 type PRRef struct {
 	Repo    string `json:"repo"`
 	Number  int    `json:"number"`
@@ -184,8 +188,15 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
-		if r, lerr := LoadResult(e.dir, t.RunID); lerr == nil && r.PR != nil && r.PR.HeadSHA != "" && r.PR.HeadSHA != head {
-			return efkerr.New("HEAD_MOVED", fmt.Sprintf("result.json pr.head_sha %s is not the workspace HEAD %s", r.PR.HeadSHA, head))
+		if r, lerr := SubmittedResult(e.blobs(), t.ArtifactsSHA256); lerr == nil {
+			if r.PR != nil && r.PR.HeadSHA != "" && r.PR.HeadSHA != head {
+				return efkerr.New("HEAD_MOVED", fmt.Sprintf("result.json pr.head_sha %s is not the workspace HEAD %s", r.PR.HeadSHA, head))
+			}
+			if r.Branch != "" {
+				if bh := gitOutIn(ws, "rev-parse", "--verify", "refs/heads/"+r.Branch); bh != head {
+					return efkerr.New("HEAD_MOVED", fmt.Sprintf("result.json branch %s is at %q, not the workspace HEAD %s; check it out first", r.Branch, bh, head))
+				}
+			}
 		}
 		spec := gate.Spec{Commands: eff.Gates.Commands, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
 			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}

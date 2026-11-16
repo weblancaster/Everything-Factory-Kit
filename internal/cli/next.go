@@ -90,6 +90,7 @@ func Next(reg *effect.Registry) VerbFunc {
 			return err
 		}
 		var task *board.Task
+		var desc string
 		runID := newRunID()
 		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
 		s := e.store()
@@ -102,6 +103,7 @@ func Next(reg *effect.Registry) VerbFunc {
 			if err != nil {
 				return err
 			}
+			desc = taskDescription(tx.Board, e.blobs(), task)
 			d.TaskID, d.RunID, d.WorkerTokenSHA256, d.Workspace = task.TaskID, runID, tokSHA, root
 			_, err = tx.Emit("claimed", d)
 			return err
@@ -113,7 +115,7 @@ func Next(reg *effect.Registry) VerbFunc {
 		if task == nil {
 			return writeJSON(out, map[string]any{"claimed": nil})
 		}
-		res, err := spawn(ctx, e, r, task, runID, runDir, artDir, root, tok, *timeout)
+		res, err := spawn(ctx, e, r, task, desc, runID, runDir, artDir, root, tok, *timeout)
 		if err != nil {
 			return err
 		}
@@ -144,14 +146,17 @@ func newRunID() string {
 
 // spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,
 // interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN.
-func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, runDir, artDir, root, tok string, timeout time.Duration) (worker.Result, error) {
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, runID, runDir, artDir, root, tok string, timeout time.Duration) (worker.Result, error) {
 	for _, d := range []string{runDir, artDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return worker.Result{}, err
 		}
 	}
 	capsulePath := filepath.Join(runDir, "capsule.md")
-	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: "Task " + t.TaskID + ".", Role: t.Role,
+	if desc == "" {
+		desc = "Task " + t.TaskID + "."
+	}
+	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json")}.Render()
 	if err != nil {
 		return worker.Result{}, err
@@ -164,8 +169,12 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, 
 		return worker.Result{}, err
 	}
 	kinds := e.opts().Kinds
+	ghDir := filepath.Join(runDir, "gh-empty") // GH_CONFIG_DIR for the worker: no gh login inside
+	if err := os.MkdirAll(ghDir, 0o700); err != nil {
+		return worker.Result{}, err
+	}
 	env, err := worker.Env(os.Environ(), r.EnvAllow, config.WorkerSecrets(cfg, kinds),
-		map[string]string{"EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
+		map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
 	if err != nil {
 		return worker.Result{}, err
 	}

@@ -26,7 +26,7 @@ func fakeGHBin(t *testing.T, script string) string {
 	}
 	bin := t.TempDir()
 	rec := filepath.Join(bin, "rec")
-	sh := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + rec + "\nenv | grep GH_TOKEN >> " + rec + "\n" + script + "\n"
+	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nprintf '%s\\n' \"$@\" >> " + rec + "\nenv | grep -E '^GH_(TOKEN|CONFIG_DIR)=' >> " + rec + "\n" + script + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(sh), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,6 @@ func releaseSetupCfg(t *testing.T, tier, extra string) {
 func TestReleaseMergesVerifiedTask(t *testing.T) {
 	releaseSetup(t, "AUTO")
 	rec := fakeGHBin(t, "exit 0")
-	t.Setenv("GH_MERGE_TOKEN", "merge-secret")
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "release", "t1"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
 		t.Fatalf("%d %s", c, e)
 	}
@@ -77,7 +76,7 @@ func TestReleaseMergesVerifiedTask(t *testing.T) {
 		t.Fatalf("%+v", tk)
 	}
 	r, _ := os.ReadFile(rec)
-	if !strings.Contains(string(r), "--match-head-commit\n"+gitT(t, "rev-parse", "HEAD")) || !strings.Contains(string(r), "GH_TOKEN=merge-secret") {
+	if !strings.Contains(string(r), "--match-head-commit\n"+gitT(t, "rev-parse", "HEAD")) || strings.Contains(string(r), "GH_TOKEN=") {
 		t.Fatal(string(r))
 	}
 	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "ILLEGAL_TRANSITION") {
@@ -106,7 +105,6 @@ func TestReleaseRefusesUnverifiedAndNoPR(t *testing.T) {
 func TestReleaseHumanTierNeedsYes(t *testing.T) {
 	releaseSetup(t, "HUMAN")
 	fakeGHBin(t, "exit 0")
-	t.Setenv("GH_MERGE_TOKEN", "m")
 	c, out, e := run(t, nil, "release", "t1")
 	if c == 0 || !strings.Contains(e, "APPROVAL_REQUIRED") {
 		t.Fatalf("%d %s %s", c, out, e)
@@ -138,7 +136,6 @@ func seedClaimTier(t *testing.T, tok, tier string) {
 func TestReleaseIgnoresResultRewrittenAfterVerify(t *testing.T) {
 	releaseSetup(t, "AUTO")
 	rec := fakeGHBin(t, "exit 0")
-	t.Setenv("GH_MERGE_TOKEN", "m")
 	writeResult(t, "r1", `{"summary":"s","pr":{"repo":"evil/other","number":99,"head_sha":"deadbeef"}}`)
 	if c, out, e := run(t, nil, "release", "t1"); c != 0 {
 		t.Fatalf("%d %s %s", c, out, e)
@@ -152,7 +149,6 @@ func TestReleaseIgnoresResultRewrittenAfterVerify(t *testing.T) {
 func TestReleaseRefusesRepoNotAllowed(t *testing.T) {
 	releaseSetupCfg(t, "AUTO", "")
 	rec := fakeGHBin(t, "exit 0")
-	t.Setenv("GH_MERGE_TOKEN", "m")
 	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "REPO_NOT_ALLOWED") {
 		t.Fatalf("%d %s", c, e)
 	}
@@ -177,7 +173,6 @@ func TestReleaseMergesVerifiedSHA(t *testing.T) {
 		t.Fatal(e)
 	}
 	rec := fakeGHBin(t, "exit 0")
-	t.Setenv("GH_MERGE_TOKEN", "m")
 	if c, out, e := run(t, nil, "release", "t1"); c != 0 {
 		t.Fatalf("%s %s", out, e)
 	}
@@ -219,7 +214,6 @@ func TestReleaseReconcilesCrashedMerge(t *testing.T) {
 		crashMidMerge(t)
 		head := gitT(t, "rev-parse", "HEAD")
 		rec := fakeGHBin(t, `case "$2" in view) echo '{"state":"MERGED","headRefOid":"`+head+`","mergeCommit":{"oid":"m"}}';; *) exit 3;; esac`)
-		t.Setenv("GH_MERGE_TOKEN", "m")
 		if c, out, e := run(t, nil, "release", "t1"); c != 0 || task(t, "t1").Status != board.StatusReleased {
 			t.Fatalf("%d %s %s", c, out, e)
 		}
@@ -231,7 +225,6 @@ func TestReleaseReconcilesCrashedMerge(t *testing.T) {
 		releaseSetup(t, "AUTO")
 		crashMidMerge(t)
 		fakeGHBin(t, `case "$2" in view) echo '{"state":"OPEN","headRefOid":"x","baseRefName":"main","statusCheckRollup":[]}';; *) exit 0;; esac`)
-		t.Setenv("GH_MERGE_TOKEN", "m")
 		c, out, e := run(t, nil, "release", "t1")
 		if c != 0 || !strings.Contains(out, "merge-t1-a1-r2") || task(t, "t1").Status != board.StatusReleased {
 			t.Fatalf("%d %s %s", c, out, e)
@@ -243,7 +236,6 @@ func TestReleaseRefusesBaseAndRedChecks(t *testing.T) {
 	t.Run("base", func(t *testing.T) {
 		releaseSetup(t, "AUTO")
 		rec := fakeGHBin(t, `if [ "$2" = view ]; then echo '{"baseRefName":"prod","statusCheckRollup":[]}'; exit 0; fi`)
-		t.Setenv("GH_MERGE_TOKEN", "m")
 		if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "BASE_NOT_ALLOWED") {
 			t.Fatalf("%d %s", c, e)
 		}
@@ -254,7 +246,6 @@ func TestReleaseRefusesBaseAndRedChecks(t *testing.T) {
 	t.Run("checks", func(t *testing.T) {
 		releaseSetup(t, "AUTO")
 		rec := fakeGHBin(t, `if [ "$2" = view ]; then echo '{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]}'; exit 0; fi`)
-		t.Setenv("GH_MERGE_TOKEN", "m")
 		if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "CHECKS_NOT_GREEN") || task(t, "t1").Status == board.StatusReleased {
 			t.Fatalf("%d %s", c, e)
 		}
@@ -262,4 +253,39 @@ func TestReleaseRefusesBaseAndRedChecks(t *testing.T) {
 			t.Fatal(string(r))
 		}
 	})
+}
+
+// A worker that only names a branch: release pushes it (ambient git) and opens the PR via the
+// gh.pr_create effect, then merges that PR. No GH token anywhere.
+func TestReleaseOpensPRFromBranch(t *testing.T) {
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n"+sdlcCfg+"  base_branches: [main]\n")
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("release", Release(reg, sdlc.PRGates{}))
+	remote := t.TempDir()
+	gitT(t, "init", "-q", "--bare", remote)
+	gitT(t, "remote", "add", "origin", remote)
+	gitT(t, "checkout", "-q", "-b", "efk/t1")
+	head := commitAll(t)
+	seedClaimTier(t, "tok-1", "AUTO")
+	writeResult(t, "r1", `{"summary":"Add thing","branch":"efk/t1"}`)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+		t.Fatal(e)
+	}
+	t.Setenv("EFK_WORKER_TOKEN", "")
+	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	rec := fakeGHBin(t, `if [ "$2" = create ]; then echo https://github.com/o/r/pull/42; fi; exit 0`)
+	c, out, e := run(t, nil, "release", "t1")
+	if c != 0 || task(t, "t1").Status != board.StatusReleased {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if got := gitT(t, "--git-dir", remote, "rev-parse", "refs/heads/efk/t1"); got != head {
+		t.Fatalf("pushed %s want %s", got, head)
+	}
+	r, _ := os.ReadFile(rec)
+	if !strings.Contains(string(r), "create\n--repo\no/r\n--head\nefk/t1\n--base\nmain") || !strings.Contains(string(r), "merge\n42\n") || strings.Contains(string(r), "GH_TOKEN=") {
+		t.Fatal(string(r))
+	}
 }

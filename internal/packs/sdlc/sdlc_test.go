@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,15 +15,6 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 )
 
-type secrets map[string]string
-
-func (s secrets) Get(n string) (string, error) {
-	if v, ok := s[n]; ok {
-		return v, nil
-	}
-	return "", os.ErrNotExist
-}
-
 // fakeGH writes a `gh` that records argv/env and exits with code, printing stderr.
 var view = `{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}`
 
@@ -30,7 +22,7 @@ func fakeGH(t *testing.T, code int, stderr, stdout string) string {
 	t.Helper()
 	bin := t.TempDir()
 	rec := filepath.Join(bin, "rec")
-	sh := "#!/bin/sh\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
+	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(sh), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -44,13 +36,12 @@ func reg(t *testing.T, codes map[string]string) *effect.Registry {
 	if err := Register(r, func() map[string]string { return codes }); err != nil {
 		t.Fatal(err)
 	}
-	r.Env.Secrets = secrets{"GH_MERGE_TOKEN": "merge-secret", "GH_PR_TOKEN": "pr-secret"}
 	return r
 }
 
 const mp = `{"repo":"o/r","pr":7,"head_sha":"abc123","artifacts_sha256":"s"}`
 
-func TestMergeRunsGHWithEFKToken(t *testing.T) {
+func TestMergeRunsGHWithAmbientAuth(t *testing.T) {
 	rec := fakeGH(t, 0, "", "merged")
 	r := reg(t, nil)
 	if err := r.Validate(MergeKind, json.RawMessage(mp)); err != nil {
@@ -60,7 +51,7 @@ func TestMergeRunsGHWithEFKToken(t *testing.T) {
 		t.Fatal("bad params accepted")
 	}
 	k, _ := r.Get(MergeKind)
-	if k.Reversibility != effect.Reversible || strings.Join(k.Secrets, ",") != "GH_MERGE_TOKEN" {
+	if k.Reversibility != effect.Reversible || len(k.Secrets) != 0 {
 		t.Fatalf("%+v", k)
 	}
 	out, err := k.Execute(context.Background(), "e1", json.RawMessage(mp), r.Env)
@@ -72,7 +63,7 @@ func TestMergeRunsGHWithEFKToken(t *testing.T) {
 	if string(argv) != "pr\nmerge\n7\n--repo\no/r\n--squash\n--match-head-commit\nabc123\n" {
 		t.Fatalf("%q", argv)
 	}
-	if !strings.Contains(string(env), "GH_TOKEN=merge-secret") {
+	if strings.Contains(string(env), "GH_TOKEN=") || !strings.Contains(string(env), "GH_PROMPT_DISABLED=1") {
 		t.Fatalf("%s", env)
 	}
 }
@@ -94,9 +85,27 @@ func TestMergeOutcomes(t *testing.T) {
 	if out, err := k.Execute(context.Background(), "e1", json.RawMessage(mp), r.Env); err != nil || !strings.Contains(string(out), "merged_externally") {
 		t.Fatal(err)
 	}
-	r.Env.Secrets = secrets{}
-	if _, err := k.Execute(context.Background(), "e1", json.RawMessage(mp), r.Env); err == nil || !strings.Contains(err.Error(), "MERGE_TOKEN_MISSING") {
+}
+
+func TestGHAuthMissing(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nif [ \"$1\" = auth ]; then echo 'not logged in' >&2; exit 1; fi\ntouch "+bin+"/called\n"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := reg(t, nil)
+	for _, kind := range []string{MergeKind, PRCreateKind} {
+		k, _ := r.Get(kind)
+		params := mp
+		if kind == PRCreateKind {
+			params = `{"repo":"o/r","head":"f","base":"main","title":"T"}`
+		}
+		if _, err := k.Execute(context.Background(), "e1", json.RawMessage(params), r.Env); err == nil || !strings.Contains(err.Error(), "GH_AUTH_MISSING") {
+			t.Fatal(kind, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(bin, "called")); err == nil {
+		t.Fatal("gh mutated without auth")
 	}
 }
 
@@ -105,11 +114,11 @@ func TestPRCreate(t *testing.T) {
 	r := reg(t, nil)
 	k, _ := r.Get(PRCreateKind)
 	out, err := k.Execute(context.Background(), "e2", json.RawMessage(`{"repo":"o/r","head":"f","base":"main","title":"T","body":"B"}`), r.Env)
-	if err != nil || string(out) != `{"url":"https://github.com/o/r/pull/9"}` {
+	if err != nil || string(out) != `{"number":9,"url":"https://github.com/o/r/pull/9"}` {
 		t.Fatal(string(out), err)
 	}
 	argv, _ := os.ReadFile(rec + ".argv")
-	if string(argv) != "pr\ncreate\n--repo\no/r\n--head\nf\n--base\nmain\n--title\nT\n--body\nB\n--draft\n" {
+	if string(argv) != "pr\ncreate\n--repo\no/r\n--head\nf\n--base\nmain\n--title\nT\n--body\nB\n" {
 		t.Fatalf("%q", argv)
 	}
 }
@@ -182,18 +191,37 @@ func TestExitCodesNeverRemapSuccess(t *testing.T) {
 	}
 }
 
-func TestPRCreateUsesOwnToken(t *testing.T) {
-	rec := fakeGH(t, 0, "", "u")
+func TestPRCreatePushesWorkspaceBranch(t *testing.T) {
+	rec := fakeGH(t, 0, "", "https://github.com/o/r/pull/3")
+	remote := t.TempDir()
+	ws := t.TempDir()
+	g := func(dir string, args ...string) string {
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+		b, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	g(remote, "init", "-q", "--bare")
+	g(ws, "init", "-q", "-b", "feat")
+	g(ws, "commit", "-q", "--allow-empty", "-m", "c")
+	g(ws, "remote", "add", "origin", remote)
+	head := g(ws, "rev-parse", "HEAD")
 	r := reg(t, nil)
 	k, _ := r.Get(PRCreateKind)
-	if strings.Join(k.Secrets, ",") != "GH_PR_TOKEN" {
-		t.Fatal(k.Secrets)
-	}
-	if _, err := k.Execute(context.Background(), "e2", json.RawMessage(`{"repo":"o/r","head":"f","base":"main","title":"T"}`), r.Env); err != nil {
+	if _, err := k.Execute(context.Background(), "e3", json.RawMessage(`{"repo":"o/r","head":"feat","base":"main","title":"T","workspace":"`+ws+`","head_sha":"0000000"}`), r.Env); err == nil || !strings.Contains(err.Error(), "HEAD_MOVED") {
 		t.Fatal(err)
 	}
+	out, err := k.Execute(context.Background(), "e3", json.RawMessage(`{"repo":"o/r","head":"feat","base":"main","title":"T","workspace":"`+ws+`","head_sha":"`+head+`"}`), r.Env)
+	if err != nil || !strings.Contains(string(out), `"number":3`) {
+		t.Fatal(string(out), err)
+	}
+	if got := g(remote, "rev-parse", "refs/heads/feat"); got != head {
+		t.Fatalf("remote feat=%s want %s", got, head)
+	}
 	env, _ := os.ReadFile(rec + ".env")
-	if !strings.Contains(string(env), "GH_TOKEN=pr-secret") {
+	if strings.Contains(string(env), "GH_TOKEN=") {
 		t.Fatal(string(env))
 	}
 }
