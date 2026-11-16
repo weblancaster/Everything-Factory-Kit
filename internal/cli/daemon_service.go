@@ -81,12 +81,7 @@ func daemonService(args []string, out, errw io.Writer) error {
 		_, err := os.Stat(sp.File)
 		return writeJSON(out, map[string]any{"installed": err == nil, "file": sp.File, "label": sp.Label})
 	case "uninstall":
-		if serviceOS == "darwin" {
-			_ = serviceRunner("launchctl", "unload", sp.File)
-		} else {
-			_ = serviceRunner("systemctl", "--user", "disable", "--now", sp.Label+".service")
-		}
-		if err := os.Remove(sp.File); err != nil && !os.IsNotExist(err) {
+		if err := stopService(sp); err != nil {
 			return err
 		}
 		return writeJSON(out, map[string]any{"uninstalled": sp.File})
@@ -154,4 +149,17 @@ func serviceFor(dir string) (serviceSpec, error) {
 		sp.File = filepath.Join(home, ".config", "systemd", "user", sp.Label+".service")
 	}
 	return sp, nil
+}
+
+// stopService unloads/disables the per-user service and removes its file. Missing file is fine.
+func stopService(sp serviceSpec) error {
+	if serviceOS == "darwin" {
+		_ = serviceRunner("launchctl", "unload", sp.File)
+	} else {
+		_ = serviceRunner("systemctl", "--user", "disable", "--now", sp.Label+".service")
+	}
+	if err := os.Remove(sp.File); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }

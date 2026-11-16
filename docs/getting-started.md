@@ -53,3 +53,8 @@ efk daemon uninstall
 - `CONFIG_NOT_APPLIED` → `efk pending`, then `efk apply --confirm <token>` in a terminal.
 - `DAEMON_RUNNING` → another daemon holds `.factory/locks/daemon.lock`.
 - Every error prints its remediation; the full table is in [reference.md](reference.md#error-codes).
+
+## Start over or remove EFK
+
+`efk reset` shows what it would wipe and a token; `efk reset --confirm <token>` does it and keeps your efk.yaml and intent.yaml (run `efk apply` again afterwards).
+`efk uninstall` does the same and removes `.factory/`, `.worktrees/` and EFK's `.gitignore` lines too. Remote branches and PRs are never touched.

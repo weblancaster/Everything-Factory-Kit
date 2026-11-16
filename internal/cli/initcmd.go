@@ -140,7 +140,7 @@ func appendGitignore(path string, lines []string) ([]string, error) {
 	if s != "" && !strings.HasSuffix(s, "\n") {
 		s += "\n"
 	}
-	s += "# efk runtime state\n" + strings.Join(add, "\n") + "\n"
+	s += gitignoreHeader + "\n" + strings.Join(add, "\n") + "\n"
 	return add, os.WriteFile(path, []byte(s), 0o644)
 }
 
