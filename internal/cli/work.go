@@ -156,6 +156,9 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if t.Status != board.StatusSubmitted {
 			return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s, verify needs submitted", id, t.Status))
 		}
+		if len(eff.Gates.Commands) == 0 {
+			return efkerr.New("GATES_EMPTY", "no gates.commands in the applied config; refusing to verify with nothing to run")
+		}
 		ws := t.Workspace
 		if ws == "" {
 			ws, _ = filepath.Abs(".")
@@ -182,6 +185,9 @@ func Verify(reg *effect.Registry) VerbFunc {
 					return efkerr.New("BASELINE_RED", "gates already fail on the base: "+strings.Join(br.Failed, ", "))
 				}
 				spec.Skip, gs = br.Failed, "baseline_red"
+				if len(br.Failed) >= len(eff.Gates.Commands) {
+					return efkerr.New("GATES_EMPTY", "every gate already fails on the base and would be skipped: "+strings.Join(br.Failed, ", "))
+				}
 			}
 		}
 		spec.Dir = ws

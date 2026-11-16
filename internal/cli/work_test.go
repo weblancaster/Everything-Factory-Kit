@@ -253,3 +253,22 @@ func TestVerifySecondVerifierRejected(t *testing.T) {
 		t.Fatalf("%d verdicts", n)
 	}
 }
+
+func TestVerifyGatesEmptyNeverPasses(t *testing.T) {
+	t.Run("no commands", func(t *testing.T) {
+		workSetup(t, "")
+		seedClaim(t, "tok-1")
+		submitted(t, "tok-1", "r1")
+		if c, _, e := run(t, nil, "verify", "t1"); c == 0 || !strings.Contains(e, "GATES_EMPTY") || task(t, "t1").Status != board.StatusSubmitted {
+			t.Fatalf("%d %s %+v", c, e, task(t, "t1"))
+		}
+	})
+	t.Run("all skipped by baseline", func(t *testing.T) {
+		workSetup(t, "gates:\n  baseline_red: allow\n  commands:\n    lint: \"test -f lintok\"\n")
+		seedClaim(t, "tok-1")
+		submitted(t, "tok-1", "r1")
+		if c, _, e := run(t, nil, "verify", "t1", "--base-dir", t.TempDir()); c == 0 || !strings.Contains(e, "GATES_EMPTY") || task(t, "t1").Status == board.StatusVerifiedPass {
+			t.Fatalf("%d %s %+v", c, e, task(t, "t1"))
+		}
+	})
+}
