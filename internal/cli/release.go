@@ -16,6 +16,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
@@ -124,7 +125,14 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			if !slices.Contains(eff.SDLC.Repos, r.PR.Repo) {
 				return efkerr.New("REPO_NOT_ALLOWED", r.PR.Repo+" is not in the applied sdlc.repos")
 			}
-			params, _ := json.Marshal(map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": t.VerifiedSHA, "artifacts_sha256": t.ArtifactsSHA256})
+			base, err := e.prBase(ctx, reg, r.PR.Repo, r.PR.Number)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(eff.SDLC.BaseBranches, base) {
+				return efkerr.New("BASE_NOT_ALLOWED", fmt.Sprintf("%s#%d targets %s; applied sdlc.base_branches: %s", r.PR.Repo, r.PR.Number, base, strings.Join(eff.SDLC.BaseBranches, ", ")))
+			}
+			params, _ := json.Marshal(map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": t.VerifiedSHA, "artifacts_sha256": t.ArtifactsSHA256, "base": base})
 			v, err := effect.Propose(ctx, s, reg, pol, factsNow, m, policy.Proposal{EffectID: effectID, Kind: MergeKind, Params: params, Task: board.Task{TaskID: id}})
 			if err != nil {
 				return err
@@ -152,6 +160,19 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		ef := nb.Effects[effectID]
 		return writeJSON(out, map[string]any{"task_id": id, "effect_id": effectID, "status": ef.Status, "task_status": nb.Tasks[id].Status})
 	}
+}
+
+// prBase reads the PR's current base branch with EFK's merge token (read-only gh pr view).
+func (e *cfgEnv) prBase(ctx context.Context, reg *effect.Registry, repo string, pr int) (string, error) {
+	tok, err := sdlc.MergeToken(reg.Env.Secrets)
+	if err != nil {
+		return "", err
+	}
+	i, err := sdlc.View(ctx, tok, repo, pr)
+	if err != nil {
+		return "", err
+	}
+	return i.Base, nil
 }
 
 // AppliedExitCodes returns the applied `release.exit_codes` under dir (nil if none/unreadable),

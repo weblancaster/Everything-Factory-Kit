@@ -24,11 +24,13 @@ func (s secrets) Get(n string) (string, error) {
 }
 
 // fakeGH writes a `gh` that records argv/env and exits with code, printing stderr.
+var view = `{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}`
+
 func fakeGH(t *testing.T, code int, stderr, stdout string) string {
 	t.Helper()
 	bin := t.TempDir()
 	rec := filepath.Join(bin, "rec")
-	sh := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
+	sh := "#!/bin/sh\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(sh), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -193,5 +195,26 @@ func TestPRCreateUsesOwnToken(t *testing.T) {
 	env, _ := os.ReadFile(rec + ".env")
 	if !strings.Contains(string(env), "GH_TOKEN=pr-secret") {
 		t.Fatal(string(env))
+	}
+}
+
+func TestMergeRefusesRedChecksAndMovedBase(t *testing.T) {
+	r := reg(t, nil)
+	k, _ := r.Get(MergeKind)
+	bound := json.RawMessage(`{"repo":"o/r","pr":7,"head_sha":"abc123","artifacts_sha256":"s","base":"main"}`)
+	old := view
+	defer func() { view = old }()
+	view = `{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"IN_PROGRESS"},{"context":"x","state":"SUCCESS"}]}`
+	rec := fakeGH(t, 0, "", "")
+	if _, err := k.Execute(context.Background(), "e1", bound, r.Env); err == nil || !strings.Contains(err.Error(), "CHECKS_NOT_GREEN") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rec + ".argv"); err == nil {
+		t.Fatal("merged with red checks")
+	}
+	view = `{"baseRefName":"dev","statusCheckRollup":[]}`
+	fakeGH(t, 0, "", "")
+	if _, err := k.Execute(context.Background(), "e1", bound, r.Env); err == nil || !strings.Contains(err.Error(), "BASE_NOT_ALLOWED") {
+		t.Fatal(err)
 	}
 }

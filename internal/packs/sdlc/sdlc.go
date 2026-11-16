@@ -36,6 +36,8 @@ type MergeParams struct {
 	PR              int    `json:"pr"`
 	HeadSHA         string `json:"head_sha"`
 	ArtifactsSHA256 string `json:"artifacts_sha256"`
+	// Base is the PR's base branch at proposal time, checked against the applied sdlc.base_branches.
+	Base string `json:"base,omitempty"`
 }
 
 type PRCreateParams struct {
@@ -48,7 +50,7 @@ type PRCreateParams struct {
 
 const mergeSchema = `{"type":"object","additionalProperties":false,"required":["repo","pr","head_sha","artifacts_sha256"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"pr":{"type":"integer","minimum":1},
-"head_sha":{"type":"string","pattern":"^[0-9a-f]{6,64}$"},"artifacts_sha256":{"type":"string","minLength":1}}}`
+"head_sha":{"type":"string","pattern":"^[0-9a-f]{6,64}$"},"artifacts_sha256":{"type":"string","minLength":1},"base":{"type":"string","pattern":"^[^-]"}}}`
 
 const prCreateSchema = `{"type":"object","additionalProperties":false,"required":["repo","head","base","title"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"head":{"type":"string","pattern":"^[^-]"},
@@ -100,6 +102,17 @@ func mergeExec(exitCodes func() map[string]string) effect.Executor {
 		if err != nil {
 			return nil, err
 		}
+		// Re-read the PR right before merging: still on the bound base, CI all green.
+		info, err := View(ctx, tok, p.Repo, p.PR)
+		if err != nil {
+			return nil, err
+		}
+		if p.Base != "" && info.Base != p.Base {
+			return nil, efkerr.New("BASE_NOT_ALLOWED", fmt.Sprintf("%s#%d base is %s, bound %s", p.Repo, p.PR, info.Base, p.Base))
+		}
+		if bad := info.NotGreen(); len(bad) > 0 {
+			return nil, efkerr.New("CHECKS_NOT_GREEN", fmt.Sprintf("%s#%d checks not green: %s", p.Repo, p.PR, strings.Join(bad, ", ")))
+		}
 		_, stderr, code, err := gh(ctx, tok, "pr", "merge", strconv.Itoa(p.PR), "--repo", p.Repo, "--squash", "--match-head-commit", p.HeadSHA)
 		if err != nil {
 			return nil, err
@@ -116,6 +129,59 @@ func mergeExec(exitCodes func() map[string]string) effect.Executor {
 		return nil, fmt.Errorf("gh pr merge exit %d", code)
 	}
 }
+
+// PRInfo is the part of `gh pr view --json baseRefName,statusCheckRollup` release relies on.
+type PRInfo struct {
+	Base   string `json:"baseRefName"`
+	Checks []struct {
+		Name       string `json:"name"`
+		Context    string `json:"context"`
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+		State      string `json:"state"`
+	} `json:"statusCheckRollup"`
+}
+
+// NotGreen lists checks that are not finished successfully (neutral/skipped count as green).
+func (i PRInfo) NotGreen() []string {
+	var bad []string
+	for _, c := range i.Checks {
+		name := c.Name
+		if name == "" {
+			name = c.Context
+		}
+		ok := false
+		switch {
+		case c.State != "": // StatusContext
+			ok = c.State == "SUCCESS"
+		default: // CheckRun
+			ok = c.Status == "COMPLETED" && (c.Conclusion == "SUCCESS" || c.Conclusion == "NEUTRAL" || c.Conclusion == "SKIPPED")
+		}
+		if !ok {
+			bad = append(bad, name)
+		}
+	}
+	return bad
+}
+
+// View reads base branch and check rollup of repo#pr with tok.
+func View(ctx context.Context, tok, repo string, pr int) (PRInfo, error) {
+	var i PRInfo
+	out, _, code, err := gh(ctx, tok, "pr", "view", strconv.Itoa(pr), "--repo", repo, "--json", "baseRefName,statusCheckRollup")
+	if err != nil {
+		return i, err
+	}
+	if code != 0 {
+		return i, fmt.Errorf("gh pr view exit %d", code)
+	}
+	if err := json.Unmarshal([]byte(out), &i); err != nil {
+		return i, fmt.Errorf("gh pr view: %w", err)
+	}
+	return i, nil
+}
+
+// MergeToken reads the merge token from EFK's own secret source.
+func MergeToken(s effect.SecretSource) (string, error) { return token(effect.ExecEnv{Secrets: s}) }
 
 // mergeReconcile settles an interrupted merge from GitHub's view of the PR: MERGED at the bound
 // head → executed; OPEN → never happened (effect_failed, so a new attempt can be proposed);

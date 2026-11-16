@@ -16,8 +16,14 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
+// greenView answers `gh pr view` like GitHub for a PR on main with green CI; other calls fall through.
+const greenView = `if [ "$2" = view ]; then echo '{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}'; exit 0; fi`
+
 func fakeGHBin(t *testing.T, script string) string {
 	t.Helper()
+	if !strings.Contains(script, "view") {
+		script = greenView + "\n" + script
+	}
 	bin := t.TempDir()
 	rec := filepath.Join(bin, "rec")
 	sh := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + rec + "\nenv | grep GH_TOKEN >> " + rec + "\n" + script + "\n"
@@ -224,11 +230,36 @@ func TestReleaseReconcilesCrashedMerge(t *testing.T) {
 	t.Run("open", func(t *testing.T) {
 		releaseSetup(t, "AUTO")
 		crashMidMerge(t)
-		fakeGHBin(t, `case "$2" in view) echo '{"state":"OPEN","headRefOid":"x"}';; *) exit 0;; esac`)
+		fakeGHBin(t, `case "$2" in view) echo '{"state":"OPEN","headRefOid":"x","baseRefName":"main","statusCheckRollup":[]}';; *) exit 0;; esac`)
 		t.Setenv("GH_MERGE_TOKEN", "m")
 		c, out, e := run(t, nil, "release", "t1")
 		if c != 0 || !strings.Contains(out, "merge-t1-a1-r2") || task(t, "t1").Status != board.StatusReleased {
 			t.Fatalf("%d %s %s", c, out, e)
+		}
+	})
+}
+
+func TestReleaseRefusesBaseAndRedChecks(t *testing.T) {
+	t.Run("base", func(t *testing.T) {
+		releaseSetup(t, "AUTO")
+		rec := fakeGHBin(t, `if [ "$2" = view ]; then echo '{"baseRefName":"prod","statusCheckRollup":[]}'; exit 0; fi`)
+		t.Setenv("GH_MERGE_TOKEN", "m")
+		if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "BASE_NOT_ALLOWED") {
+			t.Fatalf("%d %s", c, e)
+		}
+		if r, _ := os.ReadFile(rec); strings.Contains(string(r), "merge\n") {
+			t.Fatal(string(r))
+		}
+	})
+	t.Run("checks", func(t *testing.T) {
+		releaseSetup(t, "AUTO")
+		rec := fakeGHBin(t, `if [ "$2" = view ]; then echo '{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]}'; exit 0; fi`)
+		t.Setenv("GH_MERGE_TOKEN", "m")
+		if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "CHECKS_NOT_GREEN") || task(t, "t1").Status == board.StatusReleased {
+			t.Fatalf("%d %s", c, e)
+		}
+		if r, _ := os.ReadFile(rec); strings.Contains(string(r), "\nmerge\n") || strings.HasPrefix(string(r), "pr\nmerge") {
+			t.Fatal(string(r))
 		}
 	})
 }
