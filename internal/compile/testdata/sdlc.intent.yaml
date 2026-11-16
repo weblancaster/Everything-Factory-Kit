@@ -1,0 +1,10 @@
+packs: [sdlc]
+goals: [ship small reviewed PRs, keep main green]
+never_without_me: [force-push]
+success_metrics: [PRs merged per week]
+cadence: on request
+harnesses: [claude-code]
+pack:
+  sdlc:
+    repo: acme/widget
+    merge_tier: HUMAN
