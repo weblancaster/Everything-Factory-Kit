@@ -9,6 +9,8 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | Verb | What it does |
 | :-- | :-- |
 | `init [--test CMD] [--from-intent FILE]` | Compile `.factory/efk.yaml` from an intent (default: the sdlc pack): harnesses detected on PATH → `planner` + `engineer` + a `reviewer` that `checks: engineer` with another model family; gates from Makefile targets (lint/test/build/e2e), else package.json scripts, else go.mod/Cargo.toml; `sdlc.repos` from a github.com origin (https or ssh). Only installed packs compile (`PACK_NOT_AVAILABLE` names the pack + milestone). Adds `.gitignore` lines. Refuses if `.factory/efk.yaml` exists. |
+| `ask "<request>" [--id ID]` | Queue a planning task for the `PLAN` role. The daemon runs the planner in the repo root; the `plan.md` it writes to its artifacts dir becomes a **draft** plan (`plan_added`). Nothing runs until a human runs `efk plan approve`. |
+| `plan approve <id> --confirm T [--quote Q]` / `plan reject <id>` | Human decision on a draft plan (listed in `efk pending` as `plan:<id>`). Approval records `plan_approved` and queues the tasks. Workers get `WORKER_FORBIDDEN`. |
 | `interview start \| next [--json] \| answer <id> "<text>" \| show \| done` | Deterministic intent interview your agent drives: `next` returns the next question (generic, then each chosen pack's set, then ambiguity follow-ups); `answer` records the human's words; `done` writes `.factory/intent.yaml` and records `intent_recorded`. |
 | `interview clarify --prompt` / `interview clarify <file\|->` | Optional planner-LLM ambiguity pass: print its prompt, then ingest its reply. Only `{"questions":[{"text","why"}]}` is accepted; it can add questions, never config or intent fields. |
 | `install-self [--to DIR]` | Copy the running binary to `~/.local/bin/efk` (atomic, 0755). |
@@ -103,7 +105,9 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `PACK_NOT_AVAILABLE` | That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them). |
 | `PLAN_EXISTS` | Plan ids are unique; give the new plan another id (`id:` line or file name). |
 | `PLAN_INVALID` | Fix the plan file: one `## [id:] title` heading per task (or YAML {id, tasks: [{id, role, description}]}); roles must exist in the applied config. |
+| `PLAN_MISSING` | The planner must write plan.md in its artifacts dir; `efk requeue <task>` to try again. |
 | `PLAN_NOT_FOUND` | List plans with `efk board`. |
+| `PLAN_ROLE_MISSING` | Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`. |
 | `POLICY_DENIED` | The effect broke a policy limit. Read the reasons; change the proposal, not the policy. |
 | `RECONCILE_MISMATCH` | The PR was merged at another head or closed; inspect it on GitHub, then requeue or cancel the task. |
 | `REPO_NOT_ALLOWED` | Add the repo (owner/name) to sdlc.repos in .factory/efk.yaml and have a human run efk apply. |

@@ -31,6 +31,10 @@ run that prompt yourself, then `efk interview clarify reply.json`.
 
 ## 2b) Set up the repo
 
+To let the planner write the plan: `efk ask "<request>"`, run `efk daemon --once` twice, check `efk plan show <id>`,
+then get the human's yes with `efk pending` → `efk plan approve <id> --confirm <token>`.
+
+
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh

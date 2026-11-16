@@ -24,7 +24,7 @@ import (
 // tasks propose are still gated by policy and approvals. Task ids are <plan>.<task>.
 func Plan(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk plan add <file.md|file.yaml> | show <plan_id>  [--dir D]")
+		usage := efkerr.New("USAGE", "efk plan add <file.md|file.yaml> | show <plan_id> | approve <plan_id> --confirm <token> [--quote Q] | reject <plan_id> [--quote Q]  [--dir D]")
 		if len(args) < 2 {
 			return usage
 		}
@@ -32,10 +32,13 @@ func Plan(reg *effect.Registry) VerbFunc {
 		fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 		fs.SetOutput(errw)
 		e.flags(fs)
+		confirm, quote := approvalFlags(fs)
 		if err := fs.Parse(args[2:]); err != nil || fs.NArg() > 0 {
 			return usage
 		}
 		switch args[0] {
+		case "approve", "reject":
+			return e.decidePlan(args[0], args[1], *confirm, *quote, out)
 		case "add":
 			b, err := os.ReadFile(args[1])
 			if err != nil {

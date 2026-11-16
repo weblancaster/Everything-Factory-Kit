@@ -1,0 +1,249 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/approve"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+)
+
+// PlanArtifacts are the files a PLAN-stage worker may write in its artifacts dir, in order.
+var PlanArtifacts = []string{"plan.md", "plan.yaml"}
+
+// planRole is the first (sorted) role with stage PLAN, or "".
+func planRole(c *config.Config) string {
+	var ids []string
+	for id, r := range c.Roles {
+		if r.Stage == "PLAN" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[0]
+}
+
+// Ask implements `efk ask "<request>"`: queue a planning task for the PLAN role. The daemon runs
+// the planner's harness; the plan it writes becomes a DRAFT plan (plan_added) that a human
+// approves with `efk plan approve <id> --confirm <token>` before any task is queued.
+func Ask(reg *effect.Registry) VerbFunc {
+	return func(args []string, out, errw io.Writer) error {
+		usage := efkerr.New("USAGE", "efk ask \"<request>\" [--id ID] [--dir D]")
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" {
+			return usage
+		}
+		e := &cfgEnv{reg: reg}
+		fs := flag.NewFlagSet("ask", flag.ContinueOnError)
+		fs.SetOutput(errw)
+		e.flags(fs)
+		id := fs.String("id", "", "id of the plan to produce (default: slug of the request)")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+			return usage
+		}
+		if os.Getenv("EFK_WORKER_TOKEN") != "" {
+			return efkerr.New("WORKER_FORBIDDEN", "workers cannot ask for plans")
+		}
+		ctx := context.Background()
+		_, applied, _, err := e.load(ctx)
+		if err != nil {
+			return err
+		}
+		if applied == nil {
+			return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
+		}
+		role := planRole(applied)
+		if role == "" {
+			return efkerr.New("PLAN_ROLE_MISSING", "no role with stage: PLAN in the applied config")
+		}
+		target := *id
+		if target == "" {
+			target = plan.Slug(args[0])
+		}
+		desc := "Plan this request: " + strings.TrimSpace(args[0]) + "\n\n" +
+			"Do not change code. Write the plan to plan.md in your artifacts dir (one `## <id>: <title>` heading per task, " +
+			"its description below; first line `id: " + target + "`), and list \"plan.md\" in result.json artifacts. " +
+			"A human approves the plan before any of its tasks run."
+		p := plan.Plan{ID: "ask-" + target, Tasks: []plan.Task{{ID: "plan", Role: role, Description: desc}}}
+		b, _ := json.Marshal(p)
+		return e.addPlan(p.ID+".yaml", b, out)
+	}
+}
+
+// ingestPlan closes a submitted PLAN-stage task: it reads the plan the worker wrote, validates it
+// against the applied roles and records it as a draft (plan_added, never approved here), then
+// marks the planning task verified_pass. A missing or invalid plan fails verification.
+func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
+	ctx := context.Background()
+	_, applied, _, err := e.load(ctx)
+	if err != nil || applied == nil {
+		return nil, efkerr.New("CONFIG_NOT_APPLIED", "no applied config")
+	}
+	var body []byte
+	var name string
+	for _, n := range PlanArtifacts {
+		p := filepath.Join(filepath.Clean(e.dir), "artifacts", t.RunID, n)
+		if b, err := os.ReadFile(p); err == nil {
+			body, name = b, n
+			break
+		}
+	}
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
+	fail := func(code, msg string) (map[string]any, error) { return failPlan(e, t, code, msg) }
+	if body == nil {
+		return fail("PLAN_MISSING", "the planner wrote no plan.md / plan.yaml in its artifacts dir")
+	}
+	p, err := plan.Parse(name, body, produceRole(applied))
+	if err != nil {
+		return fail("PLAN_INVALID", err.Error())
+	}
+	for _, pt := range p.Tasks {
+		if r, ok := applied.Roles[pt.Role]; !ok || r.Stage == "PLAN" {
+			return fail("PLAN_INVALID", fmt.Sprintf("task %s: role %q is not a non-PLAN role in the applied config", pt.ID, pt.Role))
+		}
+	}
+	canon, _ := json.Marshal(p)
+	sha, err := e.blobs().Put(canon)
+	if err != nil {
+		return nil, err
+	}
+	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		if tx.Board.Plans[p.ID] != nil {
+			return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already exists")
+		}
+		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: p.ID, Tier: p.Tier}, PlanSHA256: sha,
+			Reason: "planner:" + t.TaskID}); err != nil {
+			return err
+		}
+		_, err := tx.Emit("verified_pass", eventlog.RunData{TaskRef: ref})
+		return err
+	})
+	var ee *efkerr.Error
+	if errors.As(err, &ee) && ee.Code == "PLAN_EXISTS" {
+		return fail("PLAN_EXISTS", ee.Message)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedPass, "draft_plan": p.ID, "plan_sha256": sha,
+		"next": "efk plan show " + p.ID + "; efk pending; efk plan approve " + p.ID + " --confirm <token>"}, nil
+}
+
+// failPlan records a PLAN run as verified_fail with code.
+func failPlan(e *cfgEnv, t *board.Task, code, msg string) (map[string]any, error) {
+	ctx := context.Background()
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
+	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		_, err := tx.Emit("verified_fail", eventlog.RunData{TaskRef: ref, ErrorCode: code})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedFail, "error_code": code, "reason": msg}, nil
+}
+
+// draftPlanItems lists planner-written plans awaiting a human yes (token binds id + plan sha).
+func draftPlanItems(b board.Board) []pendingItem {
+	var items []pendingItem
+	for id, p := range b.Plans {
+		if p.Status == "draft" {
+			c := []byte("plan:" + id + ":" + p.PlanSHA256)
+			items = append(items, pendingItem{ID: "plan:" + id, What: "approve plan " + id + " (efk plan show " + id + ")", Token: approve.Token(c), content: c})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items
+}
+
+// approvePlan is `efk plan approve <id> --confirm T [--quote Q]` / `efk plan reject <id>`:
+// a human decision on a draft plan. Approval queues its tasks in the same write.
+func (e *cfgEnv) decidePlan(verb, id, confirm, quote string, out io.Writer) error {
+	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+		return efkerr.New("WORKER_FORBIDDEN", "workers cannot approve or reject plans")
+	}
+	ctx := context.Background()
+	_, applied, _, err := e.load(ctx)
+	if err != nil {
+		return err
+	}
+	if applied == nil {
+		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
+	}
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	var ids []string
+	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		var item *pendingItem
+		for _, it := range draftPlanItems(tx.Board) {
+			if it.ID == "plan:"+id {
+				item = &it
+			}
+		}
+		if item == nil {
+			return efkerr.New("PLAN_NOT_FOUND", "no draft plan "+id+" awaiting a decision")
+		}
+		pl := tx.Board.Plans[id]
+		ref := eventlog.TaskRef{PlanID: id}
+		if verb == "reject" {
+			_, err := tx.Emit("plan_rejected", eventlog.PlanData{TaskRef: ref, PlanSHA256: pl.PlanSHA256, Reason: quote})
+			return err
+		}
+		proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: confirm, Quote: quote})
+		if err != nil {
+			return err
+		}
+		p, err := LoadPlan(tx.Board, e.blobs(), id)
+		if err != nil {
+			return err
+		}
+		ref.Tier = p.Tier
+		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: pl.PlanSHA256, ApprovedVia: proof.ApprovedVia,
+			Quote: proof.Quote, QuoteSHA256: proof.QuoteSHA256}); err != nil {
+			return err
+		}
+		for _, t := range p.Tasks {
+			tid := id + "." + t.ID
+			r, ok := applied.Roles[t.Role]
+			if !ok {
+				return efkerr.New("PLAN_INVALID", fmt.Sprintf("task %s: role %q is no longer in the applied config", t.ID, t.Role))
+			}
+			if tx.Board.Tasks[tid] != nil {
+				return efkerr.New("PLAN_EXISTS", "task "+tid+" already exists")
+			}
+			if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: id, TaskID: tid, Role: t.Role, Tier: p.Tier, Stage: r.Stage}); err != nil {
+				return err
+			}
+			ids = append(ids, tid)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if verb == "reject" {
+		return writeJSON(out, map[string]any{"plan_id": id, "status": "rejected"})
+	}
+	return writeJSON(out, map[string]any{"plan_id": id, "status": "approved", "queued": ids, "ts": time.Now().UTC().Format(time.RFC3339)})
+}
