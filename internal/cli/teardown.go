@@ -2,15 +2,26 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/approve"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 )
+
+// teardownLockWait is how long teardown waits for a stopped daemon to release its lock.
+var teardownLockWait = 5 * time.Second
 
 // gitignoreHeader is the comment appendGitignore writes before GitignoreLines.
 const gitignoreHeader = "# efk runtime state"
@@ -205,4 +216,96 @@ func execTeardown(dir string, as []teardownAction, force bool) error {
 	}
 	_ = exec.Command("git", "worktree", "prune").Run()
 	return nil
+}
+
+// Teardown implements `efk reset` (wipe state, keep efk.yaml + intent.yaml) and `efk uninstall`
+// (remove everything EFK added to this project). Without --confirm it is a dry run that prints
+// the actions and the token that binds them; with it, a human yes is required (TTY or --quote).
+func Teardown(mode string) VerbFunc {
+	return func(args []string, out, errw io.Writer) error {
+		fs := flag.NewFlagSet(mode, flag.ContinueOnError)
+		fs.SetOutput(errw)
+		dir := dirFlag(fs)
+		confirm := fs.String("confirm", "", "token from the dry run")
+		quote := fs.String("quote", "", "the human's exact words, when not at a terminal")
+		force := fs.Bool("force", false, "discard uncommitted work and unpushed efk/* branches")
+		keepLog := false
+		if mode == "reset" {
+			fs.BoolVar(&keepLog, "keep-log", false, "keep events.jsonl and blobs/ (the log and applied settings)")
+		}
+		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+			return efkerr.New("USAGE", "efk "+mode+" [--confirm T [--quote Q]] [--force] [--dir D]")
+		}
+		if isWorker() {
+			return efkerr.New("WORKER_FORBIDDEN", "workers cannot "+mode+" the factory")
+		}
+		if top := gitOut("rev-parse", "--show-toplevel"); top != "" && !samePath(top, ".") {
+			return efkerr.New("TEARDOWN_NOT_ROOT", "run efk "+mode+" from the repository root "+top)
+		}
+		as, err := planTeardown(*dir, mode, keepLog)
+		if err != nil {
+			return err
+		}
+		res := map[string]any{"mode": mode, "actions": as}
+		if mode == "reset" && !keepLog {
+			res["next_after"] = "efk apply  (reset removed the applied settings)"
+		}
+		content, _ := json.Marshal(map[string]any{"mode": mode, "force": *force, "actions": as})
+		if *confirm == "" {
+			tok := approve.Token(content)
+			res["dry_run"], res["token"], res["next"] = true, tok, "efk "+mode+" --confirm "+tok
+			if len(as) == 0 || as[0].Op != "stop_service" {
+				res["warning"] = "no daemon service found for this folder name; if you renamed the folder, run efk daemon status from the old name or remove the service file by hand"
+			}
+			return writeJSON(out, res)
+		}
+		ctx := context.Background()
+		if _, err := approver.Approve(ctx, approve.Request{ID: mode, What: "efk " + mode, Content: content},
+			approve.Input{Confirm: *confirm, Quote: *quote}); err != nil {
+			var e *efkerr.Error
+			if errors.As(err, &e) && e.Code == "APPROVAL_STALE" {
+				return efkerr.New("TEARDOWN_STALE", "the project changed since the preview, or the code is wrong")
+			}
+			return err
+		}
+		// The service restarts the daemon, so stop it before waiting for the lock.
+		if sp, err := serviceFor(*dir); err == nil {
+			if _, err := os.Stat(sp.File); err == nil {
+				if err := stopService(sp); err != nil {
+					return efkerr.New("TEARDOWN_FAILED", "stop_service "+sp.File+": "+err.Error())
+				}
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(*dir, "locks"), 0o755); err != nil {
+			return err
+		}
+		lctx, cancel := context.WithTimeout(ctx, teardownLockWait)
+		l, err := lock.Acquire(lctx, filepath.Join(*dir, "locks", "daemon.lock"))
+		cancel()
+		if err != nil {
+			return efkerr.New("DAEMON_RUNNING", "a daemon not started by the service holds the lock (you ran `efk daemon` in a terminal?); stop it and rerun")
+		}
+		err = execTeardown(*dir, as, *force)
+		_ = l.Release()
+		if err != nil {
+			return err
+		}
+		res["done"] = true
+		if mode == "uninstall" {
+			res["hint"] = "EFK binary left in place; delete ~/.local/bin/efk to remove it entirely."
+		}
+		return writeJSON(out, res)
+	}
+}
+
+// samePath reports whether a and b name the same directory after resolving symlinks.
+func samePath(a, b string) bool {
+	aa, _ := filepath.Abs(a) // Abs first: EvalSymlinks(".") returns "." unresolved
+	ab, _ := filepath.Abs(b)
+	ra, err1 := filepath.EvalSymlinks(aa)
+	rb, err2 := filepath.EvalSymlinks(ab)
+	if err1 != nil || err2 != nil {
+		return true // can't tell: don't block
+	}
+	return ra == rb
 }

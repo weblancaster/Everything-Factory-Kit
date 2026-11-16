@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 )
 
 func TestStripGitignore(t *testing.T) {
@@ -212,5 +217,142 @@ func TestStrayWorktreeDirIgnored(t *testing.T) {
 	}
 	if _, err := os.Stat(".worktrees"); !os.IsNotExist(err) {
 		t.Fatal(".worktrees survived uninstall")
+	}
+}
+
+func registerTeardown(t *testing.T) {
+	t.Helper()
+	Register("reset", Teardown("reset"))
+	Register("uninstall", Teardown("uninstall"))
+	old := teardownLockWait
+	teardownLockWait = 200 * time.Millisecond
+	t.Cleanup(func() { teardownLockWait = old })
+}
+
+type dryRun struct {
+	DryRun    bool   `json:"dry_run"`
+	Token     string `json:"token"`
+	Warning   string `json:"warning"`
+	NextAfter string `json:"next_after"`
+}
+
+func preview(t *testing.T, mode string, extra ...string) dryRun {
+	t.Helper()
+	c, out, e := run(t, nil, append([]string{mode}, extra...)...)
+	var d dryRun
+	if c != 0 || json.Unmarshal([]byte(out), &d) != nil || !d.DryRun || len(d.Token) != 8 {
+		t.Fatalf("bad dry run %d %q %s", c, out, e)
+	}
+	return d
+}
+
+func TestUninstallVerb(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	registerTeardown(t)
+	withTTY(t, true)
+	unsetEnv(t, "EFK_WORKER_TOKEN")
+	unsetEnv(t, "EFK_RUN_ID")
+	dry := preview(t, "uninstall")
+	if dry.Warning != "" {
+		t.Fatalf("service file exists, no warning expected: %q", dry.Warning)
+	}
+	if _, err := os.Stat(".factory/efk.yaml"); err != nil {
+		t.Fatal("dry run changed files")
+	}
+	if c, _, e := run(t, nil, "uninstall", "--confirm", "deadbeef"); c == 0 || !strings.Contains(e, "TEARDOWN_STALE") {
+		t.Fatalf("wrong token must fail: %s", e)
+	}
+	c, out, e := run(t, nil, "uninstall", "--confirm", dry.Token)
+	if c != 0 || !strings.Contains(out, `"hint"`) {
+		t.Fatalf("confirm: %s %s", out, e)
+	}
+	if _, err := os.Stat(".factory"); !os.IsNotExist(err) {
+		t.Fatal(".factory survived uninstall")
+	}
+}
+
+func TestResetVerbSaysReapply(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "linux")
+	registerTeardown(t)
+	withTTY(t, true)
+	unsetEnv(t, "EFK_WORKER_TOKEN")
+	unsetEnv(t, "EFK_RUN_ID")
+	if d := preview(t, "reset"); !strings.Contains(d.NextAfter, "efk apply") {
+		t.Fatalf("reset must say re-apply: %+v", d)
+	}
+	if d := preview(t, "reset", "--keep-log"); d.NextAfter != "" {
+		t.Fatalf("--keep-log keeps applied settings: %+v", d)
+	}
+	_ = os.Remove(serviceFileForTest)
+	if d := preview(t, "reset"); !strings.Contains(d.Warning, "renamed the folder") {
+		t.Fatalf("no service file must warn: %+v", d)
+	}
+}
+
+func TestTeardownRefusesSubfolder(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	registerTeardown(t)
+	unsetEnv(t, "EFK_WORKER_TOKEN")
+	unsetEnv(t, "EFK_RUN_ID")
+	mustWrite(t, "sub/.factory/efk.yaml", "x")
+	t.Chdir("sub")
+	if c, _, e := run(t, nil, "uninstall"); c == 0 || !strings.Contains(e, "TEARDOWN_NOT_ROOT") {
+		t.Fatalf("want TEARDOWN_NOT_ROOT, got %d %s", c, e)
+	}
+}
+
+func TestTeardownRefusesWorkerAndRunningDaemon(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	registerTeardown(t)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": ""}, "reset"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
+		t.Fatalf("worker: %s", e)
+	}
+	unsetEnv(t, "EFK_WORKER_TOKEN")
+	unsetEnv(t, "EFK_RUN_ID")
+	withTTY(t, true)
+	_ = os.Remove(serviceFileForTest) // a daemon not started by the service
+	dry := preview(t, "reset")
+	if err := os.MkdirAll(".factory/locks", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := lock.Acquire(context.Background(), ".factory/locks/daemon.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Release() }()
+	start := time.Now()
+	if c, _, e := run(t, nil, "reset", "--confirm", dry.Token); c == 0 || !strings.Contains(e, "DAEMON_RUNNING") {
+		t.Fatalf("running daemon: %s", e)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("lock wait too long")
+	}
+	if _, err := os.Stat(".factory/events.jsonl"); err != nil {
+		t.Fatal("refusal must change nothing")
+	}
+}
+
+func TestTeardownStopsServiceBeforeLock(t *testing.T) {
+	teardownRepo(t)
+	withService(t, "darwin")
+	registerTeardown(t)
+	withTTY(t, true)
+	unsetEnv(t, "EFK_WORKER_TOKEN")
+	unsetEnv(t, "EFK_RUN_ID")
+	var calls []string
+	serviceRunner = func(n string, a ...string) error { calls = append(calls, n+" "+strings.Join(a, " ")); return nil }
+	dry := preview(t, "reset")
+	if c, _, e := run(t, nil, "reset", "--confirm", dry.Token); c != 0 {
+		t.Fatalf("reset: %s", e)
+	}
+	if len(calls) == 0 || !strings.HasPrefix(calls[0], "launchctl unload") {
+		t.Fatalf("calls %v", calls)
+	}
+	if _, err := os.Stat(serviceFileForTest); !os.IsNotExist(err) {
+		t.Fatal("service file survived")
 	}
 }
