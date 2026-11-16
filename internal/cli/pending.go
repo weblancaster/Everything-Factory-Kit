@@ -282,6 +282,12 @@ func Apply(reg *effect.Registry) VerbFunc {
 				return nil
 			}
 			item := configItem(file, n)
+			if *confirm == "" && *quote == "" {
+				// Bare `efk apply` is a preview: say what would change and how to approve it.
+				res = map[string]any{"applied": false, "changes": n, "what": item.What, "token": item.Token,
+					"next": "efk config diff   # review, then: efk apply --confirm " + item.Token}
+				return nil
+			}
 			proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote})
 			if err != nil {
 				return err

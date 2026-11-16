@@ -129,7 +129,7 @@ func appendGitignore(path string, lines []string) ([]string, error) {
 	}
 	var add []string
 	for _, l := range lines {
-		if !have[l] && !have[strings.TrimSuffix(l, "/")] {
+		if !have[l] && !have[strings.TrimSuffix(l, "/")] && !gitIgnores(filepath.Dir(path), l) {
 			add = append(add, l)
 		}
 	}
@@ -157,4 +157,11 @@ func listModels(h string) []string {
 		return nil
 	}
 	return compile.ParsePiModels(string(out))
+}
+
+// gitIgnores reports whether git already ignores files inside dir entry l (e.g. via `.factory/*`).
+// Outside a git repo, or on any git error, it says no and the line is added as before.
+func gitIgnores(dir, l string) bool {
+	probe := strings.TrimSuffix(l, "/") + "/efk-probe"
+	return exec.Command("git", "-C", dir, "check-ignore", "-q", "--no-index", probe).Run() == nil
 }

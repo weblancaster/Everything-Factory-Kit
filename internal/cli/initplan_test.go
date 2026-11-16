@@ -120,3 +120,18 @@ func TestTaskAdd(t *testing.T) {
 		t.Fatal("usage accepted")
 	}
 }
+
+// A repo that already ignores the runtime dirs some other way (e.g. `.factory/*`) must not get
+// a duplicate block: init would dirty a tracked .gitignore for nothing.
+func TestAppendGitignoreSkipsAlreadyIgnored(t *testing.T) {
+	t.Chdir(t.TempDir())
+	gitT(t, "init", "-q")
+	_ = os.WriteFile(".gitignore", []byte(".factory/*\n!.factory/config/\n.worktrees/\n"), 0o644)
+	added, err := appendGitignore(".gitignore", GitignoreLines)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("added %v err %v", added, err)
+	}
+	if b, _ := os.ReadFile(".gitignore"); string(b) != ".factory/*\n!.factory/config/\n.worktrees/\n" {
+		t.Fatalf("rewrote: %q", b)
+	}
+}
