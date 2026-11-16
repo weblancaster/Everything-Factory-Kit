@@ -79,7 +79,7 @@ func gitOutIn(dir string, args ...string) string {
 }
 
 func detectRepo() string {
-	if m := ghRemote.FindStringSubmatch(gitOut("remote", "get-url", "origin")); m != nil {
+	if m := ghRemote.FindStringSubmatch(gitOut("config", "--get", "remote.origin.url")); m != nil {
 		return m[1]
 	}
 	return ""

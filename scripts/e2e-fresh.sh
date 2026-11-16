@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# End-to-end from scratch with the Go binary only: temp fixture repo (+ bare "GitHub" remote) →
+# efk init → efk apply (under a pty) → efk plan add → efk daemon --once (fake worker, fake gh) →
+# task released, branch pushed, PR opened and merged by EFK effects. No tokens, no network.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+EFK=${EFK_BIN:-$ROOT/dist/efk}
+[ -x "$EFK" ] || (cd "$ROOT" && CGO_ENABLED=0 go build -o dist/efk ./cmd/efk)
+export EFK_BIN=$EFK
+W=$(mktemp -d "${TMPDIR:-/tmp}/efk-e2e.XXXXXX")
+trap "[ -n \"${KEEP:-}\" ] || rm -rf \"$W\"" EXIT
+export GIT_AUTHOR_NAME=e2e GIT_AUTHOR_EMAIL=e2e@example.com GIT_COMMITTER_NAME=e2e GIT_COMMITTER_EMAIL=e2e@example.com
+unset GH_TOKEN GITHUB_TOKEN EFK_WORKER_TOKEN EFK_DIR || true
+
+# Fake gh: auth ok; pr create prints a URL; pr view green on main; pr merge ok. Records argv+env.
+mkdir -p "$W/bin"
+cat > "$W/bin/gh" <<'GH'
+#!/bin/sh
+echo "$*" >> "$E2E_GH_LOG"
+env | grep -q '^GH_TOKEN=' && { echo "GH_TOKEN leaked" >> "$E2E_GH_LOG"; exit 9; }
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "pr create") echo "https://github.com/acme/widget/pull/1" ;;
+  "pr view") echo '{"baseRefName":"main","state":"OPEN","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}' ;;
+  "pr merge") ;;
+esac
+exit 0
+GH
+chmod +x "$W/bin/gh"
+export PATH="$W/bin:$PATH" E2E_GH_LOG="$W/gh.log"
+
+git init -q --bare "$W/remote.git"
+git init -q -b main "$W/repo"
+cd "$W/repo"
+git remote add origin "$W/remote.git"
+printf 'test:\n\ttest -f hello.txt\n' > Makefile
+git add -A && git commit -qm init && git push -q origin main
+# Pretend origin is GitHub for repo detection; pushes still go to the bare repo.
+git config "url.$W/remote.git.insteadOf" "git@github.com:acme/widget.git"
+git remote set-url origin git@github.com:acme/widget.git
+
+"$EFK" init | tee "$W/init.json"
+grep -q '"repo":"acme/widget"' "$W/init.json"
+# A fake worker instead of a real harness: commit hello.txt on the task branch, write result.json.
+cat > "$W/bin/fake-worker" <<'FW'
+#!/bin/sh
+echo hi > hello.txt && git add hello.txt && git -c user.name=w -c user.email=w@example.com commit -qm hello
+printf '{"summary":"hello"}' > "$1/result.json"
+FW
+chmod +x "$W/bin/fake-worker"
+python3 - <<'PY'
+p=".factory/efk.yaml"; s=open(p).read()
+s=s.replace("    harness: claude-code\n    model: claude-sonnet-4-5\n", '    command: "fake-worker {run_dir}"\n')
+s=s.replace("tier: REVIEWED","tier: AUTO")
+open(p,"w").write(s)
+PY
+TOKEN=$("$EFK" pending | python3 -c 'import json,sys;print([json.loads(l)["token"] for l in sys.stdin if json.loads(l).get("id")=="config"][0])')
+python3 "$ROOT/scripts/efk-tty.py" apply --confirm "$TOKEN" >/dev/null
+printf '# Hello\n\n## hello: Add hello.txt\nCreate hello.txt.\n' > plan.md
+"$EFK" plan add plan.md
+for i in 1 2 3; do "$EFK" daemon --once; done
+STATUS=$("$EFK" board | python3 -c 'import json,sys;print(json.load(sys.stdin)["tasks"]["plan.hello"]["status"])')
+[ "$STATUS" = released ] || { echo "FAIL: task is $STATUS"; cat "$W/gh.log"; exit 1; }
+git --git-dir "$W/remote.git" rev-parse --verify -q refs/heads/efk/plan.hello >/dev/null || { echo "FAIL: branch not pushed"; exit 1; }
+grep -q '^pr create' "$W/gh.log" && grep -q '^pr merge 1' "$W/gh.log" || { echo "FAIL: gh calls"; cat "$W/gh.log"; exit 1; }
+! grep -q leaked "$W/gh.log"
+echo "e2e-fresh: OK (init → apply → plan add → daemon --once → released; no tokens)"
