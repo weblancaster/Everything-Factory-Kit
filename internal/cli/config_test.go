@@ -357,3 +357,16 @@ func TestSelfApprovedStillPolicyChecked(t *testing.T) {
 		t.Fatalf("killswitch ignored for a self-approved effect: %v", err)
 	}
 }
+
+// First run: plain `efk apply` previews (what, token, next step) and changes nothing.
+func TestApplyWithoutConfirmPreviews(t *testing.T) {
+	setup(t, cfgV1)
+	tok := token(t, "config")
+	c, out, e := run(t, nil, "apply")
+	if c != 0 || !strings.Contains(out, `"token":"`+tok+`"`) || !strings.Contains(out, "efk apply --confirm "+tok) || !strings.Contains(out, `"applied":false`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if c, out, _ := run(t, nil, "config", "diff"); c != 0 || out == "" {
+		t.Fatal("preview applied the config")
+	}
+}

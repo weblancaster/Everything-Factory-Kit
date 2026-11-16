@@ -34,6 +34,15 @@ func InstallSelf(args []string, out, errw io.Writer) error {
 		return err
 	}
 	dst := filepath.Join(*to, "efk")
+	replaced := ""
+	if st, err := os.Lstat(dst); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 {
+			target, _ := os.Readlink(dst)
+			replaced = "symlink to " + target
+		} else {
+			replaced = "file " + dst
+		}
+	}
 	tmp := dst + ".tmp"
 	if err := os.WriteFile(tmp, src, 0o755); err != nil {
 		return err
@@ -47,5 +56,9 @@ func InstallSelf(args []string, out, errw io.Writer) error {
 			onPath = true
 		}
 	}
-	return writeJSON(out, map[string]any{"installed": dst, "on_path": onPath})
+	res := map[string]any{"installed": dst, "on_path": onPath}
+	if replaced != "" {
+		res["replaced"] = replaced // e.g. an old TypeScript-era `dist/cli.js` link
+	}
+	return writeJSON(out, res)
 }

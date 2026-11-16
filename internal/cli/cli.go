@@ -3,6 +3,8 @@ package cli
 
 import (
 	"io"
+	"sort"
+	"strings"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 )
@@ -18,7 +20,13 @@ func Register(name string, fn VerbFunc) { verbs[name] = fn }
 
 func Run(argv []string, out, errw io.Writer) int {
 	if len(argv) < 2 || argv[1] == "-h" || argv[1] == "--help" {
-		_, _ = io.WriteString(out, "efk <verb> [args] [flags]\n")
+		names := make([]string, 0, len(verbs))
+		for n := range verbs {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		_, _ = io.WriteString(out, "efk <verb> [args] [flags]\n\nverbs:\n  "+strings.Join(names, "\n  ")+
+			"\n\nEach verb takes --help. Full reference: docs/reference.md\n")
 		return 0
 	}
 	if argv[1] == "-v" || argv[1] == "--version" {

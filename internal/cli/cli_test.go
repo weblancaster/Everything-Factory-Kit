@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 )
@@ -23,5 +24,19 @@ func TestUnknownVerbIsJSONError(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), `"error_code":"UNKNOWN_VERB"`) {
 		t.Fatalf("stderr %q", errb.String())
+	}
+}
+
+func TestHelpListsVerbs(t *testing.T) {
+	Register("zeta-verb", func([]string, io.Writer, io.Writer) error { return nil })
+	Register("alpha-verb", func([]string, io.Writer, io.Writer) error { return nil })
+	var out, errb bytes.Buffer
+	if code := Run([]string{"efk", "--help"}, &out, &errb); code != 0 {
+		t.Fatal(code)
+	}
+	s := out.String()
+	a, z := strings.Index(s, "alpha-verb"), strings.Index(s, "zeta-verb")
+	if a < 0 || z < a || !strings.Contains(s, "docs/reference.md") {
+		t.Fatalf("help: %q", s)
 	}
 }
