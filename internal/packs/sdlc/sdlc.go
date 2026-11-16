@@ -26,6 +26,8 @@ const (
 	PRCreateKind = "gh.pr_create"
 	Pack         = "sdlc"
 	MergeSecret  = "GH_MERGE_TOKEN"
+	// PRSecret is gh.pr_create's own token, so creating PRs never needs merge rights.
+	PRSecret = "GH_PR_TOKEN"
 )
 
 // MergeParams binds the merge to the verified result (artifacts_sha256) and the exact head commit.
@@ -60,7 +62,7 @@ func Register(r *effect.Registry, exitCodes func() map[string]string) error {
 		return err
 	}
 	return r.Register(effect.Kind{Name: PRCreateKind, Pack: Pack, Reversibility: effect.Reversible, Schema: []byte(prCreateSchema),
-		Secrets: []string{MergeSecret}, Execute: prCreateExec})
+		Secrets: []string{PRSecret}, Execute: prCreateExec})
 }
 
 // gh runs the gh CLI with only PATH/HOME and GH_TOKEN (never the caller's full environment).
@@ -77,13 +79,15 @@ func gh(ctx context.Context, tok string, args ...string) (stdout, stderr string,
 	return o.String(), e.String(), 0, err
 }
 
-func token(env effect.ExecEnv) (string, error) {
+func token(env effect.ExecEnv) (string, error) { return secret(env, MergeSecret) }
+
+func secret(env effect.ExecEnv, name string) (string, error) {
 	if env.Secrets != nil {
-		if v, err := env.Secrets.Get(MergeSecret); err == nil && v != "" {
+		if v, err := env.Secrets.Get(name); err == nil && v != "" {
 			return v, nil
 		}
 	}
-	return "", efkerr.New("MERGE_TOKEN_MISSING", MergeSecret+" is not available to the effect executor")
+	return "", efkerr.New("MERGE_TOKEN_MISSING", name+" is not available to the effect executor")
 }
 
 func mergeExec(exitCodes func() map[string]string) effect.Executor {
@@ -156,20 +160,27 @@ func mergeReconcile(ctx context.Context, _ string, env effect.ExecEnv) (bool, js
 	return false, nil, efkerr.New("RECONCILE_MISMATCH", fmt.Sprintf("%s#%d is %s at head %s, bound head %s", p.Repo, p.PR, v.State, v.HeadRefOid, p.HeadSHA))
 }
 
-// classify maps gh's exit code (configured release.exit_codes first) and stderr to an outcome.
+// ghHeadMoved is gh's exact GraphQL error when --match-head-commit no longer matches.
+const ghHeadMoved = "head branch was modified. review and try the merge again"
+
+// classify maps gh's exit code and stderr to an outcome. Exit 0 is always "merged" and a
+// non-zero code is never "merged": the configured release.exit_codes only refine failures
+// (merged_externally | head_moved | failed), so config can't turn a merge into a failure or back.
 func classify(code int, stderr string, exitCodes func() map[string]string) string {
+	if code == 0 {
+		return "merged"
+	}
 	if exitCodes != nil {
-		if o, ok := exitCodes()[strconv.Itoa(code)]; ok {
+		switch o := exitCodes()[strconv.Itoa(code)]; o {
+		case "merged_externally", "head_moved", "failed":
 			return o
 		}
 	}
 	low := strings.ToLower(stderr)
 	switch {
-	case code == 0:
-		return "merged"
 	case strings.Contains(low, "already merged"):
 		return "merged_externally"
-	case strings.Contains(low, "head branch was modified"), strings.Contains(low, "match-head-commit"):
+	case strings.Contains(low, ghHeadMoved):
 		return "head_moved"
 	}
 	return "failed"
@@ -180,7 +191,7 @@ func prCreateExec(ctx context.Context, _ string, raw json.RawMessage, env effect
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
-	tok, err := token(env)
+	tok, err := secret(env, PRSecret)
 	if err != nil {
 		return nil, err
 	}

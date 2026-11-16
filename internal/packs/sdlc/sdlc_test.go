@@ -42,7 +42,7 @@ func reg(t *testing.T, codes map[string]string) *effect.Registry {
 	if err := Register(r, func() map[string]string { return codes }); err != nil {
 		t.Fatal(err)
 	}
-	r.Env.Secrets = secrets{"GH_MERGE_TOKEN": "merge-secret"}
+	r.Env.Secrets = secrets{"GH_MERGE_TOKEN": "merge-secret", "GH_PR_TOKEN": "pr-secret"}
 	return r
 }
 
@@ -82,7 +82,7 @@ func TestMergeOutcomes(t *testing.T) {
 	if err != nil || !strings.Contains(string(out), `"merged_externally":true`) {
 		t.Fatal(string(out), err)
 	}
-	fakeGH(t, 1, "Head branch was modified", "")
+	fakeGH(t, 1, "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)", "")
 	if _, err := k.Execute(context.Background(), "e1", json.RawMessage(mp), reg(t, nil).Env); err == nil || !strings.Contains(err.Error(), "HEAD_MOVED") {
 		t.Fatal(err)
 	}
@@ -161,5 +161,37 @@ func TestMergeReconcile(t *testing.T) {
 	fakeGH(t, 0, "", `{"state":"MERGED","headRefOid":"other"}`)
 	if done, _, err := k.Reconcile(context.Background(), "e1", env); done || err == nil {
 		t.Fatal("merged at another head counted as ours")
+	}
+}
+
+func TestExitCodesNeverRemapSuccess(t *testing.T) {
+	codes := func() map[string]string { return map[string]string{"0": "failed", "4": "merged", "5": "head_moved"} }
+	if o := classify(0, "", codes); o != "merged" {
+		t.Fatalf("0 remapped to %s", o)
+	}
+	if o := classify(4, "", codes); o == "merged" {
+		t.Fatal("non-zero remapped to merged")
+	}
+	if o := classify(5, "", codes); o != "head_moved" {
+		t.Fatal(o)
+	}
+	if o := classify(1, "unknown flag --match-head-commit", nil); o != "failed" {
+		t.Fatalf("usage error read as head_moved: %s", o)
+	}
+}
+
+func TestPRCreateUsesOwnToken(t *testing.T) {
+	rec := fakeGH(t, 0, "", "u")
+	r := reg(t, nil)
+	k, _ := r.Get(PRCreateKind)
+	if strings.Join(k.Secrets, ",") != "GH_PR_TOKEN" {
+		t.Fatal(k.Secrets)
+	}
+	if _, err := k.Execute(context.Background(), "e2", json.RawMessage(`{"repo":"o/r","head":"f","base":"main","title":"T"}`), r.Env); err != nil {
+		t.Fatal(err)
+	}
+	env, _ := os.ReadFile(rec + ".env")
+	if !strings.Contains(string(env), "GH_TOKEN=pr-secret") {
+		t.Fatal(string(env))
 	}
 }

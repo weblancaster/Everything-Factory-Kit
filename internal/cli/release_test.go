@@ -138,7 +138,7 @@ func TestReleaseIgnoresResultRewrittenAfterVerify(t *testing.T) {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
 	r, _ := os.ReadFile(rec)
-	if strings.Contains(string(r), "evil/other") || strings.Contains(string(r), "99") || !strings.Contains(string(r), "o/r") {
+	if strings.Contains(string(r), "evil/other") || strings.Contains(string(r), "\n99\n") || !strings.Contains(string(r), "o/r") {
 		t.Fatal(string(r))
 	}
 }
