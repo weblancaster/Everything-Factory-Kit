@@ -137,3 +137,28 @@ func TestGatesDetection(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+func TestRolesUseListedModels(t *testing.T) {
+	listed := map[string][]string{"pi": {"github-copilot/claude-haiku-4.5", "github-copilot/claude-sonnet-5", "github-copilot/claude-sonnet-5.5", "github-copilot/gpt-5.3-codex", "github-copilot/gpt-5.6-sol"}}
+	b, err := Compile(Defaults(), Env{Installed: []string{"sdlc"}, LookPath: fakePath("pi", "hermes"), Root: t.TempDir(),
+		Origin: "https://github.com/a/b", ListModels: func(h string) []string { return listed[h] }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := validate(t, b)
+	en, rv := c.Roles["engineer"], c.Roles["reviewer"]
+	if en.Harness != "pi" || en.Model != "github-copilot/claude-sonnet-5.5" {
+		t.Fatalf("engineer %+v", en)
+	}
+	// hermes can't list models, so the reviewer uses pi's first listed model of another family.
+	if rv.Harness != "pi" || rv.Model != "github-copilot/gpt-5.6-sol" {
+		t.Fatalf("reviewer %+v", rv)
+	}
+}
+
+func TestParsePiModels(t *testing.T) {
+	out := "provider        model              context\ngithub-copilot  claude-sonnet-5.5  1M\n\ngithub-copilot  gpt-5.6-sol        1M\n"
+	if got := ParsePiModels(out); !reflect.DeepEqual(got, []string{"github-copilot/claude-sonnet-5.5", "github-copilot/gpt-5.6-sol"}) {
+		t.Fatal(got)
+	}
+}

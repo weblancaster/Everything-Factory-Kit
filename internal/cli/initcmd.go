@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/compile"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
@@ -55,7 +56,7 @@ func Init(reg *effect.Registry) VerbFunc {
 		}
 		root, _ := filepath.Abs(".")
 		env := compile.Env{Installed: installedPacks(reg), LookPath: exec.LookPath, Root: root, Name: filepath.Base(root),
-			Origin: gitOut("config", "--get", "remote.origin.url"), Base: detectBase(), Test: *test}
+			Origin: gitOut("config", "--get", "remote.origin.url"), Base: detectBase(), Test: *test, ListModels: listModels}
 		body, err := compile.Compile(in, env)
 		if err != nil {
 			return err
@@ -141,4 +142,19 @@ func appendGitignore(path string, lines []string) ([]string, error) {
 	}
 	s += "# efk runtime state\n" + strings.Join(add, "\n") + "\n"
 	return add, os.WriteFile(path, []byte(s), 0o644)
+}
+
+// listModels asks a harness which models it offers; only pi can list today (`pi --list-models`).
+// Any failure returns nil, so the compiler falls back to its defaults.
+func listModels(h string) []string {
+	if h != "pi" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "pi", "--list-models").Output()
+	if err != nil {
+		return nil
+	}
+	return compile.ParsePiModels(string(out))
 }
