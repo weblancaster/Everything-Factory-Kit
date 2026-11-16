@@ -50,7 +50,7 @@ func TestNextSpawnsHarnessWithClaimRecord(t *testing.T) {
 	noop := func(context.Context, string, json.RawMessage, effect.ExecEnv) (json.RawMessage, error) {
 		return nil, nil
 	}
-	_ = reg.Register(effect.Kind{Name: "git.merge_pr", Pack: "sdlc", Schema: []byte(`{}`), Execute: noop, Secrets: []string{"GH_MERGE_TOKEN"}})
+	_ = reg.Register(effect.Kind{Name: "git.merge_pr", Pack: "sdlc", Schema: []byte(`{}`), Execute: noop, Secrets: []string{"EFFECT_API_KEY"}})
 	Register("next", Next(reg))
 	Register("runs", Runs)
 	Register("config", Config(reg))
@@ -67,7 +67,7 @@ func TestNextSpawnsHarnessWithClaimRecord(t *testing.T) {
 		t.Fatal(e)
 	}
 	queue(t, "t2", "t1")
-	t.Setenv("GH_MERGE_TOKEN", "merge-secret")
+	t.Setenv("EFFECT_API_KEY", "effect-secret")
 	t.Setenv("OTHER_SECRET", "nope")
 	c, out, e := run(t, nil, "next", "--role", "engineer")
 	if c != 0 {
@@ -86,8 +86,11 @@ func TestNextSpawnsHarnessWithClaimRecord(t *testing.T) {
 	if !strings.Contains(string(argv), "--model\ngithub-copilot/gpt-5.3-codex\n--thinking\nhigh\n") {
 		t.Fatalf("argv %s", argv)
 	}
-	if strings.Contains(string(env), "merge-secret") || strings.Contains(string(env), "OTHER_SECRET") || !strings.Contains(string(env), "EFK_RUN_ID="+res.RunID) || !strings.Contains(string(env), "EFK_ACTOR_HARNESS=pi") {
+	if strings.Contains(string(env), "effect-secret") || strings.Contains(string(env), "OTHER_SECRET") || !strings.Contains(string(env), "EFK_RUN_ID="+res.RunID) || !strings.Contains(string(env), "EFK_ACTOR_HARNESS=pi") {
 		t.Fatalf("env %s", env)
+	}
+	if !strings.Contains(string(env), filepath.Join(".factory", "runs", res.RunID, "gh-empty")+"\n") {
+		t.Fatalf("worker gh config not isolated: %s", env)
 	}
 	var tok string
 	for _, l := range strings.Split(string(env), "\n") {

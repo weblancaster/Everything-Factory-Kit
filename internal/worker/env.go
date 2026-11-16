@@ -4,6 +4,7 @@ package worker
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
@@ -23,6 +24,9 @@ func Env(parent, allow []string, secrets map[string]string, extra map[string]str
 	}
 	out := map[string]string{}
 	for _, n := range allow {
+		if ghName(n) {
+			continue // the user's GitHub login stays with EFK's effects, never a worker
+		}
 		if k, ok := secrets[n]; ok {
 			return nil, efkerr.New("EFFECT_SECRET_IN_WORKER_ENV", fmt.Sprintf("env_allow: %s is a secret of effect %s; workers never get effect secrets", n, k))
 		}
@@ -33,10 +37,28 @@ func Env(parent, allow []string, secrets map[string]string, extra map[string]str
 	for k, v := range extra {
 		out[k] = v
 	}
+	if _, ok := out["GH_CONFIG_DIR"]; !ok {
+		d, err := emptyGHConfigDir()
+		if err != nil {
+			return nil, err
+		}
+		out["GH_CONFIG_DIR"] = d
+	}
 	env := make([]string, 0, len(out))
 	for k, v := range out {
 		env = append(env, k+"="+v)
 	}
 	sort.Strings(env)
 	return env, nil
+}
+
+// ghName reports whether n is a GitHub CLI / token variable a worker must never receive.
+func ghName(n string) bool {
+	return strings.HasPrefix(n, "GH_") || n == "GITHUB_TOKEN" || n == "GH_ENTERPRISE_TOKEN"
+}
+
+// emptyGHConfigDir returns a fresh empty dir for a worker's GH_CONFIG_DIR, so `gh` inside a worker
+// finds no hosts.yml and no keyring entry name (the ambient login belongs to EFK's effects).
+func emptyGHConfigDir() (string, error) {
+	return os.MkdirTemp("", "efk-gh-empty-")
 }

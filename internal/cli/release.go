@@ -54,7 +54,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			return usage
 		}
 		if os.Getenv("EFK_WORKER_TOKEN") != "" {
-			return efkerr.New("WORKER_FORBIDDEN", "efk release is not available to workers (merge runs with EFK's token)")
+			return efkerr.New("WORKER_FORBIDDEN", "efk release is not available to workers (merge runs under EFK's own gh login)")
 		}
 		if _, ok := reg.Get(MergeKind); !ok {
 			return efkerr.New("EFFECT_UNKNOWN", MergeKind+" is not registered (sdlc pack)")
@@ -162,13 +162,12 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 	}
 }
 
-// prBase reads the PR's current base branch with EFK's merge token (read-only gh pr view).
+// prBase reads the PR's current base branch under EFK's ambient gh login (read-only gh pr view).
 func (e *cfgEnv) prBase(ctx context.Context, reg *effect.Registry, repo string, pr int) (string, error) {
-	tok, err := sdlc.MergeToken(reg.Env.Secrets)
-	if err != nil {
+	if err := sdlc.AuthCheck(ctx); err != nil {
 		return "", err
 	}
-	i, err := sdlc.View(ctx, tok, repo, pr)
+	i, err := sdlc.View(ctx, repo, pr)
 	if err != nil {
 		return "", err
 	}

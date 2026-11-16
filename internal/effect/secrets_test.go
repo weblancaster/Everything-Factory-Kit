@@ -22,8 +22,8 @@ func fakeRunner(out string, err error, got *[]call) Runner {
 func TestKeychainDarwin(t *testing.T) {
 	var calls []call
 	k := KeychainSource{GOOS: "darwin", Run: fakeRunner("tok\n", nil, &calls)}
-	v, err := k.Get("GH_MERGE_TOKEN")
-	want := []call{{"security", []string{"find-generic-password", "-s", "efk", "-a", "GH_MERGE_TOKEN", "-w"}}}
+	v, err := k.Get("EFFECT_API_KEY")
+	want := []call{{"security", []string{"find-generic-password", "-s", "efk", "-a", "EFFECT_API_KEY", "-w"}}}
 	if err != nil || v != "tok" || !reflect.DeepEqual(calls, want) {
 		t.Fatalf("%q %v %+v", v, err, calls)
 	}

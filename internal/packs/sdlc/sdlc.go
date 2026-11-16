@@ -1,7 +1,8 @@
 // Package sdlc is the software-delivery pack: the `git.merge_pr` and `gh.pr_create` effect kinds
-// and the `pr-gates` policy check. Push is worker-side (the worker's own git credentials); merge
-// is an EFK effect executed by the kernel with EFK's token (GH_MERGE_TOKEN), which workers never
-// receive (config check EFFECT_SECRET_IN_WORKER_ENV + worker.Env).
+// and the `pr-gates` policy check. There are no GitHub tokens: push, PR creation and merge are EFK
+// effects run by the kernel with the user's ambient `gh auth` login (keyring) and git credentials.
+// Workers never get GH_* and run with GH_CONFIG_DIR pointed at an empty dir (worker.Env), so they
+// cannot reach that login through gh. Preflight: `gh auth status` → GH_AUTH_MISSING.
 package sdlc
 
 import (
@@ -25,9 +26,6 @@ const (
 	MergeKind    = "git.merge_pr"
 	PRCreateKind = "gh.pr_create"
 	Pack         = "sdlc"
-	MergeSecret  = "GH_MERGE_TOKEN"
-	// PRSecret is gh.pr_create's own token, so creating PRs never needs merge rights.
-	PRSecret = "GH_PR_TOKEN"
 )
 
 // MergeParams binds the merge to the verified result (artifacts_sha256) and the exact head commit.
@@ -46,6 +44,11 @@ type PRCreateParams struct {
 	Base  string `json:"base"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
+	// Workspace, when set, is the checkout whose Head branch EFK pushes (git push origin Head)
+	// with the ambient git credentials before opening the PR. HeadSHA, when set, must be that
+	// branch's commit (the verified one).
+	Workspace string `json:"workspace,omitempty"`
+	HeadSHA   string `json:"head_sha,omitempty"`
 }
 
 const mergeSchema = `{"type":"object","additionalProperties":false,"required":["repo","pr","head_sha","artifacts_sha256"],
@@ -54,23 +57,30 @@ const mergeSchema = `{"type":"object","additionalProperties":false,"required":["
 
 const prCreateSchema = `{"type":"object","additionalProperties":false,"required":["repo","head","base","title"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"head":{"type":"string","pattern":"^[^-]"},
-"base":{"type":"string","pattern":"^[^-]"},"title":{"type":"string","minLength":1},"body":{"type":"string"}}}`
+"base":{"type":"string","pattern":"^[^-]"},"title":{"type":"string","minLength":1},"body":{"type":"string"},
+"workspace":{"type":"string","pattern":"^/"},"head_sha":{"type":"string","pattern":"^[0-9a-f]{6,64}$"}}}`
 
 // Register adds the pack's kinds. exitCodes returns the applied `release.exit_codes` (gh exit
 // code → outcome: "merged" | "merged_externally" | "head_moved" | "failed").
 func Register(r *effect.Registry, exitCodes func() map[string]string) error {
 	if err := r.Register(effect.Kind{Name: MergeKind, Pack: Pack, Reversibility: effect.Reversible, Schema: []byte(mergeSchema),
-		Secrets: []string{MergeSecret}, Execute: mergeExec(exitCodes), Reconcile: mergeReconcile}); err != nil {
+		Execute: mergeExec(exitCodes), Reconcile: mergeReconcile}); err != nil {
 		return err
 	}
 	return r.Register(effect.Kind{Name: PRCreateKind, Pack: Pack, Reversibility: effect.Reversible, Schema: []byte(prCreateSchema),
-		Secrets: []string{PRSecret}, Execute: prCreateExec})
+		Execute: prCreateExec})
 }
 
-// gh runs the gh CLI with only PATH/HOME and GH_TOKEN (never the caller's full environment).
-func gh(ctx context.Context, tok string, args ...string) (stdout, stderr string, code int, err error) {
+// ghEnv is the environment gh runs with: EFK's own, so the user's ambient login (keyring,
+// GH_CONFIG_DIR, GH_HOST) applies; prompts and colour off.
+func ghEnv() []string {
+	return append(os.Environ(), "GH_PROMPT_DISABLED=1", "NO_COLOR=1")
+}
+
+// gh runs the gh CLI under the ambient login.
+func gh(ctx context.Context, args ...string) (stdout, stderr string, code int, err error) {
 	cmd := exec.CommandContext(ctx, "gh", args...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GH_TOKEN=" + tok, "GH_PROMPT_DISABLED=1", "NO_COLOR=1"}
+	cmd.Env = ghEnv()
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	err = cmd.Run()
@@ -81,15 +91,17 @@ func gh(ctx context.Context, tok string, args ...string) (stdout, stderr string,
 	return o.String(), e.String(), 0, err
 }
 
-func token(env effect.ExecEnv) (string, error) { return secret(env, MergeSecret) }
-
-func secret(env effect.ExecEnv, name string) (string, error) {
-	if env.Secrets != nil {
-		if v, err := env.Secrets.Get(name); err == nil && v != "" {
-			return v, nil
+// AuthCheck is the preflight every sdlc effect runs: `gh auth status` must succeed.
+func AuthCheck(ctx context.Context) error {
+	_, stderr, code, err := gh(ctx, "auth", "status")
+	if err != nil || code != 0 {
+		msg := strings.TrimSpace(stderr)
+		if err != nil {
+			msg = err.Error()
 		}
+		return efkerr.New("GH_AUTH_MISSING", "gh is not logged in for the EFK process: "+msg)
 	}
-	return "", efkerr.New("MERGE_TOKEN_MISSING", name+" is not available to the effect executor")
+	return nil
 }
 
 func mergeExec(exitCodes func() map[string]string) effect.Executor {
@@ -98,12 +110,11 @@ func mergeExec(exitCodes func() map[string]string) effect.Executor {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
-		tok, err := token(env)
-		if err != nil {
+		if err := AuthCheck(ctx); err != nil {
 			return nil, err
 		}
 		// Re-read the PR right before merging: still on the bound base, CI all green.
-		info, err := View(ctx, tok, p.Repo, p.PR)
+		info, err := View(ctx, p.Repo, p.PR)
 		if err != nil {
 			return nil, err
 		}
@@ -113,7 +124,7 @@ func mergeExec(exitCodes func() map[string]string) effect.Executor {
 		if bad := info.NotGreen(); len(bad) > 0 {
 			return nil, efkerr.New("CHECKS_NOT_GREEN", fmt.Sprintf("%s#%d checks not green: %s", p.Repo, p.PR, strings.Join(bad, ", ")))
 		}
-		_, stderr, code, err := gh(ctx, tok, "pr", "merge", strconv.Itoa(p.PR), "--repo", p.Repo, "--squash", "--match-head-commit", p.HeadSHA)
+		_, stderr, code, err := gh(ctx, "pr", "merge", strconv.Itoa(p.PR), "--repo", p.Repo, "--squash", "--match-head-commit", p.HeadSHA)
 		if err != nil {
 			return nil, err
 		}
@@ -164,10 +175,10 @@ func (i PRInfo) NotGreen() []string {
 	return bad
 }
 
-// View reads base branch and check rollup of repo#pr with tok.
-func View(ctx context.Context, tok, repo string, pr int) (PRInfo, error) {
+// View reads base branch and check rollup of repo#pr under the ambient login.
+func View(ctx context.Context, repo string, pr int) (PRInfo, error) {
 	var i PRInfo
-	out, _, code, err := gh(ctx, tok, "pr", "view", strconv.Itoa(pr), "--repo", repo, "--json", "baseRefName,statusCheckRollup")
+	out, _, code, err := gh(ctx, "pr", "view", strconv.Itoa(pr), "--repo", repo, "--json", "baseRefName,statusCheckRollup")
 	if err != nil {
 		return i, err
 	}
@@ -180,9 +191,6 @@ func View(ctx context.Context, tok, repo string, pr int) (PRInfo, error) {
 	return i, nil
 }
 
-// MergeToken reads the merge token from EFK's own secret source.
-func MergeToken(s effect.SecretSource) (string, error) { return token(effect.ExecEnv{Secrets: s}) }
-
 // mergeReconcile settles an interrupted merge from GitHub's view of the PR: MERGED at the bound
 // head → executed; OPEN → never happened (effect_failed, so a new attempt can be proposed);
 // MERGED at another head or CLOSED → failed with a reason a human must read.
@@ -191,11 +199,10 @@ func mergeReconcile(ctx context.Context, _ string, env effect.ExecEnv) (bool, js
 	if err := json.Unmarshal(env.Params, &p); err != nil || p.Repo == "" {
 		return false, nil, fmt.Errorf("reconcile: bound params unavailable")
 	}
-	tok, err := token(env)
-	if err != nil {
+	if err := AuthCheck(ctx); err != nil {
 		return false, nil, err
 	}
-	out, _, code, err := gh(ctx, tok, "pr", "view", strconv.Itoa(p.PR), "--repo", p.Repo, "--json", "state,mergeCommit,headRefOid")
+	out, _, code, err := gh(ctx, "pr", "view", strconv.Itoa(p.PR), "--repo", p.Repo, "--json", "state,mergeCommit,headRefOid")
 	if err != nil {
 		return false, nil, err
 	}
@@ -252,23 +259,53 @@ func classify(code int, stderr string, exitCodes func() map[string]string) strin
 	return "failed"
 }
 
-func prCreateExec(ctx context.Context, _ string, raw json.RawMessage, env effect.ExecEnv) (json.RawMessage, error) {
+func prCreateExec(ctx context.Context, _ string, raw json.RawMessage, _ effect.ExecEnv) (json.RawMessage, error) {
 	var p PRCreateParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
-	tok, err := secret(env, PRSecret)
-	if err != nil {
+	if err := AuthCheck(ctx); err != nil {
 		return nil, err
 	}
-	out, _, code, err := gh(ctx, tok, "pr", "create", "--repo", p.Repo, "--head", p.Head, "--base", p.Base, "--title", p.Title, "--body", p.Body, "--draft")
+	if p.Workspace != "" {
+		if err := push(ctx, p); err != nil {
+			return nil, err
+		}
+	}
+	out, stderr, code, err := gh(ctx, "pr", "create", "--repo", p.Repo, "--head", p.Head, "--base", p.Base, "--title", p.Title, "--body", p.Body, "--draft")
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("gh pr create exit %d", code)
+		return nil, fmt.Errorf("gh pr create exit %d: %s", code, strings.TrimSpace(stderr))
 	}
-	return json.Marshal(map[string]string{"url": strings.TrimSpace(out)})
+	url := strings.TrimSpace(out)
+	if i := strings.LastIndex(url, "\n"); i >= 0 {
+		url = strings.TrimSpace(url[i+1:])
+	}
+	n, _ := strconv.Atoi(url[strings.LastIndex(url, "/")+1:])
+	return json.Marshal(map[string]any{"url": url, "number": n})
+}
+
+// push sends the worker's branch from its workspace with the ambient git credentials, after
+// checking the branch is at the bound (verified) commit.
+func push(ctx context.Context, p PRCreateParams) error {
+	git := func(args ...string) (string, error) {
+		c := exec.CommandContext(ctx, "git", append([]string{"-C", p.Workspace}, args...)...)
+		c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		b, err := c.CombinedOutput()
+		return strings.TrimSpace(string(b)), err
+	}
+	if p.HeadSHA != "" {
+		got, err := git("rev-parse", "--verify", "refs/heads/"+p.Head)
+		if err != nil || got != p.HeadSHA {
+			return efkerr.New("HEAD_MOVED", fmt.Sprintf("branch %s is at %q, bound %s", p.Head, got, p.HeadSHA))
+		}
+	}
+	if out, err := git("push", "origin", "refs/heads/"+p.Head+":refs/heads/"+p.Head); err != nil {
+		return fmt.Errorf("git push %s: %v: %s", p.Head, err, out)
+	}
+	return nil
 }
 
 // PRGates is the `pr-gates` check for git.merge_pr: the task must be verified_pass, the merge must

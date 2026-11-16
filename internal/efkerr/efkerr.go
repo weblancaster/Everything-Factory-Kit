@@ -72,7 +72,7 @@ var remediations = map[string]string{
 	"GATE_FAILED":                    "Read the gate output in the verify log, fix the change, and resubmit (efk requeue).",
 	"DISK_LOW":                       "Free disk space (old runs/ and artifacts/ dirs, build caches) or lower limits.min_free_disk_mb.",
 	"WORKER_GONE":                    "The worker process died without submitting; the task was requeued.",
-	"MERGE_TOKEN_MISSING":            "Export GH_MERGE_TOKEN in EFK's own environment (the supervisor), never in a worker's env_allow.",
+	"GH_AUTH_MISSING":                "Run `gh auth login` as the user EFK runs as (the daemon uses the same login); EFK never takes GitHub tokens.",
 	"HEAD_MOVED":                     "The PR or workspace head changed after verification (or the tree was dirty): commit everything, requeue the task so the new head is verified, then release again.",
 	"RESULT_NO_PR":                   "The worker must push its branch, open the PR and record pr {repo, number, head_sha} in result.json; requeue the task.",
 	"IMPORT_SOURCE_INVALID":          "Point --from at a v2 .factory dir whose events.jsonl parses with strictly increasing seq (run the v2 `efk doctor` first).",

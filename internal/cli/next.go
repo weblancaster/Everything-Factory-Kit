@@ -164,8 +164,12 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, 
 		return worker.Result{}, err
 	}
 	kinds := e.opts().Kinds
+	ghDir := filepath.Join(runDir, "gh-empty") // GH_CONFIG_DIR for the worker: no gh login inside
+	if err := os.MkdirAll(ghDir, 0o700); err != nil {
+		return worker.Result{}, err
+	}
 	env, err := worker.Env(os.Environ(), r.EnvAllow, config.WorkerSecrets(cfg, kinds),
-		map[string]string{"EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
+		map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
 	if err != nil {
 		return worker.Result{}, err
 	}

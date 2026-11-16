@@ -65,7 +65,7 @@ func TestLoadSchemaTypeError(t *testing.T) {
 }
 
 func TestSemanticCodes(t *testing.T) {
-	kinds := Options{Kinds: map[string][]string{"git.merge_pr": {"GH_MERGE_TOKEN"}}}
+	kinds := Options{Kinds: map[string][]string{"git.merge_pr": {"EFFECT_API_KEY"}}}
 	for want, src := range map[string]string{
 		"CONFIG_CHECKER_NOT_INDEPENDENT": "roles:\n  e: {model: claude-opus}\n  r: {checks: e, model: anthropic/claude-sonnet}\n",
 		"CONFIG_INVALID":                 "roles:\n  r: {checks: ghost, model: x}\n",
@@ -73,7 +73,7 @@ func TestSemanticCodes(t *testing.T) {
 		"EFFECT_UNKNOWN":                 "effects:\n  social.post: {enabled: true}\n",
 		"HARNESS_UNKNOWN":                "roles:\n  e: {harness: cursor}\n",
 		"HARNESS_MODEL_UNKNOWN":          "roles:\n  e: {harness: codex, model: claude-opus}\n",
-		"EFFECT_SECRET_IN_WORKER_ENV":    "effects:\n  git.merge_pr: {enabled: true}\nroles:\n  e: {env_allow: [PATH, GH_MERGE_TOKEN]}\n",
+		"EFFECT_SECRET_IN_WORKER_ENV":    "effects:\n  git.merge_pr: {enabled: true}\nroles:\n  e: {env_allow: [PATH, EFFECT_API_KEY]}\n",
 	} {
 		_, err := Parse("efk.yaml", []byte(src), kinds)
 		if c, msg := code(t, err); c != want {
@@ -86,8 +86,8 @@ func TestSemanticCodes(t *testing.T) {
 }
 
 func TestSecretOnlyForEnabledKinds(t *testing.T) {
-	kinds := Options{Kinds: map[string][]string{"git.merge_pr": {"GH_MERGE_TOKEN"}}}
-	c, err := Parse("efk.yaml", []byte("effects:\n  git.merge_pr: {enabled: false}\nroles:\n  e: {env_allow: [GH_MERGE_TOKEN]}\n"), kinds)
+	kinds := Options{Kinds: map[string][]string{"git.merge_pr": {"EFFECT_API_KEY"}}}
+	c, err := Parse("efk.yaml", []byte("effects:\n  git.merge_pr: {enabled: false}\nroles:\n  e: {env_allow: [EFFECT_API_KEY]}\n"), kinds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestSecretOnlyForEnabledKinds(t *testing.T) {
 		t.Fatal("disabled kind contributes no secrets")
 	}
 	c.Effects["git.merge_pr"] = EffectCfg{Enabled: true}
-	if WorkerSecrets(c, kinds.Kinds)["GH_MERGE_TOKEN"] != "git.merge_pr" {
+	if WorkerSecrets(c, kinds.Kinds)["EFFECT_API_KEY"] != "git.merge_pr" {
 		t.Fatal("enabled kind secret missing")
 	}
 }
