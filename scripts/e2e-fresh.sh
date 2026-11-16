@@ -27,6 +27,8 @@ esac
 exit 0
 GH
 chmod +x "$W/bin/gh"
+# Fake harnesses so init compiles the same roles on any machine (CI has none installed).
+for h in pi hermes; do printf '#!/bin/sh\nexit 0\n' > "$W/bin/$h"; chmod +x "$W/bin/$h"; done
 export PATH="$W/bin:$PATH" E2E_GH_LOG="$W/gh.log"
 
 git init -q --bare "$W/remote.git"
