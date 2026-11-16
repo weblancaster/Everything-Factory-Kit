@@ -1,5 +1,0 @@
---- a/src/greet.ts
-+++ b/src/greet.ts
-@@ -1 +1 @@
--export const greet = () => "hi";
-+export const greet = (n: string) => `hi ${n}`;

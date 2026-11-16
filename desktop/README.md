@@ -2,6 +2,8 @@
 
 Local desktop wrapper for EFK.
 
+> **Broken until ported to the Go binary.** This app drives the old TypeScript CLI, which has been removed; it has not been ported to the Go `efk` binary yet.
+
 ## Build (local)
 
 From repo root:

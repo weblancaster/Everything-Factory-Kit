@@ -1,9 +1,0 @@
-# Preset: Codex CLI (`codex`). Merge into your draft's `adapters:` and set roles[].adapter: codex.
-# `efk run-loop` connects stdin to /dev/null; without bypass, any approval prompt cannot be answered and can hang until wall_sec.
-# `--dangerously-bypass-approvals-and-sandbox` auto-approves all prompts and disables sandboxing: run only in a repo you can discard.
-# For roles using this preset, env_allow must include names: [PATH, HOME, OPENAI_API_KEY].
-# PATH is required because run-loop passes only allowlisted env names; HOME is required for Codex's stored login state.
-adapters:
-  codex:
-    mode: run
-    worker_cmd: 'codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check "Read the file {capsule_path} and follow it exactly. Write result.json where it says, then stop."'

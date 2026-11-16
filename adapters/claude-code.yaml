@@ -1,9 +1,0 @@
-# Preset: Claude Code (`claude`). Merge into your draft's `adapters:` and set roles[].adapter: claude-code.
-# `efk run-loop` connects stdin to /dev/null; without bypass, any permission prompt cannot be answered and can hang until wall_sec.
-# `--dangerously-skip-permissions` auto-approves all permissions: run only in a repo you can discard and keep trust boundaries explicit.
-# For roles using this preset, env_allow must include names: [PATH, HOME, ANTHROPIC_API_KEY].
-# PATH is required because run-loop passes only allowlisted env names; HOME is required for Claude's stored login state.
-adapters:
-  claude-code:
-    mode: run
-    worker_cmd: 'claude -p "Read the file {capsule_path} and follow it exactly. Write result.json where it says, then stop." --dangerously-skip-permissions'

@@ -1,6 +1,0 @@
-# Preset: Hermes CLI (`hermes`). Merge into your draft's `adapters:` and set roles[].adapter: hermes.
-# `-z/--oneshot` is Hermes non-interactive mode; it runs one prompt and exits.
-adapters:
-  hermes:
-    mode: run
-    worker_cmd: 'hermes -z "Read the file {capsule_path} and follow it exactly. Write result.json where it says, then stop."'

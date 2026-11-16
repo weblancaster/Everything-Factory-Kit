@@ -1,7 +1,6 @@
 // Package parity checks that importing a v2 log and replaying it with the Go reducer derives the
-// same task and plan statuses as the TS (v2) reducer. Expected JSON comes from
-// scripts/parity-expected.sh (bun, temp copies). The dogfood log is not in git: set
-// EFK_PARITY_DOGFOOD=<path to a COPY of .factory/events.jsonl>; bun on PATH computes its expectation.
+// same task and plan statuses the TS (v2) reducer derived. The expected JSON in testdata was
+// produced by the TS reducer before it was deleted and is now frozen: it is the contract.
 package parity
 
 import (
@@ -9,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -139,9 +137,9 @@ func TestCompareCatchesEveryDirection(t *testing.T) {
 }
 
 var fixtureCases = map[string]string{
-	"v1-events":       "../../test/fixtures/v1/events.jsonl",
-	"watch-fail-loop": "../../test/fixtures/watch/fail-loop.events.jsonl",
-	"watch-s1s2":      "../../test/fixtures/watch/s1s2.events.jsonl",
+	"v1-events":       "testdata/fixtures/v1-events.events.jsonl",
+	"watch-fail-loop": "testdata/fixtures/watch-fail-loop.events.jsonl",
+	"watch-s1s2":      "testdata/fixtures/watch-s1s2.events.jsonl",
 	"approve-revise":  "testdata/fixtures/approve-revise.events.jsonl",
 }
 
@@ -159,66 +157,4 @@ func TestFixtureParity(t *testing.T) {
 			compare(t, want, goStatuses(t, log))
 		})
 	}
-}
-
-// TestExpectedFresh regenerates each expectation with bun (on a temp copy of the log) and
-// fails if the committed testdata drifted from what the TS reducer says today.
-func TestExpectedFresh(t *testing.T) {
-	bun, err := exec.LookPath("bun")
-	if err != nil {
-		t.Skip("bun not on PATH: committed expectations not re-derived")
-	}
-	for name, log := range fixtureCases {
-		t.Run(name, func(t *testing.T) {
-			body, err := os.ReadFile(log)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cp := filepath.Join(t.TempDir(), "events.jsonl")
-			if err := os.WriteFile(cp, body, 0o444); err != nil {
-				t.Fatal(err)
-			}
-			fresh, err := exec.Command(bun, "../../scripts/parity-expected.ts", cp).Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			committed, err := os.ReadFile(filepath.Join("testdata", name+".expected.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(fresh) != string(committed) {
-				t.Errorf("testdata/%s.expected.json is stale; run scripts/parity-expected.sh\nfresh:\n%s", name, fresh)
-			}
-		})
-	}
-}
-
-func TestDogfoodParity(t *testing.T) {
-	log := os.Getenv("EFK_PARITY_DOGFOOD")
-	if log == "" {
-		t.Skip("set EFK_PARITY_DOGFOOD to a copy of a v2 .factory/events.jsonl")
-	}
-	bun, err := exec.LookPath("bun")
-	if err != nil {
-		t.Skip("bun not on PATH")
-	}
-	cp := filepath.Join(t.TempDir(), "events.jsonl")
-	body, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cp, body, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command(bun, "../../scripts/parity-expected.ts", cp).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want statuses
-	if err := json.Unmarshal(out, &want); err != nil {
-		t.Fatal(err)
-	}
-	got := goStatuses(t, cp)
-	compare(t, want, got)
-	t.Logf("dogfood: %d tasks, %d plans compared", len(want.Tasks), len(want.Plans))
 }
