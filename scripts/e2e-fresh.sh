@@ -36,6 +36,8 @@ git init -q -b main "$W/repo"
 cd "$W/repo"
 git remote add origin "$W/remote.git"
 printf 'test:\n\ttest -f hello.txt\n' > Makefile
+echo '.worktrees/' > .gitignore # a user line identical to one of EFK's: uninstall must keep it
+cp .gitignore "$W/gi.before"
 git add -A && git commit -qm init && git push -q origin main
 # Pretend origin is GitHub for repo detection; pushes still go to the bare repo.
 git config "url.$W/remote.git.insteadOf" "git@github.com:acme/widget.git"
@@ -70,4 +72,9 @@ STATUS=$("$EFK" board | python3 -c 'import json,sys;print(json.load(sys.stdin)["
 git --git-dir "$W/remote.git" rev-parse --verify -q refs/heads/efk/plan.hello >/dev/null || { echo "FAIL: branch not pushed"; exit 1; }
 grep -q '^pr create' "$W/gh.log" && grep -q '^pr merge 1' "$W/gh.log" || { echo "FAIL: gh calls"; cat "$W/gh.log"; exit 1; }
 ! grep -q leaked "$W/gh.log"
-echo "e2e-fresh: OK (init → apply → plan add → daemon --once → released; no tokens)"
+tok=$("$EFK" uninstall | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+"$EFK" uninstall --confirm "$tok" --quote "e2e uninstall" >/dev/null
+[ ! -e .factory ] || { echo "FAIL: .factory survived uninstall"; exit 1; }
+diff -u "$W/gi.before" .gitignore || { echo "FAIL: .gitignore not restored"; exit 1; }
+[ -z "$(git branch --list 'efk/*')" ] || { echo "FAIL: efk/* branches left"; exit 1; }
+echo "e2e-fresh: OK (init → apply → plan add → daemon --once → released → uninstall; no tokens)"

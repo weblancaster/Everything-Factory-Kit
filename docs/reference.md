@@ -9,6 +9,8 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | Verb | What it does |
 | :-- | :-- |
 | `init [--test CMD] [--from-intent FILE]` | Compile `.factory/efk.yaml` from an intent (default: the sdlc pack): harnesses detected on PATH → `planner` + `engineer` + a `reviewer` that `checks: engineer` with another model family; gates from Makefile targets (lint/test/build/e2e), else package.json scripts, else go.mod/Cargo.toml; `sdlc.repos` from a github.com origin (https or ssh). Only installed packs compile (`PACK_NOT_AVAILABLE` names the pack + milestone). Adds `.gitignore` lines. Refuses if `.factory/efk.yaml` exists. |
+| `reset [--keep-log] [--force] [--confirm T [--quote Q]]` | Wipe factory state (board, events, runs, task worktrees, local `efk/*` branches, daemon service); keeps `.factory/efk.yaml` and `intent.yaml`; removes the applied settings, so run `efk apply` again (`--keep-log` keeps the log and applied settings). Without `--confirm`: dry run listing every action + token. Human-only, from the repo root (`TEARDOWN_NOT_ROOT`); stops the daemon service first, then refuses while another daemon runs (`DAEMON_RUNNING`), or while a task worktree is dirty or an `efk/*` branch has unpushed commits (`TEARDOWN_DIRTY`, override with `--force` in the preview). Remote branches/PRs untouched. If you renamed the folder, run `efk daemon status` first (the service is named after the folder). |
+| `uninstall [--force] [--confirm T [--quote Q]]` | Like `reset`, but also deletes `.factory/` and `.worktrees/` entirely and strips EFK's own `.gitignore` block. Leaves the `efk` binary (`~/.local/bin/efk`) in place. |
 | `ask "<request>" [--id ID]` | Queue a planning task for the `PLAN` role. The daemon runs the planner in the repo root; the `plan.md` it writes to its artifacts dir becomes a **draft** plan (`plan_added`). Nothing runs until a human runs `efk plan approve`. |
 | `plan approve <id> --confirm T [--quote Q]` / `plan reject <id>` | Human decision on a draft plan (listed in `efk pending` as `plan:<id>`). Approval records `plan_approved` and queues the tasks. Workers get `WORKER_FORBIDDEN`. |
 | `improve list \| propose <spec.json> \| run [<id>] \| promote <id> --confirm T \| revert <id>` | Improve loop. A candidate (`{"role","prompt","skills"}` only) changes one role's prompt and skills. `run` replays up to `improve.shadow_tasks` recorded tasks of that role in throwaway worktrees with the incumbent and the candidate (same harness), runs the gates on each, and has the reviewer pick A or B blind (`eval_recorded` per task). With ≥ `improve.min_wins` wins, more wins than losses, and no more gate failures, it records `candidate_promoted` (auto when `improve.auto_promote`; otherwise listed in `efk pending`). `run` also proposes an interview question for any `blocked_human` reason seen twice; questions always need a human yes. `revert` records `candidate_reverted` and restores the previous candidate. Promotions never change efk.yaml or the applied config. |
@@ -110,6 +112,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `MCP_CALL_FAILED` | The MCP server dropped or rejected the call; rerun with the server's own logs. |
 | `MCP_CONNECT_FAILED` | Check the kit entry's kernel_mcp command is installed and on PATH, and its OAuth secret is set. |
 | `MCP_TOOL_ERROR` | The tool reported an error; read its message and fix the arguments or account state. |
+| `NOT_INITIALIZED` | Nothing to remove: no factory dir here. Pass --dir if it lives elsewhere. |
 | `PACK_NOT_AVAILABLE` | That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them). |
 | `PLAN_EXISTS` | Plan ids are unique; give the new plan another id (`id:` line or file name). |
 | `PLAN_INVALID` | Fix the plan file: one `## [id:] title` heading per task (or YAML {id, tasks: [{id, role, description}]}); roles must exist in the applied config. |
@@ -131,6 +134,10 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `STATE_VERSION_CONFLICT` | Re-read the board and retry. |
 | `TASK_NOT_CLAIMED` | The run's claim is gone (expired, requeued or already submitted); stop and let efk next start a fresh run. |
 | `TASK_NOT_FOUND` | Use a task id from `efk board`. |
+| `TEARDOWN_DIRTY` | Push, merge or copy it, or rerun the preview with --force to discard it. |
+| `TEARDOWN_FAILED` | Teardown stopped partway; fix the named step and rerun the same command (finished steps are skipped). |
+| `TEARDOWN_NOT_ROOT` | Run from the repository root (where .factory/ and .worktrees/ live). |
+| `TEARDOWN_STALE` | Run `efk reset` / `efk uninstall` again for a fresh preview and code. |
 | `UNKNOWN_VERB` | Run `efk --help` for the list of verbs. |
 | `USAGE` | Run `efk <verb> --help`. |
 | `VERIFY_FROM_WORKER` | Run efk verify from the supervisor or a human terminal, not from a worker run. |
