@@ -272,7 +272,7 @@ func prCreateExec(ctx context.Context, _ string, raw json.RawMessage, _ effect.E
 			return nil, err
 		}
 	}
-	out, stderr, code, err := gh(ctx, "pr", "create", "--repo", p.Repo, "--head", p.Head, "--base", p.Base, "--title", p.Title, "--body", p.Body, "--draft")
+	out, stderr, code, err := gh(ctx, "pr", "create", "--repo", p.Repo, "--head", p.Head, "--base", p.Base, "--title", p.Title, "--body", p.Body)
 	if err != nil {
 		return nil, err
 	}

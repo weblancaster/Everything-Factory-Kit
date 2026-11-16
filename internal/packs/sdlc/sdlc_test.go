@@ -118,7 +118,7 @@ func TestPRCreate(t *testing.T) {
 		t.Fatal(string(out), err)
 	}
 	argv, _ := os.ReadFile(rec + ".argv")
-	if string(argv) != "pr\ncreate\n--repo\no/r\n--head\nf\n--base\nmain\n--title\nT\n--body\nB\n--draft\n" {
+	if string(argv) != "pr\ncreate\n--repo\no/r\n--head\nf\n--base\nmain\n--title\nT\n--body\nB\n" {
 		t.Fatalf("%q", argv)
 	}
 }

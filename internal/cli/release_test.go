@@ -254,3 +254,38 @@ func TestReleaseRefusesBaseAndRedChecks(t *testing.T) {
 		}
 	})
 }
+
+// A worker that only names a branch: release pushes it (ambient git) and opens the PR via the
+// gh.pr_create effect, then merges that PR. No GH token anywhere.
+func TestReleaseOpensPRFromBranch(t *testing.T) {
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n"+sdlcCfg+"  base_branches: [main]\n")
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("release", Release(reg, sdlc.PRGates{}))
+	remote := t.TempDir()
+	gitT(t, "init", "-q", "--bare", remote)
+	gitT(t, "remote", "add", "origin", remote)
+	gitT(t, "checkout", "-q", "-b", "efk/t1")
+	head := commitAll(t)
+	seedClaimTier(t, "tok-1", "AUTO")
+	writeResult(t, "r1", `{"summary":"Add thing","branch":"efk/t1"}`)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+		t.Fatal(e)
+	}
+	t.Setenv("EFK_WORKER_TOKEN", "")
+	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	rec := fakeGHBin(t, `if [ "$2" = create ]; then echo https://github.com/o/r/pull/42; fi; exit 0`)
+	c, out, e := run(t, nil, "release", "t1")
+	if c != 0 || task(t, "t1").Status != board.StatusReleased {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if got := gitT(t, "--git-dir", remote, "rev-parse", "refs/heads/efk/t1"); got != head {
+		t.Fatalf("pushed %s want %s", got, head)
+	}
+	r, _ := os.ReadFile(rec)
+	if !strings.Contains(string(r), "create\n--repo\no/r\n--head\nefk/t1\n--base\nmain") || !strings.Contains(string(r), "merge\n42\n") || strings.Contains(string(r), "GH_TOKEN=") {
+		t.Fatal(string(r))
+	}
+}

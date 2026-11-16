@@ -16,6 +16,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
@@ -116,8 +117,16 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			if err != nil {
 				return err
 			}
+			if (r.PR == nil || r.PR.Number == 0) && r.Branch != "" {
+				// The worker only committed: EFK pushes its branch and opens the PR (gh.pr_create).
+				pr, err := e.openPR(ctx, s, reg, pol, factsNow, m, t, r, eff)
+				if err != nil {
+					return err
+				}
+				r.PR = pr
+			}
 			if r.PR == nil || r.PR.Number == 0 || r.PR.Repo == "" {
-				return efkerr.New("RESULT_NO_PR", "result.json of run "+t.RunID+" names no pr {repo, number}")
+				return efkerr.New("RESULT_NO_PR", "result.json of run "+t.RunID+" names no branch and no pr {repo, number}")
 			}
 			if t.VerifiedSHA == "" {
 				return efkerr.New("HEAD_MOVED", "task "+id+" has no verified_sha; re-verify it")
@@ -160,6 +169,69 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		ef := nb.Effects[effectID]
 		return writeJSON(out, map[string]any{"task_id": id, "effect_id": effectID, "status": ef.Status, "task_status": nb.Tasks[id].Status})
 	}
+}
+
+// openPR pushes the worker's verified branch and opens its PR through the gh.pr_create effect
+// (no task binding, so its execution does not release the task). Idempotent per attempt: a PR
+// already opened for this attempt is reused.
+func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry, pol *policy.Engine, facts effect.FactsFn,
+	m store.Meta, t *board.Task, r Result, eff *config.Config) (*PRRef, error) {
+	if len(eff.SDLC.Repos) == 0 || len(eff.SDLC.BaseBranches) == 0 {
+		return nil, efkerr.New("REPO_NOT_ALLOWED", "applied sdlc.repos / sdlc.base_branches are empty; set them in efk.yaml and `efk apply`")
+	}
+	repo, base := eff.SDLC.Repos[0], eff.SDLC.BaseBranches[0]
+	b, err := s.Board(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id := fmt.Sprintf("pr-%s-a%d", t.TaskID, t.Attempt)
+	for n := 2; b.Effects[id] != nil && b.Effects[id].Status == board.EffectFailed; n++ {
+		id = fmt.Sprintf("pr-%s-a%d-r%d", t.TaskID, t.Attempt, n)
+	}
+	if b.Effects[id] == nil {
+		title := r.Summary
+		if title == "" {
+			title = "efk: " + t.TaskID
+		}
+		if i := strings.IndexByte(title, '\n'); i >= 0 {
+			title = title[:i]
+		}
+		ws := t.Workspace
+		if ws == "" {
+			ws, _ = filepath.Abs(".")
+		}
+		params, _ := json.Marshal(sdlc.PRCreateParams{Repo: repo, Head: r.Branch, Base: base, Title: title,
+			Body:      r.Summary + "\n\n---\nOpened by EFK for task " + t.TaskID + " (verified " + t.VerifiedSHA + ").",
+			Workspace: ws, HeadSHA: t.VerifiedSHA})
+		v, err := effect.Propose(ctx, s, reg, pol, facts, m, policy.Proposal{EffectID: id, Kind: sdlc.PRCreateKind, Params: params})
+		if err != nil {
+			return nil, err
+		}
+		if !v.Allow {
+			return nil, efkerr.New("POLICY_DENIED", id+": "+strings.Join(v.Reasons, "; "))
+		}
+	}
+	if b.Effects[id] == nil || b.Effects[id].Status != board.EffectExecuted {
+		if err := effect.Execute(ctx, s, reg, pol, facts, m, id); err != nil {
+			return nil, err
+		}
+	}
+	var o struct {
+		Number int `json:"number"`
+	}
+	if err := eventlog.ReadFrom(ctx, filepath.Join(filepath.Clean(e.dir), "events.jsonl"), 0, "", 0, func(ev eventlog.Event, _ int64) error {
+		var d eventlog.EffectData
+		if ev.Type == "effect_executed" && json.Unmarshal(ev.Data, &d) == nil && d.EffectID == id {
+			_ = json.Unmarshal(d.Outcome, &o)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if o.Number == 0 {
+		return nil, efkerr.New("EFFECT_FAILED", id+": gh.pr_create returned no PR number")
+	}
+	return &PRRef{Repo: repo, Number: o.Number, HeadSHA: t.VerifiedSHA}, nil
 }
 
 // prBase reads the PR's current base branch under EFK's ambient gh login (read-only gh pr view).
