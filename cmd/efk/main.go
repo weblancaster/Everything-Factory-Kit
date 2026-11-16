@@ -19,5 +19,12 @@ func main() {
 	cli.Register("approvals", cli.Approvals)
 	cli.Register("next", cli.Next(effects))
 	cli.Register("runs", cli.Runs)
+	cli.Register("submit", cli.Submit)
+	cli.Register("verify", cli.Verify(effects))
+	cli.Register("requeue", cli.TaskVerb("requeue"))
+	cli.Register("unblock", cli.TaskVerb("unblock"))
+	cli.Register("cancel", cli.TaskVerb("cancel"))
+	cli.Register("board", cli.Board)
+	cli.Register("sweep", cli.Sweep)
 	os.Exit(cli.Run(os.Args, os.Stdout, os.Stderr))
 }

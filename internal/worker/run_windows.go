@@ -19,3 +19,12 @@ func killGroup(pid int, _ bool) {
 		_ = p.Kill()
 	}
 }
+
+// GroupAlive is unknown on windows; the sweep treats recorded workers as alive and never kills them.
+func GroupAlive(int) bool { return true }
+
+// KillGroup is a no-op on windows (no recorded pgid semantics).
+func KillGroup(int) {}
+
+// FreeMB is unknown on windows (-1): DISK_LOW is not enforced there.
+func FreeMB(string) int64 { return -1 }

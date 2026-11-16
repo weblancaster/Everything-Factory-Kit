@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -74,6 +73,11 @@ func Next(reg *effect.Registry) VerbFunc {
 				if !slices.Contains(r.EnvAllow, need) {
 					return efkerr.New("WORKER_ENV_MISSING", fmt.Sprintf("roles.%s.env_allow must include %s for harness %s", *role, need, r.Harness))
 				}
+			}
+		}
+		if min := int64(eff.Limits.MinFreeDiskMB); min > 0 {
+			if free := worker.FreeMB(e.dir); free >= 0 && free < min {
+				return efkerr.New("DISK_LOW", fmt.Sprintf("%d MB free under %s, limits.min_free_disk_mb is %d", free, e.dir, min))
 			}
 		}
 		root, err := filepath.Abs(".")
@@ -194,9 +198,13 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, runID, 
 	defer func() { _ = logf.Close() }()
 	spec.Log = logf
 	spec.OnStart = func(pgid int) {
-		_ = os.WriteFile(filepath.Join(runDir, "pgid"), []byte(strconv.Itoa(pgid)), 0o600)
+		_ = os.WriteFile(filepath.Join(runDir, "pgid"), worker.PgidRecord(pgid), 0o600)
 	}
-	return worker.Run(ctx, spec)
+	res, err := worker.Run(ctx, spec)
+	// Run SIGKILLs the group before returning, so the pgid is now free for reuse: drop the file
+	// so `efk sweep` never signals a recycled pgid. It survives only if efk next is SIGKILLed.
+	_ = os.Remove(filepath.Join(runDir, "pgid"))
+	return res, err
 }
 
 // resolve looks argv[0] up on the worker's PATH (exec uses the parent's PATH otherwise). Relative

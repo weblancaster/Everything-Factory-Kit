@@ -64,6 +64,8 @@ type RunData struct {
 	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
 	// MaxAttempts is copied from the applied config on verified_fail so replay never depends on today's config (M4).
 	MaxAttempts int `json:"max_attempts,omitempty"`
+	// VerifiedSHA is the workspace commit the gates ran against (verified_pass, M5); release merges exactly this.
+	VerifiedSHA string `json:"verified_sha,omitempty"`
 }
 
 type KitData struct {
