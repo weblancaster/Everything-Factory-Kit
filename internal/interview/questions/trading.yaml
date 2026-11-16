@@ -1,0 +1,21 @@
+pack: trading
+milestone: M8
+questions:
+  - id: trading.capital
+    kind: text
+    field: pack.capital
+    text: "How much paper capital should it start with (e.g. 10000 USD)?"
+  - id: trading.risk
+    kind: text
+    choices: [low, medium, high]
+    field: pack.risk
+    text: "Risk tolerance: low, medium or high?"
+  - id: trading.symbols
+    kind: text
+    field: pack.symbols
+    text: "Which symbols or markets (comma separated)?"
+  - id: trading.hours
+    kind: text
+    field: pack.hours
+    optional: true
+    text: "Trading hours (e.g. US regular session)?"

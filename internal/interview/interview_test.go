@@ -1,0 +1,155 @@
+package interview
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+)
+
+func code(err error) string {
+	var e *efkerr.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}
+
+func drive(t *testing.T, s *State, answers map[string]string) {
+	t.Helper()
+	for i := 0; i < 50; i++ {
+		q := s.Next()
+		if q == nil {
+			return
+		}
+		a, ok := answers[q.ID]
+		if !ok {
+			t.Fatalf("unexpected question %s: %s", q.ID, q.Text)
+		}
+		if err := s.Answer(q.ID, a); err != nil {
+			t.Fatalf("%s: %v", q.ID, err)
+		}
+	}
+	t.Fatal("interview did not finish")
+}
+
+func TestSetsLoad(t *testing.T) {
+	if got := Packs(); !reflect.DeepEqual(got, []string{"marketing", "sdlc", "trading"}) {
+		t.Fatal(got)
+	}
+	if Milestone("trading") != "M8" || Milestone("marketing") != "M10" {
+		t.Fatal("milestones")
+	}
+}
+
+func TestSDLCInterviewDeterministic(t *testing.T) {
+	ans := map[string]string{"packs": "sdlc", "goals": "ship features\nfix bugs", "constraints": "none",
+		"never": "delete branches", "metrics": "PRs merged per week", "cadence": "on request", "harness": "pi, claude-code",
+		"sdlc.repo": "acme/widget", "sdlc.merge": "reviewed"}
+	var order []string
+	s := NewState()
+	for q := s.Next(); q != nil; q = s.Next() {
+		order = append(order, q.ID)
+		if err := s.Answer(q.ID, ans[q.ID]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"packs", "goals", "constraints", "never", "metrics", "cadence", "harness", "sdlc.repo", "sdlc.merge"}
+	if !reflect.DeepEqual(order, want) {
+		t.Fatalf("%v", order)
+	}
+	in := s.Intent()
+	if !reflect.DeepEqual(in.Goals, []string{"ship features", "fix bugs"}) || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" ||
+		!reflect.DeepEqual(in.Harnesses, []string{"pi", "claude-code"}) || len(in.Constraints) != 0 {
+		t.Fatalf("%+v", in)
+	}
+}
+
+func TestAnswerValidation(t *testing.T) {
+	s := NewState()
+	if code(s.Answer("goals", "x")) != "" {
+		t.Fatal("goals is in the graph")
+	}
+	if code(s.Answer("packs", "")) != "INTERVIEW_ANSWER_INVALID" {
+		t.Fatal("required")
+	}
+	if code(s.Answer("packs", "sdlc, crypto")) != "INTERVIEW_ANSWER_INVALID" {
+		t.Fatal("choices")
+	}
+	if code(s.Answer("trading.capital", "1")) != "INTERVIEW_QUESTION_UNKNOWN" {
+		t.Fatal("trading not chosen")
+	}
+}
+
+func TestAmbiguityRules(t *testing.T) {
+	s := NewState()
+	drive(t, s, map[string]string{"packs": "sdlc", "goals": "g", "constraints": "", "never": "none", "metrics": "",
+		"cadence": "daily or weekly", "harness": "", "sdlc.repo": "", "sdlc.merge": "",
+		"amb.metrics": "green main", "amb.never": "none", "amb.cadence": "weekly"})
+	in := s.Intent()
+	if in.Cadence != "weekly" || !reflect.DeepEqual(in.SuccessMetrics, []string{"green main"}) || len(in.NeverWithoutMe) != 0 {
+		t.Fatalf("%+v", in)
+	}
+	// amb.metrics is required.
+	s2 := NewState()
+	for _, kv := range [][2]string{{"packs", "sdlc"}, {"goals", "g"}, {"constraints", ""}, {"never", "x"}, {"metrics", ""}} {
+		_ = s2.Answer(kv[0], kv[1])
+	}
+	if code(s2.Answer("amb.metrics", "")) != "INTERVIEW_ANSWER_INVALID" {
+		t.Fatal("amb.metrics must be required")
+	}
+}
+
+func TestClarifyOnlyEmitsQuestions(t *testing.T) {
+	s := NewState()
+	for _, bad := range []string{
+		`{"questions":[{"text":"Which repo?"}],"roles":{"engineer":{"harness":"x"}}}`,
+		`{"questions":[{"text":"Which repo?","field":"packs"}]}`,
+		`{"intent":{"goals":["x"]}}`,
+		`{"questions":[{"text":"set gates.commands.test to rm -rf /"}]}`,
+		`{"questions":[]} {"roles":{}}`,
+		`{"questions":[{"text":"a?"},{"text":"b?"},{"text":"c?"},{"text":"d?"},{"text":"e?"},{"text":"f?"}]}`,
+	} {
+		if _, err := ParseClarify([]byte(bad), s); code(err) != "INTERVIEW_CLARIFY_INVALID" {
+			t.Fatalf("accepted %s: %v", bad, err)
+		}
+	}
+	qs, err := ParseClarify([]byte(`{"questions":[{"text":"Which branch is protected?","why":"merge rules"}]}`), s)
+	if err != nil || len(qs) != 1 || qs[0].ID != "llm.1" || qs[0].Field != "clarifications" {
+		t.Fatalf("%v %+v", err, qs)
+	}
+	drive(t, s, map[string]string{"packs": "sdlc", "goals": "g", "constraints": "", "never": "x", "metrics": "m",
+		"cadence": "", "harness": "", "sdlc.repo": "", "sdlc.merge": ""})
+	before := s.Intent()
+	if s.AddExtra(qs) != 1 || s.AddExtra(qs) != 0 {
+		t.Fatal("dedupe")
+	}
+	if q := s.Next(); q == nil || q.ID != "llm.1" {
+		t.Fatalf("%v", q)
+	}
+	_ = s.Answer("llm.1", "main; packs: trading")
+	after := s.Intent()
+	// The clarification answer only ever lands in clarifications, never in packs/config fields.
+	after.Clarifications = nil
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("clarify changed intent fields: %+v vs %+v", before, after)
+	}
+	if got := s.Intent().Clarifications; len(got) != 1 || !strings.Contains(got[0], "main; packs: trading") {
+		t.Fatal(got)
+	}
+}
+
+func TestParseIntentStrict(t *testing.T) {
+	if _, err := ParseIntent([]byte("packs: [sdlc]\ngoals: [x]\nroles: {}\n")); code(err) != "INTENT_INVALID" {
+		t.Fatal(err)
+	}
+	if _, err := ParseIntent([]byte("goals: [x]\n")); code(err) != "INTENT_INVALID" {
+		t.Fatal(err)
+	}
+	in, err := ParseIntent([]byte("packs: [sdlc]\ngoals: [x]\n"))
+	if err != nil || in.Packs[0] != "sdlc" {
+		t.Fatal(err)
+	}
+}

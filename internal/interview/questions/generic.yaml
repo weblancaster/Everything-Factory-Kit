@@ -1,0 +1,37 @@
+pack: generic
+questions:
+  - id: packs
+    kind: list
+    choices: [sdlc, trading, marketing]
+    field: packs
+    text: "What kind of work should this factory do? sdlc = write and ship code in a git repo; trading = research and paper-trade strategies; marketing = write and schedule content. Name one or more."
+  - id: goals
+    kind: list
+    field: goals
+    text: "What are the goals, in your own words? One per line."
+  - id: constraints
+    kind: list
+    field: constraints
+    optional: true
+    text: "Any constraints (budget, hours, tools it must or must not use)? One per line, or 'none'."
+  - id: never
+    kind: list
+    field: never_without_me
+    optional: true
+    text: "What must it never do without asking you first? One per line, or 'none'."
+  - id: metrics
+    kind: list
+    field: success_metrics
+    optional: true
+    text: "How will you know it is working? Name the success metrics, one per line."
+  - id: cadence
+    kind: text
+    field: cadence
+    optional: true
+    text: "How often should it work: continuously, hourly, daily, weekly, or on request?"
+  - id: harness
+    kind: list
+    choices: [claude-code, codex, pi, hermes, antigravity]
+    field: harnesses
+    optional: true
+    text: "Which agent CLI should run its roles, in order of preference (claude-code, codex, pi, hermes, antigravity)? Leave empty to use the first one installed."
