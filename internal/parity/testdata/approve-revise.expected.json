@@ -1,0 +1,15 @@
+{
+  "tasks": {
+    "p1.build": {
+      "status": "verified_fail",
+      "attempt": 1,
+      "last_error": "GATE_FAILED"
+    }
+  },
+  "plans": {
+    "p1": {
+      "status": "draft",
+      "sha256": "bbb"
+    }
+  }
+}

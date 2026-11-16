@@ -1,8 +1,15 @@
 {
   "tasks": {
-    "s3-fail-loop.build": "blocked_human"
+    "s3-fail-loop.build": {
+      "status": "blocked_human",
+      "attempt": 2,
+      "last_error": ""
+    }
   },
   "plans": {
-    "s3-fail-loop": "approved"
+    "s3-fail-loop": {
+      "status": "approved",
+      "sha256": ""
+    }
   }
 }
