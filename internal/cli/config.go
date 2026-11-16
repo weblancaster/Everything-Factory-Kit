@@ -37,9 +37,18 @@ type cfgEnv struct {
 }
 
 func (e *cfgEnv) flags(fs *flag.FlagSet) {
-	fs.StringVar(&e.dir, "dir", ".factory", "factory state dir")
+	d := ".factory"
+	if v := os.Getenv("EFK_DIR"); v != "" { // set for workers, whose cwd is their workspace
+		d = v
+	}
+	fs.StringVar(&e.dir, "dir", d, "factory state dir")
 	fs.StringVar(&e.path, "config", "", "config file (default <dir>/efk.yaml)")
 	fs.Var(&e.sets, "set", "operational override key=value (repeatable)")
+}
+
+func (e *cfgEnv) absDir() string {
+	d, _ := filepath.Abs(filepath.Clean(e.dir))
+	return d
 }
 
 func (e *cfgEnv) file() string {

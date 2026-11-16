@@ -47,7 +47,8 @@ Work only in {{.Workspace}}.
   {"summary": "<what you did>", "artifacts": ["<paths relative to the workspace>"], "effects": [{"kind": "<effect kind>", "params": {}}]}
   ```
 
-- `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
+{{if .Branch}}- Commit your work on branch {{.Branch}} in the workspace. Do not push: EFK pushes it and opens the PR after its own gates pass. Add `"branch": "{{.Branch}}"` to result.json.
+{{end}}- `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
 - If your tool shows token usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
 - Notes go in progress.md (never shown to the verifier).
 {{- if .Checks}}

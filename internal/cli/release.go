@@ -117,6 +117,12 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			if err != nil {
 				return err
 			}
+			if (r.PR == nil || r.PR.Number == 0) && r.Branch == "" && t.Workspace != "" {
+				// Daemon worktrees sit on efk/<task>: that branch is the worker's.
+				if br := gitOutIn(t.Workspace, "symbolic-ref", "--short", "HEAD"); strings.HasPrefix(br, "efk/") {
+					r.Branch = br
+				}
+			}
 			if (r.PR == nil || r.PR.Number == 0) && r.Branch != "" {
 				// The worker only committed: EFK pushes its branch and opens the PR (gh.pr_create).
 				pr, err := e.openPR(ctx, s, reg, pol, factsNow, m, t, r, eff)

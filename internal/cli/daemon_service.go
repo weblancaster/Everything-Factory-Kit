@@ -1,0 +1,157 @@
+package cli
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	htmltmpl "html/template"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"text/template"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
+)
+
+// serviceRunner runs launchctl/systemctl; tests swap it (never touch the real service manager).
+var serviceRunner = func(name string, args ...string) error {
+	b, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, bytes.TrimSpace(b))
+	}
+	return nil
+}
+
+var serviceOS = runtime.GOOS
+
+const launchdPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{{.Label}}</string>
+  <key>ProgramArguments</key><array><string>{{.Bin}}</string><string>daemon</string><string>--dir</string><string>{{.Dir}}</string></array>
+  <key>WorkingDirectory</key><string>{{.Root}}</string>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{{.Path}}</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>{{.Log}}</string>
+  <key>StandardErrorPath</key><string>{{.Log}}</string>
+</dict></plist>
+`
+
+const systemdUnit = `[Unit]
+Description=EFK factory daemon ({{.Root}})
+
+[Service]
+WorkingDirectory={{.Root}}
+Environment=PATH={{.Path}}
+ExecStart={{.Bin}} daemon --dir {{.Dir}}
+Restart=on-failure
+StandardOutput=append:{{.Log}}
+StandardError=append:{{.Log}}
+
+[Install]
+WantedBy=default.target
+`
+
+type serviceSpec struct{ Label, Bin, Dir, Root, Path, Log, File string }
+
+// daemonService implements `efk daemon install|uninstall|status`: a per-user launchd agent
+// (macOS) or systemd --user unit (Linux) running `efk daemon` in this repo, as the current user
+// (so it uses the same ambient gh/git login).
+func daemonService(args []string, out, errw io.Writer) error {
+	fs := flag.NewFlagSet("daemon "+args[0], flag.ContinueOnError)
+	fs.SetOutput(errw)
+	dir := dirFlag(fs)
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+		return efkerr.New("USAGE", "efk daemon install|uninstall|status [--dir D]")
+	}
+	if os.Getenv("EFK_WORKER_TOKEN") != "" {
+		return efkerr.New("WORKER_FORBIDDEN", "workers cannot manage the daemon service")
+	}
+	sp, err := serviceFor(*dir)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "status":
+		_, err := os.Stat(sp.File)
+		return writeJSON(out, map[string]any{"installed": err == nil, "file": sp.File, "label": sp.Label})
+	case "uninstall":
+		if serviceOS == "darwin" {
+			_ = serviceRunner("launchctl", "unload", sp.File)
+		} else {
+			_ = serviceRunner("systemctl", "--user", "disable", "--now", sp.Label+".service")
+		}
+		if err := os.Remove(sp.File); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return writeJSON(out, map[string]any{"uninstalled": sp.File})
+	}
+	if _, err := os.Stat(filepath.Join(sp.Dir, "efk.yaml")); err != nil {
+		return efkerr.New("CONFIG_NOT_FOUND", "no "+filepath.Join(sp.Dir, "efk.yaml")+"; run `efk init` first")
+	}
+	tmpl := systemdUnit
+	if serviceOS == "darwin" {
+		tmpl = launchdPlist
+	}
+	var buf bytes.Buffer
+	if serviceOS == "darwin" { // plist is XML: escape paths
+		err = htmltmpl.Must(htmltmpl.New("svc").Parse(tmpl)).Execute(&buf, sp)
+	} else {
+		err = template.Must(template.New("svc").Parse(tmpl)).Execute(&buf, sp)
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(sp.File), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(sp.File, buf.Bytes(), 0o644); err != nil {
+		return err
+	}
+	if serviceOS == "darwin" {
+		_ = serviceRunner("launchctl", "unload", sp.File)
+		err = serviceRunner("launchctl", "load", "-w", sp.File)
+	} else {
+		if err = serviceRunner("systemctl", "--user", "daemon-reload"); err == nil {
+			err = serviceRunner("systemctl", "--user", "enable", "--now", sp.Label+".service")
+		}
+	}
+	if err != nil {
+		return efkerr.New("SERVICE_FAILED", err.Error())
+	}
+	return writeJSON(out, map[string]any{"installed": sp.File, "label": sp.Label, "log": sp.Log})
+}
+
+func serviceFor(dir string) (serviceSpec, error) {
+	var sp serviceSpec
+	if serviceOS != "darwin" && serviceOS != "linux" {
+		return sp, efkerr.New("SERVICE_UNSUPPORTED", "daemon install supports macOS (launchd) and Linux (systemd --user); run `efk daemon` yourself")
+	}
+	root, err := filepath.Abs(".")
+	if err != nil {
+		return sp, err
+	}
+	if sp.Dir, err = filepath.Abs(dir); err != nil {
+		return sp, err
+	}
+	if sp.Bin, err = os.Executable(); err != nil {
+		return sp, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return sp, err
+	}
+	sp.Root, sp.Path, sp.Log = root, os.Getenv("PATH"), filepath.Join(sp.Dir, "daemon.log")
+	sp.Label = "dev.efk.daemon." + plan.Slug(filepath.Base(root))
+	if serviceOS == "darwin" {
+		sp.File = filepath.Join(home, "Library", "LaunchAgents", sp.Label+".plist")
+	} else {
+		sp.File = filepath.Join(home, ".config", "systemd", "user", sp.Label+".service")
+	}
+	return sp, nil
+}
