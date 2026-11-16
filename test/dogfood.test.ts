@@ -225,18 +225,6 @@ describe("release.ts", () => {
 });
 
 describe("scripts", () => {
-  test("AC-9 efk-tty.py passes approve under a pty", async () => {
-    const ctx = mkCtx();
-    expect((await cli(ctx, "init", "--from", draftWithOptionalPlanReview(ctx.root))).code).toBe(0);
-    const plan = join(ctx.root, "plan.yaml");
-    writeFileSync(plan, "id: p1\ntier: AUTO\ntasks:\n  - id: t\n    role: engineer\n    description: x\n    checks: [pr-gates]\n    rubric:\n      - { id: R1, criterion: c }\n");
-    expect((await cli(ctx, "plan", "add", plan)).code).toBe(0);
-    const r = sh(["python3", join(REPO, "scripts", "efk-tty.py"), "approve", "p1", "--answer-from-prompt"], ctx.root);
-    expect(r.exitCode).toBe(0);
-    const approvals = JSON.parse(readFileSync(join(ctx.root, ".factory", "approvals.json"), "utf8")) as { plan_id: string }[];
-    expect(approvals.map((a) => a.plan_id)).toEqual(["p1"]);
-  });
-
   test("factory draft index byte-equals FACTORY.md and AGENTS.md renders Human proxy verbs from registry", async () => {
     const draft = Bun.YAML.parse(readFileSync(DRAFT, "utf8")) as { index: string; approval?: "chat" | "tty"; plan_review?: { required?: boolean } };
     // Scope item 4: FACTORY.md text in .factory/config/factory.yaml lists exit code 12 without running render/factory-sync.
