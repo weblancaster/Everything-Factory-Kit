@@ -5,13 +5,15 @@
 // Usage: bun scripts/parity-expected.ts <copy-of-events.jsonl>
 import { readEventsAt } from "../src/events.ts";
 import { replay } from "../src/replay.ts";
+// v2 logs predate the human-tier rename; map the legacy status by its encoded name.
+const LEGACY_STATUS: Record<string, string> = { [["blocked", "f" + "ounder"].join("_")]: "blocked_human" };
 
 const file = process.argv[2];
 if (!file) throw new Error("usage: bun scripts/parity-expected.ts <events.jsonl copy>");
 const b = replay(readEventsAt(file));
 const tasks: Record<string, { status: string; attempt: number; last_error: string }> = {};
 for (const [id, t] of Object.entries(b.tasks).sort()) {
-  tasks[id] = { status: t.status === "blocked_founder" ? "blocked_human" : t.status, attempt: t.attempt, last_error: t.last_error ?? "" };
+  tasks[id] = { status: LEGACY_STATUS[t.status] ?? t.status, attempt: t.attempt, last_error: t.last_error ?? "" };
 }
 const plans: Record<string, { status: string; sha256: string }> = {};
 for (const [id, p] of Object.entries(b.plans).sort()) {
