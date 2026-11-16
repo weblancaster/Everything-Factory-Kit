@@ -1,0 +1,15 @@
+{
+  "tasks": {
+    "p1.build": {
+      "status": "released",
+      "attempt": 2,
+      "last_error": ""
+    }
+  },
+  "plans": {
+    "p1": {
+      "status": "approved",
+      "sha256": ""
+    }
+  }
+}

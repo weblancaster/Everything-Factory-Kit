@@ -1,0 +1,24 @@
+{
+  "tasks": {
+    "s1-doctor-root.build": {
+      "status": "released",
+      "attempt": 1,
+      "last_error": ""
+    },
+    "s2-run-telemetry.build": {
+      "status": "released",
+      "attempt": 1,
+      "last_error": ""
+    }
+  },
+  "plans": {
+    "s1-doctor-root": {
+      "status": "approved",
+      "sha256": ""
+    },
+    "s2-run-telemetry": {
+      "status": "approved",
+      "sha256": ""
+    }
+  }
+}
