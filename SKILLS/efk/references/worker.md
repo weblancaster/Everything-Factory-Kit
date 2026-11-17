@@ -8,11 +8,12 @@ You were started by EFK with a capsule (task, role, workspace, where to write re
 - Write result.json at the path the capsule gives:
 
   ```json
-  {"summary": "<what you did>", "artifacts": ["<paths relative to the workspace>"], "effects": [{"kind": "<effect kind>", "params": {}}], "branch": "<branch>"}
+  {"title": "<type(scope): description>", "summary": "<what changed and why, 1-5 lines>", "artifacts": ["<paths relative to the workspace>"], "effects": [{"kind": "<effect kind>", "params": {}}], "branch": "<branch>"}
   ```
 
 - `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
 - If your tool shows usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
+- `title` is the PR title: Conventional Commits (`feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert`, optional scope, optional `!`), one line, at most 72 characters. `summary` briefly says what changed and why.
 - Notes go in progress.md (never shown to the verifier).
 - EFK runs the gates (`gates.commands`), not you. Running tests yourself to check your work is fine; passing is decided by EFK.
 - If the task conflicts with the capsule's Intent or Lessons, say so in the result.json summary; do not silently pick one.

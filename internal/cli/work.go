@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -24,7 +25,9 @@ import (
 
 // Result is what a worker writes to $EFK_RUN_DIR/result.json before `efk submit`.
 type Result struct {
-	Summary   string   `json:"summary"`
+	Summary string `json:"summary"`
+	// Title is the optional conventional-commit PR title (<type>(<scope>): <desc>, <= 72 chars).
+	Title     string   `json:"title,omitempty"`
 	Artifacts []string `json:"artifacts,omitempty"`
 	PR        *PRRef   `json:"pr,omitempty"`
 	// Branch is the local branch (in the workspace) holding the worker's commits. EFK pushes it
@@ -323,7 +326,7 @@ var taskVerbs = map[string]struct {
 }{
 	"requeue": {"requeued", []string{board.StatusVerifiedFail, board.StatusBlocked}, false},
 	"unblock": {"unblocked", []string{board.StatusBlocked, board.StatusBlockedHuman}, true},
-	"cancel":  {"task_cancelled", []string{board.StatusQueued, board.StatusClaimed, board.StatusSubmitted, board.StatusVerifiedFail, board.StatusBlocked, board.StatusBlockedHuman}, true},
+	"cancel":  {"task_cancelled", []string{board.StatusQueued, board.StatusClaimed, board.StatusSubmitted, board.StatusVerifiedPass, board.StatusVerifiedFail, board.StatusBlocked, board.StatusBlockedHuman}, true},
 }
 
 // TaskVerb implements `efk requeue|unblock|cancel <task> [--reason R]`.
@@ -355,8 +358,26 @@ func TaskVerb(name string) VerbFunc {
 			if !slices.Contains(v.from, t.Status) {
 				return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s; %s needs one of %s", id, t.Status, name, strings.Join(v.from, ", ")))
 			}
-			_, err := tx.Emit(v.event, eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: t.RunID}})
-			return err
+			if _, err := tx.Emit(v.event, eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: t.RunID}}); err != nil {
+				return err
+			}
+			if name != "cancel" {
+				return nil
+			}
+			// A cancelled task leaves nothing approvable behind: deny its open effects.
+			var open []string
+			for eid, ef := range tx.Board.Effects {
+				if ef.TaskID == id && (ef.Status == board.EffectProposed || (ef.Status == board.EffectApproved && !ef.Attempting)) {
+					open = append(open, eid)
+				}
+			}
+			sort.Strings(open)
+			for _, eid := range open {
+				if _, err := tx.Emit("effect_denied", eventlog.EffectData{EffectID: eid, Reasons: []string{"task " + id + " cancelled"}}); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 		if err != nil {
 			return err

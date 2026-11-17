@@ -64,6 +64,8 @@ type Task struct {
 	// VerifiedSHA is the commit the gates passed on (verified_pass); release merges exactly this.
 	VerifiedSHA string `json:"verified_sha,omitempty"`
 	LastError   string `json:"last_error,omitempty"`
+	// LastMessage is the human-readable detail of the last error_code (e.g. which PR conflicts).
+	LastMessage string `json:"last_message,omitempty"`
 	// WorkerTokenSHA256 identifies the current run's worker credential (set on claimed).
 	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
 }

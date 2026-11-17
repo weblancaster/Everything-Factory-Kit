@@ -22,7 +22,7 @@ func fakeGH(t *testing.T, code int, stderr, stdout string) string {
 	t.Helper()
 	bin := t.TempDir()
 	rec := filepath.Join(bin, "rec")
-	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
+	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup,mergeable,state ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(sh), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -125,6 +125,9 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `PLAN_ROLE_MISSING` | Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`. |
 | `POLICY_DENIED` | The effect broke a policy limit. Read the reasons; change the proposal, not the policy. |
 | `RECONCILE_MISMATCH` | The PR was merged at another head or closed; inspect it on GitHub, then requeue or cancel the task. |
+| `PR_CLOSED` | Reopen the PR and efk unblock <task>, or efk cancel <task>. |
+| `PR_CONFLICT` | Rebase/redo the branch (then efk unblock <task>), or efk cancel <task> and re-add it. |
+| `PR_MERGED_OUTSIDE` | The PR was merged outside EFK; efk cancel <task> (re-add it if more work is needed). |
 | `REPO_NOT_ALLOWED` | Add the repo (owner/name) to sdlc.repos in .factory/efk.yaml and have a human run efk apply. |
 | `RESULT_INVALID` | Write $EFK_RUN_DIR/result.json as {\"summary\": ..., \"artifacts\": [...], \"pr\": {...}} with no unknown fields; the task was requeued. |
 | `RESULT_NO_PR` | The worker must push its branch, open the PR and record pr {repo, number, head_sha} in result.json; requeue the task. |

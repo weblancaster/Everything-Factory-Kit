@@ -54,6 +54,7 @@ type RunData struct {
 	Model           string  `json:"model,omitempty"`
 	GateStatus      string  `json:"gate_status,omitempty"`
 	ErrorCode       string  `json:"error_code,omitempty"`
+	Message         string  `json:"message,omitempty"`
 	DurationMS      int64   `json:"duration_ms,omitempty"`
 	InputTokens     int64   `json:"input_tokens,omitempty"`
 	OutputTokens    int64   `json:"output_tokens,omitempty"`

@@ -29,6 +29,8 @@ type pendingItem struct {
 	// Review fields are set for a reviewed plan.
 	ReviewVerdict string `json:"review_verdict,omitempty"`
 	Blockers      int    `json:"blockers,omitempty"`
+	// ErrorCode is set for a blocked_human task.
+	ErrorCode string `json:"error_code,omitempty"`
 	// Self-approved effects waiting to execute are listed for visibility (no token: nothing to approve).
 	SelfApproved  bool   `json:"self_approved,omitempty"`
 	ApprovedBy    string `json:"approved_by,omitempty"`
@@ -62,6 +64,10 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 	}
 	var effects []pendingItem
 	for id, ef := range b.Effects {
+		// A parked task's merge is not approvable until a human unblocks it.
+		if t := b.Tasks[ef.TaskID]; t != nil && t.Status == board.StatusBlockedHuman {
+			continue
+		}
 		if ef.Status == board.EffectProposed && ef.NeedsYes {
 			c := []byte(id + ":" + ef.ParamsSHA256)
 			effects = append(effects, pendingItem{ID: "effect:" + id, What: "execute " + ef.Kind + " " + id, Token: approve.Token(c), content: c})
@@ -71,7 +77,28 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 	if applied != nil {
 		items = append(items, improveItems(b, applied)...)
 	}
-	return append(append(items, draftPlanItems(b, applied)...), effects...)
+	return append(append(append(items, blockedItems(b)...), draftPlanItems(b, applied)...), effects...)
+}
+
+// blockedItems lists each blocked_human task with its error code and message: the human has to
+// unblock or cancel it. No token: there is nothing to approve.
+func blockedItems(b board.Board) []pendingItem {
+	var items []pendingItem
+	for id, t := range b.Tasks {
+		if t.Status != board.StatusBlockedHuman {
+			continue
+		}
+		what := "task " + id + " is blocked_human"
+		if t.LastError != "" {
+			what += " (" + t.LastError + ")"
+		}
+		if t.LastMessage != "" {
+			what += ": " + t.LastMessage
+		}
+		items = append(items, pendingItem{ID: "task:" + id, What: what + "; efk unblock or efk cancel it", ErrorCode: t.LastError})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items
 }
 
 // selfApprovedItems lists self-approved effects not yet executed, with their justification.

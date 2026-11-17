@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -158,10 +159,30 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		}
 		// Pending CI is a wait, not a failed merge: keep the proposed effect (reused next time),
 		// execute nothing, record no effect_failed.
-		if pend, err := e.pendingChecks(ctx, s, reg, effectID); err != nil {
+		// A PR that cannot merge parks the task for the human first (a conflict must not hide
+		// behind pending CI); an unknown mergeability is a wait too.
+		pr, info, err := e.prState(ctx, s, reg, effectID)
+		if err != nil {
 			return err
-		} else if len(pend) > 0 {
-			return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: checks still running: %s", effectID, strings.Join(pend, ", ")))
+		}
+		if info != nil {
+			if code, why := parkReason(*info, pr); code != "" {
+				msg := fmt.Sprintf("%s: %s", effectID, why)
+				perr := s.Mutate(ctx, m, func(tx *store.Tx) error {
+					_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: t.RunID}, ErrorCode: code, Message: msg})
+					return err
+				})
+				if perr != nil {
+					return perr
+				}
+				return efkerr.New(code, msg)
+			}
+			if info.Mergeable == "UNKNOWN" {
+				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: PR #%d mergeability is still being computed", effectID, pr))
+			}
+			if pend := info.Pending(); len(pend) > 0 {
+				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: checks still running: %s", effectID, strings.Join(pend, ", ")))
+			}
 		}
 		if *confirm != "" {
 			a := []string{"effect:" + effectID, "--dir", e.dir, "--confirm", *confirm}
@@ -202,19 +223,17 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		id = fmt.Sprintf("pr-%s-a%d-r%d", t.TaskID, t.Attempt, n)
 	}
 	if b.Effects[id] == nil {
-		title := r.Summary
-		if title == "" {
-			title = "efk: " + t.TaskID
-		}
-		if i := strings.IndexByte(title, '\n'); i >= 0 {
-			title = title[:i]
-		}
 		ws := t.Workspace
 		if ws == "" {
 			ws, _ = filepath.Abs(".")
 		}
+		title := prTitle(r.Title, firstCommitSubject(ws, base, r.Branch), t.TaskID)
+		why := firstParagraph(taskDescription(b, e.blobs(), t))
+		if why == "" { // plan tasks have no separate title: the task id names it
+			why = t.TaskID
+		}
 		params, _ := json.Marshal(sdlc.PRCreateParams{Repo: repo, Head: r.Branch, Base: base, Title: title,
-			Body:      r.Summary + "\n\n---\nOpened by EFK for task " + t.TaskID + " (verified " + t.VerifiedSHA + ").",
+			Body:      prBody(r.Summary, why, t.TaskID, t.VerifiedSHA),
 			Workspace: ws, HeadSHA: t.VerifiedSHA})
 		v, err := effect.Propose(ctx, s, reg, pol, facts, m, policy.Proposal{EffectID: id, Kind: sdlc.PRCreateKind, Params: params})
 		if err != nil {
@@ -274,31 +293,94 @@ func AppliedExitCodes(dir string) func() map[string]string {
 	}
 }
 
-// pendingChecks lists the still-running checks of the PR bound to the merge effect (none when
-// any check has failed: that stays CHECKS_NOT_GREEN, raised by the executor).
-func (e *cfgEnv) pendingChecks(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) ([]string, error) {
+// parkReason says why a PR can no longer be merged by release (code "" when it can still try):
+// closed or merged outside EFK first, then a conflict.
+func parkReason(i sdlc.PRInfo, pr int) (code, why string) {
+	switch {
+	case i.State == "CLOSED":
+		return "PR_CLOSED", fmt.Sprintf("PR #%d is closed; reopen it and efk unblock, or efk cancel", pr)
+	case i.State == "MERGED":
+		return "PR_MERGED_OUTSIDE", fmt.Sprintf("PR #%d was merged outside EFK; efk cancel the task", pr)
+	case i.Mergeable == "CONFLICTING":
+		return "PR_CONFLICT", fmt.Sprintf("PR #%d conflicts with its base; rebase/redo the branch or efk cancel", pr)
+	}
+	return "", ""
+}
+
+// prState reads the PR bound to the merge effect (read-only gh pr view). info is nil when the
+// effect is gone or already executed, so there is nothing to check.
+func (e *cfgEnv) prState(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) (int, *sdlc.PRInfo, error) {
 	b, err := s.Board(ctx)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	ef := b.Effects[effectID]
 	if ef == nil || ef.Status == board.EffectExecuted {
-		return nil, nil
+		return 0, nil, nil
 	}
 	raw, err := reg.Blobs.Get(ef.ParamsSHA256)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	var p sdlc.MergeParams
 	if err := json.Unmarshal(raw, &p); err != nil || p.Repo == "" {
-		return nil, nil
+		return 0, nil, nil
 	}
 	if err := sdlc.AuthCheck(ctx); err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	i, err := sdlc.View(ctx, p.Repo, p.PR)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
-	return i.Pending(), nil
+	return p.PR, &i, nil
+}
+
+var conventionalTitle = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\s][^()]*\))?!?: \S.*$`)
+
+const maxTitleLen = 72
+
+func validTitle(s string) bool {
+	return len(s) <= maxTitleLen && !strings.ContainsAny(s, "\r\n") && conventionalTitle.MatchString(s)
+}
+
+// prTitle picks the PR title: the worker's title, else the first commit's subject, else
+// "chore: <task id>"; only a valid Conventional Commits title of at most 72 characters is used.
+func prTitle(resultTitle, commitSubject, taskID string) string {
+	for _, c := range []string{strings.TrimSpace(resultTitle), strings.TrimSpace(commitSubject)} {
+		if validTitle(c) {
+			return c
+		}
+	}
+	t := "chore: " + taskID
+	if len(t) > maxTitleLen {
+		t = t[:maxTitleLen]
+	}
+	return t
+}
+
+// prBody is the short what/why body plus the EFK footer.
+func prBody(summary, why, taskID, sha string) string {
+	return "## What\n\n" + strings.TrimSpace(summary) + "\n\n## Why\n\n" + why +
+		"\n\n---\nOpened by EFK for task " + taskID + " (verified " + sha + ")."
+}
+
+// firstParagraph is the text up to the first blank line, trimmed.
+func firstParagraph(s string) string {
+	s = strings.ReplaceAll(strings.TrimSpace(s), "\r\n", "\n")
+	if i := strings.Index(s, "\n\n"); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+// firstCommitSubject is the subject of the oldest commit on branch since base ("" if none).
+func firstCommitSubject(ws, base, branch string) string {
+	for _, b := range []string{"origin/" + base, base} {
+		if out := gitOutIn(ws, "log", "--reverse", "--format=%s", b+".."+branch); out != "" {
+			l, _, _ := strings.Cut(out, "\n")
+			return strings.TrimSpace(l)
+		}
+	}
+	return ""
 }

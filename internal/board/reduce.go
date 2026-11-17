@@ -132,12 +132,16 @@ var taskMoves = map[string]struct {
 	"verified_fail":     {[]string{StatusSubmitted}, StatusVerifiedFail},
 	"requeued":          {[]string{StatusClaimed, StatusSubmitted, StatusVerifiedFail, StatusBlocked}, StatusQueued},
 	"blocked":           {[]string{StatusQueued, StatusClaimed, StatusSubmitted, StatusVerifiedFail}, StatusBlocked},
-	"blocked_human":     {[]string{StatusQueued, StatusClaimed, StatusSubmitted, StatusVerifiedFail, StatusBlocked}, StatusBlockedHuman},
+	"blocked_human":     {[]string{StatusQueued, StatusClaimed, StatusSubmitted, StatusVerifiedPass, StatusVerifiedFail, StatusBlocked}, StatusBlockedHuman},
 	"unblocked":         {[]string{StatusBlocked, StatusBlockedHuman}, StatusQueued},
 	"claim_expired":     {[]string{StatusClaimed}, StatusQueued},
 	"result_invalid":    {[]string{StatusClaimed, StatusSubmitted}, StatusQueued},
-	"task_cancelled":    {active, StatusCancelled},
+	"task_cancelled":    {append(slices.Clone(active), StatusVerifiedPass), StatusCancelled},
 }
+
+// prParkCodes are the only error codes that may move a live verified_pass task to blocked_human:
+// release found the PR itself unmergeable (conflict, closed, or merged outside EFK).
+var prParkCodes = []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE"}
 
 // ImportActorID is the actor of events written by `efk import-v2`. Only those events may use
 // legacyFrom: moves the v2 reducer allowed (it set status from the event) that live v3 refuses.
@@ -171,7 +175,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		if t != nil {
 			c := *t
 			nt = &c
-			nt.Status, nt.LastError = StatusQueued, ""
+			nt.Status, nt.LastError, nt.LastMessage = StatusQueued, "", ""
 		}
 		setIf(&nt.PlanID, d.PlanID)
 		setIf(&nt.LineageID, d.LineageID)
@@ -192,12 +196,16 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if !slices.Contains(mv.from, t.Status) && !(imported(b, e) && slices.Contains(legacyFrom[e.Type], t.Status)) {
 		return fmt.Errorf("task %s: illegal from %s", id, t.Status)
 	}
+	if e.Type == "blocked_human" && t.Status == StatusVerifiedPass && !imported(b, e) && !slices.Contains(prParkCodes, d.ErrorCode) {
+		return fmt.Errorf("task %s: illegal from %s without a PR park code (%s)", id, t.Status, strings.Join(prParkCodes, ", "))
+	}
+	prev, prevStatus := t.LastError, t.Status
 	t.Status = mv.to
 	setIf(&t.RunID, d.RunID)
 	setIf(&t.Role, d.Role)
 	setIf(&t.Tier, d.Tier)
 	if d.ErrorCode != "" {
-		t.LastError = d.ErrorCode
+		t.LastError, t.LastMessage = d.ErrorCode, d.Message
 	}
 	switch e.Type {
 	case "claimed":
@@ -207,7 +215,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 			t.Attempt++
 		}
 		t.ClaimedSeq, t.ClaimedAtUnix = e.Seq, e.TS.Unix()
-		t.ContractSHA256, t.LastError = d.ContractSHA256, ""
+		t.ContractSHA256, t.LastError, t.LastMessage = d.ContractSHA256, "", ""
 		t.WorkerTokenSHA256, t.Model = d.WorkerTokenSHA256, d.Model
 		setIf(&t.Workspace, d.Workspace) // the run's worktree: verify/release act there
 	case "submitted":
@@ -223,7 +231,12 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 			t.Status = StatusBlockedHuman
 		}
 	case "unblocked":
-		t.LastError = ""
+		// A reopened PR keeps its head: back to verified_pass (its merge effect is reused). A
+		// conflict fix changes the head, so that and every other block re-verifies from queued.
+		if prevStatus == StatusBlockedHuman && prev == "PR_CLOSED" && t.VerifiedSHA != "" {
+			t.Status = StatusVerifiedPass
+		}
+		t.LastError, t.LastMessage = "", ""
 	}
 	return nil
 }
