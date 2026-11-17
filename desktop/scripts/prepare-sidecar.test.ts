@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { TARGET_TRIPLES } from "../../scripts/prepare-sidecar";
+import { TARGET_TRIPLES } from "./prepare-sidecar";
 
 test("AC-10: prepare-sidecar target map includes required OS/arch to Rust triples", () => {
   expect(TARGET_TRIPLES["darwin-arm64"]?.triple).toBe("aarch64-apple-darwin");

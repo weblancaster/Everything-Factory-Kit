@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 export const TARGET_TRIPLES: Record<string, { triple: string; exe: boolean }> = {
@@ -11,15 +11,6 @@ export const TARGET_TRIPLES: Record<string, { triple: string; exe: boolean }> = 
 
 function repoRoot(): string {
   return resolve(import.meta.dir, "..", "..");
-}
-
-export function copyTokens(): void {
-  const root = repoRoot();
-  const src = join(root, "design", "tokens.css");
-  const dst = join(root, "desktop", "ui", "tokens.css");
-  const body = readFileSync(src, "utf8");
-  mkdirSync(dirname(dst), { recursive: true });
-  writeFileSync(dst, body);
 }
 
 export function currentTargetKey(platform = process.platform, arch = process.arch): string {
@@ -48,10 +39,6 @@ export function copySidecarForCurrentTarget(): { from: string; to: string; tripl
 }
 
 if (import.meta.main) {
-  const tokensOnly = process.argv.includes("--tokens-only");
-  copyTokens();
-  if (!tokensOnly) {
-    const copied = copySidecarForCurrentTarget();
-    process.stdout.write(`Copied ${copied.from} -> ${copied.to}\n`);
-  }
+  const copied = copySidecarForCurrentTarget();
+  process.stdout.write(`Copied ${copied.from} -> ${copied.to}\n`);
 }
