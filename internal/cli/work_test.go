@@ -183,7 +183,11 @@ func TestVerifyPassFailAndRetryLimit(t *testing.T) {
 	if c, _, e := run(t, nil, "requeue", "t1"); c == 0 || !strings.Contains(e, "ILLEGAL_TRANSITION") {
 		t.Fatalf("%d %s", c, e)
 	}
-	if c, _, e := run(t, nil, "cancel", "t1"); c == 0 || !strings.Contains(e, "ILLEGAL_TRANSITION") {
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "cancel", "t1"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
+		t.Fatalf("worker cancel verified_pass: %d %s", c, e)
+	}
+	unsetEnv(t, "EFK_WORKER_TOKEN")
+	if c, _, e := run(t, nil, "cancel", "t1"); c != 0 || task(t, "t1").Status != board.StatusCancelled {
 		t.Fatalf("cancel verified_pass: %d %s", c, e)
 	}
 }
