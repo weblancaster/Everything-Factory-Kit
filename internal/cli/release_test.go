@@ -24,6 +24,9 @@ func fakeGHBin(t *testing.T, script string) string {
 	if !strings.Contains(script, "view") {
 		script = greenView + "\n" + script
 	}
+	if !strings.Contains(script, "list") { // no open PR for the head unless the script says so
+		script = `if [ "$2" = list ]; then echo '[]'; exit 0; fi` + "\n" + script
+	}
 	bin := t.TempDir()
 	rec := filepath.Join(bin, "rec")
 	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nprintf '%s\\n' \"$@\" >> " + rec + "\nenv | grep -E '^GH_(TOKEN|CONFIG_DIR)=' >> " + rec + "\n" + script + "\n"
@@ -276,7 +279,8 @@ func TestReleaseOpensPRFromBranch(t *testing.T) {
 	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
 		t.Fatal(e)
 	}
-	rec := fakeGHBin(t, `if [ "$2" = create ]; then echo https://github.com/o/r/pull/42; fi; exit 0`)
+	rec := fakeGHBin(t, `if [ "$2" = list ]; then echo '[]'; exit 0; fi
+if [ "$2" = create ]; then echo https://github.com/o/r/pull/42; fi; exit 0`)
 	c, out, e := run(t, nil, "release", "t1")
 	if c != 0 || task(t, "t1").Status != board.StatusReleased {
 		t.Fatalf("%d %s %s", c, out, e)
@@ -286,6 +290,45 @@ func TestReleaseOpensPRFromBranch(t *testing.T) {
 	}
 	r, _ := os.ReadFile(rec)
 	if !strings.Contains(string(r), "create\n--repo\no/r\n--head\nefk/t1\n--base\nmain") || !strings.Contains(string(r), "merge\n42\n") || strings.Contains(string(r), "GH_TOKEN=") {
+		t.Fatal(string(r))
+	}
+}
+
+// Incident replay: attempt 1's pr_create effect failed (gh pr create: PR already exists); the
+// retry finds open PR #7 for the branch, edits its title/body and merges that PR.
+func TestReleaseReusesOpenPR(t *testing.T) {
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n"+sdlcCfg+"  base_branches: [main]\n")
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("release", Release(reg, sdlc.PRGates{}))
+	remote := t.TempDir()
+	gitT(t, "init", "-q", "--bare", remote)
+	gitT(t, "remote", "add", "origin", remote)
+	gitT(t, "checkout", "-q", "-b", "efk/t1")
+	commitAll(t)
+	seedClaimTier(t, "tok-1", "AUTO")
+	writeResult(t, "r1", `{"summary":"Add thing","branch":"efk/t1"}`)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+		t.Fatal(e)
+	}
+	unsetEnv(t, "EFK_WORKER_TOKEN")
+	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	// first release: no PR is listed and create fails like GitHub's "already exists"
+	fakeGHBin(t, `if [ "$2" = list ]; then echo '[]'; exit 0; fi
+if [ "$2" = create ]; then echo 'a pull request for branch already exists' >&2; exit 1; fi; exit 0`)
+	if c, _, _ := run(t, nil, "release", "t1"); c == 0 || task(t, "t1").Status != board.StatusVerifiedPass {
+		t.Fatal("first release should fail")
+	}
+	rec := fakeGHBin(t, `if [ "$2" = list ]; then echo '[{"number":7,"url":"https://github.com/o/r/pull/7","headRefName":"efk/t1","isCrossRepository":false}]'; exit 0; fi
+if [ "$2" = create ]; then echo unexpected create >&2; exit 1; fi; exit 0`)
+	c, out, e := run(t, nil, "release", "t1")
+	if c != 0 || task(t, "t1").Status != board.StatusReleased {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	r, _ := os.ReadFile(rec)
+	if strings.Contains(string(r), "create\n") || !strings.Contains(string(r), "edit\n7\n--repo\no/r\n--title\n") || !strings.Contains(string(r), "merge\n7\n") {
 		t.Fatal(string(r))
 	}
 }
