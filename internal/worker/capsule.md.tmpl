@@ -27,6 +27,13 @@ Approved by the human from earlier runs. Follow each one; if one conflicts with 
 - {{.}}
 {{- end}}
 {{- end}}
+{{- if .Skills}}
+
+## Skills
+{{range .Skills}}
+- {{.Name}}: {{.Description}} (read {{.Path}} before starting)
+{{- end}}
+{{- end}}
 
 ## Role: {{.Role}}
 {{- if .RoleBody}}

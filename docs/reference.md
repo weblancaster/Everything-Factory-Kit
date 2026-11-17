@@ -41,7 +41,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | `board` · `runs --by model` · `sweep` | State views and stale-claim sweep. |
 | `effects [--list]` | Registered effect kinds. |
 | `discover [--json]` | After `interview done`: recommend official skills (skills.sh), official MCP servers (mcpservers.org) and catalogue items for `.factory/intent.yaml`, by deterministic keyword match (recommendations must match the repo toolchain, or a pack when no toolchain is detected); logs `kit_suggested`. Installs nothing; offline it falls back to the catalogue and lists skipped sources. |
-| `kit list \| suggest \| add <id> \| remove <id> \| audit-skill <dir>` | Tool catalogue; effect-gated tools never reach workers. |
+| `kit list \| suggest \| add <id> \| remove <id> \| audit-skill <dir>` | Tool catalogue; effect-gated tools never reach workers. `add skill:<owner>/<repo>/<skill>` vendors an audited official skill into `.factory/kit/skills/` (PRODUCE capsules list it); `add mcp:<slug> --command <bin> [--arg a]...` records an official MCP server (not passed to workers); `remove` works for both. |
 | `verify-log [--log F]` | Check the event log's hash chain. |
 | `import-v2 --from <v2 .factory> --to <dir> [--dry-run]` | Migrate a TypeScript-era factory. |
 
@@ -111,7 +111,10 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `JUSTIFICATION_REUSED` | Write a justification specific to this effect; reusing one across effects in a run is refused. |
 | `JUSTIFICATION_TOO_SHORT` | Write a longer --justify: what the effect does, why it is needed now, and why it is safe. |
 | `KILLSWITCH_NOT_ENGAGED` | Nothing to release; `efk killswitch on` engages it. |
-| `KIT_UNKNOWN` | Run `efk kit list` for catalogue ids. |
+| `KIT_FETCH_FAILED` | Check network access to skills.sh/github.com and that the repo is public, then retry. |
+| `KIT_MCP_COMMAND_REQUIRED` | Read the server's install instructions at its url and rerun with `--command <bin> [--arg a]...`. |
+| `KIT_NOT_OFFICIAL` | Only skills.sh official owners and mcpservers.org official servers can be installed; run `efk discover`. |
+| `KIT_UNKNOWN` | Run `efk kit list` for catalogue ids, or use `skill:<owner>/<repo>/<skillId>` or `mcp:<slug>` from `efk discover`. |
 | `MCP_CALL_FAILED` | The MCP server dropped or rejected the call; rerun with the server's own logs. |
 | `MCP_CONNECT_FAILED` | Check the kit entry's kernel_mcp command is installed and on PATH, and its OAuth secret is set. |
 | `MCP_TOOL_ERROR` | The tool reported an error; read its message and fix the arguments or account state. |

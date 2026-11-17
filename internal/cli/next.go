@@ -213,7 +213,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	}
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role, RoleBody: roleBody,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
-		Branch: branchFor(r, root), Review: r.Stage == "PLAN_REVIEW"}.Render()
+		Branch: branchFor(r, root), Review: r.Stage == "PLAN_REVIEW", Skills: installedSkills(e, kitIDs, r.Stage, runDir)}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}
@@ -336,4 +336,36 @@ func branchFor(r config.Role, root string) string {
 		return ""
 	}
 	return gitOutIn(root, "symbolic-ref", "-q", "--short", "HEAD")
+}
+
+// installedSkills lists the vendored skills of installed skill: items for PRODUCE runs, sorted by
+// (name, path). A skill whose dir is missing or no longer passes the audit is left out and logged.
+func installedSkills(e *cfgEnv, kitIDs []string, stage, runDir string) []worker.CapsuleSkill {
+	if stage != "PRODUCE" {
+		return nil
+	}
+	var out []worker.CapsuleSkill
+	for _, id := range kitIDs {
+		key, ok := skillKeyOf(id)
+		if !ok {
+			continue
+		}
+		d := filepath.Join(e.skillsRoot(), key)
+		a := kit.AuditSkill(os.DirFS(d))
+		if !a.Pass {
+			if f, err := os.OpenFile(filepath.Join(runDir, "worker.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+				_, _ = fmt.Fprintf(f, "efk: skipped installed skill %s: %s\n", id, strings.Join(a.Reasons, "; "))
+				_ = f.Close()
+			}
+			continue
+		}
+		out = append(out, worker.CapsuleSkill{Name: a.Name, Description: a.Description, Path: filepath.Join(d, "SKILL.md")})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out
 }

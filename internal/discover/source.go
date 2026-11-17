@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -56,6 +57,47 @@ type Env struct {
 	Src      Source
 	CacheDir string
 	Now      func() time.Time
+	// LsRemote returns the `git ls-remote <url> HEAD` output; nil = run git. Archive opens a
+	// tar.gz archive body (non-200 is an error); nil = HTTP GET. Real implementations panic
+	// under `go test`.
+	LsRemote func(ctx context.Context, url string) (string, error)
+	Archive  func(ctx context.Context, url string) (io.ReadCloser, error)
+}
+
+func (e Env) lsRemote(ctx context.Context, url string) (string, error) {
+	if e.LsRemote != nil {
+		return e.LsRemote(ctx, url)
+	}
+	if testing.Testing() {
+		panic("discover: git ls-remote in a test without an injected Env.LsRemote: " + url)
+	}
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--", url, "HEAD")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "GCM_INTERACTIVE=never")
+	b, err := cmd.Output()
+	return string(b), err
+}
+
+func (e Env) archive(ctx context.Context, url string) (io.ReadCloser, error) {
+	if e.Archive != nil {
+		return e.Archive(ctx, url)
+	}
+	if testing.Testing() {
+		panic("discover: archive download in a test without an injected Env.Archive: " + url)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "efk-discover")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return resp.Body, nil
 }
 
 func (e Env) now() time.Time {

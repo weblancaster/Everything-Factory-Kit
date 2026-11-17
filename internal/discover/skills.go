@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
+	"testing/fstest"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/kit"
 )
@@ -43,6 +43,15 @@ func parseOwners(html string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// IsOfficialOwner reports whether owner is on the skills.sh official list (same cache as discover).
+func IsOfficialOwner(ctx context.Context, env Env, owner string) (bool, error) {
+	owners, err := officialOwners(ctx, env)
+	if err != nil {
+		return false, err
+	}
+	return owners[strings.ToLower(owner)], nil
 }
 
 func officialOwners(ctx context.Context, env Env) (map[string]bool, error) {
@@ -183,8 +192,9 @@ func skillRec(h searchHit, terms []Term) Rec {
 	matched, hits, _ := scoreFields(terms, name+" "+h.SkillID, "")
 	r := Rec{
 		ID: "skill:" + h.Source + "/" + h.SkillID, Kind: "skill", Name: name,
-		Source: "skills.sh:" + h.Source + "/" + h.SkillID,
-		Hits:   hits, Installs: h.Installs, Type: "skill", Trust: "official",
+		Install: strp("efk kit add skill:" + h.Source + "/" + h.SkillID),
+		Source:  "skills.sh:" + h.Source + "/" + h.SkillID,
+		Hits:    hits, Installs: h.Installs, Type: "skill", Trust: "official",
 		repo: h.Source, skillID: h.SkillID,
 	}
 	r.Why = skillWhy(r, matched)
@@ -199,42 +209,48 @@ const (
 	auditUnresolved
 )
 
-// auditSkill fetches SKILL.md from raw.githubusercontent.com (static host, no GitHub API) and
-// scans it with the same static scan as `efk kit audit-skill`.
-func auditSkill(ctx context.Context, env Env, r Rec) (auditResult, string) {
-	base := "https://raw.githubusercontent.com/" + r.repo + "/HEAD/"
-	for i, p := range []string{"skills/" + r.skillID + "/SKILL.md", r.skillID + "/SKILL.md", "SKILL.md"} {
-		st, b, err := env.Src.Get(ctx, base+p)
-		if err != nil || st != 200 {
-			continue
-		}
-		body := string(b)
-		name, desc := frontmatter(body)
-		if i == 2 && name != r.skillID {
-			continue
-		}
-		if len(kit.ScanSkillText(body)) > 0 {
-			return auditFailed, ""
-		}
-		return auditOK, desc
-	}
-	return auditUnresolved, ""
+// rawFS lazily fetches paths from raw.githubusercontent.com (static host, no GitHub API). It
+// serves only files; directory walks find nothing, so ResolveSkill uses its three fixed candidates.
+type rawFS struct {
+	ctx  context.Context
+	env  Env
+	base string
+	got  map[string][]byte
 }
 
-func frontmatter(md string) (name, description string) {
-	if !strings.HasPrefix(md, "---\n") {
-		return "", ""
+func (r *rawFS) Open(name string) (fs.File, error) {
+	if !fs.ValidPath(name) || name == "." {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
-	end := strings.Index(md[4:], "\n---")
-	if end < 0 {
-		return "", ""
+	b, ok := r.got[name]
+	if !ok {
+		st, body, err := r.env.Src.Get(r.ctx, r.base+name)
+		if err != nil || st != 200 {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+		}
+		r.got[name], b = body, body
 	}
-	var fm struct {
-		Name        string `yaml:"name"`
-		Description string `yaml:"description"`
-	}
-	if yaml.Unmarshal([]byte(md[4:4+end]), &fm) != nil {
-		return "", ""
-	}
-	return fm.Name, fm.Description
+	return fstest.MapFS{name: {Data: b}}.Open(name)
 }
+
+// auditSkill resolves the skill's SKILL.md over raw.githubusercontent.com with the shared
+// resolver (fixed candidates only) and scans it with the same static scan as `efk kit audit-skill`.
+func auditSkill(ctx context.Context, env Env, r Rec) (auditResult, string) {
+	files := &rawFS{ctx: ctx, env: env, base: "https://raw.githubusercontent.com/" + r.repo + "/HEAD/", got: map[string][]byte{}}
+	dir, ok := resolveFixed(files, r.skillID)
+	if !ok {
+		return auditUnresolved, ""
+	}
+	b, err := fs.ReadFile(files, joinDir(dir, "SKILL.md"))
+	if err != nil {
+		return auditUnresolved, ""
+	}
+	body := string(b)
+	if len(kit.ScanSkillText(body)) > 0 {
+		return auditFailed, ""
+	}
+	_, desc := kit.Frontmatter(body)
+	return auditOK, desc
+}
+
+func strp(s string) *string { return &s }

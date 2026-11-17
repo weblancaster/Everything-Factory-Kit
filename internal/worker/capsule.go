@@ -11,6 +11,9 @@ var capsuleTmpl string
 
 var capsuleT = template.Must(template.New("capsule").Parse(capsuleTmpl))
 
+// CapsuleSkill is one vendored skill: Path is the absolute SKILL.md.
+type CapsuleSkill struct{ Name, Description, Path string }
+
 // Capsule is everything a worker is told for one run. Rendered to <run_dir>/capsule.md.
 type Capsule struct {
 	TaskID       string
@@ -29,6 +32,8 @@ type Capsule struct {
 	Branch string
 	// Review marks a PLAN_REVIEW run: its Deliver section asks only for review.json and a summary-only result.json.
 	Review bool
+	// Skills are the installed skills listed in the Skills section; empty = section omitted.
+	Skills []CapsuleSkill
 }
 
 // Render executes the capsule template.

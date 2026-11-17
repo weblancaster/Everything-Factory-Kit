@@ -5,7 +5,9 @@ import (
 	"flag"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
@@ -20,7 +22,7 @@ import (
 // kit_removed; the next run wires the item's worker-side MCP server, never its kernel side.
 func Kit(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk kit list | suggest | add <id> | remove <id> | audit-skill <dir>  [--dir D]")
+		usage := efkerr.New("USAGE", "efk kit list | suggest | add <id> | remove <id> | audit-skill <dir>  [--dir D]  (add mcp:<slug> --command <bin> [--arg a]...)")
 		if len(args) == 0 {
 			return usage
 		}
@@ -28,6 +30,9 @@ func Kit(reg *effect.Registry) VerbFunc {
 		fs := flag.NewFlagSet("kit", flag.ContinueOnError)
 		fs.SetOutput(errw)
 		e.flags(fs)
+		var mcpArgs multi
+		command := fs.String("command", "", "MCP server command (add mcp:<slug> only)")
+		fs.Var(&mcpArgs, "arg", "MCP server argument (repeatable; add mcp:<slug> only)")
 		rest := args[1:]
 		var id string
 		if args[0] == "add" || args[0] == "remove" || args[0] == "audit-skill" {
@@ -39,9 +44,14 @@ func Kit(reg *effect.Registry) VerbFunc {
 		if err := fs.Parse(rest); err != nil || fs.NArg() > 0 {
 			return usage
 		}
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "command" || f.Name == "arg" })
+		if given && !(args[0] == "add" && strings.HasPrefix(id, "mcp:")) {
+			return usage
+		}
 		switch args[0] {
 		case "list":
-			return writeJSON(out, kit.Catalog())
+			return e.kitList(out)
 		case "audit-skill":
 			a := kit.AuditSkill(os.DirFS(id))
 			if err := writeJSON(out, a); err != nil {
@@ -54,7 +64,7 @@ func Kit(reg *effect.Registry) VerbFunc {
 		case "suggest":
 			return e.kitSuggest(out)
 		case "add", "remove":
-			return e.kitChange(args[0], id, out)
+			return e.kitChange(args[0], id, *command, given, mcpArgs, out)
 		}
 		return usage
 	}
@@ -102,9 +112,21 @@ func installedKit(b board.Board) []string {
 	return ids
 }
 
-func (e *cfgEnv) kitChange(verb, id string, out io.Writer) error {
+func (e *cfgEnv) kitChange(verb, id, command string, commandGiven bool, mcpArgs []string, out io.Writer) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot change the kit")
+	}
+	switch {
+	case strings.HasPrefix(id, "skill:"):
+		if verb == "remove" {
+			return e.kitRemoveDiscovered(id, out)
+		}
+		return e.kitAddSkill(id, out)
+	case strings.HasPrefix(id, "mcp:"):
+		if verb == "remove" {
+			return e.kitRemoveDiscovered(id, out)
+		}
+		return e.kitAddMCP(id, command, commandGiven, mcpArgs, out)
 	}
 	ent, err := kit.Find(id)
 	if err != nil {
@@ -130,4 +152,47 @@ func (e *cfgEnv) kitChange(verb, id string, out io.Writer) error {
 		return err
 	}
 	return writeJSON(out, map[string]any{"id": id, verb + "ed": true, "worker_tools": ent.WorkerTools(), "effect_gate": ent.EffectGate})
+}
+
+type kitListItem struct {
+	kit.Entry
+	Wired bool `json:"wired"`
+}
+
+type kitListInstalled struct {
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	Trust  string `json:"trust"`
+	Source string `json:"source"`
+	Wired  bool   `json:"wired"`
+	Note   string `json:"note,omitempty"`
+}
+
+const mcpNote = "recorded only; not passed to workers (no tool allowlist yet)"
+
+// kitList prints the catalogue plus the installed skill:/mcp: items of this factory.
+func (e *cfgEnv) kitList(out io.Writer) error {
+	res := []any{}
+	for _, c := range kit.Catalog() {
+		res = append(res, kitListItem{Entry: c, Wired: true})
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "events.jsonl")); err == nil {
+		ctx := context.Background()
+		s := e.store()
+		defer func() { _ = s.Close(ctx) }()
+		b, err := s.Board(ctx)
+		if err != nil {
+			return err
+		}
+		for _, id := range installedKit(b) {
+			it := b.Kit[id]
+			switch {
+			case strings.HasPrefix(id, "skill:"):
+				res = append(res, kitListInstalled{ID: id, Type: it.Type, Trust: it.Trust, Source: it.Source, Wired: true})
+			case strings.HasPrefix(id, "mcp:"):
+				res = append(res, kitListInstalled{ID: id, Type: it.Type, Trust: it.Trust, Source: it.Source, Wired: false, Note: mcpNote})
+			}
+		}
+	}
+	return writeJSON(out, res)
 }

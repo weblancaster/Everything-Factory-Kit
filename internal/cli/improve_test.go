@@ -307,6 +307,8 @@ res=$(sed -n 's/^- Write \(.*result.json\):$/\1/p' "$cap"); echo '{"summary":"x"
 			{"interview", "start"},
 			{"discover"},
 			{"kit", "add", "x"},
+			{"kit", "add", "skill:anthropics/skills/pdf"},
+			{"kit", "add", "mcp:x", "--command", "y"},
 			{"release", "p.a"},
 			{"unblock", "p.a"},
 			{"cancel", "p.a"},
