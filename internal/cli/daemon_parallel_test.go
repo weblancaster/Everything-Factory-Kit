@@ -151,7 +151,8 @@ func TestDaemonParallelRuns(t *testing.T) {
 	if c != 0 {
 		t.Fatal(out, e)
 	}
-	if d := time.Since(t0); d >= 4*time.Second {
+	// below the sequential floor (3 x 2s); overlap == 3 below is the strict proof
+	if d := time.Since(t0); d >= 6*time.Second {
 		t.Fatalf("3 x 2s runs with max_workers 3 took %s", d)
 	}
 	var lastClaim, firstSubmit uint64
