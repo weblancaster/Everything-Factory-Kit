@@ -29,6 +29,7 @@ func main() {
 	cli.Register("unblock", cli.TaskVerb("unblock"))
 	cli.Register("cancel", cli.TaskVerb("cancel"))
 	cli.Register("board", cli.Board)
+	cli.Register("overview", cli.Overview(effects))
 	cli.Register("import-v2", cli.ImportV2)
 	cli.Register("sweep", cli.Sweep)
 	cli.Register("init", cli.Init(effects))

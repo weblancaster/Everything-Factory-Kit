@@ -1,0 +1,469 @@
+package overview
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+)
+
+var now = time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+
+// fx builds a board by appending real events through the reducer.
+type fx struct {
+	t    *testing.T
+	b    board.Board
+	evs  []eventlog.Event
+	seq  uint64
+	last time.Time
+}
+
+func newFx(t *testing.T) *fx { return &fx{t: t, b: board.New()} }
+
+func (f *fx) emit(ts time.Time, typ string, d any) uint64 {
+	f.t.Helper()
+	raw, _ := json.Marshal(d)
+	f.seq++
+	e := eventlog.Event{V: 3, Seq: f.seq, TS: ts, Type: typ, Data: raw, Hash: fmt.Sprint("h", f.seq)}
+	if err := board.Apply(&f.b, e); err != nil {
+		f.t.Fatalf("%s: %v", typ, err)
+	}
+	f.evs = append(f.evs, e)
+	return f.seq
+}
+
+func tref(id, plan, stage string) eventlog.TaskRef {
+	return eventlog.TaskRef{TaskID: id, PlanID: plan, Stage: stage, Role: "engineer"}
+}
+
+func (f *fx) queue(ts time.Time, id, stage string) {
+	f.emit(ts, "task_queued", tref(id, "p", stage))
+}
+func (f *fx) claim(ts time.Time, id string) {
+	f.emit(ts, "claimed", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: "r-" + id}})
+}
+func (f *fx) submit(ts time.Time, id string) {
+	f.emit(ts, "submitted", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id}})
+}
+func (f *fx) pass(ts time.Time, id string) {
+	f.emit(ts, "verified_pass", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id}, VerifiedSHA: "abc"})
+}
+func (f *fx) fail(ts time.Time, id string, max int) {
+	f.emit(ts, "verified_fail", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id}, MaxAttempts: max})
+}
+func (f *fx) release(ts time.Time, id string, pr int) {
+	eid := "merge-" + id + fmt.Sprint(f.seq)
+	f.emit(ts, "effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: id}, EffectID: eid, Kind: "git.merge_pr", ParamsSHA256: fmt.Sprint(pr)})
+	f.emit(ts, "effect_executed", eventlog.EffectData{EffectID: eid})
+}
+func (f *fx) done(ts time.Time, id string) { // queued → released
+	f.queue(ts, id, "")
+	f.claim(ts, id)
+	f.submit(ts, id)
+	f.pass(ts, id)
+	f.release(ts, id, 0)
+}
+
+func (f *fx) build(pending ...Pending) Overview {
+	return Build(Input{Board: f.b, Events: f.evs, Now: now, Pending: pending,
+		Title: func(id string) string { return id }, PR: func(string) *int { return nil }})
+}
+
+func stage(o Overview, id string) Bucket {
+	for _, b := range append(append([]Bucket{}, o.Stages...), o.OffPath...) {
+		if b.ID == id {
+			return b
+		}
+	}
+	panic("no bucket " + id)
+}
+
+func ago(d time.Duration) time.Time { return now.Add(-d) }
+
+const day = 24 * time.Hour
+
+// AC-1 + AC-2: every task state and plan state lands in its bucket; conservation holds.
+func TestStageMappingAndConservation(t *testing.T) {
+	f := newFx(t)
+	ts := ago(time.Hour)
+	f.queue(ts, "queued", "")
+	f.queue(ts, "claimed", "")
+	f.claim(ts, "claimed")
+	f.queue(ts, "submitted", "")
+	f.claim(ts, "submitted")
+	f.submit(ts, "submitted")
+	f.queue(ts, "passed", "")
+	f.claim(ts, "passed")
+	f.submit(ts, "passed")
+	f.pass(ts, "passed")
+	f.done(ts, "released")
+	f.done(ago(8*day), "released-old")
+	f.queue(ts, "retrying", "")
+	f.claim(ts, "retrying")
+	f.submit(ts, "retrying")
+	f.fail(ts, "retrying", 2)
+	f.queue(ts, "blocked", "")
+	f.claim(ts, "blocked")
+	f.emit(ts, "blocked", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "blocked"}})
+	f.queue(ts, "human", "")
+	f.claim(ts, "human")
+	f.emit(ts, "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "human"}, ErrorCode: "X"})
+	f.queue(ts, "cancelled", "")
+	f.emit(ts, "task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "cancelled"}})
+	f.queue(ago(9*day), "cancelled-old", "")
+	f.emit(ago(9*day), "task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "cancelled-old"}})
+	// planner tasks: queued / passed are invisible; blocked_human counts in needs_you.
+	f.queue(ts, "rev-q", "PLAN_REVIEW")
+	f.queue(ts, "plan-pass", "PLAN")
+	f.claim(ts, "plan-pass")
+	f.submit(ts, "plan-pass")
+	f.pass(ts, "plan-pass")
+	f.queue(ts, "rev-h", "PLAN_REVIEW")
+	f.claim(ts, "rev-h")
+	f.emit(ts, "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "rev-h"}, ErrorCode: "PLAN_REVIEW_INVALID"})
+	for id, st := range map[string]string{"pd": "draft", "pr": "reviewed", "pa": "approved", "px": "rejected"} {
+		f.emit(ts, "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}, PlanSHA256: "s"})
+		switch st {
+		case "reviewed":
+			f.emit(ts, "plan_reviewed", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}, ReviewVerdict: "PASS"})
+		case "approved":
+			f.emit(ts, "plan_approved", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}})
+		case "rejected":
+			f.emit(ts, "plan_rejected", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}})
+		}
+	}
+	o := f.build()
+	want := map[string][2]int{ // count, task_count
+		"planning": {2, 0}, "queued": {1, 1}, "building": {1, 1}, "verifying": {1, 1}, "passed": {1, 1}, "released": {1, 1},
+		"needs_you": {2, 2}, "retrying": {1, 1}, "blocked": {1, 1}, "cancelled": {2, 1},
+	}
+	sum := 0
+	for id, w := range want {
+		b := stage(o, id)
+		if b.Count != w[0] || b.TaskCount != w[1] {
+			t.Errorf("%s: count/task_count %d/%d want %v", id, b.Count, b.TaskCount, w)
+		}
+		sum += b.TaskCount
+	}
+	if p := stage(o, "planning"); p.Items[0].Kind != "plan" || p.TaskCount != 0 {
+		t.Errorf("planning: %+v", p)
+	}
+	if o.Older.Released != 1 || o.Older.Cancelled != 1 || o.Metrics.ReleasedTotal != 2 {
+		t.Errorf("older %+v total %d", o.Older, o.Metrics.ReleasedTotal)
+	}
+	nonPlanner := 0
+	for _, tk := range f.b.Tasks {
+		if tk.Stage != "PLAN" && tk.Stage != "PLAN_REVIEW" {
+			nonPlanner++
+		}
+	}
+	if got := sum + o.Older.Released + o.Older.Cancelled; got != nonPlanner+1 { // +1: rev-h
+		t.Errorf("conservation: %d != %d", got, nonPlanner+1)
+	}
+	if o.Metrics.InFlight != 4 {
+		t.Errorf("in_flight %d", o.Metrics.InFlight)
+	}
+	if len(o.Stages) != 6 || len(o.OffPath) != 4 {
+		t.Fatal("bucket counts")
+	}
+}
+
+// AC-3: 7-day boundary for released, cancelled tasks and rejected plans.
+func TestWindowBoundary(t *testing.T) {
+	f := newFx(t)
+	in, out := ago(7*day-time.Second), ago(7*day+time.Second)
+	f.done(in, "in")
+	f.done(out, "out")
+	f.queue(in, "cin", "")
+	f.emit(in, "task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "cin"}})
+	f.queue(out, "cout", "")
+	f.emit(out, "task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "cout"}})
+	for id, ts := range map[string]time.Time{"pin": in, "pout": out} {
+		f.emit(ts, "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}})
+		f.emit(ts, "plan_rejected", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}})
+	}
+	o := f.build()
+	if r := stage(o, "released"); r.TaskCount != 1 || r.Items[0].ID != "in" {
+		t.Errorf("released %+v", r)
+	}
+	if o.Metrics.ReleasedTotal != 2 {
+		t.Errorf("total %d", o.Metrics.ReleasedTotal)
+	}
+	c := stage(o, "cancelled")
+	if c.Count != 2 || c.TaskCount != 1 {
+		t.Errorf("cancelled %+v", c)
+	}
+}
+
+// AC-4 + AC-24 + import-v2 MaxInt32: retry semantics and off-path since.
+func TestRetrySemanticsAndSince(t *testing.T) {
+	f := newFx(t)
+	t0 := ago(5 * time.Hour)
+	f.queue(t0, "a", "")
+	f.claim(t0, "a")
+	f.submit(t0, "a")
+	f.fail(ago(4*time.Hour), "a", 2)
+	o := f.build()
+	if r := stage(o, "retrying"); r.Count != 1 || *r.Items[0].Since != ago(4*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("retrying %+v", r)
+	}
+	f.emit(ago(3*time.Hour), "requeued", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "a"}})
+	f.claim(ago(3*time.Hour), "a")
+	f.submit(ago(3*time.Hour), "a")
+	f.fail(ago(2*time.Hour), "a", 2)
+	o = f.build()
+	n := stage(o, "needs_you")
+	if n.Count != 1 || n.Items[0].Status != board.StatusBlockedHuman || *n.Items[0].Since != ago(2*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("needs_you %+v", n)
+	}
+	if stage(o, "retrying").Count != 0 {
+		t.Fatal("retrying should be empty")
+	}
+	// explicit blocked_human event sets since to that event.
+	f.queue(t0, "b", "")
+	f.claim(t0, "b")
+	f.emit(ago(time.Hour), "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "b"}, ErrorCode: "X"})
+	for _, it := range stage(f.build(), "needs_you").Items {
+		if it.ID == "b" && *it.Since != ago(time.Hour).Format(time.RFC3339) {
+			t.Errorf("b since %s", *it.Since)
+		}
+	}
+	// import-v2 style: no max_attempts on the event, default limit applies; huge limit stays retrying.
+	f.queue(t0, "c", "")
+	f.claim(t0, "c")
+	f.submit(t0, "c")
+	f.fail(t0, "c", 2147483647)
+	for _, it := range stage(f.build(), "retrying").Items {
+		if it.ID != "c" {
+			t.Errorf("unexpected retrying %s", it.ID)
+		}
+	}
+}
+
+// AC-19 + AC-6: caps, ordering and recent.
+func TestCapsAndOrdering(t *testing.T) {
+	f := newFx(t)
+	for i := 0; i < 25; i++ {
+		f.queue(ago(time.Duration(100-i)*time.Minute), fmt.Sprintf("q%02d", i), "")
+	}
+	for i := 0; i < 12; i++ {
+		f.done(ago(time.Duration(60-i)*time.Minute), fmt.Sprintf("d%02d", i))
+	}
+	o := f.build()
+	q := stage(o, "queued")
+	if q.Count != 25 || q.TaskCount != 25 || len(q.Items) != 20 {
+		t.Fatalf("queued %d/%d/%d", q.Count, q.TaskCount, len(q.Items))
+	}
+	if q.Items[0].ID != "q00" || q.Items[19].ID != "q19" {
+		t.Errorf("oldest first: %s..%s", q.Items[0].ID, q.Items[19].ID)
+	}
+	if o.Metrics.OldestQueuedS == nil || *o.Metrics.OldestQueuedS != 100*60 {
+		t.Errorf("oldest_queued_s %v", o.Metrics.OldestQueuedS)
+	}
+	if len(o.Recent) != 10 || o.Recent[0].At < o.Recent[9].At {
+		t.Errorf("recent %d newest-first violated", len(o.Recent))
+	}
+	b, _ := json.Marshal(o)
+	if strings.Contains(string(b), `"items":null`) || !strings.Contains(string(b), `"v":1`) {
+		t.Error("items must be [] never null")
+	}
+}
+
+// AC-20 + AC-18: since sources for non-task items and null ordering.
+func TestPendingSince(t *testing.T) {
+	f := newFx(t)
+	rv, ev, pr := ago(3*time.Hour), ago(2*time.Hour), ago(5*time.Hour)
+	f.emit(pr, "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "p1"}})
+	f.emit(rv, "plan_reviewed", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "p1"}, ReviewVerdict: "PASS"})
+	f.emit(pr, "candidate_proposed", eventlog.CandidateData{CandidateID: "c1", TargetKind: "agent", TargetID: "engineer"})
+	f.emit(ev, "eval_recorded", eventlog.CandidateData{CandidateID: "c1", Metric: "ab:x", Score: 1})
+	f.emit(ago(4*time.Hour), "effect_proposed", eventlog.EffectData{EffectID: "e1", Kind: "git.merge_pr"})
+	o := f.build(Pending{"config", "apply"}, Pending{"improve:c1", "promote"}, Pending{"plan:p1", "approve"},
+		Pending{"effect:e1", "execute"}, Pending{"task:x", "skipped"}, Pending{"improve:ghost", "g"})
+	n := stage(o, "needs_you")
+	var ids []string
+	for _, it := range n.Items {
+		ids = append(ids, it.ID+":"+it.Kind)
+	}
+	// oldest first: effect(-4h) , plan(-3h), improve(-2h); nulls (config, improve:ghost) after, by id.
+	want := "effect:e1:effect plan:p1:plan improve:c1:improve config:config improve:ghost:improve"
+	if strings.Join(ids, " ") != want {
+		t.Fatalf("order %v", ids)
+	}
+	if n.Count != 5 || n.TaskCount != 0 {
+		t.Errorf("count %d task_count %d", n.Count, n.TaskCount)
+	}
+	for _, it := range n.Items {
+		switch it.ID {
+		case "plan:p1":
+			if *it.Since != rv.Format(time.RFC3339) {
+				t.Error("plan since")
+			}
+		case "improve:c1":
+			if *it.Since != ev.Format(time.RFC3339) {
+				t.Error("improve since")
+			}
+		case "config", "improve:ghost":
+			if it.Since != nil {
+				t.Error("null since expected")
+			}
+		}
+	}
+}
+
+// AC-7: metrics, series, deltas and null cases.
+func TestMetrics(t *testing.T) {
+	f := newFx(t)
+	// planner tasks must not count in pass_rate.
+	f.queue(ago(time.Hour), "rv", "PLAN_REVIEW")
+	f.claim(ago(time.Hour), "rv")
+	f.submit(ago(time.Hour), "rv")
+	f.pass(ago(time.Hour), "rv")
+	f.queue(ago(time.Hour), "pl", "PLAN")
+	f.claim(ago(time.Hour), "pl")
+	f.submit(ago(time.Hour), "pl")
+	f.fail(ago(time.Hour), "pl", 5)
+	o := f.build()
+	m := o.Metrics
+	if m.PassRate != nil || m.OldestQueuedS != nil || m.ThroughputPerHour != 0 || m.InFlight != 0 {
+		t.Fatalf("null case: %+v", m)
+	}
+	if m.Deltas.PassRate != nil || len(m.Series.InFlight) != 7 || len(m.Series.PassRate) != 7 || len(m.SeriesDays) != 7 || m.SeriesDays[6] != "2026-11-17" {
+		t.Fatalf("series shape: %+v", m)
+	}
+	if b, _ := json.Marshal(m); !strings.Contains(string(b), `"throughput_per_hour":0`) {
+		t.Errorf("throughput 0 must be a number: %s", b)
+	}
+
+	// 3 pass, 1 fail in window (75.0); today 00:15 release; one release 2 days ago.
+	g := newFx(t)
+	d2 := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)
+	g.queue(d2, "x", "")
+	g.claim(d2, "x")
+	g.submit(d2, "x")
+	g.fail(d2, "x", 3) // fail day 5 (index 4)
+	g.emit(d2, "requeued", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "x"}})
+	g.claim(d2, "x")
+	g.submit(d2, "x")
+	g.pass(d2, "x")
+	g.release(d2, "x", 1) // pass day idx 4, release idx 4
+	g.queue(ago(8*day), "old", "")
+	g.claim(ago(8*day), "old")
+	g.submit(ago(8*day), "old")
+	g.fail(ago(8*day), "old", 3) // outside window
+	early := time.Date(2026, 11, 17, 0, 15, 0, 0, time.UTC)
+	g.done(early, "y") // pass at 00:15 today, release 00:15 today
+	g.queue(now.Add(-time.Hour), "q", "")
+	o = g.build()
+	m = o.Metrics
+	if m.PassRate == nil || *m.PassRate != 66.7 { // 2 pass / (2 pass + 1 fail)
+		t.Fatalf("pass_rate %v", m.PassRate)
+	}
+	if m.ReleasedWindow != 2 || m.ReleasedTotal != 2 || m.InFlight != 1 {
+		t.Errorf("%+v", m)
+	}
+	if m.ThroughputPerHour != 0.0 && m.ThroughputPerHour != 0.1 { // 1 release in 24h /24 = 0.04 -> 0.0
+		t.Errorf("throughput %v", m.ThroughputPerHour)
+	}
+	if m.ThroughputPerHour != 0.0 {
+		t.Errorf("release at 00:15 today must yield 0.0 (1/24 rounded), got %v", m.ThroughputPerHour)
+	}
+	if m.Series.Throughput[6] != m.ThroughputPerHour {
+		t.Errorf("last throughput point %v != headline %v", m.Series.Throughput[6], m.ThroughputPerHour)
+	}
+	if m.Series.Released[4] != 1 || m.Series.Released[6] != 1 || m.Series.Released[0] != 0 {
+		t.Errorf("released series %v", m.Series.Released)
+	}
+	if p := m.Series.PassRate[4]; p == nil || *p != 50 { // day 15: 1 fail, 1 pass
+		t.Errorf("pass series[4] %v", p)
+	}
+	if p := m.Series.PassRate[6]; p == nil || *p != 100 {
+		t.Errorf("pass series[6] %v", p)
+	}
+	if m.Series.PassRate[0] != nil || m.Deltas.PassRate != nil {
+		t.Errorf("null endpoint => null delta")
+	}
+	if m.Series.InFlight[0] != 0 || m.Series.InFlight[3] != 0 || m.Series.InFlight[4] != 0 || m.Series.InFlight[6] != 1 {
+		t.Errorf("in_flight series %v", m.Series.InFlight)
+	}
+	if m.Deltas.InFlight != 1 || m.Deltas.Released != 1 {
+		t.Errorf("deltas %+v", m.Deltas)
+	}
+	// delta throughput = last - first
+	if m.Deltas.Throughput != m.Series.Throughput[6]-m.Series.Throughput[0] {
+		t.Errorf("throughput delta %v", m.Deltas.Throughput)
+	}
+
+	// 4 releases in the last 24h → 0.2; delta pass_rate non-null when both endpoints exist.
+	h := newFx(t)
+	d0 := time.Date(2026, 11, 11, 8, 0, 0, 0, time.UTC) // first series bucket
+	h.queue(d0, "a", "")
+	h.claim(d0, "a")
+	h.submit(d0, "a")
+	h.fail(d0, "a", 3)
+	for i := 0; i < 5; i++ {
+		h.done(ago(time.Duration(i+1)*time.Hour), fmt.Sprintf("r%d", i))
+	}
+	m = h.build().Metrics
+	if m.ThroughputPerHour != 0.2 {
+		t.Errorf("throughput %v", m.ThroughputPerHour)
+	}
+	if m.Deltas.PassRate == nil || *m.Deltas.PassRate != 100 { // 0% on first point -> 100% today
+		t.Errorf("pass delta %v (series %v)", m.Deltas.PassRate, m.Series.PassRate)
+	}
+}
+
+func TestTitles(t *testing.T) {
+	long := strings.Repeat("é", 200) + "\nsecond line"
+	if got := trimTitle(long, "id"); len([]rune(got)) != 120 || strings.Contains(got, "\n") {
+		t.Errorf("trim: %d runes", len([]rune(got)))
+	}
+	if trimTitle("", "id") != "id" || trimTitle("\n\n", "id") != "id" {
+		t.Error("missing → id")
+	}
+	if trimTitle("  日本語のタイトル\nbody", "id") != "日本語のタイトル" {
+		t.Error("unicode")
+	}
+	f := newFx(t)
+	f.queue(ago(time.Hour), "p.t", "")
+	o := Build(Input{Board: f.b, Events: f.evs, Now: now, Title: func(string) string { return long }})
+	if got := stage(o, "queued").Items[0].Title; len([]rune(got)) != 120 {
+		t.Errorf("item title %d", len([]rune(got)))
+	}
+}
+
+func TestEmptyBoardAndPlansOnly(t *testing.T) {
+	o := Build(Input{Board: board.New(), Now: now})
+	for _, b := range append(append([]Bucket{}, o.Stages...), o.OffPath...) {
+		if b.Count != 0 || b.TaskCount != 0 || b.Items == nil {
+			t.Errorf("%s: %+v", b.ID, b)
+		}
+	}
+	if o.Recent == nil || o.V != 1 || o.WindowDays != 7 {
+		t.Errorf("%+v", o)
+	}
+	f := newFx(t)
+	f.emit(ago(time.Hour), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "only"}})
+	o = f.build()
+	if p := stage(o, "planning"); p.Count != 1 || p.TaskCount != 0 || p.Items[0].Title != "only" {
+		t.Errorf("%+v", p)
+	}
+}
+
+// Events past the board head never leak into the output (AC-22 at the unit level).
+func TestIgnoresEventsPastHead(t *testing.T) {
+	f := newFx(t)
+	f.done(ago(time.Hour), "a")
+	base, _ := json.Marshal(f.build())
+	extra := append([]eventlog.Event{}, f.evs...)
+	extra = append(extra, eventlog.Event{V: 3, Seq: f.seq + 1, TS: ago(time.Minute), Type: "task_queued",
+		Data: json.RawMessage(`{"task_id":"late","plan_id":"p"}`), Hash: "x"})
+	got, _ := json.Marshal(Build(Input{Board: f.b, Events: extra, Now: now, Title: func(id string) string { return id }}))
+	if string(base) != string(got) {
+		t.Errorf("past-head event leaked:\n%s\n%s", base, got)
+	}
+}

@@ -74,7 +74,7 @@ func withService(t *testing.T, goos string) {
 	t.Cleanup(func() { serviceRunner, serviceOS = old, oldOS })
 	serviceRunner = func(string, ...string) error { return nil }
 	serviceOS = goos
-	sp, err := serviceFor(".factory")
+	sp, err := serviceFor(".factory", repoRoot(".factory"))
 	if err != nil {
 		t.Fatal(err)
 	}

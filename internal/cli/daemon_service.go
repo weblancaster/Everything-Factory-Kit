@@ -72,7 +72,7 @@ func daemonService(args []string, out, errw io.Writer) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot manage the daemon service")
 	}
-	sp, err := serviceFor(*dir)
+	sp, err := serviceFor(*dir, repoRoot(*dir))
 	if err != nil {
 		return err
 	}
@@ -122,13 +122,23 @@ func daemonService(args []string, out, errw io.Writer) error {
 	return writeJSON(out, map[string]any{"installed": sp.File, "label": sp.Label, "log": sp.Log})
 }
 
-func serviceFor(dir string) (serviceSpec, error) {
+// repoRoot is the repo a factory dir belongs to: its parent (<repo>/.factory), never the process
+// cwd, so `efk daemon status --dir X` from anywhere inspects X's service.
+func repoRoot(dir string) string {
+	d, err := filepath.Abs(filepath.Clean(dir))
+	if err != nil {
+		return filepath.Dir(filepath.Clean(dir))
+	}
+	return filepath.Dir(d)
+}
+
+func serviceFor(dir, root string) (serviceSpec, error) {
 	var sp serviceSpec
 	if serviceOS != "darwin" && serviceOS != "linux" {
 		return sp, efkerr.New("SERVICE_UNSUPPORTED", "daemon install supports macOS (launchd) and Linux (systemd --user); run `efk daemon` yourself")
 	}
-	root, err := filepath.Abs(".")
-	if err != nil {
+	var err error
+	if root, err = filepath.Abs(root); err != nil {
 		return sp, err
 	}
 	if sp.Dir, err = filepath.Abs(dir); err != nil {
