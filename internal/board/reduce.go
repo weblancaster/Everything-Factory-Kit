@@ -140,8 +140,9 @@ var taskMoves = map[string]struct {
 }
 
 // prParkCodes are the only error codes that may move a live verified_pass task to blocked_human:
-// release found the PR itself unmergeable (conflict, closed, or merged outside EFK).
-var prParkCodes = []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE"}
+// release found the PR itself unmergeable (conflict, closed, or merged outside EFK), or a dependent
+// task's derived base is no longer an applied base branch (BASE_NOT_ALLOWED).
+var prParkCodes = []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED"}
 
 // ImportActorID is the actor of events written by `efk import-v2`. Only those events may use
 // legacyFrom: moves the v2 reducer allowed (it set status from the event) that live v3 refuses.
@@ -187,6 +188,9 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		setIf(&nt.Stage, d.Stage)
 		setIf(&nt.Tier, d.Tier)
 		setIf(&nt.Workspace, d.Workspace)
+		if d.DependsOn != nil {
+			nt.DependsOn = append([]string(nil), d.DependsOn...)
+		}
 		b.Tasks[id] = nt
 		return nil
 	}
@@ -256,7 +260,7 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 			return fmt.Errorf("effect %s already %s", id, ef.Status)
 		}
 		b.Effects[id] = &Effect{EffectID: id, Kind: d.Kind, TaskID: d.TaskID, Status: EffectProposed,
-			NeedsYes: d.NeedsYes, ParamsSHA256: d.ParamsSHA256, Reasons: d.Reasons}
+			NeedsYes: d.NeedsYes, ParamsSHA256: d.ParamsSHA256, Reasons: d.Reasons, Base: d.Base}
 		return nil
 	}
 	if ef == nil {
@@ -309,6 +313,7 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 		}
 		if t := b.Tasks[taskID]; e.Type == "effect_executed" && t != nil && t.Status == StatusVerifiedPass {
 			t.Status = StatusReleased
+			t.ReleasedBase = ef.Base
 		}
 	}
 	return nil

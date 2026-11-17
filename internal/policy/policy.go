@@ -37,6 +37,9 @@ type Proposal struct {
 	Task       board.Task
 	Tier       string
 	Autonomous bool
+	// Base is the branch a merge proposal targets; recorded on effect_proposed so the board
+	// knows where the task merged.
+	Base string
 }
 
 type Verdict struct {

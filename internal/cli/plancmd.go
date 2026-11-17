@@ -149,6 +149,9 @@ func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, inte
 	revision := 0
 	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 		ref := eventlog.TaskRef{PlanID: p.ID, Tier: p.Tier}
+		if err := validateDeps(tx.Board, p, applied); err != nil {
+			return err
+		}
 		if pl := tx.Board.Plans[p.ID]; pl != nil {
 			if internal || (pl.Status != "draft" && pl.Status != "reviewed") {
 				return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already added ("+pl.Status+"); give the new plan another id")
@@ -204,8 +207,7 @@ func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, inte
 			if tx.Board.Tasks[id] != nil {
 				return efkerr.New("PLAN_EXISTS", "task "+id+" already exists")
 			}
-			if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: p.ID, TaskID: id, Role: t.Role, Tier: p.Tier,
-				Stage: applied.Roles[t.Role].Stage}); err != nil {
+			if _, err := tx.Emit("task_queued", planTaskRef(p, t, applied.Roles[t.Role].Stage)); err != nil {
 				return err
 			}
 			ids = append(ids, id)
@@ -273,12 +275,25 @@ func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 		return err
 	}
 	status := map[string]string{}
+	deps := map[string]any{}
 	for _, t := range p.Tasks {
 		if bt := b.Tasks[id+"."+t.ID]; bt != nil {
 			status[t.ID] = bt.Status
 		}
+		if full := p.FullDeps(t); len(full) > 0 {
+			waiting := []string{}
+			for _, d := range full {
+				if dt := b.Tasks[d]; dt == nil || dt.Status != board.StatusReleased {
+					waiting = append(waiting, d)
+				}
+			}
+			deps[t.ID] = map[string]any{"depends_on": full, "waiting_on": waiting}
+		}
 	}
 	res := map[string]any{"plan": p, "status": b.Plans[id].Status, "tasks": status}
+	if len(deps) > 0 {
+		res["dependencies"] = deps
+	}
 	if r := b.Plans[id].Review; r != nil {
 		res["review"] = r
 	}

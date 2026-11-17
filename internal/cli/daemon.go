@@ -23,6 +23,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
 // Daemon implements `efk daemon [--once] [--interval 30s]`: the factory loop. Each tick drives
@@ -74,7 +75,7 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			return efkerr.New("DAEMON_RUNNING", "another efk daemon holds "+filepath.Join(e.dir, "locks", "daemon.lock"))
 		}
 		defer func() { _ = l.Release() }()
-		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}}
+		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
 		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
 		for {
 			if err := d.tick(ctx); err != nil {
@@ -105,7 +106,10 @@ type daemon struct {
 	skip map[string]string
 	// busy maps a task with a worker run in flight (max_workers > 1) to its worker slot.
 	busy map[string]int
-	wg   sync.WaitGroup
+	// waiting remembers gated tasks whose `waiting` line was logged (separate from skip, so a
+	// dependency's release is never hidden).
+	waiting map[string]bool
+	wg      sync.WaitGroup
 }
 
 // gitMu serializes git commands the daemon runs on the main repo (worktree add/remove/prune,
@@ -224,6 +228,12 @@ func (d *daemon) tick(ctx context.Context) error {
 		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
 	}
 	max := d.maxWorkers(file, applied)
+	if err := d.reconcileCascade(ctx); err != nil {
+		return err
+	}
+	if b, err = d.e.store().Board(ctx); err != nil {
+		return err
+	}
 	ids := make([]string, 0, len(b.Tasks))
 	for id := range b.Tasks {
 		ids = append(ids, id)
@@ -249,6 +259,16 @@ func (d *daemon) tick(ctx context.Context) error {
 		case board.StatusQueued:
 			r, ok := applied.Roles[t.Role]
 			if !ok || (r.Stage != "" && r.Stage != "PRODUCE" && r.Stage != "PLAN" && r.Stage != "PLAN_REVIEW") {
+				continue
+			}
+			if w := unmetDeps(b, t); len(w) > 0 {
+				d.mu.Lock()
+				first := !d.waiting[id]
+				d.waiting[id] = true
+				d.mu.Unlock()
+				if first {
+					d.log("waiting", id, nil, map[string]any{"waiting_on": w})
+				}
 				continue
 			}
 			step = "produce"
@@ -309,7 +329,19 @@ func (d *daemon) produce(t *board.Task) (map[string]any, error) {
 	}
 	ws := filepath.Join(root, ".worktrees", t.TaskID)
 	if _, err := os.Stat(ws); errors.Is(err, os.ErrNotExist) {
-		if b, err := gitRun("git", "worktree", "add", "-q", "-B", "efk/"+t.TaskID, ws, "HEAD"); err != nil {
+		start := "HEAD"
+		if len(t.DependsOn) > 0 {
+			// A dependent builds on merged code: origin/<the base its dependencies merged into>.
+			base, err := d.dependentBase(t)
+			if err != nil {
+				return nil, err
+			}
+			if b, err := gitRun("git", "fetch", "origin", base); err != nil {
+				return nil, efkerr.New("FETCH_FAILED", fmt.Sprintf("git fetch origin %s: %v: %s", base, err, bytes.TrimSpace(b)))
+			}
+			start = "origin/" + base
+		}
+		if b, err := gitRun("git", "worktree", "add", "-q", "-B", "efk/"+t.TaskID, ws, start); err != nil {
 			return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
 		}
 	}
@@ -357,8 +389,44 @@ func porcelain() (string, error) {
 	return string(b), err
 }
 
-// isChecksPending: CI still running is a wait; the task is retried on a later tick.
+// isChecksPending: CI still running (or a fetch that failed) is a wait; the task is retried on a later tick.
 func isChecksPending(err error) bool {
 	var e *efkerr.Error
-	return errors.As(err, &e) && e.Code == "CHECKS_PENDING"
+	return errors.As(err, &e) && (e.Code == "CHECKS_PENDING" || e.Code == "FETCH_FAILED")
+}
+
+// dependentBase is the base branch t builds on (see dependencyBase). A task that can never be
+// built (no applied base branches, unknown or mismatched dependency bases) is moved to
+// blocked_human here, before any fetch or worktree.
+func (d *daemon) dependentBase(t *board.Task) (string, error) {
+	ctx := context.Background()
+	_, applied, _, err := d.e.load(ctx)
+	if err != nil || applied == nil {
+		return "", efkerr.New("CONFIG_NOT_APPLIED", "no applied config")
+	}
+	bases := applied.SDLC.BaseBranches
+	if len(bases) == 0 {
+		return "", blockQueued(d.e, t.TaskID, "BASE_NOT_ALLOWED", "sdlc.base_branches is empty; set it in efk.yaml and `efk apply`, then efk unblock "+t.TaskID)
+	}
+	b, err := d.e.store().Board(ctx)
+	if err != nil {
+		return "", err
+	}
+	base, err := dependencyBase(b, t, bases)
+	if err != nil {
+		var ee *efkerr.Error
+		if errors.As(err, &ee) {
+			return "", blockQueued(d.e, t.TaskID, ee.Code, ee.Message)
+		}
+		return "", err
+	}
+	return base, nil
+}
+
+// reconcileCascade moves any queued task with a cancelled dependency to blocked_human: a crash
+// between task_cancelled and its cascade cannot strand the dependent. Idempotent.
+func (d *daemon) reconcileCascade(ctx context.Context) error {
+	s := d.e.store()
+	defer func() { _ = s.Close(ctx) }()
+	return s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error { return blockDependents(tx, "") })
 }

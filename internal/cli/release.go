@@ -149,7 +149,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 				return efkerr.New("BASE_NOT_ALLOWED", fmt.Sprintf("%s#%d targets %s; applied sdlc.base_branches: %s", r.PR.Repo, r.PR.Number, base, strings.Join(eff.SDLC.BaseBranches, ", ")))
 			}
 			params, _ := json.Marshal(map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": t.VerifiedSHA, "artifacts_sha256": t.ArtifactsSHA256, "base": base})
-			v, err := effect.Propose(ctx, s, reg, pol, factsNow, m, policy.Proposal{EffectID: effectID, Kind: MergeKind, Params: params, Task: board.Task{TaskID: id}})
+			v, err := effect.Propose(ctx, s, reg, pol, factsNow, m, policy.Proposal{EffectID: effectID, Kind: MergeKind, Params: params, Task: board.Task{TaskID: id}, Base: base})
 			if err != nil {
 				return err
 			}
@@ -223,6 +223,25 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		id = fmt.Sprintf("pr-%s-a%d-r%d", t.TaskID, t.Attempt, n)
 	}
 	if b.Effects[id] == nil {
+		if len(t.DependsOn) > 0 {
+			// A dependent's PR targets the base its worktree was built from, which must still be applied.
+			dbase, derr := dependencyBase(b, t, eff.SDLC.BaseBranches)
+			if derr == nil && !slices.Contains(eff.SDLC.BaseBranches, dbase) {
+				msg := fmt.Sprintf("%s: base %s (where its dependencies merged) is not in the applied sdlc.base_branches: %s", t.TaskID, dbase, strings.Join(eff.SDLC.BaseBranches, ", "))
+				perr := s.Mutate(ctx, m, func(tx *store.Tx) error {
+					_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID}, ErrorCode: "BASE_NOT_ALLOWED", Message: msg})
+					return err
+				})
+				if perr != nil {
+					return nil, perr
+				}
+				return nil, efkerr.New("BASE_NOT_ALLOWED", msg)
+			}
+			if derr != nil {
+				return nil, derr
+			}
+			base = dbase
+		}
 		ws := t.Workspace
 		if ws == "" {
 			ws, _ = filepath.Abs(".")

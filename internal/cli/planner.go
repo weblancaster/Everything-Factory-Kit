@@ -134,6 +134,9 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		if tx.Board.Plans[p.ID] != nil {
 			return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already exists")
 		}
+		if err := validateDeps(tx.Board, p, applied); err != nil {
+			return err
+		}
 		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: p.ID, Tier: p.Tier}, PlanSHA256: sha,
 			Reason: "planner:" + t.TaskID}); err != nil {
 			return err
@@ -151,8 +154,8 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		return err
 	})
 	var ee *efkerr.Error
-	if errors.As(err, &ee) && ee.Code == "PLAN_EXISTS" {
-		return fail("PLAN_EXISTS", ee.Message)
+	if errors.As(err, &ee) && (ee.Code == "PLAN_EXISTS" || ee.Code == "PLAN_INVALID") {
+		return fail(ee.Code, ee.Message)
 	}
 	if err != nil {
 		return nil, err
@@ -249,6 +252,9 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote string, out io.Writer) erro
 		if err != nil {
 			return err
 		}
+		if err := validateDeps(tx.Board, p, applied); err != nil {
+			return err
+		}
 		ref.Tier = p.Tier
 		override := pl.Review != nil && pl.Review.Verdict == "BLOCK"
 		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: pl.PlanSHA256, ApprovedVia: proof.ApprovedVia,
@@ -264,7 +270,7 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote string, out io.Writer) erro
 			if tx.Board.Tasks[tid] != nil {
 				return efkerr.New("PLAN_EXISTS", "task "+tid+" already exists")
 			}
-			if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: id, TaskID: tid, Role: t.Role, Tier: p.Tier, Stage: r.Stage}); err != nil {
+			if _, err := tx.Emit("task_queued", planTaskRef(p, t, r.Stage)); err != nil {
 				return err
 			}
 			ids = append(ids, tid)

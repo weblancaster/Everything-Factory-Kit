@@ -107,6 +107,9 @@ func Next(reg *effect.Registry) VerbFunc {
 			if *only != "" {
 				task = nil
 				if t := tx.Board.Tasks[*only]; t != nil && t.Status == board.StatusQueued && t.Role == *role {
+					if w := unmetDeps(tx.Board, t); len(w) > 0 {
+						return efkerr.New("DEPENDENCY_PENDING", fmt.Sprintf("task %s waits for %s to be released", t.TaskID, strings.Join(w, ", ")))
+					}
 					c := *t
 					task = &c
 				}
@@ -177,7 +180,7 @@ func settleRun(dir, taskID, runID, tok string) string {
 func oldestQueued(b board.Board, role string) *board.Task {
 	var ids []string
 	for id, t := range b.Tasks {
-		if t.Status == board.StatusQueued && t.Role == role {
+		if t.Status == board.StatusQueued && t.Role == role && len(unmetDeps(b, t)) == 0 {
 			ids = append(ids, id)
 		}
 	}

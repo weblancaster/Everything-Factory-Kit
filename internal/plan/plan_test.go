@@ -48,3 +48,22 @@ func TestParseRejects(t *testing.T) {
 		t.Error("no role accepted")
 	}
 }
+
+func TestDependsOnParseAndRules(t *testing.T) {
+	p, err := Parse("x.yaml", []byte("id: p\ntasks:\n  - {id: a, description: a}\n  - {id: b, description: b, depends_on: [a, p.a, other.z]}\n"), "eng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.FullDeps(p.Tasks[1]), ","); got != "p.a,other.z" {
+		t.Fatalf("%q", got)
+	}
+	for name, body := range map[string]string{
+		"self":    "id: p\ntasks:\n  - {id: a, description: a, depends_on: [a]}\n",
+		"unknown": "id: p\ntasks:\n  - {id: a, description: a, depends_on: [nope]}\n",
+		"cycle":   "id: p\ntasks:\n  - {id: a, description: a, depends_on: [b]}\n  - {id: b, description: b, depends_on: [a]}\n",
+	} {
+		if _, err := Parse(name+".yaml", []byte(body), "eng"); err == nil || !strings.Contains(err.Error(), "PLAN_INVALID") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

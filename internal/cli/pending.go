@@ -95,7 +95,11 @@ func blockedItems(b board.Board) []pendingItem {
 		if t.LastMessage != "" {
 			what += ": " + t.LastMessage
 		}
-		items = append(items, pendingItem{ID: "task:" + id, What: what + "; efk unblock or efk cancel it", ErrorCode: t.LastError})
+		act := "; efk unblock or efk cancel it"
+		if t.LastError == "DEPENDENCY_CANCELLED" || t.LastError == "DEPENDENCY_BASE_UNKNOWN" || t.LastError == "DEPENDENCY_BASE_MISMATCH" {
+			act = "; efk cancel it and re-plan"
+		}
+		items = append(items, pendingItem{ID: "task:" + id, What: what + act, ErrorCode: t.LastError})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	return items
