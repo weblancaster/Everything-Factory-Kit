@@ -32,6 +32,10 @@ type Plan struct {
 	// Origin is "planner" for a plan a planner task wrote; "" for a human-added plan.
 	Origin string      `json:"origin,omitempty"`
 	Review *PlanReview `json:"review,omitempty"`
+	// Revision counts `plan_revised` edits: 0 (omitted) means the text as first added, 2 the first revision.
+	Revision int `json:"revision,omitempty"`
+	// PriorReview is the review of the previous revision; its blockers are what the current text answers.
+	PriorReview *PlanReview `json:"prior_review,omitempty"`
 }
 
 // PlanReview is the recorded outcome of a plan review (plan_reviewed).

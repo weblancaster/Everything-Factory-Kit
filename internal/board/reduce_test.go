@@ -485,3 +485,14 @@ func TestUnblockTargetAndCancelVerifiedPass(t *testing.T) {
 		t.Errorf("cancel: %v", err)
 	}
 }
+
+func TestPlanRevisedOnlyFromDraftOrReviewed(t *testing.T) {
+	for _, st := range []string{"approved", "rejected"} {
+		b := New()
+		b.Plans["p"] = &Plan{PlanID: "p", Status: st}
+		ev := eventlog.Event{Type: "plan_revised", Data: json.RawMessage(`{"plan_id":"p","plan_sha256":"x"}`)}
+		if err := apply(&b, ev); err == nil {
+			t.Fatalf("revised from %s", st)
+		}
+	}
+}

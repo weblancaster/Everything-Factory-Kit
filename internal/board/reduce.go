@@ -61,7 +61,7 @@ func apply(b *Board, e eventlog.Event) error {
 			return err
 		}
 		return applyEffect(b, e, d)
-	case "plan_added", "plan_reviewed", "plan_approved", "plan_rejected", "plan_autonomy_revoked":
+	case "plan_added", "plan_revised", "plan_reviewed", "plan_approved", "plan_rejected", "plan_autonomy_revoked":
 		var d eventlog.PlanData
 		if err := decode(e, &d); err != nil {
 			return err
@@ -175,6 +175,10 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		if t != nil {
 			c := *t
 			nt = &c
+			// A plan review re-queued for a revised plan reviews new text: it gets its full attempts.
+			if t.Status == StatusCancelled && t.Stage == "PLAN_REVIEW" && !imported(b, e) {
+				nt.Attempt = 0
+			}
 			nt.Status, nt.LastError, nt.LastMessage = StatusQueued, "", ""
 		}
 		setIf(&nt.PlanID, d.PlanID)
@@ -333,6 +337,18 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 	}
 	imp := imported(b, e)
 	switch typ {
+	case "plan_revised":
+		if p.Status != "draft" && p.Status != "reviewed" {
+			return fmt.Errorf("plan %s is %s; revision needs draft or reviewed", id, p.Status)
+		}
+		if p.Review != nil {
+			p.PriorReview = p.Review
+		}
+		if p.Revision == 0 {
+			p.Revision = 1
+		}
+		p.Revision++
+		p.Status, p.PlanSHA256, p.Review = "draft", d.PlanSHA256, nil
 	case "plan_reviewed":
 		if p.Status != "draft" && !imp {
 			return fmt.Errorf("plan %s is %s; review needs draft", id, p.Status)

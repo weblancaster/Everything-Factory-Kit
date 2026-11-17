@@ -71,8 +71,72 @@ func reviewRunning(b board.Board, planID string, applied *config.Config) bool {
 
 // reviewDescription is the capsule text of a PLAN_REVIEW task: the plan with numbered lines, then
 // fixed instructions. Blockers cite those numbers ("line") so the reviewer never has to copy text.
-func reviewDescription(p plan.Plan) string {
-	return numberLines(reviewPlanText(p)) + reviewInstructions()
+// A revised plan also gets the previous review's blockers (their line numbers refer to the
+// previous text); the plan's own response lines are part of the numbered plan text.
+func reviewDescription(p plan.Plan, prior []ReviewFinding) string {
+	return numberLines(reviewPlanText(p)) + priorSection(prior) + reviewInstructions()
+}
+
+func priorSection(prior []ReviewFinding) string {
+	if len(prior) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("---\nPrevious review blockers (line numbers refer to the previous revision). The plan's \"Responses\" answer them; " +
+		"check each fix is real and each CONTEST is sound, and raise a blocker again if not:\n")
+	for _, f := range prior {
+		fmt.Fprintf(&sb, "- %s: %s\n", f.ID, strings.TrimSpace(f.Text))
+	}
+	return sb.String()
+}
+
+// priorBlockers is the blocker findings of review r ("" / nil / unreadable blob: none).
+func priorBlockers(blobs eventlog.Blobs, r *board.PlanReview) []ReviewFinding {
+	if r == nil || r.FindingsSHA256 == "" || r.BlockerCount == 0 {
+		return nil
+	}
+	raw, err := blobs.Get(r.FindingsSHA256)
+	if err != nil {
+		return nil
+	}
+	var fs, out []ReviewFinding
+	if json.Unmarshal(raw, &fs) != nil {
+		return nil
+	}
+	for _, f := range fs {
+		if f.Severity == "blocker" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// checkResponses: p answers exactly the blocker ids of prior (none when there is no prior review).
+func checkResponses(p plan.Plan, prior []ReviewFinding) error {
+	want := map[string]bool{}
+	for _, f := range prior {
+		want[f.ID] = true
+	}
+	got := map[string]bool{}
+	for _, r := range p.Responses {
+		if !want[r.ID] {
+			if len(prior) == 0 {
+				return efkerr.New("PLAN_RESPONSES_INCOMPLETE", "response "+r.ID+": the plan has no previous review blockers to answer")
+			}
+			return efkerr.New("PLAN_RESPONSES_INCOMPLETE", "response "+r.ID+": not a blocker of the previous review")
+		}
+		got[r.ID] = true
+	}
+	var missing []string
+	for _, f := range prior {
+		if !got[f.ID] {
+			missing = append(missing, f.ID)
+		}
+	}
+	if len(missing) > 0 {
+		return efkerr.New("PLAN_RESPONSES_INCOMPLETE", "no response for blocker(s) "+strings.Join(missing, ", ")+"; add `- <id>: FIX|CONTEST <note>` before the first task")
+	}
+	return nil
 }
 
 // numberLines prefixes each line of text with "L<n>| " (1-based), the numbering blocker "line" uses.
@@ -91,6 +155,13 @@ func planLines(text string) []string { return strings.Split(strings.TrimRight(te
 func reviewPlanText(p plan.Plan) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Review plan %s.\n\ntier: %s\n\n", p.ID, p.Tier)
+	if len(p.Responses) > 0 {
+		sb.WriteString("Responses to the previous review:\n")
+		for _, r := range p.Responses {
+			fmt.Fprintf(&sb, "- %s: %s %s\n", r.ID, r.Action, r.Note)
+		}
+		sb.WriteString("\n")
+	}
 	for _, t := range p.Tasks {
 		title, rest, _ := strings.Cut(t.Description, "\n")
 		fmt.Fprintf(&sb, "## %s: %s\n", t.ID, strings.TrimSpace(title))

@@ -318,7 +318,7 @@ func TestParseReviewQuoteEdges(t *testing.T) {
 			t.Fatalf("quote %q accepted", q)
 		}
 	}
-	if !strings.Contains(reviewDescription(p), "Never change code") {
+	if !strings.Contains(reviewDescription(p, nil), "Never change code") {
 		t.Fatal("instruction phrase moved; test no longer proves instructions are excluded")
 	}
 }
@@ -354,7 +354,7 @@ func TestParseReviewLine(t *testing.T) { // AC-1, AC-2, AC-4
 
 func TestReviewDescriptionNumbersLines(t *testing.T) { // AC-5
 	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "Write out.txt\nthen run the tests"}}}
-	d := reviewDescription(p)
+	d := reviewDescription(p, nil)
 	for i, l := range strings.Split(strings.TrimRight(reviewPlanText(p), "\n"), "\n") {
 		if want := "L" + strconv.Itoa(i+1) + "| " + l; !strings.Contains(d, want) {
 			t.Fatalf("capsule lacks %q:\n%s", want, d)
@@ -380,7 +380,7 @@ func TestReviewBlockByLine(t *testing.T) { // AC-7
 
 func TestParseReviewQuoteWithLineTags(t *testing.T) {
 	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "Write out.txt\nthen run the tests"}}}
-	d := reviewDescription(p)
+	d := reviewDescription(p, nil)
 	j := strings.Index(d, "then run the tests") + len("then run the tests")
 	q := d[strings.LastIndex(d[:j], "\nL")+1 : j] // "L<n>| then run the tests", tag included
 	if !strings.HasPrefix(q, "L") {
