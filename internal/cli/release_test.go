@@ -372,3 +372,128 @@ func TestFirstCommitSubject(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// parkView answers `gh pr view` with a PR whose mergeable/state/checks are given.
+func parkView(mergeable, state, rollup string) string {
+	return `if [ "$2" = view ]; then echo '{"baseRefName":"main","mergeable":"` + mergeable + `","state":"` + state + `","statusCheckRollup":` + rollup + `}'; exit 0; fi`
+}
+
+const doneRollup = `[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]`
+
+func mergeEffects(t *testing.T) (n int, statuses []string) {
+	t.Helper()
+	s := (&cfgEnv{dir: ".factory"}).store()
+	defer func() { _ = s.Close(context.Background()) }()
+	b, _ := s.Board(context.Background())
+	for _, ef := range b.Effects {
+		if ef.Kind == MergeKind {
+			n++
+			statuses = append(statuses, ef.Status)
+		}
+	}
+	return
+}
+
+func TestReleaseParksUnmergeablePR(t *testing.T) {
+	for _, c := range []struct{ name, mergeable, state, rollup, code string }{
+		{"conflict", "CONFLICTING", "OPEN", doneRollup, "PR_CONFLICT"},
+		{"conflict beats pending ci", "CONFLICTING", "OPEN", `[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]`, "PR_CONFLICT"},
+		{"closed", "MERGEABLE", "CLOSED", doneRollup, "PR_CLOSED"},
+		{"merged outside", "UNKNOWN", "MERGED", doneRollup, "PR_MERGED_OUTSIDE"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			releaseSetup(t, "AUTO")
+			rec := fakeGHBin(t, parkView(c.mergeable, c.state, c.rollup)+"\nexit 0")
+			cc, _, e := run(t, nil, "release", "t1")
+			if cc == 0 || !strings.Contains(e, c.code) || !strings.Contains(e, "#7") {
+				t.Fatalf("%d %s", cc, e)
+			}
+			if tk := task(t, "t1"); tk.Status != board.StatusBlockedHuman || tk.LastError != c.code {
+				t.Fatalf("%+v", tk)
+			}
+			if r, _ := os.ReadFile(rec); strings.Contains(string(r), "merge\n") {
+				t.Fatalf("gh pr merge was called: %s", r)
+			}
+			// a fresh daemon / second release makes no gh call: the task is not verified_pass
+			rec2 := fakeGHBin(t, "exit 0")
+			if cc, _, e := run(t, nil, "release", "t1"); cc == 0 || !strings.Contains(e, "ILLEGAL_TRANSITION") {
+				t.Fatalf("%d %s", cc, e)
+			}
+			if r, _ := os.ReadFile(rec2); len(r) != 0 {
+				t.Fatalf("gh called on a parked task: %s", r)
+			}
+			// efk pending lists it with its code and does not offer the merge effect
+			if cc, out, e := run(t, nil, "pending"); cc != 0 || !strings.Contains(out, "task:t1") || !strings.Contains(out, c.code) || strings.Contains(out, "effect:merge-t1") {
+				t.Fatalf("%d %s %s", cc, out, e)
+			}
+		})
+	}
+}
+
+func TestReleaseUnknownMergeableWaits(t *testing.T) {
+	releaseSetup(t, "AUTO")
+	fakeGHBin(t, parkView("UNKNOWN", "OPEN", doneRollup))
+	for i := 0; i < 2; i++ {
+		if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "CHECKS_PENDING") || task(t, "t1").Status != board.StatusVerifiedPass {
+			t.Fatalf("%d %s", c, e)
+		}
+	}
+	if n, _ := mergeEffects(t); n != 1 {
+		t.Fatalf("effects=%d", n)
+	}
+	fakeGHBin(t, parkView("MERGEABLE", "OPEN", doneRollup)+"\nexit 0")
+	if c, out, e := run(t, nil, "release", "t1"); c != 0 || !strings.Contains(out, "merge-t1-a1") || task(t, "t1").Status != board.StatusReleased {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+}
+
+func TestUnblockAfterPark(t *testing.T) {
+	for _, c := range []struct{ state, mergeable, want string }{
+		{"CLOSED", "MERGEABLE", board.StatusVerifiedPass},
+		{"OPEN", "CONFLICTING", board.StatusQueued},
+	} {
+		t.Run(c.state, func(t *testing.T) {
+			releaseSetup(t, "AUTO")
+			fakeGHBin(t, parkView(c.mergeable, c.state, doneRollup))
+			if cc, _, e := run(t, nil, "release", "t1"); cc == 0 {
+				t.Fatal(e)
+			}
+			if cc, _, e := run(t, nil, "unblock", "t1"); cc != 0 || task(t, "t1").Status != c.want {
+				t.Fatalf("%d %s %+v", cc, e, task(t, "t1"))
+			}
+			if c.want != board.StatusVerifiedPass {
+				return
+			}
+			rec := fakeGHBin(t, parkView("MERGEABLE", "OPEN", doneRollup)+"\nexit 0")
+			if cc, out, e := run(t, nil, "release", "t1"); cc != 0 || task(t, "t1").Status != board.StatusReleased {
+				t.Fatalf("%d %s %s", cc, out, e)
+			}
+			if r, _ := os.ReadFile(rec); !strings.Contains(string(r), "merge\n") {
+				t.Fatal(string(r))
+			}
+			if n, _ := mergeEffects(t); n != 1 {
+				t.Fatalf("effects=%d (effect must be reused)", n)
+			}
+		})
+	}
+}
+
+func TestCancelVerifiedPassDeniesMergeEffect(t *testing.T) {
+	releaseSetup(t, "HUMAN")
+	fakeGHBin(t, "exit 0")
+	if c, _, _ := run(t, nil, "release", "t1"); c == 0 {
+		t.Fatal("HUMAN tier should wait for yes")
+	}
+	if n, st := mergeEffects(t); n != 1 || st[0] != board.EffectProposed {
+		t.Fatalf("%d %v", n, st)
+	}
+	if c, _, e := run(t, nil, "cancel", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	if n, st := mergeEffects(t); n != 1 || st[0] != board.EffectDenied {
+		t.Fatalf("%d %v", n, st)
+	}
+	if _, out, _ := run(t, nil, "pending"); strings.Contains(out, "effect:merge-t1") {
+		t.Fatal(out)
+	}
+}

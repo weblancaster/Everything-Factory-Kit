@@ -149,10 +149,13 @@ type checkRef struct {
 	State      string `json:"state"`
 }
 
-// PRInfo is the part of `gh pr view --json baseRefName,statusCheckRollup` release relies on.
+// PRInfo is the part of `gh pr view --json baseRefName,statusCheckRollup,mergeable,state` release relies on.
 type PRInfo struct {
 	Base   string     `json:"baseRefName"`
 	Checks []checkRef `json:"statusCheckRollup"`
+	// Mergeable is MERGEABLE, CONFLICTING or UNKNOWN (GitHub still computing); State is OPEN, CLOSED or MERGED.
+	Mergeable string `json:"mergeable"`
+	State     string `json:"state"`
 }
 
 func (c checkRef) label() string {
@@ -207,7 +210,7 @@ func (i PRInfo) Pending() []string {
 // View reads base branch and check rollup of repo#pr under the ambient login.
 func View(ctx context.Context, repo string, pr int) (PRInfo, error) {
 	var i PRInfo
-	out, _, code, err := gh(ctx, "pr", "view", strconv.Itoa(pr), "--repo", repo, "--json", "baseRefName,statusCheckRollup")
+	out, _, code, err := gh(ctx, "pr", "view", strconv.Itoa(pr), "--repo", repo, "--json", "baseRefName,statusCheckRollup,mergeable,state")
 	if err != nil {
 		return i, err
 	}

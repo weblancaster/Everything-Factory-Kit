@@ -159,10 +159,30 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		}
 		// Pending CI is a wait, not a failed merge: keep the proposed effect (reused next time),
 		// execute nothing, record no effect_failed.
-		if pend, err := e.pendingChecks(ctx, s, reg, effectID); err != nil {
+		// A PR that cannot merge parks the task for the human first (a conflict must not hide
+		// behind pending CI); an unknown mergeability is a wait too.
+		pr, info, err := e.prState(ctx, s, reg, effectID)
+		if err != nil {
 			return err
-		} else if len(pend) > 0 {
-			return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: checks still running: %s", effectID, strings.Join(pend, ", ")))
+		}
+		if info != nil {
+			if code, why := parkReason(*info, pr); code != "" {
+				msg := fmt.Sprintf("%s: %s", effectID, why)
+				perr := s.Mutate(ctx, m, func(tx *store.Tx) error {
+					_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: t.RunID}, ErrorCode: code, Message: msg})
+					return err
+				})
+				if perr != nil {
+					return perr
+				}
+				return efkerr.New(code, msg)
+			}
+			if info.Mergeable == "UNKNOWN" {
+				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: PR #%d mergeability is still being computed", effectID, pr))
+			}
+			if pend := info.Pending(); len(pend) > 0 {
+				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: checks still running: %s", effectID, strings.Join(pend, ", ")))
+			}
 		}
 		if *confirm != "" {
 			a := []string{"effect:" + effectID, "--dir", e.dir, "--confirm", *confirm}
@@ -273,33 +293,47 @@ func AppliedExitCodes(dir string) func() map[string]string {
 	}
 }
 
-// pendingChecks lists the still-running checks of the PR bound to the merge effect (none when
-// any check has failed: that stays CHECKS_NOT_GREEN, raised by the executor).
-func (e *cfgEnv) pendingChecks(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) ([]string, error) {
+// parkReason says why a PR can no longer be merged by release (code "" when it can still try):
+// closed or merged outside EFK first, then a conflict.
+func parkReason(i sdlc.PRInfo, pr int) (code, why string) {
+	switch {
+	case i.State == "CLOSED":
+		return "PR_CLOSED", fmt.Sprintf("PR #%d is closed; reopen it and efk unblock, or efk cancel", pr)
+	case i.State == "MERGED":
+		return "PR_MERGED_OUTSIDE", fmt.Sprintf("PR #%d was merged outside EFK; efk cancel the task", pr)
+	case i.Mergeable == "CONFLICTING":
+		return "PR_CONFLICT", fmt.Sprintf("PR #%d conflicts with its base; rebase/redo the branch or efk cancel", pr)
+	}
+	return "", ""
+}
+
+// prState reads the PR bound to the merge effect (read-only gh pr view). info is nil when the
+// effect is gone or already executed, so there is nothing to check.
+func (e *cfgEnv) prState(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) (int, *sdlc.PRInfo, error) {
 	b, err := s.Board(ctx)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	ef := b.Effects[effectID]
 	if ef == nil || ef.Status == board.EffectExecuted {
-		return nil, nil
+		return 0, nil, nil
 	}
 	raw, err := reg.Blobs.Get(ef.ParamsSHA256)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	var p sdlc.MergeParams
 	if err := json.Unmarshal(raw, &p); err != nil || p.Repo == "" {
-		return nil, nil
+		return 0, nil, nil
 	}
 	if err := sdlc.AuthCheck(ctx); err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	i, err := sdlc.View(ctx, p.Repo, p.PR)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
-	return i.Pending(), nil
+	return p.PR, &i, nil
 }
 
 var conventionalTitle = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\s][^()]*\))?!?: \S.*$`)
