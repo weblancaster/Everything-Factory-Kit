@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Review code changes.
+description: Code review for changes.
 ---
 # Code review
 Read the diff and comment.

@@ -2,6 +2,7 @@ id: golangci-lint
 type: check
 stages: [VERIFY]
 domains: [sdlc]
+toolchains: [go]
 trust: verified
 status: stable
 source: https://golangci-lint.run

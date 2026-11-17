@@ -30,20 +30,43 @@ var stopwords = func() map[string]bool {
 	return m
 }()
 
-// Terms derives the search terms: toolchain words from repoRoot, then pack words, then the most
-// frequent intent words; deduped (first occurrence wins) and capped at 12.
-func Terms(in interview.Intent, repoRoot string) []string {
-	var all []string
-	all = append(all, toolchainTerms(repoRoot)...)
-	for _, p := range in.Packs {
-		all = append(all, packTerms[p]...)
+// Term is one search term and where it came from: Class is toolchain, pack or intent.
+type Term struct {
+	Text  string
+	Class string
+}
+
+const (
+	classToolchain = "toolchain"
+	classPack      = "pack"
+	classIntent    = "intent"
+)
+
+var classWeight = map[string]int{classToolchain: 3, classPack: 2, classIntent: 1}
+
+// ambiguousTerms are common English words; as toolchain terms they match only in a name.
+var ambiguousTerms = map[string]bool{"go": true, "next": true, "actions": true}
+
+// Classified derives the search terms: toolchain words from repoRoot, then pack words, then the
+// most frequent intent words; deduped (first occurrence wins, keeping its class) and capped at 12.
+func Classified(in interview.Intent, repoRoot string) []Term {
+	var all []Term
+	for _, t := range toolchainTerms(repoRoot) {
+		all = append(all, Term{t, classToolchain})
 	}
-	all = append(all, intentWords(in)...)
+	for _, p := range in.Packs {
+		for _, t := range packTerms[p] {
+			all = append(all, Term{t, classPack})
+		}
+	}
+	for _, t := range intentWords(in) {
+		all = append(all, Term{t, classIntent})
+	}
 	seen := map[string]bool{}
-	out := []string{}
+	out := []Term{}
 	for _, t := range all {
-		if !seen[t] {
-			seen[t] = true
+		if !seen[t.Text] {
+			seen[t.Text] = true
 			out = append(out, t)
 		}
 	}
@@ -51,6 +74,75 @@ func Terms(in interview.Intent, repoRoot string) []string {
 		out = out[:maxTerms]
 	}
 	return out
+}
+
+// Terms is the texts of Classified.
+func Terms(in interview.Intent, repoRoot string) []string {
+	out := []string{}
+	for _, t := range Classified(in, repoRoot) {
+		out = append(out, t.Text)
+	}
+	return out
+}
+
+func termTexts(terms []Term) []string {
+	out := make([]string, len(terms))
+	for i, t := range terms {
+		out[i] = t.Text
+	}
+	return out
+}
+
+// score returns the terms found as whole words in text (term order), their summed weights
+// (toolchain 3, pack 2, intent 1) and whether the match is anchored: it has a toolchain term, or,
+// when terms has no toolchain term at all, a pack term.
+func score(terms []Term, text string) (matched []string, hits int, anchored bool) {
+	return scoreFields(terms, text, "")
+}
+
+// scoreFields is score over a name and a description. Ambiguous toolchain words (go, next,
+// actions) count only in name.
+func scoreFields(terms []Term, name, desc string) (matched []string, hits int, anchored bool) {
+	inName := map[string]bool{}
+	for _, h := range termHits(termTexts(terms), name) {
+		inName[h] = true
+	}
+	inDesc := map[string]bool{}
+	if desc != "" {
+		var ok []string
+		for _, t := range terms {
+			if !(t.Class == classToolchain && ambiguousTerms[t.Text]) {
+				ok = append(ok, t.Text)
+			}
+		}
+		for _, h := range termHits(ok, desc) {
+			inDesc[h] = true
+		}
+	}
+	hasToolchain := false
+	for _, t := range terms {
+		if t.Class == classToolchain {
+			hasToolchain = true
+		}
+		if !inName[t.Text] && !inDesc[t.Text] {
+			continue
+		}
+		matched = append(matched, t.Text)
+		hits += classWeight[t.Class]
+		if t.Class == classToolchain || t.Class == classPack {
+			if t.Class == classToolchain {
+				anchored = true
+			}
+		}
+	}
+	if !hasToolchain {
+		for _, t := range terms {
+			if t.Class == classPack && (inName[t.Text] || inDesc[t.Text]) {
+				anchored = true
+			}
+		}
+	}
+	return matched, hits, anchored
 }
 
 func toolchainTerms(root string) []string {

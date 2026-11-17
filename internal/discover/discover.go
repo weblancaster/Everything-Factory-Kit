@@ -21,12 +21,21 @@ type Result struct {
 // embedded catalogue suggestions and returns the ranked result. installed are the kit ids
 // already on the board.
 func Run(ctx context.Context, in interview.Intent, repoRoot string, env Env, installed []string) Result {
-	terms := Terms(in, repoRoot)
-	res := Result{Terms: terms, Skipped: []Skip{}}
+	terms := Classified(in, repoRoot)
+	res := Result{Terms: termTexts(terms), Skipped: []Skip{}}
+	toolchain := map[string]bool{}
+	for _, t := range terms {
+		if t.Class == classToolchain {
+			toolchain[t.Text] = true
+		}
+	}
 	var recs []Rec
 	for _, s := range kit.Suggest(in.Packs, []string{"PLAN", "PRODUCE", "VERIFY", "RELEASE"}, installed) {
 		e, err := kit.Find(s.ID)
 		if err != nil {
+			continue
+		}
+		if len(toolchain) > 0 && len(e.Toolchains) > 0 && !anyIn(e.Toolchains, toolchain) {
 			continue
 		}
 		cmd := "efk kit add " + e.ID
@@ -50,4 +59,13 @@ func Run(ctx context.Context, in interview.Intent, repoRoot string, env Env, ins
 // Summary is a one-line description for human output.
 func (r Rec) Summary() string {
 	return fmt.Sprintf("[%s] %s: %s (%s)", r.Kind, r.Name, r.Why, r.Source)
+}
+
+func anyIn(xs []string, set map[string]bool) bool {
+	for _, x := range xs {
+		if set[x] {
+			return true
+		}
+	}
+	return false
 }

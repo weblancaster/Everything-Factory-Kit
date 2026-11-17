@@ -2,6 +2,7 @@ id: eslint
 type: check
 stages: [VERIFY]
 domains: [sdlc]
+toolchains: [javascript, typescript]
 trust: verified
 status: stable
 source: https://eslint.org
