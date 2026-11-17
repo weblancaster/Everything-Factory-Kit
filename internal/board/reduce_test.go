@@ -344,7 +344,6 @@ func TestLegacyMovesOnlyForImporter(t *testing.T) {
 	rows := []struct{ from, typ, want string }{
 		{StatusVerifiedPass, "requeued", StatusQueued},
 		{StatusVerifiedPass, "blocked", StatusBlocked},
-		{StatusVerifiedPass, "blocked_human", StatusBlockedHuman},
 		{StatusVerifiedPass, "submitted", StatusSubmitted},
 		{StatusBlocked, "verified_pass", StatusVerifiedPass},
 	}
@@ -359,6 +358,22 @@ func TestLegacyMovesOnlyForImporter(t *testing.T) {
 		nb, err := Reduce(ib, e)
 		if err != nil || nb.Tasks["t1"].Status != r.want {
 			t.Errorf("import %s from %s: %v", r.typ, r.from, err)
+		}
+	}
+	// live verified_pass -> blocked_human only with a PR park code
+	for _, c := range []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE"} {
+		d := eventlog.RunData{TaskRef: task("t1")}
+		d.ErrorCode = c
+		nb, err := Reduce(boardWithTask(StatusVerifiedPass, 1), ev(5, "blocked_human", d))
+		if err != nil || nb.Tasks["t1"].Status != StatusBlockedHuman || nb.Tasks["t1"].LastError != c {
+			t.Errorf("%s: %v", c, err)
+		}
+	}
+	for _, c := range []string{"", "GATE_FAILED"} {
+		d := eventlog.RunData{TaskRef: task("t1")}
+		d.ErrorCode = c
+		if _, err := Reduce(boardWithTask(StatusVerifiedPass, 1), ev(5, "blocked_human", d)); err == nil {
+			t.Errorf("code %q parked a verified_pass task", c)
 		}
 	}
 	// plan re-added after approval (v2 plan_revised) only for the importer
@@ -442,5 +457,31 @@ func TestPlanReviewReduce(t *testing.T) {
 	e.Actor = imp
 	if _, err := Reduce(ab, e); err != nil {
 		t.Errorf("import review: %v", err)
+	}
+}
+
+func TestUnblockTargetAndCancelVerifiedPass(t *testing.T) {
+	for _, r := range []struct{ code, want string }{{"PR_CLOSED", StatusVerifiedPass}, {"PR_CONFLICT", StatusQueued}, {"PR_MERGED_OUTSIDE", StatusQueued}} {
+		b := boardWithTask(StatusVerifiedPass, 1)
+		b.Tasks["t1"].VerifiedSHA = "abc"
+		d := eventlog.RunData{TaskRef: task("t1")}
+		d.ErrorCode, d.Message = r.code, "PR #7 x"
+		b, err := Reduce(b, ev(5, "blocked_human", d))
+		if err != nil || b.Tasks["t1"].LastMessage != "PR #7 x" {
+			t.Fatal(err, b.Tasks["t1"])
+		}
+		b, err = Reduce(b, ev(6, "unblocked", task("t1")))
+		if err != nil || b.Tasks["t1"].Status != r.want || b.Tasks["t1"].LastError != "" {
+			t.Errorf("%s: %v %+v", r.code, err, b.Tasks["t1"])
+		}
+	}
+	// PR_CLOSED without a verified sha re-verifies
+	b := boardWithTask(StatusBlockedHuman, 1)
+	b.Tasks["t1"].LastError = "PR_CLOSED"
+	if nb, err := Reduce(b, ev(6, "unblocked", task("t1"))); err != nil || nb.Tasks["t1"].Status != StatusQueued {
+		t.Errorf("no sha: %v", err)
+	}
+	if nb, err := Reduce(boardWithTask(StatusVerifiedPass, 1), ev(6, "task_cancelled", task("t1"))); err != nil || nb.Tasks["t1"].Status != StatusCancelled {
+		t.Errorf("cancel: %v", err)
 	}
 }
