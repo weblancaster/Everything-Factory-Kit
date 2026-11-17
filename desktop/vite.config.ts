@@ -7,7 +7,13 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   root: "ui",
   plugins: [react(), tailwindcss()],
-  resolve: { alias: { "@": fileURLToPath(new URL("./ui/src", import.meta.url)) } },
+  // Stock shadcn registry files import { cn } from "cn"; point it at our cn() (no extra package).
+  resolve: {
+    alias: [
+      { find: /^cn$/, replacement: fileURLToPath(new URL("./ui/src/lib/utils.ts", import.meta.url)) },
+      { find: "@", replacement: fileURLToPath(new URL("./ui/src", import.meta.url)) },
+    ],
+  },
   clearScreen: false,
   server: { port: 1420, strictPort: true, fs: { allow: [".."] } },
   build: { outDir: "dist", emptyOutDir: true, target: "safari15" },
