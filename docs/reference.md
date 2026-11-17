@@ -38,6 +38,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | `verify <task>` | Run `gates.commands` on the task's workspace. |
 | `requeue \| unblock \| cancel <task>` | Task transitions. |
 | `release <task> [--confirm <token>]` | Push + open PR (`gh.pr_create`) if needed, then `git.merge_pr` at its tier. |
+| `overview --json [--now RFC3339]` | Read-only pipeline summary for the desktop app: 6 stages (planning, queued, building, verifying, passed, released), 4 off-path buckets (needs_you, retrying, blocked, cancelled) with full `count`/`task_count` and ≤20 oldest-first `items`, 7-day metrics with daily series, ≤10 `recent` tasks (with PR number) and the daemon service status of the factory's repo. Reads one coherent board snapshot, writes nothing. `--now` is for tests only. A dir without `efk.yaml` fails `NOT_A_FACTORY`. |
 | `board` · `runs --by model` · `sweep` | State views and stale-claim sweep. |
 | `effects [--list]` | Registered effect kinds. |
 | `discover [--json]` | After `interview done`: recommend official skills (skills.sh), official MCP servers (mcpservers.org) and catalogue items for `.factory/intent.yaml`, by deterministic keyword match (recommendations must match the repo toolchain, or a pack when no toolchain is detected); logs `kit_suggested`. Installs nothing; offline it falls back to the catalogue and lists skipped sources. |
@@ -118,6 +119,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `MCP_CALL_FAILED` | The MCP server dropped or rejected the call; rerun with the server's own logs. |
 | `MCP_CONNECT_FAILED` | Check the kit entry's kernel_mcp command is installed and on PATH, and its OAuth secret is set. |
 | `MCP_TOOL_ERROR` | The tool reported an error; read its message and fix the arguments or account state. |
+| `NOT_A_FACTORY` | Run from a factory root or pass --dir; create one with `efk init`. |
 | `NOT_INITIALIZED` | Nothing to remove: no factory dir here. Pass --dir if it lives elsewhere. |
 | `PACK_NOT_AVAILABLE` | That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them). |
 | `PLAN_EXISTS` | Plan ids are unique; a draft or reviewed plan is revised by `efk plan add` with the same id, an approved or rejected one needs another id (`id:` line or file name). |

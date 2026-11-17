@@ -67,7 +67,7 @@ func planTeardown(dir, mode string, keepLog bool) ([]teardownAction, error) {
 		return nil, efkerr.New("NOT_INITIALIZED", "--dir "+dir+" is the repo root, not a factory dir")
 	}
 	var as []teardownAction
-	if sp, err := serviceFor(dir); err == nil {
+	if sp, err := serviceFor(dir, repoRoot(dir)); err == nil {
 		if _, err := os.Stat(sp.File); err == nil {
 			as = append(as, teardownAction{Op: "stop_service", Path: sp.File})
 		}
@@ -210,7 +210,7 @@ func execTeardown(dir string, as []teardownAction, force bool) error {
 		switch a.Op {
 		case "stop_service":
 			var sp serviceSpec
-			if sp, err = serviceFor(dir); err == nil {
+			if sp, err = serviceFor(dir, repoRoot(dir)); err == nil {
 				err = stopService(sp)
 			}
 		case "remove_worktree":
@@ -297,7 +297,7 @@ func Teardown(mode string) VerbFunc {
 			return err
 		}
 		// The service restarts the daemon, so stop it before waiting for the lock.
-		if sp, err := serviceFor(*dir); err == nil {
+		if sp, err := serviceFor(*dir, repoRoot(*dir)); err == nil {
 			if _, err := os.Stat(sp.File); err == nil {
 				if err := stopService(sp); err != nil {
 					return efkerr.New("TEARDOWN_FAILED", "stop_service "+sp.File+": "+err.Error())
