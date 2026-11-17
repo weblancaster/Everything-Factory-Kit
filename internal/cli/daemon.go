@@ -13,10 +13,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
@@ -35,6 +37,13 @@ import (
 //	verified_pass     → `efk release` (push + PR + merge effects; tiers above AUTO wait for `efk approve`)
 //
 // The daemon never approves anything. One daemon per factory (locks/daemon.lock).
+//
+// limits.max_workers (operational, read every tick) caps how many queued steps (worker runs) run
+// at once. At 1 a queued step runs inline in the tick, exactly as before. Above 1 each queued
+// step runs in its own goroutine (lowest free worker slot, logged as "worker"), while the
+// bookkeeping steps stay sequential on the tick. --once and shutdown wait for in-flight runs.
+// PLAN_TOUCHED_REPO stays a per-run before/after check of the main checkout: a change there while
+// plan runs overlap fails every overlapping plan run (fail-closed, no attribution).
 func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
 		if len(args) > 0 && (args[0] == "install" || args[0] == "uninstall" || args[0] == "status") {
@@ -65,7 +74,8 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			return efkerr.New("DAEMON_RUNNING", "another efk daemon holds "+filepath.Join(e.dir, "locks", "daemon.lock"))
 		}
 		defer func() { _ = l.Release() }()
-		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}}
+		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}}
+		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
 		for {
 			if err := d.tick(ctx); err != nil {
 				return err
@@ -88,9 +98,28 @@ type daemon struct {
 	checks  []policy.Check
 	out     io.Writer
 	timeout time.Duration
+	// mu guards skip, busy and writes to out (each log line is written whole).
+	mu sync.Mutex
 	// skip remembers task@status pairs whose step failed with a non-retryable error this process,
 	// so the loop does not hammer them every tick (a human acts, then the status changes).
 	skip map[string]string
+	// busy maps a task with a worker run in flight (max_workers > 1) to its worker slot.
+	busy map[string]int
+	wg   sync.WaitGroup
+}
+
+// gitMu serializes git commands the daemon runs on the main repo (worktree add/remove/prune,
+// status): concurrent ones race on .git/index.lock and .git/worktrees. Never held across a run.
+var gitMu sync.Mutex
+
+func gitRun(name string, args ...string) ([]byte, error) {
+	gitMu.Lock()
+	defer gitMu.Unlock()
+	cmd := exec.Command(name, args...)
+	if len(args) > 0 && args[0] == "status" {
+		return cmd.Output()
+	}
+	return cmd.CombinedOutput()
 }
 
 func (d *daemon) log(step, task string, err error, extra map[string]any) {
@@ -105,7 +134,71 @@ func (d *daemon) log(step, task string, err error, extra map[string]any) {
 		}
 		m["error"] = err.Error()
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	_ = writeJSON(d.out, m)
+}
+
+// maxWorkers is limits.max_workers from the effective config (operational: the file wins without
+// an apply). Anything unreadable falls back to 1, today's behaviour.
+func (d *daemon) maxWorkers(file, applied *config.Config) int {
+	eff, _, err := config.Effective(file, applied, nil)
+	if err != nil || eff.Limits.MaxWorkers < 1 {
+		return 1
+	}
+	return eff.Limits.MaxWorkers
+}
+
+// dispatch starts a queued step in a goroutine on the lowest free slot, or reports false when all
+// max slots are busy. Completion logs, records skip, then frees the slot under one lock, so the
+// next tick never re-dispatches a task whose non-retryable failure is not yet recorded.
+func (d *daemon) dispatch(id, status, step string, max int, fn func() (map[string]any, error)) bool {
+	d.mu.Lock()
+	if len(d.busy) >= max {
+		d.mu.Unlock()
+		return false
+	}
+	used := map[int]bool{}
+	for _, s := range d.busy {
+		used[s] = true
+	}
+	slot := 1
+	for used[slot] {
+		slot++
+	}
+	d.busy[id] = slot
+	d.mu.Unlock()
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		res, err := fn()
+		m := map[string]any{}
+		for k, v := range res {
+			m[k] = v
+		}
+		m["worker"] = slot
+		d.log(step, id, err, m)
+		d.mu.Lock()
+		if err != nil && !isChecksPending(err) {
+			d.skip[id] = status
+		}
+		delete(d.busy, id)
+		d.mu.Unlock()
+	}()
+	return true
+}
+
+func (d *daemon) inFlight() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.busy)
+}
+
+func (d *daemon) skipped(id, status string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, inFlight := d.busy[id]
+	return inFlight || d.skip[id] == status
 }
 
 // call runs a verb in-process with the daemon's --dir/--config and returns its JSON output.
@@ -123,13 +216,14 @@ func (d *daemon) tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, applied, _, err := d.e.load(ctx)
+	file, applied, _, err := d.e.load(ctx)
 	if err != nil {
 		return err
 	}
 	if applied == nil {
 		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
 	}
+	max := d.maxWorkers(file, applied)
 	ids := make([]string, 0, len(b.Tasks))
 	for id := range b.Tasks {
 		ids = append(ids, id)
@@ -140,7 +234,7 @@ func (d *daemon) tick(ctx context.Context) error {
 			return nil
 		}
 		t := b.Tasks[id]
-		if d.skip[id] == t.Status {
+		if d.skipped(id, t.Status) {
 			continue
 		}
 		if t.Stage == "PLAN_REVIEW" && reviewRole(applied) == "" && (t.Status == board.StatusQueued || t.Status == board.StatusVerifiedFail) {
@@ -158,12 +252,16 @@ func (d *daemon) tick(ctx context.Context) error {
 				continue
 			}
 			step = "produce"
+			run := func() (map[string]any, error) { return d.produce(t) }
 			if r.Stage == "PLAN" || r.Stage == "PLAN_REVIEW" {
 				step = "plan"
-				res, err = d.plan(t)
-			} else {
-				res, err = d.produce(t)
+				run = func() (map[string]any, error) { return d.plan(t) }
 			}
+			if max > 1 || d.inFlight() > 0 { // a lowered limit waits for in-flight runs to drain
+				d.dispatch(id, t.Status, step, max, run)
+				continue
+			}
+			res, err = run()
 		case board.StatusSubmitted:
 			if t.Stage == "PLAN" {
 				step = "ingest_plan"
@@ -194,7 +292,9 @@ func (d *daemon) tick(ctx context.Context) error {
 		}
 		d.log(step, id, err, res)
 		if err != nil && !isChecksPending(err) {
+			d.mu.Lock()
 			d.skip[id] = t.Status
+			d.mu.Unlock()
 		}
 	}
 	return nil
@@ -209,8 +309,7 @@ func (d *daemon) produce(t *board.Task) (map[string]any, error) {
 	}
 	ws := filepath.Join(root, ".worktrees", t.TaskID)
 	if _, err := os.Stat(ws); errors.Is(err, os.ErrNotExist) {
-		cmd := exec.Command("git", "worktree", "add", "-q", "-B", "efk/"+t.TaskID, ws, "HEAD")
-		if b, err := cmd.CombinedOutput(); err != nil {
+		if b, err := gitRun("git", "worktree", "add", "-q", "-B", "efk/"+t.TaskID, ws, "HEAD"); err != nil {
 			return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
 		}
 	}
@@ -231,11 +330,11 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 	}
 	ws := filepath.Join(parent, t.TaskID)
 	defer func() {
-		_ = exec.Command("git", "worktree", "remove", "--force", ws).Run()
+		_, _ = gitRun("git", "worktree", "remove", "--force", ws)
 		_ = os.RemoveAll(parent)
-		_ = exec.Command("git", "worktree", "prune").Run()
+		_, _ = gitRun("git", "worktree", "prune")
 	}()
-	if b, err := exec.Command("git", "worktree", "add", "-q", "--detach", ws, "HEAD").CombinedOutput(); err != nil {
+	if b, err := gitRun("git", "worktree", "add", "-q", "--detach", ws, "HEAD"); err != nil {
 		return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
 	}
 	res, err := d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
@@ -254,7 +353,7 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 }
 
 func porcelain() (string, error) {
-	b, err := exec.Command("git", "status", "--porcelain").Output()
+	b, err := gitRun("git", "status", "--porcelain")
 	return string(b), err
 }
 

@@ -15,6 +15,7 @@ func TestDocs(t *testing.T) {
 	for _, want := range []string{
 		"| `retries.max_attempts` | integer | safety | 2 |",
 		"| `limits.lock_wait_ms` | integer | operational | 30000 |",
+		"| `limits.max_workers` | integer | operational | 1 |",
 		"| `roles.*.model` | string | operational (producer) / safety (checker) |",
 		"| `gates.commands` | object | safety |",
 		"| `policies` | object | safety |",

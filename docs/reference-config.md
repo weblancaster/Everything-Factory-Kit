@@ -22,6 +22,7 @@
 | `improve.shadow_tasks` | integer | operational | 5 | Recorded tasks replayed per efk improve run. |
 | `limits.lock_wait_ms` | integer | operational | 30000 | How long to wait for the board lock. |
 | `limits.max_concurrent_gates` | integer | operational | 1 | Gate runs allowed at once. |
+| `limits.max_workers` | integer | operational | 1 | Worker runs one daemon drives at once (PRODUCE, PLAN, PLAN_REVIEW claims); bookkeeping stays sequential. |
 | `limits.min_free_disk_mb` | integer | operational | 2048 | Refuse claims (DISK_LOW) below this free space. |
 | `name` | string | operational |  | Factory name. |
 | `packs` | array of string | safety |  | Enabled packs (sdlc, trading, marketing). |

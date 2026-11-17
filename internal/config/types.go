@@ -75,6 +75,7 @@ type Limits struct {
 	MaxConcurrentGates int `yaml:"max_concurrent_gates,omitempty" json:"max_concurrent_gates,omitempty"`
 	MinFreeDiskMB      int `yaml:"min_free_disk_mb,omitempty" json:"min_free_disk_mb,omitempty"`
 	LockWaitMS         int `yaml:"lock_wait_ms,omitempty" json:"lock_wait_ms,omitempty"`
+	MaxWorkers         int `yaml:"max_workers,omitempty" json:"max_workers,omitempty"`
 }
 
 type Tools struct {
