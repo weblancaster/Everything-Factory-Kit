@@ -27,7 +27,7 @@ func TestEffective(t *testing.T) {
 	if eff.Roles["reviewer"].Model != "claude-sonnet-5.5" {
 		t.Fatalf("checker model is safety: %s", eff.Roles["reviewer"].Model)
 	}
-	if eff.Retries.MaxAttempts != 3 || eff.Limits.MinFreeDiskMB != 2048 || src["limits.min_free_disk_mb"] != SrcDefault {
+	if eff.Retries.MaxAttempts != 3 || eff.Limits.MinFreeDiskMB != 2048 || eff.Limits.MaxWorkers != 1 || src["limits.max_workers"] != SrcDefault || src["limits.min_free_disk_mb"] != SrcDefault {
 		t.Fatalf("%+v %v", eff, src)
 	}
 	dropped := mustParse(t, "roles:\n  engineer: {model: openai/gpt-6}\n  reviewer: {model: openai/gpt-6}\n")

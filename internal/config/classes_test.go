@@ -15,6 +15,7 @@ func TestClass(t *testing.T) {
 		"gates.baseline_red":         Safety,
 		"limits.lock_wait_ms":        Operational,
 		"retries.max_attempts":       Safety,
+		"limits.max_workers":         Operational,
 		"retries.backoff":            Operational,
 		"policies.trade.max_usd":     Safety,
 		"effects.git.merge_pr":       Safety,

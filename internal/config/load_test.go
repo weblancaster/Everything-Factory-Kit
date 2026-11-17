@@ -107,3 +107,17 @@ func TestModelFamily(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadMaxWorkersRange(t *testing.T) {
+	for _, n := range []string{"0", "17", "-1"} {
+		_, err := Parse("efk.yaml", []byte("limits:\n  max_workers: "+n+"\n"), Options{})
+		if c, msg := code(t, err); c != "CONFIG_INVALID" || !strings.Contains(msg, "limits.max_workers") {
+			t.Fatalf("%s: %s %s", n, c, msg)
+		}
+	}
+	for _, n := range []string{"1", "16"} {
+		if _, err := Parse("efk.yaml", []byte("limits:\n  max_workers: "+n+"\n"), Options{}); err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+	}
+}
