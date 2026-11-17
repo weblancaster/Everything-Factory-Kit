@@ -39,7 +39,16 @@ Approved by the human from earlier runs. Follow each one; if one conflicts with 
 Work only in {{.Workspace}}.
 
 ## Deliver
+{{if .Review}}
+- Write your review to {{.ArtifactsDir}}/review.json in the shape given above. This exact file name and place; nothing else is read.
+- Write {{.ResultPath}} with only a one-line summary, never the review itself:
 
+  ```json
+  {"summary": "<PASS or BLOCK and why, one line>"}
+  ```
+
+- No title, branch, commits or effects: a plan review changes nothing.
+{{- else}}
 - Write artifacts under {{.ArtifactsDir}}/
 - Write {{.ResultPath}}:
 
@@ -54,4 +63,5 @@ Work only in {{.Workspace}}.
 - Notes go in progress.md (never shown to the verifier).
 {{- if .Checks}}
 - Checks that will run: {{range $i, $c := .Checks}}{{if $i}}, {{end}}{{$c}}{{end}}
+{{- end}}
 {{- end}}

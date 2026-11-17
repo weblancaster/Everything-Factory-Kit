@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -68,10 +69,25 @@ func reviewRunning(b board.Board, planID string, applied *config.Config) bool {
 	return false
 }
 
-// reviewDescription is the capsule text of a PLAN_REVIEW task: the plan as markdown, then fixed instructions.
-func reviewDescription(p plan.Plan) string { return reviewPlanText(p) + reviewInstructions() }
+// reviewDescription is the capsule text of a PLAN_REVIEW task: the plan with numbered lines, then
+// fixed instructions. Blockers cite those numbers ("line") so the reviewer never has to copy text.
+func reviewDescription(p plan.Plan) string {
+	return numberLines(reviewPlanText(p)) + reviewInstructions()
+}
 
-// reviewPlanText is the plan part of the review capsule; blocker quotes must come from it.
+// numberLines prefixes each line of text with "L<n>| " (1-based), the numbering blocker "line" uses.
+func numberLines(text string) string {
+	var sb strings.Builder
+	for i, l := range planLines(text) {
+		fmt.Fprintf(&sb, "L%d| %s\n", i+1, l)
+	}
+	return sb.String()
+}
+
+// planLines splits the review plan text into the lines numberLines numbers.
+func planLines(text string) []string { return strings.Split(strings.TrimRight(text, "\n"), "\n") }
+
+// reviewPlanText is the plan part of the review capsule (unnumbered); blocker lines and quotes refer to it.
 func reviewPlanText(p plan.Plan) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Review plan %s.\n\ntier: %s\n\n", p.ID, p.Tier)
@@ -89,11 +105,12 @@ func reviewPlanText(p plan.Plan) string {
 // reviewInstructions follows the plan text in the review capsule.
 func reviewInstructions() string {
 	var sb strings.Builder
-	sb.WriteString("---\nReview this plan against the repository. Never change code. Write review.json to your artifacts dir and list " +
-		"\"review.json\" in result.json artifacts. Shape: {\"verdict\":\"PASS\"|\"BLOCK\",\"findings\":[{\"id\":\"f1\",\"severity\":\"blocker\"|\"note\",\"text\":\"...\"}]}. " +
+	sb.WriteString("---\nReview this plan against the repository. Never change code. The plan above is shown with line numbers " +
+		"(\"L12| ...\"); the \"L12| \" prefix is not part of the plan. Write review.json to your artifacts dir. Shape: " +
+		"{\"verdict\":\"PASS\"|\"BLOCK\",\"findings\":[{\"id\":\"f1\",\"severity\":\"blocker\"|\"note\",\"line\":12,\"text\":\"...\"}]}. " +
 		"Every finding needs a unique id and non-empty text. BLOCK needs at least one blocker; PASS may have none. " +
-		"Every blocker also needs \"quote\": at least " + fmt.Sprint(minQuoteLen) + " characters copied verbatim from the plan text above " +
-		"(the line the blocker is about); a blocker whose quote is not in the plan is rejected. Notes need no quote.\n")
+		"Every blocker needs \"line\": the number of the non-blank plan line the blocker is about; a blocker with a missing, " +
+		"out-of-range or blank line is rejected. Notes need no line.\n")
 	return sb.String()
 }
 
@@ -108,21 +125,29 @@ type ReviewFinding struct {
 	ID       string `json:"id"`
 	Severity string `json:"severity"`
 	Text     string `json:"text"`
-	Quote    string `json:"quote,omitempty"`
+	// Line is the 1-based plan line (as numbered in the capsule) a blocker is about.
+	Line *int `json:"line,omitempty"`
+	// Quote is the older blocker anchor: text copied verbatim from the plan. Still accepted when Line is absent.
+	Quote string `json:"quote,omitempty"`
 }
 
 // minQuoteLen is the shortest blocker quote accepted (after whitespace folding).
 const minQuoteLen = 12
+
+// lineTag matches the "L<n>| " prefixes a reviewer may copy from the numbered capsule into a quote.
+var lineTag = regexp.MustCompile(`(?m)(^|\s)L\d+\| `)
 
 // foldSpace collapses every whitespace run to one space and trims, so line wrapping and
 // indentation in the reviewer's copy do not matter.
 func foldSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // parseReview validates review.json and returns the review and its blocker count. Each blocker
-// must quote the plan text it is about (planText is what the reviewer was given), so a review of
-// a plan the reviewer did not read is rejected instead of recorded.
+// must anchor to the plan text it is about (planText is what the reviewer was given, unnumbered):
+// a non-blank line number, or else a verbatim quote. A review of a plan the reviewer did not read
+// is rejected instead of recorded.
 func parseReview(raw []byte, planText string) (ReviewFile, int, error) {
 	plan := foldSpace(planText)
+	lines := planLines(planText)
 	var r ReviewFile
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return r, 0, fmt.Errorf("review.json: %v", err)
@@ -144,8 +169,16 @@ func parseReview(raw []byte, planText string) (ReviewFile, int, error) {
 			return r, 0, fmt.Errorf("finding %s has no text", f.ID)
 		}
 		seen[f.ID] = true
-		if f.Severity == "blocker" {
-			q := foldSpace(f.Quote)
+		if f.Severity == "blocker" && f.Line != nil {
+			if n := *f.Line; n < 1 || n > len(lines) || strings.TrimSpace(lines[n-1]) == "" {
+				return r, 0, fmt.Errorf("blocker %s: line %d is not a non-blank plan line (1-%d)", f.ID, n, len(lines))
+			}
+			blockers++
+		} else if f.Severity == "blocker" {
+			q := foldSpace(lineTag.ReplaceAllString(f.Quote, " "))
+			if q == "" {
+				return r, 0, fmt.Errorf("blocker %s: needs \"line\", the number of the plan line it is about", f.ID)
+			}
 			if utf8.RuneCountInString(q) < minQuoteLen {
 				return r, 0, fmt.Errorf("blocker %s: quote must be at least %d characters copied from the plan", f.ID, minQuoteLen)
 			}

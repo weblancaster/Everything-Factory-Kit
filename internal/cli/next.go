@@ -213,7 +213,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	}
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role, RoleBody: roleBody,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
-		Branch: branchFor(r, root)}.Render()
+		Branch: branchFor(r, root), Review: r.Stage == "PLAN_REVIEW"}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}

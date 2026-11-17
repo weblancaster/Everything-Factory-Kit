@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -47,4 +48,18 @@ func TestCapsuleFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "capsule/full.golden", b)
+}
+
+func TestCapsuleReview(t *testing.T) {
+	b, err := Capsule{TaskID: "p.plan-review", Attempt: 1, Description: "L1| Review plan p.", Role: "plan_reviewer",
+		Workspace: "/tmp/ws", ArtifactsDir: "/f/artifacts/r3", ResultPath: "/f/runs/r3/result.json", Review: true}.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`"effects"`, `"title"`, `"artifacts"`, "Conventional Commits"} {
+		if strings.Contains(string(b), bad) {
+			t.Fatalf("review capsule asks for %s:\n%s", bad, b)
+		}
+	}
+	golden(t, "capsule/review.golden", b)
 }

@@ -121,8 +121,8 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `PLAN_INVALID` | Fix the plan file: one `## [id:] title` heading per task (or YAML {id, tasks: [{id, role, description}]}); roles must exist in the applied config. |
 | `PLAN_MISSING` | The planner must write plan.md in its artifacts dir; `efk requeue <task>` to try again. |
 | `PLAN_NOT_FOUND` | List plans with `efk board`. |
-| `PLAN_REVIEW_INVALID` | review.json is {verdict: PASS|BLOCK, findings: [{id, severity: blocker|note, text}]}; ids unique, BLOCK needs a blocker, PASS none; every blocker needs a quote (>=12 chars) copied from the plan. |
-| `PLAN_REVIEW_MISSING` | The plan reviewer must write review.json in its artifacts dir; the task is retried, or `efk requeue <task>`. |
+| `PLAN_REVIEW_INVALID` | review.json is {verdict: PASS|BLOCK, findings: [{id, severity: blocker|note, text}]}; ids unique, BLOCK needs a blocker, PASS none; every blocker needs \"line\": a non-blank plan line number from the capsule (a verbatim quote of >=12 chars is still accepted without line). |
+| `PLAN_REVIEW_MISSING` | The plan reviewer must write review.json (exactly that name) in its artifacts dir; the task is retried, or `efk requeue <task>`. |
 | `PLAN_REVIEW_STALE` | The plan was decided or changed while its review ran; the review task was cancelled. Nothing to do. |
 | `PLAN_ROLE_MISSING` | Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`. |
 | `POLICY_DENIED` | The effect broke a policy limit. Read the reasons; change the proposal, not the policy. |
