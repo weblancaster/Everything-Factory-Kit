@@ -20,6 +20,7 @@ make build                 # Go 1.27+; produces dist/efk (static, no runtime dep
 ```sh
 cd your-repo                 # a git repo whose origin is on GitHub
 gh auth login                # once; EFK pushes, opens and merges PRs as you. No tokens.
+efk discover                 # after `efk interview done`: recommended skills, MCP servers and kit items
 efk init                     # writes .factory/efk.yaml (sdlc template) and .gitignore lines
 $EDITOR .factory/efk.yaml    # roles, harness, model, test command
 efk pending                  # shows the config approval and its token

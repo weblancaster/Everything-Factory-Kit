@@ -23,6 +23,8 @@ efk interview answer <id> "<the human's words>"   # prints the next one; repeat 
 efk interview done               # writes .factory/intent.yaml
 ```
 
+Next, recommend tools: `efk discover` (add `--json` to parse). It reads `.factory/intent.yaml` and lists official skills (skills.sh), official MCP servers (mcpservers.org's list) and embedded catalogue items, each with source and why. A source that could not be reached is named under `skipped`; catalogue items always appear. Ask the human accept/skip for each, one at a time, and run `efk kit add <id>` for accepted items that have an `install` command. Items with `install: null` (skills, MCP servers) cannot be installed yet. `discover` installs nothing and is human-only.
+
 Lost your place: `efk interview next --json`. You may add follow-up questions (never answers or config): `efk interview clarify --prompt`, run that prompt yourself, then `efk interview clarify reply.json`.
 
 ## Init and config review

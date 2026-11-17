@@ -35,6 +35,7 @@ func main() {
 	cli.Register("reset", cli.Teardown("reset"))
 	cli.Register("uninstall", cli.Teardown("uninstall"))
 	cli.Register("interview", cli.Interview)
+	cli.Register("discover", cli.Discover)
 	cli.Register("install-self", cli.InstallSelf)
 	cli.Register("skills", cli.Skills)
 	cli.Register("plan", cli.Plan(effects))

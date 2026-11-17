@@ -305,6 +305,7 @@ res=$(sed -n 's/^- Write \(.*result.json\):$/\1/p' "$cap"); echo '{"summary":"x"
 			{"plan", "add", "p.md"},
 			{"ask", "do it"},
 			{"interview", "start"},
+			{"discover"},
 			{"kit", "add", "x"},
 			{"release", "p.a"},
 			{"unblock", "p.a"},
@@ -324,7 +325,7 @@ res=$(sed -n 's/^- Write \(.*result.json\):$/\1/p' "$cap"); echo '{"summary":"x"
 func RegisterTestVerbs(t *testing.T) {
 	reg := effect.NewRegistry()
 	_ = sdlc.Register(reg, nil)
-	for v, f := range map[string]VerbFunc{"improve": Improve(reg), "plan": Plan(reg), "ask": Ask(reg), "interview": Interview,
+	for v, f := range map[string]VerbFunc{"improve": Improve(reg), "plan": Plan(reg), "ask": Ask(reg), "interview": Interview, "discover": Discover,
 		"kit": Kit(reg), "release": Release(reg), "unblock": TaskVerb("unblock"), "cancel": TaskVerb("cancel"), "sweep": Sweep,
 		"daemon": Daemon(reg)} {
 		Register(v, f)

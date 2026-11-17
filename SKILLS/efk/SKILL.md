@@ -14,6 +14,7 @@ EFK is one Go binary, `efk`. Every verb prints JSON. Two modes; know which one y
 ## Operator quick path
 1. `efk --version`; check `git`, `gh auth status`, and the harness CLI.
 2. `efk interview start` → ask each question in plain words → `efk interview answer <id> "<exact words>"` → `efk interview done`.
+2b. `efk discover` → present each recommendation with its source and why; ask accept or skip one at a time; run the `install` command (`efk kit add <id>`) for each accepted catalogue item. Skill and MCP items found on skills.sh / mcpservers.org have `install: null`: list them as "available after plan B" (accepting them is not built yet). Never touch the human's own harness config.
 3. `efk init --from-intent .factory/intent.yaml` (or `efk init`). Review `.factory/efk.yaml` with the human.
 4. `efk pending` → give the human the token. They run `efk apply --confirm <token>`. If you relay their yes, use `--quote "<their exact words>"`.
 5. `efk plan add plan.md` (one `## <task-id>: <title>` per task) → `efk daemon --once` → `efk board`.

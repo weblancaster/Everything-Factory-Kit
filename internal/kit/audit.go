@@ -173,3 +173,7 @@ func SkillTrust(source string) string {
 	}
 	return "community"
 }
+
+// ScanSkillText runs the static text scan on one SKILL.md body and returns the reasons it fails
+// (none = clean). Used by `efk discover` before it recommends a skill.
+func ScanSkillText(s string) []string { return scanText(s) }

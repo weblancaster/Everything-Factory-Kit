@@ -182,7 +182,8 @@ func (f ivFiles) done(out io.Writer) error {
 	if err := os.WriteFile(f.intent(), body, 0o644); err != nil {
 		return err
 	}
-	return writeJSON(out, map[string]any{"intent": f.intent(), "intent_sha256": sha, "packs": s.Intent().Packs})
+	return writeJSON(out, map[string]any{"intent": f.intent(), "intent_sha256": sha, "packs": s.Intent().Packs,
+		"next": "efk discover"})
 }
 
 // recordIntent stores body as a blob and appends intent_recorded.

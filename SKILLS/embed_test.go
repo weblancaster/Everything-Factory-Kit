@@ -2,6 +2,8 @@ package skills
 
 import (
 	"io/fs"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -10,5 +12,27 @@ func TestEveryNameHasSkillMD(t *testing.T) {
 		if _, err := fs.Stat(FS, n+"/SKILL.md"); err != nil {
 			t.Fatalf("%s: %v", n, err)
 		}
+	}
+}
+
+func TestShippedSkillNamesDiscover(t *testing.T) {
+	b, err := fs.ReadFile(FS, "efk/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	a, d, i := strings.Index(s, "efk interview done"), strings.Index(s, "efk discover"), strings.Index(s, "efk init")
+	if a < 0 || d < 0 || i < 0 || !(a < d && d < i) {
+		t.Fatalf("quick path order: interview done=%d discover=%d init=%d", a, d, i)
+	}
+}
+
+func TestReferenceDocsDiscover(t *testing.T) {
+	b, err := os.ReadFile("../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "| `discover") || !strings.Contains(string(b), "| `DISCOVER_NO_INTENT`") {
+		t.Fatal("docs/reference.md lacks the discover verb or DISCOVER_NO_INTENT row")
 	}
 }

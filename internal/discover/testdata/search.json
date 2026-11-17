@@ -1,0 +1,4 @@
+{"skills":[
+ {"id":"anthropics/skills/code-review","source":"anthropics/skills","skillId":"code-review","name":"code-review","installs":900},
+ {"id":"samber/cc-skills-golang/golang-testing","source":"samber/cc-skills-golang","skillId":"golang-testing","name":"golang-testing","installs":5000}
+]}
