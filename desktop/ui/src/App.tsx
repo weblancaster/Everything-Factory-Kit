@@ -8,9 +8,9 @@ export function runtimeLabel(rt: Runtime | null): string {
 
 export function AppView({ runtime }: { runtime: Runtime | null }) {
   return (
-    <main className="app">
-      <h1>EFK Desktop</h1>
-      <p className="runtime" data-testid="runtime">{runtimeLabel(runtime)}</p>
+    <main className="grid min-h-screen place-content-center bg-canvas text-center text-ink">
+      <h1 className="text-display font-semibold leading-tight tracking-tight">EFK Desktop</h1>
+      <p className="text-label text-ink-2" data-testid="runtime">{runtimeLabel(runtime)}</p>
     </main>
   );
 }
