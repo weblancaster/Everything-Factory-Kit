@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
@@ -68,7 +69,10 @@ func reviewRunning(b board.Board, planID string, applied *config.Config) bool {
 }
 
 // reviewDescription is the capsule text of a PLAN_REVIEW task: the plan as markdown, then fixed instructions.
-func reviewDescription(p plan.Plan) string {
+func reviewDescription(p plan.Plan) string { return reviewPlanText(p) + reviewInstructions() }
+
+// reviewPlanText is the plan part of the review capsule; blocker quotes must come from it.
+func reviewPlanText(p plan.Plan) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Review plan %s.\n\ntier: %s\n\n", p.ID, p.Tier)
 	for _, t := range p.Tasks {
@@ -79,9 +83,17 @@ func reviewDescription(p plan.Plan) string {
 		}
 		sb.WriteString("\n")
 	}
+	return sb.String()
+}
+
+// reviewInstructions follows the plan text in the review capsule.
+func reviewInstructions() string {
+	var sb strings.Builder
 	sb.WriteString("---\nReview this plan against the repository. Never change code. Write review.json to your artifacts dir and list " +
 		"\"review.json\" in result.json artifacts. Shape: {\"verdict\":\"PASS\"|\"BLOCK\",\"findings\":[{\"id\":\"f1\",\"severity\":\"blocker\"|\"note\",\"text\":\"...\"}]}. " +
-		"Every finding needs a unique id and non-empty text. BLOCK needs at least one blocker; PASS may have none.\n")
+		"Every finding needs a unique id and non-empty text. BLOCK needs at least one blocker; PASS may have none. " +
+		"Every blocker also needs \"quote\": at least " + fmt.Sprint(minQuoteLen) + " characters copied verbatim from the plan text above " +
+		"(the line the blocker is about); a blocker whose quote is not in the plan is rejected. Notes need no quote.\n")
 	return sb.String()
 }
 
@@ -96,10 +108,21 @@ type ReviewFinding struct {
 	ID       string `json:"id"`
 	Severity string `json:"severity"`
 	Text     string `json:"text"`
+	Quote    string `json:"quote,omitempty"`
 }
 
-// parseReview validates review.json and returns the review and its blocker count.
-func parseReview(raw []byte) (ReviewFile, int, error) {
+// minQuoteLen is the shortest blocker quote accepted (after whitespace folding).
+const minQuoteLen = 12
+
+// foldSpace collapses every whitespace run to one space and trims, so line wrapping and
+// indentation in the reviewer's copy do not matter.
+func foldSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// parseReview validates review.json and returns the review and its blocker count. Each blocker
+// must quote the plan text it is about (planText is what the reviewer was given), so a review of
+// a plan the reviewer did not read is rejected instead of recorded.
+func parseReview(raw []byte, planText string) (ReviewFile, int, error) {
+	plan := foldSpace(planText)
 	var r ReviewFile
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return r, 0, fmt.Errorf("review.json: %v", err)
@@ -122,6 +145,13 @@ func parseReview(raw []byte) (ReviewFile, int, error) {
 		}
 		seen[f.ID] = true
 		if f.Severity == "blocker" {
+			q := foldSpace(f.Quote)
+			if utf8.RuneCountInString(q) < minQuoteLen {
+				return r, 0, fmt.Errorf("blocker %s: quote must be at least %d characters copied from the plan", f.ID, minQuoteLen)
+			}
+			if !strings.Contains(plan, q) {
+				return r, 0, fmt.Errorf("blocker %s: quote %q is not in the plan", f.ID, truncate(q, 80))
+			}
 			blockers++
 		}
 	}
@@ -179,7 +209,11 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 	if rerr != nil {
 		return failPlan(e, t, "PLAN_REVIEW_MISSING", "the plan reviewer wrote no review.json in its artifacts dir")
 	}
-	rv, blockers, verr := parseReview(raw)
+	p0, perr := LoadPlan(b0, e.blobs(), t.PlanID)
+	if perr != nil {
+		return nil, perr
+	}
+	rv, blockers, verr := parseReview(raw, reviewPlanText(p0))
 	if verr != nil {
 		return failPlan(e, t, "PLAN_REVIEW_INVALID", verr.Error())
 	}
@@ -252,3 +286,11 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 }
 
 var errStaleReview = fmt.Errorf("stale plan review")
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}

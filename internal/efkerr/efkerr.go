@@ -114,7 +114,7 @@ var remediations = map[string]string{
 	"PLAN_ROLE_MISSING":              "Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`.",
 	"PLAN_MISSING":                   "The planner must write plan.md in its artifacts dir; `efk requeue <task>` to try again.",
 	"PLAN_REVIEW_MISSING":            "The plan reviewer must write review.json in its artifacts dir; the task is retried, or `efk requeue <task>`.",
-	"PLAN_REVIEW_INVALID":            "review.json is {verdict: PASS|BLOCK, findings: [{id, severity: blocker|note, text}]}; ids unique, BLOCK needs a blocker, PASS none.",
+	"PLAN_REVIEW_INVALID":            "review.json is {verdict: PASS|BLOCK, findings: [{id, severity: blocker|note, text}]}; ids unique, BLOCK needs a blocker, PASS none; every blocker needs a quote (>=12 chars) copied from the plan.",
 	"PLAN_REVIEW_STALE":              "The plan was decided or changed while its review ran; the review task was cancelled. Nothing to do.",
 	"PLAN_TOUCHED_REPO":              "The planner changed the main checkout; revert it (git status), fix the planner to only write its artifacts dir, then `efk requeue <task>`.",
 	"IMPROVE_SPEC_INVALID":           "A candidate is JSON with only role, prompt and skills; it can never set models, harnesses, effects, gates or approvals.",
