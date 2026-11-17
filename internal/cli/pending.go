@@ -71,7 +71,7 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 	if applied != nil {
 		items = append(items, improveItems(b, applied)...)
 	}
-	return append(append(items, draftPlanItems(b)...), effects...)
+	return append(append(items, draftPlanItems(b, applied)...), effects...)
 }
 
 // selfApprovedItems lists self-approved effects not yet executed, with their justification.

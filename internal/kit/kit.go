@@ -46,7 +46,7 @@ type Entry struct {
 var (
 	types  = map[string]bool{"mcp": true, "cli": true, "skill": true, "agent": true, "check": true}
 	trusts = map[string]int{"official": 3, "verified": 2, "community": 1}
-	stages = map[string]bool{"PLAN": true, "PRODUCE": true, "VERIFY": true, "RELEASE": true}
+	stages = map[string]bool{"PLAN": true, "PLAN_REVIEW": true, "PRODUCE": true, "VERIFY": true, "RELEASE": true}
 )
 
 // Catalog returns the embedded catalogue sorted by id. It panics on a malformed embedded entry

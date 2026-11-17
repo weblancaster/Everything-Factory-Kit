@@ -13,6 +13,12 @@ roles:
     harness: claude-code
     model: claude-sonnet-4-5
     env_allow: [PATH, HOME]
+  # PLAN_REVIEW: reviews each plan added with `efk plan add` (PASS queues it; BLOCK waits for a human). Remove this role to opt out.
+  plan_reviewer:
+    stage: PLAN_REVIEW
+    harness: codex
+    model: gpt-5
+    env_allow: [PATH, HOME]
   # PRODUCE: one harness run per task; commits on a branch, never pushes.
   engineer:
     stage: PRODUCE

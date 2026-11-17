@@ -267,6 +267,7 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 		w("    env_allow: [PATH, HOME]")
 	}
 	writeRole("planner", "PLAN", "", "PLAN: turns a goal or `efk ask` request into a plan file (plans still need approval).", prod)
+	writeRole("plan_reviewer", "PLAN_REVIEW", "", "PLAN_REVIEW: reviews each plan added with `efk plan add` (PASS queues it; BLOCK waits for a human). Remove this role to opt out.", rev)
 	writeRole("engineer", "PRODUCE", "", "PRODUCE: one harness run per task; commits on a branch, never pushes.", prod)
 	writeRole("reviewer", "VERIFY", "engineer", "VERIFY: checks the engineer's work with a model of another family.", rev)
 	w("effects:")
@@ -289,7 +290,7 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 		w("  repos: [%s]", repo)
 	}
 	w("  base_branches: [%s]", env.Base)
-	if sug := kit.Suggest(in.Packs, []string{"PLAN", "PRODUCE", "VERIFY", "RELEASE"}, nil); len(sug) > 0 {
+	if sug := kit.Suggest(in.Packs, []string{"PLAN", "PLAN_REVIEW", "PRODUCE", "VERIFY", "RELEASE"}, nil); len(sug) > 0 {
 		w("# Suggested tools (after `efk apply`): %s", suggestIDs(sug))
 	}
 	return []byte(b.String()), nil

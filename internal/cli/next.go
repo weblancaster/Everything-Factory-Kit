@@ -332,7 +332,7 @@ func Runs(args []string, out, errw io.Writer) error {
 
 // branchFor is the branch a worker commits on; PLAN roles write a plan artifact, not commits.
 func branchFor(r config.Role, root string) string {
-	if r.Stage == "PLAN" {
+	if r.Stage == "PLAN" || r.Stage == "PLAN_REVIEW" {
 		return ""
 	}
 	return gitOutIn(root, "symbolic-ref", "-q", "--short", "HEAD")

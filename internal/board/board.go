@@ -45,10 +45,12 @@ type PlanReview struct {
 }
 
 type Task struct {
-	TaskID          string `json:"task_id"`
-	PlanID          string `json:"plan_id,omitempty"`
-	LineageID       string `json:"lineage_id,omitempty"`
-	Role            string `json:"role,omitempty"`
+	TaskID    string `json:"task_id"`
+	PlanID    string `json:"plan_id,omitempty"`
+	LineageID string `json:"lineage_id,omitempty"`
+	Role      string `json:"role,omitempty"`
+	// Model is the model recorded on the current run (set on claimed).
+	Model           string `json:"model,omitempty"`
 	Stage           string `json:"stage,omitempty"`
 	Tier            string `json:"tier,omitempty"`
 	Workspace       string `json:"workspace,omitempty"`

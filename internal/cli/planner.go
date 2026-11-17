@@ -83,7 +83,7 @@ func Ask(reg *effect.Registry) VerbFunc {
 			"A human approves the plan before any of its tasks run."
 		p := plan.Plan{ID: "ask-" + target, Tasks: []plan.Task{{ID: "plan", Role: role, Description: desc}}}
 		b, _ := json.Marshal(p)
-		return e.addPlan(p.ID+".yaml", b, out)
+		return e.addPlanAs(p.ID+".yaml", b, out, false, true)
 	}
 }
 
@@ -117,9 +117,13 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		return fail("PLAN_INVALID", err.Error())
 	}
 	for _, pt := range p.Tasks {
-		if r, ok := applied.Roles[pt.Role]; !ok || r.Stage == "PLAN" {
-			return fail("PLAN_INVALID", fmt.Sprintf("task %s: role %q is not a non-PLAN role in the applied config", pt.ID, pt.Role))
+		if r, ok := applied.Roles[pt.Role]; !ok || r.Stage == "PLAN" || r.Stage == "PLAN_REVIEW" {
+			return fail("PLAN_INVALID", fmt.Sprintf("task %s: role %q is not a non-PLAN, non-PLAN_REVIEW role in the applied config", pt.ID, pt.Role))
 		}
+	}
+	reviewer := reviewRole(applied)
+	if _, ok := p.Find(reviewTaskSuffix); ok && reviewer != "" {
+		return fail("PLAN_INVALID", "task id \""+reviewTaskSuffix+"\" is reserved for the plan review")
 	}
 	canon, _ := json.Marshal(p)
 	sha, err := e.blobs().Put(canon)
@@ -133,6 +137,15 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: p.ID, Tier: p.Tier}, PlanSHA256: sha,
 			Reason: "planner:" + t.TaskID}); err != nil {
 			return err
+		}
+		if reviewer != "" {
+			rid := reviewTaskID(p.ID)
+			if tx.Board.Tasks[rid] != nil {
+				return efkerr.New("PLAN_EXISTS", "task "+rid+" already exists")
+			}
+			if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: p.ID, TaskID: rid, Role: reviewer, Tier: p.Tier, Stage: "PLAN_REVIEW"}); err != nil {
+				return err
+			}
 		}
 		_, err := tx.Emit("verified_pass", eventlog.RunData{TaskRef: ref})
 		return err
@@ -165,12 +178,13 @@ func failPlan(e *cfgEnv, t *board.Task, code, msg string) (map[string]any, error
 }
 
 // draftPlanItems lists planner-written plans awaiting a human yes (token binds id + plan sha).
-func draftPlanItems(b board.Board) []pendingItem {
+func draftPlanItems(b board.Board, applied *config.Config) []pendingItem {
 	var items []pendingItem
 	for id, p := range b.Plans {
-		if p.Status == "draft" || p.Status == "reviewed" {
+		if (p.Status == "draft" || p.Status == "reviewed") && !reviewRunning(b, id, applied) {
 			verdict := ""
 			it := pendingItem{ID: "plan:" + id, What: "approve plan " + id + " (efk plan show " + id + ")"}
+			it.ReviewVerdict = "none"
 			if p.Review != nil {
 				verdict = p.Review.Verdict
 				it.ReviewVerdict, it.Blockers = verdict, p.Review.BlockerCount
@@ -203,19 +217,29 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote string, out io.Writer) erro
 	var ids []string
 	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 		var item *pendingItem
-		for _, it := range draftPlanItems(tx.Board) {
+		for _, it := range draftPlanItems(tx.Board, applied) {
 			if it.ID == "plan:"+id {
 				item = &it
 			}
 		}
-		if item == nil {
-			return efkerr.New("PLAN_NOT_FOUND", "no draft plan "+id+" awaiting a decision")
-		}
 		pl := tx.Board.Plans[id]
 		ref := eventlog.TaskRef{PlanID: id}
 		if verb == "reject" {
-			_, err := tx.Emit("plan_rejected", eventlog.PlanData{TaskRef: ref, PlanSHA256: pl.PlanSHA256, Reason: quote})
-			return err
+			// Looked up directly: a plan whose review is still running is hidden from pending but can be rejected.
+			if pl == nil || (pl.Status != "draft" && pl.Status != "reviewed") {
+				return efkerr.New("PLAN_NOT_FOUND", "no draft plan "+id+" awaiting a decision")
+			}
+			if _, err := tx.Emit("plan_rejected", eventlog.PlanData{TaskRef: ref, PlanSHA256: pl.PlanSHA256, Reason: quote}); err != nil {
+				return err
+			}
+			if rt := tx.Board.Tasks[reviewTaskID(id)]; rt != nil && reviewTaskLive(rt) {
+				_, err := tx.Emit("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: rt.TaskID, RunID: rt.RunID, PlanID: id}, ErrorCode: "PLAN_REVIEW_STALE"})
+				return err
+			}
+			return nil
+		}
+		if item == nil {
+			return efkerr.New("PLAN_NOT_FOUND", "no draft plan "+id+" awaiting a decision")
 		}
 		proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: confirm, Quote: quote})
 		if err != nil {

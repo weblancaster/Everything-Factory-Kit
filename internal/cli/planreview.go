@@ -1,0 +1,254 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+)
+
+// reviewTaskSuffix is the task id (under the plan) of a plan's review task: `<plan>.plan-review`.
+const reviewTaskSuffix = "plan-review"
+
+func reviewTaskID(planID string) string { return planID + "." + reviewTaskSuffix }
+
+// reviewRole is the first (sorted) role with stage PLAN_REVIEW, or "" (gate off).
+func reviewRole(c *config.Config) string {
+	if c == nil {
+		return ""
+	}
+	var ids []string
+	for id, r := range c.Roles {
+		if r.Stage == "PLAN_REVIEW" {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[0]
+}
+
+// reviewTaskLive: the review task can still move (not released/cancelled).
+func reviewTaskLive(t *board.Task) bool {
+	switch t.Status {
+	case board.StatusQueued, board.StatusClaimed, board.StatusSubmitted, board.StatusVerifiedFail,
+		board.StatusBlocked, board.StatusBlockedHuman:
+		return true
+	}
+	return false
+}
+
+// reviewRunning: the plan's review is queued, claimed, submitted or between retries, so the
+// plan's approval item is hidden from pending. False once the role is gone.
+func reviewRunning(b board.Board, planID string, applied *config.Config) bool {
+	if reviewRole(applied) == "" {
+		return false
+	}
+	t := b.Tasks[reviewTaskID(planID)]
+	if t == nil || t.Stage != "PLAN_REVIEW" {
+		return false
+	}
+	switch t.Status {
+	case board.StatusQueued, board.StatusClaimed, board.StatusSubmitted, board.StatusVerifiedFail:
+		return true
+	}
+	return false
+}
+
+// reviewDescription is the capsule text of a PLAN_REVIEW task: the plan as markdown, then fixed instructions.
+func reviewDescription(p plan.Plan) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Review plan %s.\n\ntier: %s\n\n", p.ID, p.Tier)
+	for _, t := range p.Tasks {
+		title, rest, _ := strings.Cut(t.Description, "\n")
+		fmt.Fprintf(&sb, "## %s: %s\n", t.ID, strings.TrimSpace(title))
+		if r := strings.TrimSpace(rest); r != "" {
+			sb.WriteString(r + "\n")
+		}
+		sb.WriteString("\n")
+	}
+	sb.WriteString("---\nReview this plan against the repository. Never change code. Write review.json to your artifacts dir and list " +
+		"\"review.json\" in result.json artifacts. Shape: {\"verdict\":\"PASS\"|\"BLOCK\",\"findings\":[{\"id\":\"f1\",\"severity\":\"blocker\"|\"note\",\"text\":\"...\"}]}. " +
+		"Every finding needs a unique id and non-empty text. BLOCK needs at least one blocker; PASS may have none.\n")
+	return sb.String()
+}
+
+// ReviewFile is review.json.
+type ReviewFile struct {
+	Verdict  string          `json:"verdict"`
+	Findings []ReviewFinding `json:"findings"`
+}
+
+// ReviewFinding is one finding in review.json.
+type ReviewFinding struct {
+	ID       string `json:"id"`
+	Severity string `json:"severity"`
+	Text     string `json:"text"`
+}
+
+// parseReview validates review.json and returns the review and its blocker count.
+func parseReview(raw []byte) (ReviewFile, int, error) {
+	var r ReviewFile
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return r, 0, fmt.Errorf("review.json: %v", err)
+	}
+	if r.Verdict != "PASS" && r.Verdict != "BLOCK" {
+		return r, 0, fmt.Errorf("verdict %q must be PASS or BLOCK", r.Verdict)
+	}
+	seen := map[string]bool{}
+	blockers := 0
+	for i, f := range r.Findings {
+		switch {
+		case f.ID == "":
+			return r, 0, fmt.Errorf("finding %d has no id", i)
+		case seen[f.ID]:
+			return r, 0, fmt.Errorf("duplicate finding id %q", f.ID)
+		case f.Severity != "blocker" && f.Severity != "note":
+			return r, 0, fmt.Errorf("finding %s: severity %q must be blocker or note", f.ID, f.Severity)
+		case strings.TrimSpace(f.Text) == "":
+			return r, 0, fmt.Errorf("finding %s has no text", f.ID)
+		}
+		seen[f.ID] = true
+		if f.Severity == "blocker" {
+			blockers++
+		}
+	}
+	if r.Verdict == "BLOCK" && blockers == 0 {
+		return r, 0, fmt.Errorf("BLOCK needs at least one blocker finding")
+	}
+	if r.Verdict == "PASS" && blockers > 0 {
+		return r, 0, fmt.Errorf("PASS cannot carry blocker findings")
+	}
+	return r, blockers, nil
+}
+
+// cancelTask cancels a task with a reason code.
+func cancelTask(e *cfgEnv, t *board.Task, code string) error {
+	ctx := context.Background()
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	return s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		cur := tx.Board.Tasks[t.TaskID]
+		if cur == nil || !reviewTaskLive(cur) {
+			return nil
+		}
+		_, err := tx.Emit("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: cur.TaskID, RunID: cur.RunID, PlanID: cur.PlanID}, ErrorCode: code})
+		return err
+	})
+}
+
+// ingestReview closes a submitted PLAN_REVIEW task: it validates review.json and, in one write,
+// records plan_reviewed and verified_pass (plus plan_approved and the plan's tasks for a PASS on a
+// human-added plan). A stale review (plan no longer the same draft) is cancelled, never retried.
+func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
+	ctx := context.Background()
+	_, applied, _, err := e.load(ctx)
+	if err != nil || applied == nil {
+		return nil, efkerr.New("CONFIG_NOT_APPLIED", "no applied config")
+	}
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	b0, err := s.Board(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pl0 := b0.Plans[t.PlanID]
+	stale := func() (map[string]any, error) {
+		if err := cancelTask(e, t, "PLAN_REVIEW_STALE"); err != nil {
+			return nil, err
+		}
+		return map[string]any{"task_id": t.TaskID, "status": board.StatusCancelled, "error_code": "PLAN_REVIEW_STALE"}, nil
+	}
+	if pl0 == nil || pl0.Status != "draft" {
+		return stale()
+	}
+	reviewedSHA := pl0.PlanSHA256
+	raw, rerr := os.ReadFile(filepath.Join(filepath.Clean(e.dir), "artifacts", t.RunID, "review.json"))
+	if rerr != nil {
+		return failPlan(e, t, "PLAN_REVIEW_MISSING", "the plan reviewer wrote no review.json in its artifacts dir")
+	}
+	rv, blockers, verr := parseReview(raw)
+	if verr != nil {
+		return failPlan(e, t, "PLAN_REVIEW_INVALID", verr.Error())
+	}
+	findings, _ := json.Marshal(rv.Findings)
+	fsha, err := e.blobs().Put(findings)
+	if err != nil {
+		return nil, err
+	}
+	notes := len(rv.Findings) - blockers
+	approved := false
+	var ids []string
+	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		cur := tx.Board.Tasks[t.TaskID]
+		pl := tx.Board.Plans[t.PlanID]
+		if cur == nil || cur.Status != board.StatusSubmitted || cur.RunID != t.RunID ||
+			pl == nil || pl.Status != "draft" || pl.PlanSHA256 != reviewedSHA {
+			approved, ids = false, nil
+			return errStaleReview
+		}
+		ref := eventlog.TaskRef{PlanID: t.PlanID}
+		if _, err := tx.Emit("plan_reviewed", eventlog.PlanData{TaskRef: ref, PlanSHA256: reviewedSHA, ReviewVerdict: rv.Verdict,
+			ReviewedSHA256: reviewedSHA, ReviewerModel: cur.Model, FindingsSHA256: fsha, NoteCount: notes, BlockerCount: blockers}); err != nil {
+			return err
+		}
+		if _, err := tx.Emit("verified_pass", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}}); err != nil {
+			return err
+		}
+		if rv.Verdict != "PASS" || pl.Origin == "planner" {
+			return nil
+		}
+		p, err := LoadPlan(tx.Board, e.blobs(), t.PlanID)
+		if err != nil {
+			return err
+		}
+		ref.Tier = p.Tier
+		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: reviewedSHA, ApprovedVia: "plan_review"}); err != nil {
+			return err
+		}
+		approved = true
+		for _, pt := range p.Tasks {
+			r, ok := applied.Roles[pt.Role]
+			if !ok {
+				return efkerr.New("PLAN_INVALID", fmt.Sprintf("task %s: role %q is no longer in the applied config", pt.ID, pt.Role))
+			}
+			tid := t.PlanID + "." + pt.ID
+			if tx.Board.Tasks[tid] != nil {
+				return efkerr.New("PLAN_EXISTS", "task "+tid+" already exists")
+			}
+			if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: t.PlanID, TaskID: tid, Role: pt.Role, Tier: p.Tier, Stage: r.Stage}); err != nil {
+				return err
+			}
+			ids = append(ids, tid)
+		}
+		return nil
+	})
+	if err == errStaleReview {
+		return stale()
+	}
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedPass, "plan_id": t.PlanID, "verdict": rv.Verdict,
+		"blockers": blockers, "notes": notes}
+	if approved {
+		res["plan_status"], res["queued"] = "approved", ids
+	} else {
+		res["plan_status"] = "reviewed"
+	}
+	return res, nil
+}
+
+var errStaleReview = fmt.Errorf("stale plan review")

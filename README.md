@@ -19,6 +19,7 @@ One Go binary, `efk`. Website: https://everythingfactory.io
 | Stage | Who | What happens |
 | :-- | :-- | :-- |
 | PLAN | You (`efk plan add`) | Tasks queued; adding the plan is your go-ahead |
+| PLAN_REVIEW | Worker (`plan_reviewer` role, written by `efk init`) | Reviews each added plan and writes `review.json`; PASS queues the tasks, BLOCK waits for you. Remove the role to opt out |
 | PRODUCE | Worker (harness run in `.worktrees/<task>`) | Commits on `efk/<task>`, writes `result.json` |
 | VERIFY | EFK | Runs `gates.commands` on the worker's branch |
 | RELEASE | EFK effects | `gh.pr_create` (push + PR), then `git.merge_pr` per its tier |

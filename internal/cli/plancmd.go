@@ -44,7 +44,7 @@ func Plan(reg *effect.Registry) VerbFunc {
 			if err != nil {
 				return efkerr.New("PLAN_INVALID", err.Error())
 			}
-			return e.addPlan(args[1], b, out)
+			return e.addPlan(args[1], b, out, true)
 		case "show":
 			return e.showPlan(args[1], out)
 		}
@@ -69,7 +69,7 @@ func TaskAdd(reg *effect.Registry) VerbFunc {
 		}
 		p := plan.Plan{ID: args[1], Tasks: []plan.Task{{ID: "do", Role: *role, Description: args[2]}}}
 		b, _ := json.Marshal(p)
-		return e.addPlan(args[1]+".yaml", b, out)
+		return e.addPlan(args[1]+".yaml", b, out, false)
 	}
 }
 
@@ -94,7 +94,14 @@ func produceRole(c *config.Config) string {
 	return ids[0]
 }
 
-func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer) error {
+// addPlan records a plan and queues its tasks. With review true and a PLAN_REVIEW role applied,
+// the plan stays a draft and a `<plan>.plan-review` task is queued instead of the plan's tasks.
+func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer, review bool) error {
+	return e.addPlanAs(name, body, out, review, false)
+}
+
+// addPlanAs is addPlan; internal is true only for the `efk ask` planning task (the one PLAN-role task a plan may hold).
+func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, internal bool) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot add plans; propose follow-up work in result.json summary")
 	}
@@ -111,8 +118,21 @@ func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer) error {
 		return err
 	}
 	for _, t := range p.Tasks {
-		if _, ok := applied.Roles[t.Role]; !ok {
+		r, ok := applied.Roles[t.Role]
+		if !ok {
 			return efkerr.New("PLAN_INVALID", fmt.Sprintf("task %s: role %q is not in the applied config", t.ID, t.Role))
+		}
+		if r.Stage == "PLAN_REVIEW" || (r.Stage == "PLAN" && !internal) {
+			return efkerr.New("PLAN_INVALID", fmt.Sprintf("task %s: role %q has stage %s, which plan tasks may not use", t.ID, t.Role, r.Stage))
+		}
+	}
+	reviewer := ""
+	if review {
+		reviewer = reviewRole(applied)
+	}
+	if reviewer != "" {
+		if _, ok := p.Find(reviewTaskSuffix); ok {
+			return efkerr.New("PLAN_INVALID", "task id \""+reviewTaskSuffix+"\" is reserved for the plan review")
 		}
 	}
 	canon, _ := json.Marshal(p)
@@ -123,6 +143,7 @@ func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer) error {
 	s := e.store()
 	defer func() { _ = s.Close(ctx) }()
 	var ids []string
+	var reviewTask string
 	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 		if pl := tx.Board.Plans[p.ID]; pl != nil {
 			return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already added ("+pl.Status+"); give the new plan another id")
@@ -130,6 +151,17 @@ func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer) error {
 		ref := eventlog.TaskRef{PlanID: p.ID, Tier: p.Tier}
 		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha}); err != nil {
 			return err
+		}
+		if reviewer != "" {
+			rid := reviewTaskID(p.ID)
+			if tx.Board.Tasks[rid] != nil {
+				return efkerr.New("PLAN_EXISTS", "task "+rid+" already exists")
+			}
+			if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: p.ID, TaskID: rid, Role: reviewer, Tier: p.Tier, Stage: "PLAN_REVIEW"}); err != nil {
+				return err
+			}
+			reviewTask = rid
+			return nil
 		}
 		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha, ApprovedVia: "plan_add"}); err != nil {
 			return err
@@ -149,6 +181,9 @@ func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer) error {
 	})
 	if err != nil {
 		return err
+	}
+	if reviewTask != "" {
+		return writeJSON(out, map[string]any{"plan_id": p.ID, "plan_sha256": sha, "tier": p.Tier, "review_task": reviewTask})
 	}
 	return writeJSON(out, map[string]any{"plan_id": p.ID, "plan_sha256": sha, "tier": p.Tier, "queued": ids})
 }
@@ -175,6 +210,9 @@ func taskDescription(b board.Board, blobs eventlog.Blobs, t *board.Task) string 
 	p, err := LoadPlan(b, blobs, t.PlanID)
 	if err != nil {
 		return ""
+	}
+	if t.Stage == "PLAN_REVIEW" {
+		return reviewDescription(p)
 	}
 	pt, _ := p.Find(strings.TrimPrefix(t.TaskID, t.PlanID+"."))
 	return pt.Description
