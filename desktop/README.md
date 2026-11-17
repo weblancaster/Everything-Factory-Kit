@@ -23,6 +23,14 @@ Checks: `bun run typecheck`, `bun test`, `bun run build` (outputs `ui/dist`).
 - `vite.config.ts` — root `ui`, dev port 1420 (fixed; Tauri `devUrl` points at it), build to `ui/dist`.
 - Design tokens are imported straight from `design/tokens.css`; no copy step.
 
+## Design system
+
+- Core brand tokens: `design/tokens.css` (shared with `site/`; `go test ./design/` checks site parity).
+- App tokens: `ui/src/ds/theme.css` — every app colour, radius, shadow, spacing, type and motion value. Never redeclares a core name.
+- Tailwind 4: `ui/src/styles.css` maps tokens via `@theme inline`. The default colour palette is reset (`bg-red-500` generates nothing); default type/radius/shadow names resolve to EFK values so stock shadcn components render in theme.
+- shadcn: `components.json` (new-york). Add with `bunx shadcn@latest add <name>`; stock files land unedited in `ui/src/components/ui/`. Their `import { cn } from "cn"` is aliased to `ui/src/lib/utils.ts` in vite + tsconfig — do not install the `cn` package the CLI adds; revert `package.json`/`bun.lock` after `add`.
+- Guards (`bun test`): `ds/tokens.test.ts` (names/values, reduced motion), `ds/contrast.test.ts` (WCAG minimums), `ds/drift.test.ts` (T1–T10 drift rules + shadcn token check). Use token utilities (`bg-canvas`, `text-ink-2`, `rounded-lg`); no arbitrary literal values, colour literals, `transition-all`, or amber/periwinkle text.
+
 ## Build (local)
 
 From repo root:
