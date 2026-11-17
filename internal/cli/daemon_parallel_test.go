@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -391,5 +392,30 @@ func TestDaemonParallelMixedPlan(t *testing.T) {
 		if tk := task(t, id); tk.Status != board.StatusVerifiedPass {
 			t.Fatalf("%s %+v", id, tk)
 		}
+	}
+}
+
+// AC-13: lowering the limit below the in-flight count dispatches nothing (inline runs included)
+// until runs finish; nothing in flight is touched.
+func TestDaemonLimitLoweredMidFlight(t *testing.T) {
+	runlog := parallelSetup(t, 2, 1, "0")
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	var logs bytes.Buffer
+	d := &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, out: &logs, timeout: time.Minute,
+		skip: map[string]string{}, busy: map[string]int{"other": 1}}
+	if err := d.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	d.wg.Wait()
+	if _, s := maxOverlap(t, runlog); s != 0 {
+		t.Fatalf("%d runs started past the cap", s)
+	}
+	d.busy = map[string]int{}
+	if err := d.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p, s := maxOverlap(t, runlog); s != 2 || p != 1 {
+		t.Fatalf("after drain: starts %d overlap %d\n%s", s, p, logs.String())
 	}
 }

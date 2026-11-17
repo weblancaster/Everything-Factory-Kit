@@ -188,6 +188,12 @@ func (d *daemon) dispatch(id, status, step string, max int, fn func() (map[strin
 	return true
 }
 
+func (d *daemon) inFlight() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.busy)
+}
+
 func (d *daemon) skipped(id, status string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -251,7 +257,7 @@ func (d *daemon) tick(ctx context.Context) error {
 				step = "plan"
 				run = func() (map[string]any, error) { return d.plan(t) }
 			}
-			if max > 1 {
+			if max > 1 || d.inFlight() > 0 { // a lowered limit waits for in-flight runs to drain
 				d.dispatch(id, t.Status, step, max, run)
 				continue
 			}
