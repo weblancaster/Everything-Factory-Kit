@@ -165,6 +165,9 @@ func reviewPlanText(p plan.Plan) string {
 	for _, t := range p.Tasks {
 		title, rest, _ := strings.Cut(t.Description, "\n")
 		fmt.Fprintf(&sb, "## %s: %s\n", t.ID, strings.TrimSpace(title))
+		if deps := p.FullDeps(t); len(deps) > 0 {
+			fmt.Fprintf(&sb, "depends_on: %s\n", strings.Join(deps, ", "))
+		}
 		if r := strings.TrimSpace(rest); r != "" {
 			sb.WriteString(r + "\n")
 		}
@@ -282,8 +285,10 @@ func cancelTask(e *cfgEnv, t *board.Task, code string) error {
 		if cur == nil || !reviewTaskLive(cur) {
 			return nil
 		}
-		_, err := tx.Emit("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: cur.TaskID, RunID: cur.RunID, PlanID: cur.PlanID}, ErrorCode: code})
-		return err
+		if _, err := tx.Emit("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: cur.TaskID, RunID: cur.RunID, PlanID: cur.PlanID}, ErrorCode: code}); err != nil {
+			return err
+		}
+		return blockDependents(tx, cur.TaskID)
 	})
 }
 
@@ -356,6 +361,9 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		if err != nil {
 			return err
 		}
+		if err := validateDeps(tx.Board, p, applied); err != nil {
+			return err
+		}
 		ref.Tier = p.Tier
 		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: reviewedSHA, ApprovedVia: "plan_review"}); err != nil {
 			return err
@@ -370,7 +378,7 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 			if tx.Board.Tasks[tid] != nil {
 				return efkerr.New("PLAN_EXISTS", "task "+tid+" already exists")
 			}
-			if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: t.PlanID, TaskID: tid, Role: pt.Role, Tier: p.Tier, Stage: r.Stage}); err != nil {
+			if _, err := tx.Emit("task_queued", planTaskRef(p, pt, r.Stage)); err != nil {
 				return err
 			}
 			ids = append(ids, tid)

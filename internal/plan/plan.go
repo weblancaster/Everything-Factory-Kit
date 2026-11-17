@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -18,6 +19,10 @@ type Task struct {
 	ID          string `yaml:"id" json:"id"`
 	Role        string `yaml:"role,omitempty" json:"role,omitempty"`
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
+	// DependsOn names tasks that must be released before this one is claimed: a bare id for a
+	// task of this plan, or <plan>.<task> (this plan's or another's). Omitted when empty, so
+	// plans without dependencies hash as before.
+	DependsOn []string `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
 }
 
 // Response answers one blocker of the plan's previous review. Action is FIX or CONTEST.
@@ -106,7 +111,88 @@ func (p *Plan) check(defaultRole string) error {
 			return bad("task " + t.ID + " names no role and the config has no PRODUCE role")
 		}
 	}
+	return p.checkDeps()
+}
+
+// checkDeps applies the same-plan dependency rules: every dependency on this plan names one of
+// its tasks, no task depends on itself, and the graph has no cycle. Cross-plan ids are checked
+// against the board by the CLI.
+func (p *Plan) checkDeps() error {
+	edges := map[string][]string{}
+	for _, t := range p.Tasks {
+		for _, d := range t.DependsOn {
+			full := p.FullDep(d)
+			if !p.IsOwn(full) {
+				if !validFullID(full) {
+					return bad(fmt.Sprintf("task %s: depends_on %q: use <task> or <plan>.<task>", t.ID, d))
+				}
+				continue
+			}
+			short := strings.TrimPrefix(full, p.ID+".")
+			if _, ok := p.Find(short); !ok {
+				return bad(fmt.Sprintf("task %s: depends_on %q names no task of plan %s", t.ID, d, p.ID))
+			}
+			if short == t.ID {
+				return bad(fmt.Sprintf("task %s: depends_on %q is a dependency on itself", t.ID, d))
+			}
+			edges[t.ID] = append(edges[t.ID], short)
+		}
+	}
+	state := map[string]int{} // 0 new, 1 on the path, 2 done
+	var visit func(id string) string
+	visit = func(id string) string {
+		state[id] = 1
+		for _, n := range edges[id] {
+			switch state[n] {
+			case 1:
+				return n
+			case 0:
+				if c := visit(n); c != "" {
+					return c
+				}
+			}
+		}
+		state[id] = 2
+		return ""
+	}
+	for _, t := range p.Tasks {
+		if state[t.ID] == 0 {
+			if c := visit(t.ID); c != "" {
+				return bad(fmt.Sprintf("depends_on cycle through task %s", c))
+			}
+		}
+	}
 	return nil
+}
+
+func validFullID(s string) bool {
+	plan, task, ok := strings.Cut(s, ".")
+	return ok && idRe.MatchString(plan) && idRe.MatchString(task)
+}
+
+// FullDep normalises a dependency id: a bare id x becomes <this plan>.x; a full id stays.
+func (p Plan) FullDep(d string) string {
+	d = strings.TrimSpace(d)
+	if !strings.Contains(d, ".") {
+		return p.ID + "." + d
+	}
+	return d
+}
+
+// IsOwn reports whether the full id names a task of this plan.
+func (p Plan) IsOwn(full string) bool { return strings.HasPrefix(full, p.ID+".") }
+
+// FullDeps is t's dependencies as full ids (<plan>.<task>), duplicates dropped, order kept.
+// It is nil when t has none.
+func (p Plan) FullDeps(t Task) []string {
+	var out []string
+	for _, d := range t.DependsOn {
+		f := p.FullDep(d)
+		if !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // responseRe is a markdown response line before the first task: `- <blocker id>: FIX|CONTEST <note>`.
@@ -115,7 +201,8 @@ var responseRe = regexp.MustCompile(`^- ([A-Za-z0-9_-]+): (FIX|CONTEST)\s+(.+)$`
 // parseMarkdown: optional `# Title` (ignored), optional `tier: X` line before the first task,
 // optional response lines (`- <id>: FIX|CONTEST <note>`) before the first task,
 // then one `## [id:] heading` per task with the following text as its description. A
-// `role: R` line directly under a heading sets the task's role.
+// `role: R` line directly under a heading sets the task's role, and a `depends_on: a, b` line
+// there its dependencies (the two lines may come in either order).
 func parseMarkdown(b []byte) Plan {
 	var p Plan
 	var cur *Task
@@ -148,6 +235,12 @@ func parseMarkdown(b []byte) Plan {
 			p.Responses = append(p.Responses, Response{ID: m[1], Action: m[2], Note: strings.TrimSpace(m[3])})
 		case cur != nil && len(desc) == 1 && strings.HasPrefix(trim, "role:"):
 			cur.Role = strings.TrimSpace(trim[5:])
+		case cur != nil && len(desc) == 1 && strings.HasPrefix(trim, "depends_on:"):
+			for _, d := range strings.Split(trim[len("depends_on:"):], ",") {
+				if d = strings.TrimSpace(d); d != "" {
+					cur.DependsOn = append(cur.DependsOn, d)
+				}
+			}
 		case cur != nil:
 			desc = append(desc, line)
 		}

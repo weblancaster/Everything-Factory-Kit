@@ -50,14 +50,14 @@ func Propose(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 		if taskID != "" && tx.Board.Tasks[taskID] == nil && k.Reversibility != Reversible {
 			return efkerr.New("EFFECT_INVALID", p.EffectID+": unknown task "+taskID)
 		}
-		bp := proposalFor(board.Effect{EffectID: p.EffectID, Kind: p.Kind, TaskID: taskID}, k, tx.Board, p.Params)
+		bp := proposalFor(board.Effect{EffectID: p.EffectID, Kind: p.Kind, TaskID: taskID, Base: p.Base}, k, tx.Board, p.Params)
 		f, err := facts(ctx, tx.Board)
 		if err != nil {
 			return err
 		}
 		v = pol.Evaluate(bp, f)
 		if _, err := tx.Emit("effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: taskID},
-			EffectID: p.EffectID, Kind: p.Kind, ParamsSHA256: sha, NeedsYes: v.NeedsYes}); err != nil {
+			EffectID: p.EffectID, Kind: p.Kind, ParamsSHA256: sha, NeedsYes: v.NeedsYes, Base: p.Base}); err != nil {
 			return err
 		}
 		if !v.Allow {
@@ -69,7 +69,7 @@ func Propose(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 }
 
 func proposalFor(ef board.Effect, k Kind, b board.Board, params json.RawMessage) policy.Proposal {
-	p := policy.Proposal{EffectID: ef.EffectID, Kind: ef.Kind, Rev: k.Reversibility, Params: params}
+	p := policy.Proposal{EffectID: ef.EffectID, Kind: ef.Kind, Rev: k.Reversibility, Params: params, Base: ef.Base}
 	if t := b.Tasks[ef.TaskID]; t != nil {
 		p.Task, p.Tier = *t, t.Tier
 		if pl := b.Plans[t.PlanID]; pl != nil {

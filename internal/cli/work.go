@@ -358,11 +358,19 @@ func TaskVerb(name string) VerbFunc {
 			if !slices.Contains(v.from, t.Status) {
 				return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s; %s needs one of %s", id, t.Status, name, strings.Join(v.from, ", ")))
 			}
+			if name == "unblock" {
+				if dep := cancelledDep(tx.Board, t); dep != "" {
+					return efkerr.New("DEPENDENCY_CANCELLED", fmt.Sprintf("task %s depends on cancelled task %s; efk cancel %s and re-plan it under a new id", id, dep, id))
+				}
+			}
 			if _, err := tx.Emit(v.event, eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: t.RunID}}); err != nil {
 				return err
 			}
 			if name != "cancel" {
 				return nil
+			}
+			if err := blockDependents(tx, id); err != nil {
+				return err
 			}
 			// A cancelled task leaves nothing approvable behind: deny its open effects.
 			var open []string

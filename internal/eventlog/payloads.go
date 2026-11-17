@@ -15,6 +15,8 @@ type TaskRef struct {
 	Status    string `json:"status,omitempty"`
 	Workspace string `json:"workspace,omitempty"`
 	Attempt   int    `json:"attempt,omitempty"`
+	// DependsOn (task_queued) lists full task ids that must be released before the task is claimed.
+	DependsOn []string `json:"depends_on,omitempty"`
 }
 
 type EffectData struct {
@@ -26,6 +28,8 @@ type EffectData struct {
 	Outcome      json.RawMessage `json:"outcome,omitempty"`
 	NeedsYes     bool            `json:"needs_yes,omitempty"`
 	Attempting   bool            `json:"attempting,omitempty"`
+	// Base (effect_proposed of a merge) is the branch the PR targets: where the task will merge.
+	Base string `json:"base,omitempty"`
 	Approval
 }
 

@@ -72,6 +72,11 @@ type Task struct {
 	LastMessage string `json:"last_message,omitempty"`
 	// WorkerTokenSHA256 identifies the current run's worker credential (set on claimed).
 	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
+	// DependsOn lists full task ids (<plan>.<task>) that must be released before this task is claimed.
+	DependsOn []string `json:"depends_on,omitempty"`
+	// ReleasedBase is the branch the task merged into (set on effect_executed; empty for tasks
+	// released before it was recorded).
+	ReleasedBase string `json:"released_base,omitempty"`
 }
 
 type Effect struct {
@@ -83,6 +88,8 @@ type Effect struct {
 	Attempting   bool     `json:"attempting,omitempty"`
 	ParamsSHA256 string   `json:"params_sha256,omitempty"`
 	Reasons      []string `json:"reasons,omitempty"`
+	// Base is the branch a merge effect targets (from effect_proposed).
+	Base string `json:"base,omitempty"`
 	// Set by the yes: "tty" | "chat" (human) or "self" (agent, with its justification).
 	ApprovedVia         string `json:"approved_via,omitempty"`
 	ApprovedBy          string `json:"approved_by,omitempty"`
@@ -169,7 +176,12 @@ func same[T any](v T) T { return v }
 func (b Board) Clone() Board {
 	c := b
 	c.Plans = cloneMap(b.Plans, same[Plan])
-	c.Tasks = cloneMap(b.Tasks, same[Task])
+	c.Tasks = cloneMap(b.Tasks, func(t Task) Task {
+		if t.DependsOn != nil {
+			t.DependsOn = append([]string(nil), t.DependsOn...)
+		}
+		return t
+	})
 	c.Effects = cloneMap(b.Effects, func(e Effect) Effect {
 		if e.Reasons != nil {
 			e.Reasons = append([]string(nil), e.Reasons...)
