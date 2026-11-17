@@ -296,6 +296,9 @@ func prCreateExec(ctx context.Context, _ string, raw json.RawMessage, _ effect.E
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
+	if !strings.HasPrefix(p.Head, "efk/") {
+		return nil, efkerr.New("PR_HEAD_NOT_EFK", fmt.Sprintf("refusing to push/open a PR for branch %q: EFK only opens PRs for efk/ branches", p.Head))
+	}
 	if err := AuthCheck(ctx); err != nil {
 		return nil, err
 	}
@@ -303,6 +306,44 @@ func prCreateExec(ctx context.Context, _ string, raw json.RawMessage, _ effect.E
 		if err := push(ctx, p); err != nil {
 			return nil, err
 		}
+	}
+	// A retried attempt finds its earlier PR still open: reuse it (the push above already
+	// updated its head) instead of failing on `gh pr create`.
+	lout, lerr, lcode, err := gh(ctx, "pr", "list", "--repo", p.Repo, "--head", p.Head, "--base", p.Base, "--state", "open", "--json", "number,url,headRefName,isCrossRepository")
+	if err != nil {
+		return nil, err
+	}
+	if lcode != 0 {
+		return nil, fmt.Errorf("gh pr list exit %d: %s", lcode, strings.TrimSpace(lerr))
+	}
+	var open []struct {
+		Number            int    `json:"number"`
+		URL               string `json:"url"`
+		HeadRefName       string `json:"headRefName"`
+		IsCrossRepository bool   `json:"isCrossRepository"`
+	}
+	if err := json.Unmarshal([]byte(lout), &open); err != nil {
+		return nil, fmt.Errorf("gh pr list: %w", err)
+	}
+	var same []int
+	for i, o := range open {
+		if !o.IsCrossRepository && o.HeadRefName == p.Head {
+			same = append(same, i)
+		}
+	}
+	if len(same) > 1 {
+		return nil, efkerr.New("PR_AMBIGUOUS", fmt.Sprintf("%d open PRs in %s have head %s into %s", len(same), p.Repo, p.Head, p.Base))
+	}
+	if len(same) == 1 {
+		o := open[same[0]]
+		_, eerr, ecode, err := gh(ctx, "pr", "edit", strconv.Itoa(o.Number), "--repo", p.Repo, "--title", p.Title, "--body", p.Body)
+		if err != nil {
+			return nil, err
+		}
+		if ecode != 0 {
+			return nil, fmt.Errorf("gh pr edit exit %d: %s", ecode, strings.TrimSpace(eerr))
+		}
+		return json.Marshal(map[string]any{"url": o.URL, "number": o.Number})
 	}
 	out, stderr, code, err := gh(ctx, "pr", "create", "--repo", p.Repo, "--head", p.Head, "--base", p.Base, "--title", p.Title, "--body", p.Body)
 	if err != nil {

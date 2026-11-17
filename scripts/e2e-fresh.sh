@@ -20,6 +20,7 @@ echo "$*" >> "$E2E_GH_LOG"
 env | grep -q '^GH_TOKEN=' && { echo "GH_TOKEN leaked" >> "$E2E_GH_LOG"; exit 9; }
 case "$1 $2" in
   "auth status") exit 0 ;;
+  "pr list") echo "[]" ;;
   "pr create") echo "https://github.com/acme/widget/pull/1" ;;
   "pr view") echo '{"baseRefName":"main","state":"OPEN","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}' ;;
   "pr merge") ;;

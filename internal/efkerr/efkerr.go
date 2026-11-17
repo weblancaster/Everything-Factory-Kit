@@ -71,6 +71,8 @@ var remediations = map[string]string{
 	"PR_CONFLICT":                    "Rebase/redo the branch (then efk unblock <task>), or efk cancel <task> and re-add it.",
 	"PR_CLOSED":                      "Reopen the PR and efk unblock <task>, or efk cancel <task>.",
 	"PR_MERGED_OUTSIDE":              "The PR was merged outside EFK; efk cancel <task> (re-add it if more work is needed).",
+	"PR_AMBIGUOUS":                   "More than one open PR has this task's branch as head; close the duplicates on GitHub, then run efk release again.",
+	"PR_HEAD_NOT_EFK":                "EFK only pushes and opens PRs for efk/ branches; have the worker commit on its efk/<task> branch and efk requeue <task>.",
 	"REPO_NOT_ALLOWED":               "Add the repo (owner/name) to sdlc.repos in .factory/efk.yaml and have a human run efk apply.",
 	"GATES_EMPTY":                    "Add gates.commands (at least one that is green on the base) via efk apply; verify never passes with nothing run.",
 	"GATE_FAILED":                    "Read the gate output in the verify log, fix the change, and resubmit (efk requeue).",

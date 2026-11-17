@@ -18,11 +18,18 @@ import (
 // fakeGH writes a `gh` that records argv/env and exits with code, printing stderr.
 var view = `{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}`
 
+// listOut/listCode are what the fake gh answers to `pr list`; edit (pr edit) always succeeds.
+var (
+	listOut  = "[]"
+	listCode = 0
+)
+
 func fakeGH(t *testing.T, code int, stderr, stdout string) string {
 	t.Helper()
+	t.Cleanup(func() { listOut, listCode = "[]", 0 })
 	bin := t.TempDir()
 	rec := filepath.Join(bin, "rec")
-	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup,mergeable,state ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
+	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$1\" = pr ]; then echo \"$2\" >> " + rec + ".calls; fi\nif [ \"$2\" = list ]; then echo '" + listOut + "'; exit " + string(rune('0'+listCode)) + "; fi\nif [ \"$2\" = edit ]; then printf '%s\\n' \"$@\" > " + rec + ".edit; exit 0; fi\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup,mergeable,state ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(sh), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +105,7 @@ func TestGHAuthMissing(t *testing.T) {
 		k, _ := r.Get(kind)
 		params := mp
 		if kind == PRCreateKind {
-			params = `{"repo":"o/r","head":"f","base":"main","title":"T"}`
+			params = `{"repo":"o/r","head":"efk/f","base":"main","title":"T"}`
 		}
 		if _, err := k.Execute(context.Background(), "e1", json.RawMessage(params), r.Env); err == nil || !strings.Contains(err.Error(), "GH_AUTH_MISSING") {
 			t.Fatal(kind, err)
@@ -113,12 +120,12 @@ func TestPRCreate(t *testing.T) {
 	rec := fakeGH(t, 0, "", "https://github.com/o/r/pull/9\\n")
 	r := reg(t, nil)
 	k, _ := r.Get(PRCreateKind)
-	out, err := k.Execute(context.Background(), "e2", json.RawMessage(`{"repo":"o/r","head":"f","base":"main","title":"T","body":"B"}`), r.Env)
+	out, err := k.Execute(context.Background(), "e2", json.RawMessage(`{"repo":"o/r","head":"efk/f","base":"main","title":"T","body":"B"}`), r.Env)
 	if err != nil || string(out) != `{"number":9,"url":"https://github.com/o/r/pull/9"}` {
 		t.Fatal(string(out), err)
 	}
 	argv, _ := os.ReadFile(rec + ".argv")
-	if string(argv) != "pr\ncreate\n--repo\no/r\n--head\nf\n--base\nmain\n--title\nT\n--body\nB\n" {
+	if string(argv) != "pr\ncreate\n--repo\no/r\n--head\nefk/f\n--base\nmain\n--title\nT\n--body\nB\n" {
 		t.Fatalf("%q", argv)
 	}
 }
@@ -204,20 +211,20 @@ func TestPRCreatePushesWorkspaceBranch(t *testing.T) {
 		return strings.TrimSpace(string(b))
 	}
 	g(remote, "init", "-q", "--bare")
-	g(ws, "init", "-q", "-b", "feat")
+	g(ws, "init", "-q", "-b", "efk/feat")
 	g(ws, "commit", "-q", "--allow-empty", "-m", "c")
 	g(ws, "remote", "add", "origin", remote)
 	head := g(ws, "rev-parse", "HEAD")
 	r := reg(t, nil)
 	k, _ := r.Get(PRCreateKind)
-	if _, err := k.Execute(context.Background(), "e3", json.RawMessage(`{"repo":"o/r","head":"feat","base":"main","title":"T","workspace":"`+ws+`","head_sha":"0000000"}`), r.Env); err == nil || !strings.Contains(err.Error(), "HEAD_MOVED") {
+	if _, err := k.Execute(context.Background(), "e3", json.RawMessage(`{"repo":"o/r","head":"efk/feat","base":"main","title":"T","workspace":"`+ws+`","head_sha":"0000000"}`), r.Env); err == nil || !strings.Contains(err.Error(), "HEAD_MOVED") {
 		t.Fatal(err)
 	}
-	out, err := k.Execute(context.Background(), "e3", json.RawMessage(`{"repo":"o/r","head":"feat","base":"main","title":"T","workspace":"`+ws+`","head_sha":"`+head+`"}`), r.Env)
+	out, err := k.Execute(context.Background(), "e3", json.RawMessage(`{"repo":"o/r","head":"efk/feat","base":"main","title":"T","workspace":"`+ws+`","head_sha":"`+head+`"}`), r.Env)
 	if err != nil || !strings.Contains(string(out), `"number":3`) {
 		t.Fatal(string(out), err)
 	}
-	if got := g(remote, "rev-parse", "refs/heads/feat"); got != head {
+	if got := g(remote, "rev-parse", "refs/heads/efk/feat"); got != head {
 		t.Fatalf("remote feat=%s want %s", got, head)
 	}
 	env, _ := os.ReadFile(rec + ".env")
@@ -244,5 +251,83 @@ func TestMergeRefusesRedChecksAndMovedBase(t *testing.T) {
 	fakeGH(t, 0, "", "")
 	if _, err := k.Execute(context.Background(), "e1", bound, r.Env); err == nil || !strings.Contains(err.Error(), "BASE_NOT_ALLOWED") {
 		t.Fatal(err)
+	}
+}
+
+func prCalls(t *testing.T, rec string) string {
+	b, _ := os.ReadFile(rec + ".calls")
+	return string(b)
+}
+
+func execPR(t *testing.T, head string) (string, error) {
+	r := reg(t, nil)
+	k, _ := r.Get(PRCreateKind)
+	out, err := k.Execute(context.Background(), "e9", json.RawMessage(`{"repo":"o/r","head":"`+head+`","base":"main","title":"T2","body":"B2"}`), r.Env)
+	return string(out), err
+}
+
+func TestPRCreateReusesOpenPR(t *testing.T) { // AC-1
+	listOut = `[{"number":7,"url":"https://github.com/o/r/pull/7","headRefName":"efk/f","isCrossRepository":false}]`
+	rec := fakeGH(t, 0, "", "")
+	out, err := execPR(t, "efk/f")
+	if err != nil || out != `{"number":7,"url":"https://github.com/o/r/pull/7"}` {
+		t.Fatal(out, err)
+	}
+	if c := prCalls(t, rec); strings.Contains(c, "create") || !strings.Contains(c, "edit") {
+		t.Fatal(c)
+	}
+	if e, _ := os.ReadFile(rec + ".edit"); string(e) != "pr\nedit\n7\n--repo\no/r\n--title\nT2\n--body\nB2\n" {
+		t.Fatalf("%q", e)
+	}
+}
+
+func TestPRCreateWhenNoneOpen(t *testing.T) { // AC-2
+	rec := fakeGH(t, 0, "", "https://github.com/o/r/pull/9")
+	if _, err := execPR(t, "efk/f"); err != nil {
+		t.Fatal(err)
+	}
+	if c := prCalls(t, rec); strings.Count(c, "create") != 1 {
+		t.Fatal(c)
+	}
+}
+
+func TestPRCreateAmbiguous(t *testing.T) { // AC-3
+	listOut = `[{"number":7,"url":"u7","headRefName":"efk/f","isCrossRepository":false},{"number":8,"url":"u8","headRefName":"efk/f","isCrossRepository":false}]`
+	rec := fakeGH(t, 0, "", "")
+	if _, err := execPR(t, "efk/f"); err == nil || !strings.Contains(err.Error(), "PR_AMBIGUOUS") {
+		t.Fatal(err)
+	}
+	if c := prCalls(t, rec); strings.Contains(c, "create") {
+		t.Fatal(c)
+	}
+}
+
+func TestPRCreateIgnoresForkPR(t *testing.T) { // AC-6
+	listOut = `[{"number":7,"url":"u7","headRefName":"efk/f","isCrossRepository":true}]`
+	rec := fakeGH(t, 0, "", "https://github.com/o/r/pull/9")
+	out, err := execPR(t, "efk/f")
+	if err != nil || !strings.Contains(out, `"number":9`) || strings.Count(prCalls(t, rec), "create") != 1 {
+		t.Fatal(out, err)
+	}
+}
+
+func TestPRCreateRefusesNonEFKHead(t *testing.T) { // AC-7
+	rec := fakeGH(t, 0, "", "")
+	if _, err := execPR(t, "feature/x"); err == nil || !strings.Contains(err.Error(), "PR_HEAD_NOT_EFK") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rec + ".calls"); err == nil {
+		t.Fatal("gh was called")
+	}
+}
+
+func TestPRCreateListFailureDoesNotCreate(t *testing.T) { // AC-8
+	listCode = 1
+	rec := fakeGH(t, 0, "", "")
+	if _, err := execPR(t, "efk/f"); err == nil || !strings.Contains(err.Error(), "gh pr list") {
+		t.Fatal(err)
+	}
+	if c := prCalls(t, rec); strings.Contains(c, "create") {
+		t.Fatal(c)
 	}
 }

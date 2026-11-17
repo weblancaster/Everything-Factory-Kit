@@ -127,6 +127,8 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `PLAN_ROLE_MISSING` | Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`. |
 | `POLICY_DENIED` | The effect broke a policy limit. Read the reasons; change the proposal, not the policy. |
 | `RECONCILE_MISMATCH` | The PR was merged at another head or closed; inspect it on GitHub, then requeue or cancel the task. |
+| `PR_AMBIGUOUS` | More than one open PR has this task's branch as head; close the duplicates on GitHub, then run efk release again. |
+| `PR_HEAD_NOT_EFK` | EFK only pushes and opens PRs for efk/ branches; have the worker commit on its efk/<task> branch and efk requeue <task>. |
 | `PR_CLOSED` | Reopen the PR and efk unblock <task>, or efk cancel <task>. |
 | `PR_CONFLICT` | Rebase/redo the branch (then efk unblock <task>), or efk cancel <task> and re-add it. |
 | `PR_MERGED_OUTSIDE` | The PR was merged outside EFK; efk cancel <task> (re-add it if more work is needed). |
