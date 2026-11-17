@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
@@ -145,7 +146,7 @@ func parseReview(raw []byte, planText string) (ReviewFile, int, error) {
 		seen[f.ID] = true
 		if f.Severity == "blocker" {
 			q := foldSpace(f.Quote)
-			if len(q) < minQuoteLen {
+			if utf8.RuneCountInString(q) < minQuoteLen {
 				return r, 0, fmt.Errorf("blocker %s: quote must be at least %d characters copied from the plan", f.ID, minQuoteLen)
 			}
 			if !strings.Contains(plan, q) {
@@ -287,8 +288,9 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 var errStaleReview = fmt.Errorf("stale plan review")
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return string(r[:n]) + "…"
 }

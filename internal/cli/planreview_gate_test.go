@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
@@ -297,5 +299,26 @@ func TestParseReviewQuote(t *testing.T) {
 	bad := `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x","quote":"files go in .factory/skills/<name>"}]}`
 	if _, _, err := parseReview([]byte(bad), plan); err == nil || !strings.Contains(err.Error(), "not in the plan") {
 		t.Fatalf("invented quote accepted: %v", err)
+	}
+}
+
+func TestParseReviewQuoteEdges(t *testing.T) {
+	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "Écrire le fichier ☃ résumé\nthen run the tests"}}}
+	text := reviewPlanText(p)
+	mk := func(q string) []byte {
+		return []byte(`{"verdict":"BLOCK","findings":[{"id":"b","severity":"blocker","text":"x","quote":` + strconv.Quote(q) + `}]}`)
+	}
+	for _, q := range []string{"Écrire le fichier ☃ résumé", "fichier ☃ résumé\n   then run the", "## a: Écrire le"} {
+		if _, n, err := parseReview(mk(q), text); err != nil || n != 1 {
+			t.Fatalf("valid quote %q rejected: %v", q, err)
+		}
+	}
+	for _, q := range []string{"Never change code", "Write review.json to your artifacts dir", "☃☃☃☃☃☃", "☃ résumé"} {
+		if _, _, err := parseReview(mk(q), text); err == nil {
+			t.Fatalf("quote %q accepted", q)
+		}
+	}
+	if !strings.Contains(reviewDescription(p), "Never change code") {
+		t.Fatal("instruction phrase moved; test no longer proves instructions are excluded")
 	}
 }
