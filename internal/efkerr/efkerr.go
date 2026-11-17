@@ -120,6 +120,7 @@ var remediations = map[string]string{
 	"IMPROVE_NO_REVIEWER":            "Add a role with `checks: <role>` (efk init adds `reviewer`) so shadow runs can be judged blind.",
 	"IMPROVE_SHADOW_FAILED":          "Shadow runs need a git repo with a HEAD commit; check `git worktree list` and retry.",
 	"PACK_NOT_AVAILABLE":             "That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them).",
+	"DISCOVER_NO_INTENT":             "Run `efk interview start` and finish it with `efk interview done` first; discover reads .factory/intent.yaml.",
 	"INTENT_INVALID":                 "Fix intent.yaml: known keys only (packs, goals, constraints, never_without_me, success_metrics, cadence, harnesses, pack, clarifications) and at least one pack.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }

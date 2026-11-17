@@ -40,6 +40,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | `release <task> [--confirm <token>]` | Push + open PR (`gh.pr_create`) if needed, then `git.merge_pr` at its tier. |
 | `board` · `runs --by model` · `sweep` | State views and stale-claim sweep. |
 | `effects [--list]` | Registered effect kinds. |
+| `discover [--json]` | After `interview done`: recommend official skills (skills.sh), official MCP servers (mcpservers.org) and catalogue items for `.factory/intent.yaml`, by deterministic keyword match; logs `kit_suggested`. Installs nothing; offline it falls back to the catalogue and lists skipped sources. |
 | `kit list \| suggest \| add <id> \| remove <id> \| audit-skill <dir>` | Tool catalogue; effect-gated tools never reach workers. |
 | `verify-log [--log F]` | Check the event log's hash chain. |
 | `import-v2 --from <v2 .factory> --to <dir> [--dry-run]` | Migrate a TypeScript-era factory. |
@@ -92,6 +93,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `IMPORT_MAPPING_FAILED` | A v2 event has no legal v3 move; report the seq and event with `--dry-run` output so the mapping can be extended. |
 | `IMPORT_SOURCE_INVALID` | Point --from at a v2 .factory dir whose events.jsonl parses with strictly increasing seq (run the v2 `efk doctor` first). |
 | `IMPORT_TARGET_NOT_EMPTY` | Pass --to a new or empty dir; import-v2 never writes into an existing factory (re-running the same import is a no-op). |
+| `DISCOVER_NO_INTENT` | Run `efk interview start` and finish it with `efk interview done` first; discover reads .factory/intent.yaml. |
 | `IMPROVE_CANDIDATE_EXISTS` | The same spec was already proposed; see `efk improve list`. |
 | `IMPROVE_CANDIDATE_UNKNOWN` | Check the id with `efk improve list`. |
 | `IMPROVE_NOT_PROMOTED` | Only a promoted candidate can be reverted; see `efk improve list`. |
