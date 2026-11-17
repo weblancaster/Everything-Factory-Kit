@@ -100,7 +100,9 @@ func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer, review bool) e
 	return e.addPlanAs(name, body, out, review, false)
 }
 
-// addPlanAs is addPlan; internal is true only for the `efk ask` planning task (the one PLAN-role task a plan may hold).
+// addPlanAs is addPlan. Re-adding the id of a draft or reviewed plan revises it in place
+// (plan_revised): the text must answer every blocker of its last review (checkResponses), the old
+// review moves to prior_review, and the plan review runs again. internal is true only for the `efk ask` planning task (the one PLAN-role task a plan may hold).
 func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, internal bool) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot add plans; propose follow-up work in result.json summary")
@@ -144,11 +146,42 @@ func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, inte
 	defer func() { _ = s.Close(ctx) }()
 	var ids []string
 	var reviewTask string
+	revision := 0
 	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
-		if pl := tx.Board.Plans[p.ID]; pl != nil {
-			return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already added ("+pl.Status+"); give the new plan another id")
-		}
 		ref := eventlog.TaskRef{PlanID: p.ID, Tier: p.Tier}
+		if pl := tx.Board.Plans[p.ID]; pl != nil {
+			if internal || (pl.Status != "draft" && pl.Status != "reviewed") {
+				return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already added ("+pl.Status+"); give the new plan another id")
+			}
+			// A draft revision not yet reviewed still answers the review before it (prior_review).
+			last := pl.Review
+			if last == nil {
+				last = pl.PriorReview
+			}
+			if err := checkResponses(p, priorBlockers(e.blobs(), last)); err != nil {
+				return err
+			}
+			if _, err := tx.Emit("plan_revised", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha}); err != nil {
+				return err
+			}
+			revision = tx.Board.Plans[p.ID].Revision
+			rid := reviewTaskID(p.ID)
+			if rt := tx.Board.Tasks[rid]; rt != nil && rt.Status != board.StatusCancelled {
+				if _, err := tx.Emit("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: rid, RunID: rt.RunID, PlanID: p.ID}, ErrorCode: "PLAN_REVIEW_STALE"}); err != nil {
+					return err
+				}
+			}
+			if reviewer != "" {
+				if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: p.ID, TaskID: rid, Role: reviewer, Tier: p.Tier, Stage: "PLAN_REVIEW"}); err != nil {
+					return err
+				}
+				reviewTask = rid
+			}
+			return nil
+		}
+		if err := checkResponses(p, nil); err != nil {
+			return err
+		}
 		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha}); err != nil {
 			return err
 		}
@@ -182,6 +215,13 @@ func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, inte
 	if err != nil {
 		return err
 	}
+	if revision > 0 {
+		res := map[string]any{"plan_id": p.ID, "plan_sha256": sha, "tier": p.Tier, "revision": revision, "status": "draft"}
+		if reviewTask != "" {
+			res["review_task"] = reviewTask
+		}
+		return writeJSON(out, res)
+	}
 	if reviewTask != "" {
 		return writeJSON(out, map[string]any{"plan_id": p.ID, "plan_sha256": sha, "tier": p.Tier, "review_task": reviewTask})
 	}
@@ -212,7 +252,11 @@ func taskDescription(b board.Board, blobs eventlog.Blobs, t *board.Task) string 
 		return ""
 	}
 	if t.Stage == "PLAN_REVIEW" {
-		return reviewDescription(p)
+		var prior []ReviewFinding
+		if pl := b.Plans[t.PlanID]; pl != nil {
+			prior = priorBlockers(blobs, pl.PriorReview)
+		}
+		return reviewDescription(p, prior)
 	}
 	pt, _ := p.Find(strings.TrimPrefix(t.TaskID, t.PlanID+"."))
 	return pt.Description

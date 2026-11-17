@@ -4,7 +4,7 @@ package eventlog
 // domain data rides in effect payloads.
 var Names = []string{
 	"intent_recorded", "factory_compiled", "factory_applied",
-	"plan_added", "plan_reviewed", "plan_approved", "plan_rejected", "plan_autonomy_revoked",
+	"plan_added", "plan_revised", "plan_reviewed", "plan_approved", "plan_rejected", "plan_autonomy_revoked",
 	"task_queued", "task_cancelled", "claimed", "submitted", "checkpoint_passed",
 	"verified_pass", "verified_fail", "requeued", "blocked", "blocked_human", "unblocked",
 	"claim_expired", "result_invalid", "tamper_detected",
