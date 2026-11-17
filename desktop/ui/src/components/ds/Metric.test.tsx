@@ -1,0 +1,31 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup as html } from "react-dom/server";
+import { Metric, formatMetric } from "./Metric";
+const p = (integer: string, fraction: string, unit = "") => ({ integer, fraction, unit });
+test("Metric table rows exactly (B-AC2)", () => {
+  expect(formatMetric(53.3, 1, "kg")).toEqual(p("53", ".3", "kg"));
+  expect(formatMetric(1850, 0, "rpm")).toEqual(p("1,850", "", "rpm"));
+  expect(formatMetric(1850.25, 2)).toEqual(p("1,850", ".25"));
+  expect(formatMetric(0, 1)).toEqual(p("0", ".0"));
+  expect(formatMetric(-2.5, 1)).toEqual(p("\u22122", ".5"));
+  expect(formatMetric(-0, 1)).toEqual(p("0", ".0"));
+  expect(formatMetric(1234567, 0)).toEqual(p("1,234,567", ""));
+  expect(formatMetric(1e9, 0)).toEqual(p("1,000,000,000", ""));
+  for (const v of [null, NaN, Infinity, -Infinity]) expect(formatMetric(v, 1)).toBeNull();
+});
+test("render: parts, tabular nums, no-data, loading, error", () => {
+  const out = html(<Metric label="Load" value={53.3} unit="kg" />);
+  expect(out).toContain('<span data-part="integer">53</span>');
+  expect(out).toContain('<span data-part="fraction">.3</span>');
+  expect(out).toContain('<span data-part="unit">kg</span>');
+  expect(out).toContain("text-metric");
+  expect(out).toContain("tabular-nums");
+  expect(html(<Metric label="Load" value={NaN} />)).toMatch(/aria-label="Load: no data"[^>]*>—</);
+  const loading = html(<Metric label="Load" value={1} state="loading" />);
+  expect(loading).toContain('aria-busy="true"');
+  expect(loading).toContain("skeleton");
+  const err = html(<Metric label="Load" value={1} state="error" />);
+  expect(err).toContain(">—<");
+  expect(err).toMatch(/text-bad-ink">Unavailable</);
+  expect(html(<Metric variant="card" label="x" value={1} />)).toContain("bg-card");
+});

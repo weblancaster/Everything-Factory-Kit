@@ -144,3 +144,7 @@
 @utility skeleton {
   animation: skeleton-pulse 1.6s var(--ease-in-out) infinite;
 }
+
+@utility stroke-icon {
+  stroke-width: var(--stroke-icon);
+}

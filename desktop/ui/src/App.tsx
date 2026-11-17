@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
 import { detectRuntime, type Runtime } from "./runtime";
+import { Gallery } from "./gallery/Gallery";
+
+export function routeFor(hash: string): "gallery" | "home" {
+  return hash === "#gallery" ? "gallery" : "home";
+}
 
 export function runtimeLabel(rt: Runtime | null): string {
   if (rt === null) return "Starting…";
@@ -17,8 +22,12 @@ export function AppView({ runtime }: { runtime: Runtime | null }) {
 
 export function App() {
   const [runtime, setRuntime] = useState<Runtime | null>(null);
+  const [route, setRoute] = useState(() => routeFor(window.location.hash));
   useEffect(() => {
     detectRuntime().then(setRuntime, () => setRuntime({ kind: "browser" }));
+    const onHash = () => setRoute(routeFor(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  return <AppView runtime={runtime} />;
+  return route === "gallery" ? <Gallery /> : <AppView runtime={runtime} />;
 }
