@@ -4,7 +4,8 @@ import { AppView, runtimeLabel } from "./App";
 
 test("renders the EFK Desktop heading", () => {
   const html = renderToStaticMarkup(<AppView runtime={{ kind: "browser" }} />);
-  expect(html).toContain("<h1>EFK Desktop</h1>");
+  expect(html).toMatch(/<h1 class="[^"]*text-display[^"]*">EFK Desktop<\/h1>/);
+  expect(html).toContain("text-ink-2");
   expect(html).toContain("Browser preview");
 });
 

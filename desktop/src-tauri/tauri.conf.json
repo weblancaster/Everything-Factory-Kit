@@ -15,9 +15,11 @@
       {
         "label": "main",
         "title": "EFK Desktop",
-        "width": 980,
-        "height": 700,
-        "resizable": true
+        "width": 1280,
+        "height": 860,
+        "resizable": true,
+        "minWidth": 960,
+        "minHeight": 640
       }
     ],
     "security": {
@@ -26,8 +28,13 @@
   },
   "bundle": {
     "active": true,
-    "externalBin": ["binaries/efk"],
-    "targets": ["app", "dmg"],
+    "externalBin": [
+      "binaries/efk"
+    ],
+    "targets": [
+      "app",
+      "dmg"
+    ],
     "icon": []
   }
 }

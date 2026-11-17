@@ -1,0 +1,146 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "../../../design/tokens.css";
+@import "./ds/theme.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Map EFK tokens onto Tailwind namespaces. The default colour palette is reset;
+   default type/radius/shadow/font names are redefined with EFK values so stock
+   shadcn classes resolve to EFK tokens. */
+@theme inline {
+  --color-*: initial;
+
+  /* EFK names */
+  --color-canvas: var(--canvas);
+  --color-panel: var(--panel);
+  --color-card: var(--card);
+  --color-frame: var(--frame);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-2-ink: var(--accent-2-ink);
+  --color-ok-ink: var(--ok-ink);
+  --color-warn-ink: var(--warn-ink);
+  --color-bad-ink: var(--bad-ink);
+  --color-running-ink: var(--running-ink);
+  --color-human-ink: var(--human-ink);
+  --color-ok-fill: var(--ok-fill);
+  --color-warn-fill: var(--warn-fill);
+  --color-bad-fill: var(--bad-fill);
+  --color-running-fill: var(--running-fill);
+  --color-human-fill: var(--human-fill);
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-2-fill: var(--accent-2-fill);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-running: var(--running);
+  --color-human: var(--human);
+  --color-glass: var(--glass);
+  --color-focus: var(--focus);
+  --color-white: var(--card);
+  --color-black: var(--ink);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  /* shadcn semantic names */
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--card);
+  --color-secondary: var(--panel);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--panel);
+  --color-muted-foreground: var(--ink-2);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--bad-ink);
+  --color-destructive-foreground: var(--card);
+  --color-border: var(--line);
+  --color-input: var(--line-strong);
+  --color-ring: var(--focus);
+
+  /* Type: EFK scale + default names redefined */
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+  --text-caption: var(--text-caption);
+  --text-label: var(--text-label);
+  --text-body: var(--text-body);
+  --text-heading: var(--text-heading);
+  --text-title: var(--text-title);
+  --text-display: var(--text-display);
+  --text-metric: var(--text-metric);
+  --text-xs: 11px;
+  --text-xs--line-height: var(--leading-body);
+  --text-sm: var(--text-label);
+  --text-sm--line-height: var(--leading-body);
+  --text-base: var(--text-body);
+  --text-base--line-height: var(--leading-body);
+  --text-lg: 16px;
+  --text-lg--line-height: var(--leading-body);
+  --text-xl: var(--text-heading);
+  --text-xl--line-height: var(--leading-tight);
+  --leading-tight: var(--leading-tight);
+  --leading-body: var(--leading-body);
+  --tracking-tight: var(--tracking-tight);
+
+  /* Radius / shadow */
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-pill: var(--radius-pill);
+  --shadow-xs: var(--shadow-1);
+  --shadow-sm: var(--shadow-1);
+  --shadow-md: var(--shadow-2);
+  --shadow-1: var(--shadow-1);
+  --shadow-2: var(--shadow-2);
+
+  /* Motion */
+  --ease-out: var(--ease-out);
+  --ease-in-out: var(--ease-in-out);
+  --default-transition-duration: var(--motion-base);
+  --default-transition-timing-function: var(--ease-out);
+}
+
+@layer base {
+  html,
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+  }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    font-size: var(--text-body);
+    line-height: var(--leading-body);
+  }
+  * {
+    border-color: var(--line);
+  }
+  :focus-visible {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+}
+
+@utility glass {
+  background: var(--glass);
+  backdrop-filter: blur(var(--glass-blur));
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .5; }
+}
+
+@utility skeleton {
+  animation: skeleton-pulse 1.6s var(--ease-in-out) infinite;
+}
