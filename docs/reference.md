@@ -40,7 +40,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | `release <task> [--confirm <token>]` | Push + open PR (`gh.pr_create`) if needed, then `git.merge_pr` at its tier. |
 | `board` · `runs --by model` · `sweep` | State views and stale-claim sweep. |
 | `effects [--list]` | Registered effect kinds. |
-| `discover [--json]` | After `interview done`: recommend official skills (skills.sh), official MCP servers (mcpservers.org) and catalogue items for `.factory/intent.yaml`, by deterministic keyword match; logs `kit_suggested`. Installs nothing; offline it falls back to the catalogue and lists skipped sources. |
+| `discover [--json]` | After `interview done`: recommend official skills (skills.sh), official MCP servers (mcpservers.org) and catalogue items for `.factory/intent.yaml`, by deterministic keyword match (recommendations must match the repo toolchain, or a pack when no toolchain is detected); logs `kit_suggested`. Installs nothing; offline it falls back to the catalogue and lists skipped sources. |
 | `kit list \| suggest \| add <id> \| remove <id> \| audit-skill <dir>` | Tool catalogue; effect-gated tools never reach workers. |
 | `verify-log [--log F]` | Check the event log's hash chain. |
 | `import-v2 --from <v2 .factory> --to <dir> [--dry-run]` | Migrate a TypeScript-era factory. |

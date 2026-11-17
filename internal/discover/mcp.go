@@ -94,8 +94,9 @@ func termHits(terms []string, text string) []string {
 	return hit
 }
 
-// MCP returns the official MCP servers whose name or description hits a term.
-func MCP(ctx context.Context, terms []string, env Env) ([]Rec, []Skip) {
+// MCP returns the official MCP servers whose name or description is anchored on the toolchain
+// (or a pack when no toolchain is detected).
+func MCP(ctx context.Context, terms []Term, env Env) ([]Rec, []Skip) {
 	body, ok := env.cached(mcpCache)
 	if !ok {
 		b, err := env.fetch(ctx, mcpREADME)
@@ -114,8 +115,8 @@ func MCP(ctx context.Context, terms []string, env Env) ([]Rec, []Skip) {
 	}
 	var out []Rec
 	for _, s := range servers {
-		hit := termHits(terms, s.name+" "+s.desc)
-		if len(hit) == 0 {
+		hit, hits, anchored := scoreFields(terms, s.name, s.desc)
+		if !anchored {
 			continue
 		}
 		why := s.desc
@@ -125,7 +126,7 @@ func MCP(ctx context.Context, terms []string, env Env) ([]Rec, []Skip) {
 		out = append(out, Rec{
 			ID: "mcp:" + slug(s.name), Kind: "mcp", Name: s.name, Source: mcpSourceID + ":" + s.url,
 			Why:  fmt.Sprintf("%s (matches: %s)", why, strings.Join(hit, ", ")),
-			Hits: len(hit), Type: "mcp", Trust: "official",
+			Hits: hits, Type: "mcp", Trust: "official",
 		})
 	}
 	return out, nil

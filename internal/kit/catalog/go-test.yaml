@@ -2,6 +2,7 @@ id: go-test
 type: check
 stages: [VERIFY]
 domains: [sdlc]
+toolchains: [go]
 trust: official
 status: stable
 source: https://pkg.go.dev/cmd/go

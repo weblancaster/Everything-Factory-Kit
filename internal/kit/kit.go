@@ -40,6 +40,7 @@ type Entry struct {
 	EffectGate string   `yaml:"effect_gate,omitempty" json:"effect_gate,omitempty"`
 	WorkerMCP  *Server  `yaml:"worker_mcp,omitempty" json:"worker_mcp,omitempty"`
 	KernelMCP  *Server  `yaml:"kernel_mcp,omitempty" json:"kernel_mcp,omitempty"`
+	Toolchains []string `yaml:"toolchains,omitempty" json:"toolchains,omitempty"`
 	Why        string   `yaml:"why" json:"why"`
 }
 

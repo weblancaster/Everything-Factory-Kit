@@ -34,6 +34,16 @@ func (f *fakeSrc) Get(_ context.Context, url string) (int, []byte, error) {
 	return 404, nil, nil
 }
 
+func pk(xs ...string) []Term { return mk(classPack, xs) }
+func tc(xs ...string) []Term { return mk(classToolchain, xs) }
+func mk(c string, xs []string) []Term {
+	var o []Term
+	for _, x := range xs {
+		o = append(o, Term{x, c})
+	}
+	return o
+}
+
 func fixture(t *testing.T, n string) string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/" + n)
@@ -54,7 +64,7 @@ func newFake(t *testing.T) *fakeSrc {
 
 func TestSkillsOfficialOnly(t *testing.T) {
 	f := newFake(t)
-	res := Skills(context.Background(), []string{"code review"}, Env{Src: f})
+	res := Skills(context.Background(), pk("code review"), Env{Src: f})
 	if len(res.Recs) != 1 || res.Recs[0].ID != "skill:anthropics/skills/code-review" || len(res.Skipped) != 0 {
 		t.Fatalf("%+v", res)
 	}
@@ -68,22 +78,22 @@ func TestSkillsOfficialOnly(t *testing.T) {
 func TestSkillAuditDrops(t *testing.T) {
 	f := newFake(t)
 	f.pages["https://raw.githubusercontent.com/anthropics/skills/HEAD/skills/code-review/SKILL.md"] = fixture(t, "skill_bad.md")
-	res := Skills(context.Background(), []string{"code review"}, Env{Src: f})
+	res := Skills(context.Background(), pk("code review"), Env{Src: f})
 	if len(res.Recs) != 0 || res.Failed != 1 || res.Unresolved != 0 {
 		t.Fatalf("%+v", res)
 	}
 	delete(f.pages, "https://raw.githubusercontent.com/anthropics/skills/HEAD/skills/code-review/SKILL.md")
-	res = Skills(context.Background(), []string{"code review"}, Env{Src: f})
+	res = Skills(context.Background(), pk("code review"), Env{Src: f})
 	if len(res.Recs) != 0 || res.Failed != 0 || res.Unresolved != 1 {
 		t.Fatalf("%+v", res)
 	}
 	// Root SKILL.md fallback requires frontmatter name == skillId.
 	f.pages["https://raw.githubusercontent.com/anthropics/skills/HEAD/SKILL.md"] = strings.Replace(fixture(t, "skill_ok.md"), "name: code-review", "name: other", 1)
-	if res = Skills(context.Background(), []string{"code review"}, Env{Src: f}); res.Unresolved != 1 {
+	if res = Skills(context.Background(), pk("code review"), Env{Src: f}); res.Unresolved != 1 {
 		t.Fatalf("%+v", res)
 	}
 	f.pages["https://raw.githubusercontent.com/anthropics/skills/HEAD/SKILL.md"] = fixture(t, "skill_ok.md")
-	if res = Skills(context.Background(), []string{"code review"}, Env{Src: f}); len(res.Recs) != 1 {
+	if res = Skills(context.Background(), pk("code review"), Env{Src: f}); len(res.Recs) != 1 {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -107,7 +117,7 @@ func TestMCPOfficialOnly(t *testing.T) {
 			t.Errorf("%s: %q", s.name, s.desc)
 		}
 	}
-	recs, skip := MCP(context.Background(), []string{"github"}, Env{Src: f})
+	recs, skip := MCP(context.Background(), tc("github"), Env{Src: f})
 	if len(skip) != 0 || len(recs) != 1 || recs[0].ID != "mcp:github" || recs[0].Source != "mcpservers.org:https://github.com/github/github-mcp-server" {
 		t.Fatalf("%+v %+v", recs, skip)
 	}
@@ -134,15 +144,15 @@ func TestCache(t *testing.T) {
 	f := newFake(t)
 	env := Env{Src: f, CacheDir: t.TempDir()}
 	for i := 0; i < 2; i++ {
-		Skills(context.Background(), []string{"code review"}, env)
-		MCP(context.Background(), []string{"github"}, env)
+		Skills(context.Background(), pk("code review"), env)
+		MCP(context.Background(), tc("github"), env)
 	}
 	if f.calls[skillsOfficialURL] != 1 || f.calls[mcpREADME] != 1 {
 		t.Fatalf("%v", f.calls)
 	}
 	// An expired cache refetches.
 	env.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
-	MCP(context.Background(), []string{"github"}, env)
+	MCP(context.Background(), tc("github"), env)
 	if f.calls[mcpREADME] != 2 {
 		t.Fatalf("%v", f.calls)
 	}
@@ -150,13 +160,13 @@ func TestCache(t *testing.T) {
 
 func TestSkipOnFailure(t *testing.T) {
 	f := &fakeSrc{fail: true}
-	sk := Skills(context.Background(), []string{"x"}, Env{Src: f})
-	_, ms := MCP(context.Background(), []string{"x"}, Env{Src: f})
+	sk := Skills(context.Background(), pk("x"), Env{Src: f})
+	_, ms := MCP(context.Background(), pk("x"), Env{Src: f})
 	if len(sk.Skipped) != 1 || sk.Skipped[0].Source != "skills.sh" || len(ms) != 1 || ms[0].Source != "mcpservers.org" {
 		t.Fatalf("%+v %+v", sk, ms)
 	}
 	f2 := &fakeSrc{pages: map[string]string{skillsOfficialURL: "<html></html>", mcpREADME: "# nothing"}}
-	sk = Skills(context.Background(), []string{"x"}, Env{Src: f2})
+	sk = Skills(context.Background(), pk("x"), Env{Src: f2})
 	if sk.Skipped[0].Reason != "parse: no owners" {
 		t.Fatalf("%+v", sk)
 	}
