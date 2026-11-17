@@ -6,11 +6,28 @@
     "strict": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["bun", "vite/client"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "bun",
+      "vite/client"
+    ],
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": [
+        "./ui/src/*"
+      ]
+    }
   },
-  "include": ["ui/src", "scripts", "vite.config.ts"]
+  "include": [
+    "ui/src",
+    "scripts",
+    "vite.config.ts"
+  ]
 }
