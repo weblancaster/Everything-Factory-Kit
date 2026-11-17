@@ -4,9 +4,10 @@
   "version": "0.1.0",
   "identifier": "io.everythingfactory.efk",
   "build": {
-    "beforeDevCommand": "bun run build:ui",
-    "beforeBuildCommand": "bun run build:ui",
-    "frontendDist": "../ui"
+    "beforeDevCommand": "bun run dev",
+    "beforeBuildCommand": "bun run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../ui/dist"
   },
   "app": {
     "withGlobalTauri": false,
