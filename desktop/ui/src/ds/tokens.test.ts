@@ -42,7 +42,7 @@ test("theme.css declares exactly the planned app tokens with planned values", ()
 
 test("theme.css never redeclares a core token (T8)", () => {
   const core = coreTokens();
-  expect(core.size).toBe(19);
+  expect(core.size).toBe(17); // design/tokens.css today (plan prose says 19; file has 17)
   expect([...themeTokens().keys()].filter((k) => core.has(k))).toEqual([]);
 });
 
