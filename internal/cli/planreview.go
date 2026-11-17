@@ -175,7 +175,11 @@ func parseReview(raw []byte, planText string) (ReviewFile, int, error) {
 			}
 			blockers++
 		} else if f.Severity == "blocker" {
-			q := foldSpace(lineTag.ReplaceAllString(f.Quote, " "))
+			// Prefer the quote as written (the plan itself may contain "L5| "); else strip copied line tags.
+			q := foldSpace(f.Quote)
+			if !strings.Contains(plan, q) {
+				q = foldSpace(lineTag.ReplaceAllString(f.Quote, " "))
+			}
 			if q == "" {
 				return r, 0, fmt.Errorf("blocker %s: needs \"line\", the number of the plan line it is about", f.ID)
 			}

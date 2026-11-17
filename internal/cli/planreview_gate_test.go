@@ -395,3 +395,11 @@ func TestParseReviewQuoteWithLineTags(t *testing.T) {
 		t.Fatal("string line accepted")
 	}
 }
+
+func TestParseReviewQuoteContainingLineTagText(t *testing.T) {
+	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "see L5| marker inside the plan body"}}}
+	raw := []byte(`{"verdict":"BLOCK","findings":[{"id":"b","severity":"blocker","text":"x","quote":"see L5| marker inside the plan"}]}`)
+	if _, n, err := parseReview(raw, reviewPlanText(p)); err != nil || n != 1 {
+		t.Fatalf("verbatim quote containing L5| rejected: %v", err)
+	}
+}
