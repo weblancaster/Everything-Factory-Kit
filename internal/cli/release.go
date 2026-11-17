@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -202,19 +203,17 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		id = fmt.Sprintf("pr-%s-a%d-r%d", t.TaskID, t.Attempt, n)
 	}
 	if b.Effects[id] == nil {
-		title := r.Summary
-		if title == "" {
-			title = "efk: " + t.TaskID
-		}
-		if i := strings.IndexByte(title, '\n'); i >= 0 {
-			title = title[:i]
-		}
 		ws := t.Workspace
 		if ws == "" {
 			ws, _ = filepath.Abs(".")
 		}
+		title := prTitle(r.Title, firstCommitSubject(ws, base, r.Branch), t.TaskID)
+		why := firstParagraph(taskDescription(b, e.blobs(), t))
+		if why == "" { // plan tasks have no separate title: the task id names it
+			why = t.TaskID
+		}
 		params, _ := json.Marshal(sdlc.PRCreateParams{Repo: repo, Head: r.Branch, Base: base, Title: title,
-			Body:      r.Summary + "\n\n---\nOpened by EFK for task " + t.TaskID + " (verified " + t.VerifiedSHA + ").",
+			Body:      prBody(r.Summary, why, t.TaskID, t.VerifiedSHA),
 			Workspace: ws, HeadSHA: t.VerifiedSHA})
 		v, err := effect.Propose(ctx, s, reg, pol, facts, m, policy.Proposal{EffectID: id, Kind: sdlc.PRCreateKind, Params: params})
 		if err != nil {
@@ -301,4 +300,53 @@ func (e *cfgEnv) pendingChecks(ctx context.Context, s store.Store, reg *effect.R
 		return nil, err
 	}
 	return i.Pending(), nil
+}
+
+var conventionalTitle = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\s][^()]*\))?!?: \S.*$`)
+
+const maxTitleLen = 72
+
+func validTitle(s string) bool {
+	return len(s) <= maxTitleLen && !strings.ContainsAny(s, "\r\n") && conventionalTitle.MatchString(s)
+}
+
+// prTitle picks the PR title: the worker's title, else the first commit's subject, else
+// "chore: <task id>"; only a valid Conventional Commits title of at most 72 characters is used.
+func prTitle(resultTitle, commitSubject, taskID string) string {
+	for _, c := range []string{strings.TrimSpace(resultTitle), strings.TrimSpace(commitSubject)} {
+		if validTitle(c) {
+			return c
+		}
+	}
+	t := "chore: " + taskID
+	if len(t) > maxTitleLen {
+		t = t[:maxTitleLen]
+	}
+	return t
+}
+
+// prBody is the short what/why body plus the EFK footer.
+func prBody(summary, why, taskID, sha string) string {
+	return "## What\n\n" + strings.TrimSpace(summary) + "\n\n## Why\n\n" + why +
+		"\n\n---\nOpened by EFK for task " + taskID + " (verified " + sha + ")."
+}
+
+// firstParagraph is the text up to the first blank line, trimmed.
+func firstParagraph(s string) string {
+	s = strings.ReplaceAll(strings.TrimSpace(s), "\r\n", "\n")
+	if i := strings.Index(s, "\n\n"); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+// firstCommitSubject is the subject of the oldest commit on branch since base ("" if none).
+func firstCommitSubject(ws, base, branch string) string {
+	for _, b := range []string{"origin/" + base, base} {
+		if out := gitOutIn(ws, "log", "--reverse", "--format=%s", b+".."+branch); out != "" {
+			l, _, _ := strings.Cut(out, "\n")
+			return strings.TrimSpace(l)
+		}
+	}
+	return ""
 }

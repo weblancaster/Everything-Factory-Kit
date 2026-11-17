@@ -331,3 +331,44 @@ func TestReleaseWaitsOnPendingChecks(t *testing.T) {
 		t.Fatal(string(r))
 	}
 }
+
+func TestPRTitle(t *testing.T) {
+	long := "feat: " + strings.Repeat("x", 80)
+	for _, c := range []struct{ res, commit, want string }{
+		{"fix(interview): keep commas", "feat(release): wait on CI", "fix(interview): keep commas"},
+		{"", "feat(release): wait on CI", "feat(release): wait on CI"},
+		{"Fixed many things.\nMore.", "wip stuff", "chore: t1"},
+		{long, long, "chore: t1"},
+	} {
+		if got := prTitle(c.res, c.commit, "t1"); got != c.want || len(got) > 72 {
+			t.Errorf("prTitle(%q,%q)=%q want %q", c.res, c.commit, got, c.want)
+		}
+	}
+	if got := prTitle("", "", strings.Repeat("a", 100)); len(got) != 72 {
+		t.Errorf("len %d", len(got))
+	}
+}
+
+func TestPRBody(t *testing.T) {
+	b := prBody("Did X because Y", firstParagraph("First para.\nstill.\n\nSecond."), "t1", "abc123")
+	want := "## What\n\nDid X because Y\n\n## Why\n\nFirst para.\nstill.\n\n---\nOpened by EFK for task t1 (verified abc123)."
+	if b != want {
+		t.Fatalf("%q", b)
+	}
+}
+
+// The first commit on the branch since base is the title when the result has none.
+func TestFirstCommitSubject(t *testing.T) {
+	workSetup(t, "")
+	gitT(t, "branch", "-M", "main")
+	gitT(t, "checkout", "-q", "-b", "efk/t1")
+	if err := os.WriteFile("a.txt", []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, "add", "-A")
+	gitT(t, "commit", "-q", "-m", "feat(release): wait on CI")
+	ws, _ := os.Getwd()
+	if got := firstCommitSubject(ws, "main", "efk/t1"); got != "feat(release): wait on CI" {
+		t.Fatalf("%q", got)
+	}
+}
