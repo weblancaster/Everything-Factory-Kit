@@ -18,3 +18,6 @@ You were started by EFK with a capsule (task, role, workspace, where to write re
 - EFK runs the gates (`gates.commands`), not you. Running tests yourself to check your work is fine; passing is decided by EFK.
 - If the task conflicts with the capsule's Intent or Lessons, say so in the result.json summary; do not silently pick one.
 - Never run `efk daemon`, `efk apply`, `efk reset`, `efk uninstall` or any approval verb from a worker run; EFK refuses with `WORKER_FORBIDDEN`.
+
+## PLAN_REVIEW runs
+You review a plan; you never change code or approve it. Write `review.json` to the artifacts dir and list it in result.json `artifacts`: `{"verdict":"PASS"|"BLOCK","findings":[{"id":"f1","severity":"blocker"|"note","text":"..."}]}`. Ids unique, text non-empty; BLOCK needs at least one blocker, PASS none.

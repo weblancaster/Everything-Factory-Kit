@@ -77,7 +77,7 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 	if applied != nil {
 		items = append(items, improveItems(b, applied)...)
 	}
-	return append(append(append(items, blockedItems(b)...), draftPlanItems(b)...), effects...)
+	return append(append(append(items, blockedItems(b)...), draftPlanItems(b, applied)...), effects...)
 }
 
 // blockedItems lists each blocked_human task with its error code and message: the human has to

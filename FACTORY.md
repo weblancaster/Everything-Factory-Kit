@@ -1,5 +1,5 @@
 # EFK factory
-EFK builds itself through its own gates. Pipeline: PLAN -> PRODUCE -> VERIFY -> RELEASE.
+EFK builds itself through its own gates. Pipeline: PLAN -> PLAN_REVIEW -> PRODUCE -> VERIFY -> RELEASE.
 Runtime state lives in `.factory/` in the main checkout only (ignored by git). Config: `.factory/efk.yaml`;
 changes take effect only after a human runs `efk apply`.
 

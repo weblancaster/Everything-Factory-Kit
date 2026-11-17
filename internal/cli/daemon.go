@@ -143,17 +143,22 @@ func (d *daemon) tick(ctx context.Context) error {
 		if d.skip[id] == t.Status {
 			continue
 		}
+		if t.Stage == "PLAN_REVIEW" && reviewRole(applied) == "" && (t.Status == board.StatusQueued || t.Status == board.StatusVerifiedFail) {
+			err := cancelTask(d.e, t, "PLAN_REVIEW_ROLE_REMOVED")
+			d.log("cancel_review", id, err, map[string]any{"task_id": id, "error_code": "PLAN_REVIEW_ROLE_REMOVED"})
+			continue
+		}
 		var step string
 		var res map[string]any
 		var err error
 		switch t.Status {
 		case board.StatusQueued:
 			r, ok := applied.Roles[t.Role]
-			if !ok || (r.Stage != "" && r.Stage != "PRODUCE" && r.Stage != "PLAN") {
+			if !ok || (r.Stage != "" && r.Stage != "PRODUCE" && r.Stage != "PLAN" && r.Stage != "PLAN_REVIEW") {
 				continue
 			}
 			step = "produce"
-			if r.Stage == "PLAN" {
+			if r.Stage == "PLAN" || r.Stage == "PLAN_REVIEW" {
 				step = "plan"
 				res, err = d.plan(t)
 			} else {
@@ -165,12 +170,20 @@ func (d *daemon) tick(ctx context.Context) error {
 				res, err = ingestPlan(d.e, t)
 				break
 			}
+			if t.Stage == "PLAN_REVIEW" {
+				step = "ingest_review"
+				res, err = ingestReview(d.e, t)
+				break
+			}
 			step = "verify"
 			res, err = d.call(Verify(d.reg), id)
 		case board.StatusVerifiedFail:
 			step = "requeue"
 			res, err = d.call(TaskVerb("requeue"), id)
 		case board.StatusVerifiedPass:
+			if t.Stage == "PLAN_REVIEW" {
+				continue // a review verdict is recorded on the plan; nothing to release
+			}
 			if t.Stage == "PLAN" {
 				continue // the draft plan it produced waits for a human; nothing to release
 			}
@@ -235,9 +248,9 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 		return res, berr
 	}
 	if cur := b.Tasks[t.TaskID]; cur != nil && cur.Status == board.StatusSubmitted {
-		return failPlan(d.e, cur, "PLAN_TOUCHED_REPO", "the planner changed the main checkout (git status --porcelain differs)")
+		return failPlan(d.e, cur, "PLAN_TOUCHED_REPO", "the planner or plan reviewer changed the main checkout (git status --porcelain differs)")
 	}
-	return res, efkerr.New("PLAN_TOUCHED_REPO", "the planner changed the main checkout (git status --porcelain differs)")
+	return res, efkerr.New("PLAN_TOUCHED_REPO", "the planner or plan reviewer changed the main checkout (git status --porcelain differs)")
 }
 
 func porcelain() (string, error) {

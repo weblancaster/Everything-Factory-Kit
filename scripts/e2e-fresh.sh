@@ -58,6 +58,8 @@ import re
 s=re.sub(r"(  engineer:\n    stage: PRODUCE\n)    harness: .*\n(    model: .*\n)", r'\1    command: "fake-worker {run_dir}"\n', s)
 # A command worker has no model, so the compiled reviewer can't prove independence; e2e drops it.
 s=re.sub(r"  # VERIFY:.*\n  reviewer:\n(    .*\n)+", "", s)
+# e2e exercises the plain plan-add path, so it opts out of plan review by dropping plan_reviewer.
+s=re.sub(r"  # PLAN_REVIEW:.*\n  plan_reviewer:\n(    .*\n)+", "", s)
 assert "fake-worker" in s and "reviewer" not in s, s
 s=s.replace("tier: REVIEWED","tier: AUTO")
 open(p,"w").write(s)

@@ -86,3 +86,6 @@ efk kit add <id>
 - `efk uninstall` — like reset, but also removes `.factory/`, EFK worktrees, and EFK's `.gitignore` lines. Leaves the `efk` binary in place.
 - Without `--confirm` both are dry runs listing every action and a token. Show the actions to the human; they run `efk reset --confirm <token>` (or `efk uninstall --confirm <token>`). `--force` in the preview discards dirty worktrees and unpushed `efk/*` branches — only with the human's yes.
 - Run from the repo root.
+
+## Plan review gate
+A role with `stage: PLAN_REVIEW` (`efk init` writes `plan_reviewer`) gates `efk plan add`: the plan stays a draft and `<plan>.plan-review` runs. PASS approves it and queues its tasks; BLOCK leaves it in `efk pending` with `review_verdict` and `blockers` for the human to fix and re-add under a new id, reject, or approve. Plans from `efk ask` are reviewed too but still need the human's `efk plan approve`. `efk task add` and `efk ask` are never gated. Remove the role to turn the gate off.

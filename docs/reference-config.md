@@ -37,7 +37,7 @@
 | `roles.*.harness` | string | safety |  | Harness adapter that runs the role (claude-code, codex, pi, hermes…). |
 | `roles.*.model` | string | operational (producer) / safety (checker) |  | Model id. Operational for producer roles; safety for checker roles (roles with `checks`). |
 | `roles.*.skills` | array of string | operational |  | Skills placed in the capsule. |
-| `roles.*.stage` | string | safety |  | Stage this role works in (PLAN, PRODUCE, VERIFY, RELEASE…). |
+| `roles.*.stage` | string | safety |  | Stage this role works in (PLAN, PLAN_REVIEW, PRODUCE, VERIFY, RELEASE…). |
 | `roles.*.tools` | array of string | safety |  | Tools/MCPs wired into the worker. |
 | `sdlc.base_branches` | array of string | safety | ["main"] | Base branches efk release may merge into (BASE_NOT_ALLOWED otherwise). |
 | `sdlc.repos` | array of string | safety | [] | Repos (owner/name) efk release may merge into. Empty refuses every merge (REPO_NOT_ALLOWED). |

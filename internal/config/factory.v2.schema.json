@@ -14,7 +14,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "stage": {"type": "string", "description": "Stage this role works in (PLAN, PRODUCE, VERIFY, RELEASE…).", "x-efk-class": "safety"},
+          "stage": {"type": "string", "description": "Stage this role works in (PLAN, PLAN_REVIEW, PRODUCE, VERIFY, RELEASE…).", "x-efk-class": "safety"},
           "checks": {"type": "string", "description": "Id of the role whose work this role checks. Makes this role a checker.", "x-efk-class": "safety"},
           "model": {"type": "string", "description": "Model id. Operational for producer roles; safety for checker roles (roles with `checks`).", "x-efk-class": "role-model"},
           "harness": {"type": "string", "description": "Harness adapter that runs the role (claude-code, codex, pi, hermes…).", "x-efk-class": "safety"},

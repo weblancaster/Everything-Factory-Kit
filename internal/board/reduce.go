@@ -216,7 +216,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		}
 		t.ClaimedSeq, t.ClaimedAtUnix = e.Seq, e.TS.Unix()
 		t.ContractSHA256, t.LastError, t.LastMessage = d.ContractSHA256, "", ""
-		t.WorkerTokenSHA256 = d.WorkerTokenSHA256
+		t.WorkerTokenSHA256, t.Model = d.WorkerTokenSHA256, d.Model
 		setIf(&t.Workspace, d.Workspace) // the run's worktree: verify/release act there
 	case "submitted":
 		t.ArtifactsSHA256, t.VerifiedSHA = d.ArtifactsSHA256, ""
