@@ -1,0 +1,20 @@
+# Task p.plan-review (attempt 1)
+
+L1| Review plan p.
+
+## Role: plan_reviewer
+
+## Workspace
+
+Work only in /tmp/ws.
+
+## Deliver
+
+- Write your review to /f/artifacts/r3/review.json in the shape given above. This exact file name and place; nothing else is read.
+- Write /f/runs/r3/result.json with only a one-line summary, never the review itself:
+
+  ```json
+  {"summary": "<PASS or BLOCK and why, one line>"}
+  ```
+
+- No title, branch, commits or effects: a plan review changes nothing.

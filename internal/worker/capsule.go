@@ -27,6 +27,8 @@ type Capsule struct {
 	Checks       []string
 	// Branch, when set, is the git branch the worker commits on (EFK pushes it).
 	Branch string
+	// Review marks a PLAN_REVIEW run: its Deliver section asks only for review.json and a summary-only result.json.
+	Review bool
 }
 
 // Render executes the capsule template.

@@ -27,7 +27,7 @@ func reviewerSetup(t *testing.T, body, extra string) string {
 		_ = os.WriteFile(src, []byte(body), 0o644)
 	}
 	root, _ := filepath.Abs(".")
-	script := "#!/bin/sh\n" + strings.ReplaceAll(extra, "ROOT", root) + "\n[ -f " + src + " ] && cp " + src + " \"$1/review.json\"\necho '{\"summary\":\"reviewed\",\"artifacts\":[\"review.json\"]}' > \"$2/result.json\"\n"
+	script := "#!/bin/sh\n" + strings.ReplaceAll(extra, "ROOT", root) + "\n[ -f " + src + " ] && cp " + src + " \"$1/review.json\"\necho '{\"summary\":\"reviewed\"}' > \"$2/result.json\"\n"
 	sp, _ := filepath.Abs("reviewer.sh")
 	_ = os.WriteFile(sp, []byte(script), 0o755)
 	cfg, _ := os.ReadFile(".factory/efk.yaml")
@@ -320,5 +320,86 @@ func TestParseReviewQuoteEdges(t *testing.T) {
 	}
 	if !strings.Contains(reviewDescription(p), "Never change code") {
 		t.Fatal("instruction phrase moved; test no longer proves instructions are excluded")
+	}
+}
+
+func TestParseReviewLine(t *testing.T) { // AC-1, AC-2, AC-4
+	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "Write out.txt\nthen run the tests"}}}
+	text := reviewPlanText(p)
+	lines := strings.Split(text, "\n")
+	target, blank := 0, 0
+	for i, l := range lines {
+		if strings.Contains(l, "then run the tests") {
+			target = i + 1
+		}
+		if blank == 0 && strings.TrimSpace(l) == "" {
+			blank = i + 1
+		}
+	}
+	mk := func(extra string) []byte {
+		return []byte(`{"verdict":"BLOCK","findings":[{"id":"b","severity":"blocker","text":"x"` + extra + `}]}`)
+	}
+	if _, n, err := parseReview(mk(`,"line":`+strconv.Itoa(target)), text); err != nil || n != 1 {
+		t.Fatalf("valid line rejected: %v", err)
+	}
+	for _, ln := range []int{0, -1, len(lines) + 5, blank} {
+		if _, _, err := parseReview(mk(`,"line":`+strconv.Itoa(ln)+`,"quote":"then run the tests"`), text); err == nil || !strings.Contains(err.Error(), "line") {
+			t.Fatalf("line %d accepted: %v", ln, err)
+		}
+	}
+	if _, _, err := parseReview(mk(``), text); err == nil {
+		t.Fatal("blocker with neither line nor quote accepted")
+	}
+}
+
+func TestReviewDescriptionNumbersLines(t *testing.T) { // AC-5
+	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "Write out.txt\nthen run the tests"}}}
+	d := reviewDescription(p)
+	for i, l := range strings.Split(strings.TrimRight(reviewPlanText(p), "\n"), "\n") {
+		if want := "L" + strconv.Itoa(i+1) + "| " + l; !strings.Contains(d, want) {
+			t.Fatalf("capsule lacks %q:\n%s", want, d)
+		}
+	}
+	if !strings.Contains(d, `"line"`) {
+		t.Fatal("instructions do not ask for line")
+	}
+}
+
+func TestReviewBlockByLine(t *testing.T) { // AC-7
+	reviewerSetup(t, `{"verdict":"BLOCK","findings":[{"id":"b1","severity":"blocker","text":"no","line":5}]}`, "")
+	addGated(t, "g1")
+	daemonTicks(t, 3)
+	b := boardOf(t)
+	if b.Plans["g1"].Status != "reviewed" {
+		t.Fatalf("%+v %+v", b.Plans["g1"], b.Tasks["g1.plan-review"])
+	}
+	if it := pendingPlan(t, "g1"); it == nil || it["review_verdict"] != "BLOCK" || it["blockers"] != float64(1) {
+		t.Fatalf("%v", it)
+	}
+}
+
+func TestParseReviewQuoteWithLineTags(t *testing.T) {
+	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "Write out.txt\nthen run the tests"}}}
+	d := reviewDescription(p)
+	j := strings.Index(d, "then run the tests") + len("then run the tests")
+	q := d[strings.LastIndex(d[:j], "\nL")+1 : j] // "L<n>| then run the tests", tag included
+	if !strings.HasPrefix(q, "L") {
+		t.Fatalf("bad fixture %q", q)
+	}
+	raw := []byte(`{"verdict":"BLOCK","findings":[{"id":"b","severity":"blocker","text":"x","quote":` + strconv.Quote(q) + `}]}`)
+	if _, n, err := parseReview(raw, reviewPlanText(p)); err != nil || n != 1 {
+		t.Fatalf("tagged quote %q rejected: %v", q, err)
+	}
+	str := []byte(`{"verdict":"BLOCK","findings":[{"id":"b","severity":"blocker","text":"x","line":"3"}]}`)
+	if _, _, err := parseReview(str, reviewPlanText(p)); err == nil {
+		t.Fatal("string line accepted")
+	}
+}
+
+func TestParseReviewQuoteContainingLineTagText(t *testing.T) {
+	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "see L5| marker inside the plan body"}}}
+	raw := []byte(`{"verdict":"BLOCK","findings":[{"id":"b","severity":"blocker","text":"x","quote":"see L5| marker inside the plan"}]}`)
+	if _, n, err := parseReview(raw, reviewPlanText(p)); err != nil || n != 1 {
+		t.Fatalf("verbatim quote containing L5| rejected: %v", err)
 	}
 }
