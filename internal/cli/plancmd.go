@@ -153,7 +153,12 @@ func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, inte
 			if internal || (pl.Status != "draft" && pl.Status != "reviewed") {
 				return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already added ("+pl.Status+"); give the new plan another id")
 			}
-			if err := checkResponses(p, priorBlockers(e.blobs(), pl.Review)); err != nil {
+			// A draft revision not yet reviewed still answers the review before it (prior_review).
+			last := pl.Review
+			if last == nil {
+				last = pl.PriorReview
+			}
+			if err := checkResponses(p, priorBlockers(e.blobs(), last)); err != nil {
 				return err
 			}
 			if _, err := tx.Emit("plan_revised", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha}); err != nil {
