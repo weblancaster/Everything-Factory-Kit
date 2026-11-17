@@ -36,3 +36,22 @@ func TestReferenceDocsDiscover(t *testing.T) {
 		t.Fatal("docs/reference.md lacks the discover verb or DISCOVER_NO_INTENT row")
 	}
 }
+
+func TestDocsKitDiscovered(t *testing.T) {
+	b, err := os.ReadFile("../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"KIT_NOT_OFFICIAL", "KIT_FETCH_FAILED", "KIT_MCP_COMMAND_REQUIRED"} {
+		if !strings.Contains(string(b), "| `"+c+"`") {
+			t.Errorf("docs/reference.md lacks %s", c)
+		}
+	}
+	sk, err := os.ReadFile("efk/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sk), "available after plan B") {
+		t.Error("efk SKILL.md still says plan B")
+	}
+}

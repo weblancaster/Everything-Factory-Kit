@@ -43,7 +43,8 @@ func TestCapsuleFull(t *testing.T) {
 	b, err := Capsule{TaskID: "t2", Attempt: 2, Description: "Post the launch note.", Intent: "Grow signups; never mislead.",
 		Rubric: []string{"Under 280 chars", "Links the changelog"}, Lessons: []string{"Avoid hashtags."},
 		Role: "writer", RoleBody: "You write short, concrete posts.", Workspace: "/clients/acme",
-		ArtifactsDir: "/f/artifacts/r2", ResultPath: "/f/runs/r2/result.json", Checks: []string{"length", "links"}}.Render()
+		ArtifactsDir: "/f/artifacts/r2", ResultPath: "/f/runs/r2/result.json", Checks: []string{"length", "links"},
+		Skills: []CapsuleSkill{{Name: "pdf", Description: "Work with PDFs.", Path: "/f/kit/skills/anthropics__skills__pdf/SKILL.md"}}}.Render()
 	if err != nil {
 		t.Fatal(err)
 	}

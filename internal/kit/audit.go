@@ -93,7 +93,7 @@ func AuditSkill(fsys fs.FS) Audit {
 	if total > MaxSkillBytes {
 		add(fmt.Sprintf("skill total size %d bytes exceeds 64KB", total))
 	}
-	name, desc := frontmatter(skillMd)
+	name, desc := Frontmatter(skillMd)
 	if skillMd == "" {
 		add("SKILL.md is required")
 	}
@@ -143,7 +143,8 @@ func scanText(s string) []string {
 	return out
 }
 
-func frontmatter(md string) (name, desc string) {
+// Frontmatter returns the name and description of a SKILL.md body ("" when absent or malformed).
+func Frontmatter(md string) (name, desc string) {
 	if !strings.HasPrefix(md, "---\n") {
 		return "", ""
 	}

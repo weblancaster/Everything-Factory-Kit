@@ -21,6 +21,17 @@ func AppendNoSync(ctx context.Context, path string, e *Event, prevHash string) (
 	return appendLine(ctx, path, e, prevHash, false)
 }
 
+// FaultHook, when non-nil, is called with "before-write" and "after-write" around each append
+// and may return an error to simulate a failed append. Tests only; nil in production.
+var FaultHook func(stage string) error
+
+func fault(stage string) error {
+	if FaultHook != nil {
+		return FaultHook(stage)
+	}
+	return nil
+}
+
 func appendLine(ctx context.Context, path string, e *Event, prevHash string, sync bool) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -30,6 +41,9 @@ func appendLine(ctx context.Context, path string, e *Event, prevHash string, syn
 	}
 	b, err := json.Marshal(e)
 	if err != nil {
+		return 0, err
+	}
+	if err := fault("before-write"); err != nil {
 		return 0, err
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
@@ -44,6 +58,9 @@ func appendLine(ctx context.Context, path string, e *Event, prevHash string, syn
 		return 0, err
 	}
 	if _, err := f.Write(append(b, '\n')); err != nil {
+		return 0, err
+	}
+	if err := fault("after-write"); err != nil {
 		return 0, err
 	}
 	if sync {

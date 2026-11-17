@@ -94,24 +94,47 @@ func termHits(terms []string, text string) []string {
 	return hit
 }
 
-// MCP returns the official MCP servers whose name or description is anchored on the toolchain
-// (or a pack when no toolchain is detected).
-func MCP(ctx context.Context, terms []Term, env Env) ([]Rec, []Skip) {
+// officialServers loads the official-servers section (24 h cache, then network).
+func officialServers(ctx context.Context, env Env) ([]server, error) {
 	body, ok := env.cached(mcpCache)
 	if !ok {
 		b, err := env.fetch(ctx, mcpREADME)
 		if err != nil {
-			return nil, []Skip{{mcpSourceID, err.Error()}}
+			return nil, err
 		}
 		if _, found := parseOfficial(string(b)); !found {
-			return nil, []Skip{{mcpSourceID, "parse: no official servers section"}}
+			return nil, fmt.Errorf("parse: no official servers section")
 		}
 		env.store(mcpCache, b)
 		body = b
 	}
 	servers, found := parseOfficial(string(body))
 	if !found {
-		return nil, []Skip{{mcpSourceID, "parse: no official servers section"}}
+		return nil, fmt.Errorf("parse: no official servers section")
+	}
+	return servers, nil
+}
+
+// OfficialMCP returns the first official server whose slug(name) equals s (README order).
+func OfficialMCP(ctx context.Context, env Env, s string) (name, url string, ok bool, err error) {
+	servers, err := officialServers(ctx, env)
+	if err != nil {
+		return "", "", false, err
+	}
+	for _, sv := range servers {
+		if slug(sv.name) == s {
+			return sv.name, sv.url, true, nil
+		}
+	}
+	return "", "", false, nil
+}
+
+// MCP returns the official MCP servers whose name or description is anchored on the toolchain
+// (or a pack when no toolchain is detected).
+func MCP(ctx context.Context, terms []Term, env Env) ([]Rec, []Skip) {
+	servers, err := officialServers(ctx, env)
+	if err != nil {
+		return nil, []Skip{{mcpSourceID, err.Error()}}
 	}
 	var out []Rec
 	for _, s := range servers {
@@ -125,8 +148,9 @@ func MCP(ctx context.Context, terms []Term, env Env) ([]Rec, []Skip) {
 		}
 		out = append(out, Rec{
 			ID: "mcp:" + slug(s.name), Kind: "mcp", Name: s.name, Source: mcpSourceID + ":" + s.url,
-			Why:  fmt.Sprintf("%s (matches: %s)", why, strings.Join(hit, ", ")),
-			Hits: hits, Type: "mcp", Trust: "official",
+			Install: strp("efk kit add mcp:" + slug(s.name) + " --command <bin>"),
+			Why:     fmt.Sprintf("%s (matches: %s)", why, strings.Join(hit, ", ")),
+			Hits:    hits, Type: "mcp", Trust: "official",
 		})
 	}
 	return out, nil
