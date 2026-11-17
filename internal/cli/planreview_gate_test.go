@@ -139,7 +139,7 @@ func TestReviewPassApprovesHumanPlan(t *testing.T) { // AC-4, AC-10
 }
 
 func TestReviewBlockWaitsForHuman(t *testing.T) { // AC-5
-	reviewerSetup(t, `{"verdict":"BLOCK","findings":[{"id":"b1","severity":"blocker","text":"no"}]}`, "")
+	reviewerSetup(t, `{"verdict":"BLOCK","findings":[{"id":"b1","severity":"blocker","text":"no","quote":"Write out.txt"}]}`, "")
 	addGated(t, "g1")
 	if pendingPlan(t, "g1") != nil {
 		t.Fatal("pending shown while review queued") // AC-7
@@ -187,6 +187,9 @@ func TestReviewValidation(t *testing.T) { // AC-8
 		"dupe":      {`{"verdict":"PASS","findings":[{"id":"a","severity":"note","text":"x"},{"id":"a","severity":"note","text":"y"}]}`, "PLAN_REVIEW_INVALID"},
 		"sev":       {`{"verdict":"PASS","findings":[{"id":"a","severity":"nit","text":"x"}]}`, "PLAN_REVIEW_INVALID"},
 		"verdict":   {`{"verdict":"MAYBE"}`, "PLAN_REVIEW_INVALID"},
+		"noquote":   {`{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x"}]}`, "PLAN_REVIEW_INVALID"},
+		"shortq":    {`{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x","quote":"Second"}]}`, "PLAN_REVIEW_INVALID"},
+		"badquote":  {`{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x","quote":"npx -y @modelcontextprotocol/server"}]}`, "PLAN_REVIEW_INVALID"},
 		"notext":    {`{"verdict":"PASS","findings":[{"id":"a","severity":"note","text":" "}]}`, "PLAN_REVIEW_INVALID"},
 	}
 	for name, c := range cases {
@@ -282,5 +285,17 @@ func TestReviewerTouchingRepo(t *testing.T) { // AC-11
 	}
 	if b.Plans["g1"].Review != nil {
 		t.Fatal("verdict recorded")
+	}
+}
+
+func TestParseReviewQuote(t *testing.T) {
+	plan := "## a: Write out.txt\n  files go in\n    .factory/kit/skills/<id>\n"
+	ok := `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x","quote":"files go in .factory/kit/skills/<id>"},{"id":"n","severity":"note","text":"y"}]}`
+	if _, n, err := parseReview([]byte(ok), plan); err != nil || n != 1 {
+		t.Fatalf("whitespace-folded quote rejected: %v", err)
+	}
+	bad := `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x","quote":"files go in .factory/skills/<name>"}]}`
+	if _, _, err := parseReview([]byte(bad), plan); err == nil || !strings.Contains(err.Error(), "not in the plan") {
+		t.Fatalf("invented quote accepted: %v", err)
 	}
 }

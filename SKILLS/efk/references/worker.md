@@ -20,4 +20,4 @@ You were started by EFK with a capsule (task, role, workspace, where to write re
 - Never run `efk daemon`, `efk apply`, `efk reset`, `efk uninstall` or any approval verb from a worker run; EFK refuses with `WORKER_FORBIDDEN`.
 
 ## PLAN_REVIEW runs
-You review a plan; you never change code or approve it. Write `review.json` to the artifacts dir and list it in result.json `artifacts`: `{"verdict":"PASS"|"BLOCK","findings":[{"id":"f1","severity":"blocker"|"note","text":"..."}]}`. Ids unique, text non-empty; BLOCK needs at least one blocker, PASS none.
+You review a plan; you never change code or approve it. Write `review.json` to the artifacts dir and list it in result.json `artifacts`: `{"verdict":"PASS"|"BLOCK","findings":[{"id":"f1","severity":"blocker"|"note","text":"..."}]}`. Ids unique, text non-empty; BLOCK needs at least one blocker, PASS none. Every blocker carries `"quote"`: at least 12 characters copied verbatim from the plan text in your capsule (whitespace may differ); a blocker quoting text that is not in the plan makes the review invalid (PLAN_REVIEW_INVALID). Notes need no quote.
