@@ -190,6 +190,9 @@ func reviewPlanText(p plan.Plan) string {
 		}
 		sb.WriteString("\n")
 	}
+	if p.Context != "" {
+		sb.WriteString(p.Context + "\n\n")
+	}
 	for _, t := range p.Tasks {
 		title, rest, _ := strings.Cut(t.Description, "\n")
 		fmt.Fprintf(&sb, "## %s: %s\n", t.ID, strings.TrimSpace(title))
