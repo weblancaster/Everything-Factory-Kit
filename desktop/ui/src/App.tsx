@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react";
 import { detectRuntime, type Runtime } from "./runtime";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Gallery } from "./gallery/Gallery";
+import { OverviewScreen } from "./screens/OverviewScreen";
 
 export function routeFor(hash: string): "gallery" | "home" {
   return hash === "#gallery" ? "gallery" : "home";
 }
+
+/** Browser-preview fixture name from `#overview?state=<name>`. */
+export function previewStateFor(hash: string): string {
+  const m = hash.match(/[?&]state=([a-z]+)/);
+  return m ? m[1] : "full";
+}
+
+const queryClient = new QueryClient();
 
 export function runtimeLabel(rt: Runtime | null): string {
   if (rt === null) return "Starting…";
@@ -22,12 +32,19 @@ export function AppView({ runtime }: { runtime: Runtime | null }) {
 
 export function App() {
   const [runtime, setRuntime] = useState<Runtime | null>(null);
-  const [route, setRoute] = useState(() => routeFor(window.location.hash));
+  const [hash, setHash] = useState(() => window.location.hash);
+  const route = routeFor(hash);
   useEffect(() => {
     detectRuntime().then(setRuntime, () => setRuntime({ kind: "browser" }));
-    const onHash = () => setRoute(routeFor(window.location.hash));
+    const onHash = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  return route === "gallery" ? <Gallery /> : <AppView runtime={runtime} />;
+  if (route === "gallery") return <Gallery />;
+  if (runtime === null) return <AppView runtime={runtime} />;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <OverviewScreen previewState={previewStateFor(hash)} />
+    </QueryClientProvider>
+  );
 }

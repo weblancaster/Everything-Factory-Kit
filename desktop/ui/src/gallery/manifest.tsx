@@ -5,6 +5,8 @@ import { Button, type ButtonSize, type ButtonVariant } from "@/components/ds/But
 import { EmptyState } from "@/components/ds/EmptyState";
 import { IconButton } from "@/components/ds/IconButton";
 import { ListRow } from "@/components/ds/ListRow";
+import { MetricChart } from "@/components/ds/MetricChart";
+import { StageRow } from "@/components/ds/StageRow";
 import { Metric } from "@/components/ds/Metric";
 import { Panel } from "@/components/ds/Panel";
 import { Spinner } from "@/components/ds/Spinner";
@@ -54,6 +56,17 @@ export const GALLERY: GalleryEntry[] = [
   entry("Panel", "card", "-", "overflow", () => <Panel title={LONG} subtitle={LONG} />),
   entry("ListRow", "-", "-", "default", () => <ul className="m-0 p-0"><ListRow media={<FileText aria-hidden="true" />} title="Add design atoms" subtitle="feat/desktop-design-atoms" trailing={<StatusIcon status="ok" />} /></ul>),
   entry("ListRow", "-", "-", "overflow", () => <ul className="m-0 p-0"><ListRow title={LONG} subtitle={LONG} trailing={<Badge tone="human">Awaiting review</Badge>} /></ul>),
+  entry("MetricChart", "running", "-", "default", () => <MetricChart label="In flight" tone="running" unit="tasks" value={17} series={[12, 14, 11, 15, 18, 16, 17]} delta={5} />),
+  entry("MetricChart", "ok", "-", "default", () => <MetricChart label="Released (7d)" tone="ok" value={15} series={[1, 3, 2, 2, 4, 1, 2]} delta={1} />),
+  entry("MetricChart", "accent-2", "-", "default", () => <MetricChart label="Pass rate" tone="accent-2" unit="%" deltaUnit="%" fractionDigits={1} value={92.4} series={[88, null, 91, 86, null, 92, 92.4]} delta={4.4} />),
+  entry("MetricChart", "accent", "-", "default", () => <MetricChart label="Throughput" tone="accent" unit="/h" fractionDigits={1} value={6.4} series={[4, 4, 4, 4, 4, 4, 4]} delta={0} />),
+  entry("MetricChart", "accent-2", "-", "empty", () => <MetricChart label="Pass rate" tone="accent-2" unit="%" fractionDigits={1} value={null} series={[null, null, null, null, null, null, null]} delta={null} />),
+  entry("MetricChart", "running", "-", "loading", () => <MetricChart label="In flight" tone="running" value={null} series={[]} delta={null} loading />),
+  entry("MetricChart", "running", "-", "overflow", () => <MetricChart label={LONG} tone="running" value={1234567890} series={[1, 1e9]} delta={1234567890} />),
+  ...(["default", "muted", "running", "ok"] as const).map((t) => entry("StageRow", t, "-", "default", () =>
+    <ol className="m-0 p-0"><StageRow id="queued" label="Queued" sublabel="approved, waiting" tone={t} count={6} items={[{ id: "self.t110", kind: "task", title: "Sidecar health check" }, { id: "self.t111", kind: "task", title: "Port reassign" }]} /></ol>)),
+  entry("StageRow", "default", "-", "empty", () => <ol className="m-0 p-0"><StageRow id="blocked" label="Passed" sublabel="awaiting release" count={0} items={[]} /></ol>),
+  entry("StageRow", "default", "-", "overflow", () => <ol className="m-0 p-0"><StageRow id="planning" label={LONG} sublabel={LONG} count={1234567} items={[{ id: "p", kind: "plan", title: LONG }]} /></ol>),
   entry("EmptyState", "-", "-", "empty", () => <EmptyState title="No data yet" description="Tasks appear here once a factory runs." />),
   entry("EmptyState", "-", "-", "error", () => <EmptyState tone="error" title="Could not load tasks" action={<Button size="sm">Retry</Button>} />),
 ];
