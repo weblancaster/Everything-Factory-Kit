@@ -68,8 +68,8 @@ func planTeardown(dir, mode string, keepLog bool) ([]teardownAction, error) {
 	}
 	var as []teardownAction
 	if sp, err := serviceFor(dir, repoRoot(dir)); err == nil {
-		if _, err := os.Stat(sp.File); err == nil {
-			as = append(as, teardownAction{Op: "stop_service", Path: sp.File})
+		if f := sp.installedFile(); f != "" {
+			as = append(as, teardownAction{Op: "stop_service", Path: f})
 		}
 	}
 	for _, w := range efkWorktrees() {
@@ -283,7 +283,7 @@ func Teardown(mode string) VerbFunc {
 			tok := approve.Token(content)
 			res["dry_run"], res["token"], res["next"] = true, tok, "efk "+mode+" --confirm "+tok
 			if len(as) == 0 || as[0].Op != "stop_service" {
-				res["warning"] = "no daemon service found for this folder name; if you renamed the folder, run efk daemon status from the old name or remove the service file by hand"
+				res["warning"] = "no daemon service found for this factory; services are named after the folder and its path, so if you renamed the folder or moved the repo, run efk daemon status from the old path or remove the service file by hand"
 			}
 			return writeJSON(out, res)
 		}
@@ -298,9 +298,9 @@ func Teardown(mode string) VerbFunc {
 		}
 		// The service restarts the daemon, so stop it before waiting for the lock.
 		if sp, err := serviceFor(*dir, repoRoot(*dir)); err == nil {
-			if _, err := os.Stat(sp.File); err == nil {
+			if f := sp.installedFile(); f != "" {
 				if err := stopService(sp); err != nil {
-					return efkerr.New("TEARDOWN_FAILED", "stop_service "+sp.File+": "+err.Error())
+					return efkerr.New("TEARDOWN_FAILED", "stop_service "+f+": "+err.Error())
 				}
 			}
 		}
