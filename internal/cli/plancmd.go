@@ -267,6 +267,19 @@ func taskDescription(b board.Board, blobs eventlog.Blobs, t *board.Task) string 
 	return pt.Description
 }
 
+// planContextSection is the "## Plan context" capsule section for a plan task: the plan-wide
+// text before its first task ("" when the task has no plan or the plan no preamble).
+func planContextSection(b board.Board, blobs eventlog.Blobs, t *board.Task) string {
+	if t.PlanID == "" {
+		return ""
+	}
+	p, err := LoadPlan(b, blobs, t.PlanID)
+	if err != nil || p.Context == "" {
+		return ""
+	}
+	return "\n\n## Plan context\n\n" + p.Context
+}
+
 func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 	ctx := context.Background()
 	b, err := e.store().Board(ctx)

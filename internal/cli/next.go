@@ -124,6 +124,8 @@ func Next(reg *effect.Registry) VerbFunc {
 			desc = taskDescription(tx.Board, e.blobs(), task)
 			if task.Stage == "PLAN_REVIEW" {
 				desc = reviewCapsuleText(tx.Board, e.blobs(), task, filepath.Join(artDir, "review.json"), dir)
+			} else {
+				desc += planContextSection(tx.Board, e.blobs(), task)
 			}
 			kitIDs = installedKit(tx.Board)
 			roleBody = liveRoleBody(tx.Board, e.blobs(), *role)
@@ -151,7 +153,8 @@ func Next(reg *effect.Registry) VerbFunc {
 }
 
 // settleRun closes a finished run that is still claimed: a result.json the worker wrote but did
-// not submit is submitted for it; no result at all blocks the task (NO_RESULT) for a human,
+// not submit is submitted for it; a PLAN_REVIEW run that wrote a review.json but no result.json
+// gets a synthesized one and is submitted the same way; no result at all blocks the task (NO_RESULT) for a human,
 // instead of looping the same failing worker. Returns the task status afterwards.
 func settleRun(dir, taskID, runID, tok string) string {
 	ctx := context.Background()
@@ -162,7 +165,11 @@ func settleRun(dir, taskID, runID, tok string) string {
 		return ""
 	}
 	if t := b.Tasks[taskID]; t.Status == board.StatusClaimed && t.RunID == runID {
-		if _, err := os.Stat(filepath.Join(filepath.Clean(dir), "runs", runID, "result.json")); err == nil {
+		resPath := filepath.Join(filepath.Clean(dir), "runs", runID, "result.json")
+		if _, err := os.Stat(resPath); err != nil && t.Stage == "PLAN_REVIEW" {
+			synthesizeReviewResult(dir, runID, resPath)
+		}
+		if _, err := os.Stat(resPath); err == nil {
 			_ = submitAs(dir, tok, io.Discard)
 		} else {
 			_ = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
@@ -178,6 +185,24 @@ func settleRun(dir, taskID, runID, tok string) string {
 		return ""
 	}
 	return b.Tasks[taskID].Status
+}
+
+// synthesizeReviewResult writes the summary-only result.json of a review run whose reviewer wrote
+// a review.json (found as ingest finds it) but no result.json; ingest still validates the review.
+func synthesizeReviewResult(dir, runID, resPath string) {
+	raw, found, _ := locateReview(filepath.Clean(dir), runID)
+	if found == "" {
+		return
+	}
+	var r struct {
+		Verdict string `json:"verdict"`
+	}
+	_ = json.Unmarshal(raw, &r)
+	if r.Verdict == "" {
+		r.Verdict = "review"
+	}
+	b, _ := json.Marshal(map[string]string{"summary": r.Verdict + " (result.json synthesized by efk)"})
+	_ = os.WriteFile(resPath, b, 0o600)
 }
 
 func oldestQueued(b board.Board, role string) *board.Task {

@@ -39,6 +39,9 @@ type Plan struct {
 	Tier      string     `yaml:"tier,omitempty" json:"tier,omitempty"`
 	Tasks     []Task     `yaml:"tasks" json:"tasks"`
 	Responses []Response `yaml:"responses,omitempty" json:"responses,omitempty"`
+	// Context is the plan-wide text before the first task (shared constraints, gates, ...), shown
+	// to reviewers and workers. Omitted when empty, so plans without a preamble hash as before.
+	Context string `yaml:"context,omitempty" json:"context,omitempty"`
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -200,13 +203,13 @@ var responseRe = regexp.MustCompile(`^- ([A-Za-z0-9_-]+): (FIX|CONTEST)\s+(.+)$`
 
 // parseMarkdown: optional `# Title` (ignored), optional `tier: X` line before the first task,
 // optional response lines (`- <id>: FIX|CONTEST <note>`) before the first task,
-// then one `## [id:] heading` per task with the following text as its description. A
+// any other text before the first task (Context), then one `## [id:] heading` per task with the following text as its description. A
 // `role: R` line directly under a heading sets the task's role, and a `depends_on: a, b` line
 // there its dependencies (the two lines may come in either order).
 func parseMarkdown(b []byte) Plan {
 	var p Plan
 	var cur *Task
-	var desc []string
+	var desc, pre []string
 	flush := func() {
 		if cur != nil {
 			cur.Description = strings.TrimSpace(strings.Join(desc, "\n"))
@@ -243,9 +246,12 @@ func parseMarkdown(b []byte) Plan {
 			}
 		case cur != nil:
 			desc = append(desc, line)
+		case len(p.Tasks) == 0 && !strings.HasPrefix(trim, "# "):
+			pre = append(pre, strings.TrimRight(line, " \t\r"))
 		}
 	}
 	flush()
+	p.Context = strings.TrimSpace(strings.Join(pre, "\n"))
 	return p
 }
 
