@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -74,7 +75,34 @@ func reviewRunning(b board.Board, planID string, applied *config.Config) bool {
 // A revised plan also gets the previous review's blockers (their line numbers refer to the
 // previous text); the plan's own response lines are part of the numbered plan text.
 func reviewDescription(p plan.Plan, prior []ReviewFinding) string {
-	return numberLines(reviewPlanText(p)) + priorSection(prior) + reviewInstructions()
+	return numberLines(reviewPlanText(p)) + priorSection(prior) + reviewInstructions(p.ID, "", "")
+}
+
+// reviewCapsuleText is the capsule text of a claimed PLAN_REVIEW run: reviewDescription with the
+// absolute review.json path and the self-check command inline, plus, on a retry, why the previous
+// attempt failed (t is the task as it was before the claim).
+func reviewCapsuleText(b board.Board, blobs eventlog.Blobs, t *board.Task, reviewPath, factoryDir string) string {
+	p, err := LoadPlan(b, blobs, t.PlanID)
+	if err != nil {
+		return ""
+	}
+	var prior []ReviewFinding
+	if pl := b.Plans[t.PlanID]; pl != nil {
+		prior = priorBlockers(blobs, pl.PriorReview)
+	}
+	return numberLines(reviewPlanText(p)) + priorSection(prior) + retrySection(t) + reviewInstructions(p.ID, reviewPath, factoryDir)
+}
+
+// retrySection tells a retried reviewer why its previous attempt failed ("" on attempt 1).
+func retrySection(t *board.Task) string {
+	if t.Attempt < 1 || t.LastError == "" {
+		return ""
+	}
+	why := t.LastError
+	if m := strings.TrimSpace(t.LastMessage); m != "" {
+		why += ": " + m
+	}
+	return "---\nPrevious attempt failed: " + why + "\nFix that this time.\n"
 }
 
 func priorSection(prior []ReviewFinding) string {
@@ -177,14 +205,28 @@ func reviewPlanText(p plan.Plan) string {
 }
 
 // reviewInstructions follows the plan text in the review capsule.
-func reviewInstructions() string {
+// reviewPath is the absolute review.json path ("" when not yet known) and factoryDir the --dir
+// for the self-check command.
+func reviewInstructions(planID, reviewPath, factoryDir string) string {
 	var sb strings.Builder
+	where := "Write review.json to your artifacts dir."
+	if reviewPath != "" {
+		where = "Write review.json to your artifacts dir, at exactly this absolute path: " + reviewPath +
+			" (not in the run dir, not under another name)."
+	}
 	sb.WriteString("---\nReview this plan against the repository. Never change code. The plan above is shown with line numbers " +
-		"(\"L12| ...\"); the \"L12| \" prefix is not part of the plan. Write review.json to your artifacts dir. Shape: " +
+		"(\"L12| ...\"); the \"L12| \" prefix is not part of the plan. " + where + " Exact JSON shape (lowercase severity): " +
 		"{\"verdict\":\"PASS\"|\"BLOCK\",\"findings\":[{\"id\":\"f1\",\"severity\":\"blocker\"|\"note\",\"line\":12,\"text\":\"...\"}]}. " +
 		"Every finding needs a unique id and non-empty text. BLOCK needs at least one blocker; PASS may have none. " +
 		"Every blocker needs \"line\": the number of the non-blank plan line the blocker is about; a blocker with a missing, " +
 		"out-of-range or blank line is rejected. Notes need no line.\n")
+	if reviewPath != "" {
+		cmd := "efk plan check-review " + reviewPath + " --plan " + planID
+		if factoryDir != "" {
+			cmd += " --dir " + factoryDir
+		}
+		sb.WriteString("Before you finish, run `" + cmd + "`; it prints {\"ok\":true} or the exact error ingest would report. Fix review.json until it is ok.\n")
+	}
 	return sb.String()
 }
 
@@ -318,9 +360,9 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		return stale()
 	}
 	reviewedSHA := pl0.PlanSHA256
-	raw, rerr := os.ReadFile(filepath.Join(filepath.Clean(e.dir), "artifacts", t.RunID, "review.json"))
-	if rerr != nil {
-		return failPlan(e, t, "PLAN_REVIEW_MISSING", "the plan reviewer wrote no review.json in its artifacts dir")
+	raw, found, relocated := locateReview(filepath.Clean(e.dir), t.RunID)
+	if found == "" {
+		return failPlan(e, t, "PLAN_REVIEW_MISSING", "the plan reviewer wrote no review.json in its artifacts dir"+reviewStrays(filepath.Clean(e.dir), t.RunID))
 	}
 	p0, perr := LoadPlan(b0, e.blobs(), t.PlanID)
 	if perr != nil {
@@ -393,12 +435,95 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 	}
 	res := map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedPass, "plan_id": t.PlanID, "verdict": rv.Verdict,
 		"blockers": blockers, "notes": notes}
+	if relocated {
+		res["review_relocated"] = found
+	}
 	if approved {
 		res["plan_status"], res["queued"] = "approved", ids
 	} else {
 		res["plan_status"] = "reviewed"
 	}
 	return res, nil
+}
+
+// reviewDirs are where a run's review.json is looked for, canonical first: the artifacts dir, then
+// the two places reviewers misplace it (same run only).
+func reviewDirs(dir, runID string) []string {
+	return []string{filepath.Join(dir, "artifacts", runID), filepath.Join(dir, "runs", runID, "artifacts"), filepath.Join(dir, "runs", runID)}
+}
+
+// locateReview reads the first review.json found in reviewDirs; relocated is true when it was not
+// at the canonical path. found is "" when there is none. Other file names are never accepted.
+func locateReview(dir, runID string) (raw []byte, found string, relocated bool) {
+	for i, d := range reviewDirs(dir, runID) {
+		p := filepath.Join(d, "review.json")
+		if b, err := os.ReadFile(p); err == nil {
+			return b, p, i > 0
+		}
+	}
+	return nil, "", false
+}
+
+// reviewStrays lists the *.json / *.md files in reviewDirs (minus EFK's own run files), so a
+// PLAN_REVIEW_MISSING says where the reviewer wrote instead ("" when none).
+func reviewStrays(dir, runID string) string {
+	own := map[string]bool{"result.json": true, "capsule.md": true}
+	var found []string
+	for _, d := range reviewDirs(dir, runID) {
+		ents, _ := os.ReadDir(d)
+		for _, en := range ents {
+			n := en.Name()
+			if en.IsDir() || own[n] || (filepath.Ext(n) != ".json" && filepath.Ext(n) != ".md") {
+				continue
+			}
+			found = append(found, filepath.Join(d, n))
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	return "; found instead: " + strings.Join(found, ", ") + " (only review.json is read)"
+}
+
+// checkReview validates a review file against plan planID exactly as ingest does (read-only).
+func (e *cfgEnv) checkReview(file, planID string, out io.Writer) error {
+	ctx := context.Background()
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	b, err := s.Board(ctx)
+	if err != nil {
+		return err
+	}
+	if planID == "" {
+		run := os.Getenv("EFK_RUN_ID")
+		if run == "" {
+			run = filepath.Base(filepath.Dir(file))
+		}
+		for _, t := range b.Tasks {
+			if t.Stage == "PLAN_REVIEW" && t.RunID == run {
+				planID = t.PlanID
+			}
+		}
+		if planID == "" {
+			return efkerr.New("USAGE", "efk plan check-review <review.json> --plan <plan_id> [--dir D]")
+		}
+	}
+	if b.Plans[planID] == nil {
+		return efkerr.New("PLAN_NOT_FOUND", "no plan "+planID)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return efkerr.New("PLAN_REVIEW_MISSING", err.Error())
+	}
+	p, err := LoadPlan(b, e.blobs(), planID)
+	if err != nil {
+		return err
+	}
+	rv, blockers, verr := parseReview(raw, reviewPlanText(p))
+	if verr != nil {
+		return efkerr.New("PLAN_REVIEW_INVALID", verr.Error())
+	}
+	return writeJSON(out, map[string]any{"ok": true, "plan_id": planID, "verdict": rv.Verdict, "blockers": blockers, "notes": len(rv.Findings) - blockers})
 }
 
 var errStaleReview = fmt.Errorf("stale plan review")
