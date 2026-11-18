@@ -3,19 +3,20 @@ import { detectRuntime, type Runtime } from "./runtime";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Gallery } from "./gallery/Gallery";
 import { OverviewScreen } from "./screens/OverviewScreen";
-import { stageFromHash } from "./screens/Board";
 
-export type Route = "gallery" | "board" | "home";
+export type Route = "gallery" | "board" | "factories" | "home";
 
 export function routeFor(hash: string): Route {
   if (hash === "#gallery") return "gallery";
-  if (hash === "#board" || hash.startsWith("#board?")) return "board";
+  if (hash === "#board" || hash.startsWith("#board?") || /^#f\/[^/]+\/board(\?|$)/.test(hash)) return "board";
+  if (hash === "#factories" || hash.startsWith("#factories?")) return "factories";
   return "home";
 }
 
 /** Browser-preview fixture name from `#overview?state=<name>`. */
 export function previewStateFor(hash: string): string {
-  const m = hash.match(/[?&]state=([a-z]+)/);
+  const q = hash.lastIndexOf("?");
+  const m = q < 0 ? null : hash.slice(q).match(/[?&]state=([a-z]+)/);
   return m ? m[1] : "full";
 }
 
@@ -49,7 +50,7 @@ export function App() {
   if (runtime === null) return <AppView runtime={runtime} />;
   return (
     <QueryClientProvider client={queryClient}>
-      <OverviewScreen previewState={previewStateFor(hash)} board={route === "board" ? { stage: stageFromHash(hash) } : null} />
+      <OverviewScreen hash={hash} previewState={previewStateFor(hash)} />
     </QueryClientProvider>
   );
 }

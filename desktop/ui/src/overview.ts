@@ -95,7 +95,7 @@ export function isOverview(v: unknown): v is Overview {
   return o.v === 1 && Array.isArray(o.stages) && Array.isArray(o.off_path) && !!o.metrics && Array.isArray(o.recent);
 }
 
-type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
 export async function getOverview(id: string, call: Invoke = invoke): Promise<Overview> {
   let raw: unknown;
@@ -147,9 +147,9 @@ export function isStale(hasData: boolean, consecutiveFailures: number): boolean 
   return hasData && consecutiveFailures >= STALE_AFTER_FAILURES;
 }
 
-export function useOverview(id: string) {
+export function useOverview(id: string, call?: Invoke) {
   const [streak] = useState(() => new FailureStreak());
-  const q = useQuery(overviewQueryOptions(id, streak));
+  const q = useQuery(overviewQueryOptions(id, streak, call));
   // Re-read on every render: each settled poll re-renders via errorUpdateCount/dataUpdatedAt.
   return { ...q, consecutiveFailures: streak.count, stale: isStale(q.data !== undefined, streak.count) };
 }
