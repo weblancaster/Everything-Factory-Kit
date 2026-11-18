@@ -81,7 +81,7 @@ export type OverviewViewProps = {
   staleMinutes?: number;
   onRetry?: () => void;
   onInstallDaemon?: () => void;
-  /** Live daemon / killswitch / max-workers panel; replaces the static daemon panel when given. */
+  /** Daemon status button (opens the controls popover); replaces the static daemon badge when given. */
   controls?: ReactNode;
   /** P2c hook point: stage row → filtered board. Rows are static until provided. */
   onSelectStage?: (id: StageId) => void;
@@ -91,21 +91,18 @@ export type OverviewViewProps = {
   nav?: ReactNode;
 };
 
-function Header({ factoryName, data, stale, staleMinutes, nav }: Pick<OverviewViewProps, "factoryName" | "data" | "stale" | "staleMinutes" | "nav">) {
+function Header({ data, stale, staleMinutes, nav, controls }: Pick<OverviewViewProps, "data" | "stale" | "staleMinutes" | "nav" | "controls">) {
   return (
-    <>
-    {nav}
-    <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 flex-col">
+    <header className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+      <div className="flex min-w-0 flex-col gap-1">
+        {nav}
         <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Overview</h1>
-        {factoryName && <p title={factoryName} className="m-0 truncate text-label text-ink-2">{factoryName}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {stale && <Badge tone="warn" dot>{staleMinutes ? `Stale · updated ${staleMinutes} min ago` : "Stale · updated just now"}</Badge>}
-        {data && (data.daemon.installed ? <Badge tone="ok" dot>Daemon installed</Badge> : <Badge tone="warn" dot>Not installed</Badge>)}
+        {controls ?? (data && (data.daemon.installed ? <Badge tone="ok" dot>Daemon installed</Badge> : <Badge tone="warn" dot>Not installed</Badge>))}
       </div>
     </header>
-    </>
   );
 }
 
@@ -300,7 +297,7 @@ export function OverviewView(p: OverviewViewProps) {
   const failed = !data && !!error;
   return (
     <main className="flex min-h-screen min-w-0 flex-col gap-6 bg-canvas p-6 text-ink">
-      <Header factoryName={p.factoryName} data={data} stale={p.stale} staleMinutes={p.staleMinutes} nav={p.nav} />
+      <Header data={data} stale={p.stale} staleMinutes={p.staleMinutes} nav={p.nav} controls={p.controls} />
       {failed ? (
         <Panel title="Pipeline">
           <EmptyState
@@ -317,8 +314,7 @@ export function OverviewView(p: OverviewViewProps) {
             <Recent data={data} loading={loading && !data} actions={p.actions} />
           </div>
           <div className="flex min-w-0 flex-col gap-6">
-            {data && p.controls}
-            {data && !p.controls && !data.daemon.installed && (
+            {data && !data.daemon.installed && (
               <Panel title="Daemon" badge={<Badge tone="warn" dot>Not installed</Badge>}>
                 <p className="m-0 text-body text-ink-2">The daemon is not installed for this factory.</p>
                 {p.onInstallDaemon && <div><Button size="sm" variant="primary" onClick={p.onInstallDaemon}>Install daemon</Button></div>}

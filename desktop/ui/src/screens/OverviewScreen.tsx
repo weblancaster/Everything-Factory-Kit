@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
-import { Button } from "@/components/ds/Button";
+import { ChevronRight } from "lucide-react";
 import { FactorySwitcher } from "@/components/ds/FactorySwitcher";
 import { REASON_COPY } from "@/components/ds/FactoryRow";
 import { FailureStreak, useOverview, type OverviewError } from "@/overview";
@@ -46,7 +45,7 @@ export function previewData(state: string): Overview | undefined {
   return "data" in p ? p.data : undefined;
 }
 
-/** "All factories" back link + switcher, shown above the Overview and Board headers. */
+/** Breadcrumb "All factories › <factory switcher>", shown above the Overview and Board titles. */
 export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: FactoryRow[] }) {
   const cur = rows.find((r) => r.id === route.id);
   const options = rows.map((r) => ({
@@ -55,18 +54,22 @@ export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: Factory
     disabledReason: r.missing ? REASON_COPY.missing : !r.valid ? REASON_COPY.invalid : undefined,
   }));
   return (
-    <nav aria-label="Factory" className="flex min-w-0 items-center gap-2">
-      <Button size="sm" variant="ghost" onClick={() => go(factoriesHash)}>
-        <ArrowLeft aria-hidden="true" className="stroke-icon size-4" />
-        All factories
-      </Button>
-      <FactorySwitcher
-        className="max-w-xs"
-        current={{ id: route.id, name: cur ? factoryName(cur) : route.id }}
-        options={options}
-        onSelect={(id) => { writeLastFactory(id); go(switchHash(route, id)); }}
-        onAll={() => go(factoriesHash)}
-      />
+    <nav aria-label="Breadcrumb" className="min-w-0">
+      <ol className="m-0 flex min-w-0 list-none items-center gap-1 p-0 text-label">
+        <li className="shrink-0">
+          <a href={factoriesHash} className="rounded-sm text-ink-2 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus">All factories</a>
+        </li>
+        <li aria-hidden="true" className="flex shrink-0 items-center text-ink-2"><ChevronRight className="stroke-icon size-4" /></li>
+        <li className="min-w-0">
+          <FactorySwitcher
+            className="max-w-xs"
+            current={{ id: route.id, name: cur ? factoryName(cur) : route.id }}
+            options={options}
+            onSelect={(id) => { writeLastFactory(id); go(switchHash(route, id)); }}
+            onAll={() => go(factoriesHash)}
+          />
+        </li>
+      </ol>
     </nav>
   );
 }
