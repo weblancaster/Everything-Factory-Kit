@@ -32,6 +32,9 @@ Approved by the human from earlier runs. Follow each one; if one conflicts with 
 ## Skills
 {{range .Skills}}
 - {{.Name}}: {{.Description}} (read {{.Path}} before starting)
+{{- if .Scripts}}
+  Scripts (third-party; reviewed by the human at install; run only when the task needs them, with the interpreter, e.g. python3 <path>; never pass secrets or tokens to them): {{join .Scripts ", "}}
+{{- end}}
 {{- end}}
 {{- end}}
 

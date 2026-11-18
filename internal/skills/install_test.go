@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	shipped "github.com/weblancaster/Everything-Factory-Kit/SKILLS"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/kit"
@@ -109,5 +110,16 @@ func TestShippedSkillsPassAudit(t *testing.T) {
 		if a := kit.AuditSkill(sub); !a.Pass {
 			t.Fatalf("%s: %v", n, a.Reasons)
 		}
+	}
+}
+
+func TestShippedSkillWarningRejected(t *testing.T) {
+	md := "---\nname: x\ndescription: d\n---\n"
+	err := auditShipped("x", fstest.MapFS{"SKILL.md": {Data: []byte(md)}, "run.py": {Data: []byte("print(1)")}})
+	if err == nil || !strings.Contains(err.Error(), "SKILL_AUDIT_FAILED") && !strings.Contains(err.Error(), "script file") {
+		t.Fatalf("%v", err)
+	}
+	if err := auditShipped("x", fstest.MapFS{"SKILL.md": {Data: []byte(md)}}); err != nil {
+		t.Fatal(err)
 	}
 }

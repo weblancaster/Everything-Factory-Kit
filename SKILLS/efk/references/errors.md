@@ -13,5 +13,6 @@ Errors are JSON on stderr: `{"error_code","message","remediation"}`.
 | `DAEMON_RUNNING` | One daemon per factory: stop the other (`efk daemon uninstall` or kill it) or run `efk daemon status`. |
 | `WORKER_FORBIDDEN` | Ask the supervisor or a human to run this verb. |
 | `HARNESS_UNKNOWN` | Set roles.<id>.harness to one of: antigravity, claude-code, codex, hermes, pi. |
-| `SKILL_AUDIT_FAILED` | Fix or drop the flagged files; EFK installs only skills that pass the audit. |
+| `SKILL_AUDIT_FAILED` | Fix or drop the flagged files; this code covers blockers only, which --accept-warnings cannot override. |
+| `SKILL_AUDIT_WARNINGS` | Review the listed warnings and scripts (sha256 shown), then rerun with --accept-warnings to install. |
 | `SKILL_INSTALL_FAILED` | Check the named directory is writable and not a skill you own, then rerun efk skills install --harness <id>. |

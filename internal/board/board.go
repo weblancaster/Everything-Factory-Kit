@@ -103,11 +103,13 @@ type Loop struct {
 }
 
 type KitItem struct {
-	ItemID string `json:"item_id"`
-	Type   string `json:"type,omitempty"`
-	Stage  string `json:"stage,omitempty"`
-	Trust  string `json:"trust,omitempty"`
-	Source string `json:"source,omitempty"`
+	ItemID   string   `json:"item_id"`
+	Type     string   `json:"type,omitempty"`
+	Stage    string   `json:"stage,omitempty"`
+	Trust    string   `json:"trust,omitempty"`
+	Source   string   `json:"source,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	Digest   string   `json:"digest,omitempty"`
 }
 
 type Candidate struct {
@@ -189,7 +191,12 @@ func (b Board) Clone() Board {
 		return e
 	})
 	c.Loops = cloneMap(b.Loops, same[Loop])
-	c.Kit = cloneMap(b.Kit, same[KitItem])
+	c.Kit = cloneMap(b.Kit, func(k KitItem) KitItem {
+		if k.Warnings != nil {
+			k.Warnings = append([]string(nil), k.Warnings...)
+		}
+		return k
+	})
 	c.Candidates = cloneMap(b.Candidates, same[Candidate])
 	c.OpIDs = maps.Clone(b.OpIDs)
 	if c.OpIDs == nil {

@@ -77,7 +77,10 @@ func apply(b *Board, e eventlog.Event) error {
 		}
 		switch e.Type {
 		case "kit_installed":
-			b.Kit[d.ItemID] = &KitItem{ItemID: d.ItemID, Type: d.Type, Stage: d.Stage, Trust: d.Trust, Source: d.Source}
+			b.Kit[d.ItemID] = &KitItem{ItemID: d.ItemID, Type: d.Type, Stage: d.Stage, Trust: d.Trust, Source: d.Source, Digest: d.Digest}
+			if d.Warnings != nil {
+				b.Kit[d.ItemID].Warnings = append([]string(nil), d.Warnings...)
+			}
 		case "kit_removed":
 			delete(b.Kit, d.ItemID)
 		}

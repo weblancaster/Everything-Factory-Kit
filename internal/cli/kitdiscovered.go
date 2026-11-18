@@ -58,7 +58,7 @@ func (e *cfgEnv) durable(ctx context.Context, s store.Store, id string) bool {
 	return in
 }
 
-func (e *cfgEnv) kitAddSkill(id string, out io.Writer) error {
+func (e *cfgEnv) kitAddSkill(id string, acceptWarnings bool, out io.Writer) error {
 	m := skillIDRe.FindStringSubmatch(id)
 	key, ok := skillKeyOf(id)
 	if !ok {
@@ -92,6 +92,12 @@ func (e *cfgEnv) kitAddSkill(id string, out io.Writer) error {
 			return err
 		}
 		return efkerr.New("SKILL_AUDIT_FAILED", id+" failed the skill audit; see reasons")
+	}
+	if len(bun.Audit.Warnings) > 0 && !acceptWarnings {
+		if err := writeJSON(out, map[string]any{"id": id, "pass": true, "warnings": bun.Audit.Warnings, "scripts": bun.Audit.Scripts, "digest": bun.Audit.Digest}); err != nil {
+			return err
+		}
+		return efkerr.New("SKILL_AUDIT_WARNINGS", id+" has audit warnings; review them and rerun with --accept-warnings")
 	}
 	root := e.skillsRoot()
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -129,7 +135,7 @@ func (e *cfgEnv) kitAddSkill(id string, out io.Writer) error {
 		if err := os.Rename(tmp, target); err != nil {
 			return err
 		}
-		_, err := tx.Emit("kit_installed", eventlog.KitData{ItemID: id, Type: "skill", Stage: "PRODUCE", Trust: "official", Source: bun.Source})
+		_, err := tx.Emit("kit_installed", eventlog.KitData{ItemID: id, Type: "skill", Stage: "PRODUCE", Trust: "official", Source: bun.Source, Warnings: bun.Audit.Warnings, Digest: bun.Audit.Digest})
 		return err
 	})
 	if err != nil {
@@ -145,7 +151,7 @@ func (e *cfgEnv) kitAddSkill(id string, out io.Writer) error {
 	if already {
 		return writeJSON(out, map[string]any{"id": id, "added": true, "already": true})
 	}
-	res := map[string]any{"id": id, "added": true, "path": target, "source": bun.Source, "files": n}
+	res := map[string]any{"id": id, "added": true, "path": target, "source": bun.Source, "files": n, "warnings": bun.Audit.Warnings, "scripts": bun.Audit.Scripts, "digest": bun.Audit.Digest}
 	if warn != "" {
 		res["warning"] = warn
 	}

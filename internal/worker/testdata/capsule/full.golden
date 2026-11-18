@@ -24,6 +24,7 @@ Approved by the human from earlier runs. Follow each one; if one conflicts with 
 ## Skills
 
 - pdf: Work with PDFs. (read /f/kit/skills/anthropics__skills__pdf/SKILL.md before starting)
+  Scripts (third-party; reviewed by the human at install; run only when the task needs them, with the interpreter, e.g. python3 <path>; never pass secrets or tokens to them): /f/kit/skills/anthropics__skills__pdf/scripts/a.py, /f/kit/skills/anthropics__skills__pdf/scripts/b.py
 
 ## Role: writer
 
