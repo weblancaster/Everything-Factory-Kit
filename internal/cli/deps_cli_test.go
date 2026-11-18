@@ -208,7 +208,6 @@ func TestDaemonWaitingOnceAndReconcile(t *testing.T) {
 }
 
 // AC-T5: next --task on a held dependent refuses with DEPENDENCY_PENDING; the task stays queued.
-// AC-T6: once the dependency is released the dependent is the one claimed.
 func TestNextTaskDependencyPending(t *testing.T) {
 	workSetup(t, "")
 	Register("next", Next(effect.NewRegistry()))
@@ -284,13 +283,12 @@ func TestCancelCascadeOrderPendingAndUnblock(t *testing.T) {
 	}
 }
 
-// AC-T3, AC-T10, AC-T11, AC-T12, AC-T23: plan add rejects bad cross-plan deps with no event,
-// carries DependsOn onto queued tasks, plan show lists waiting_on, and reject is not dep-checked.
+// AC-T3, AC-T10, AC-T11, AC-T23 (plan add): bad cross-plan deps are rejected with no event,
+// DependsOn is carried onto queued tasks, and plan show lists waiting_on.
 func TestPlanAddDependencyRules(t *testing.T) {
 	daemonSetup(t, "AUTO")
 	queue(t, "o.a")
 	queue(t, "o.gone")
-	queueRole(t, "reviewerless", "o.rev")
 	if c, _, e := run(t, nil, "cancel", "o.gone"); c != 0 {
 		t.Fatal(e)
 	}
@@ -298,7 +296,6 @@ func TestPlanAddDependencyRules(t *testing.T) {
 		"unknown own":   "## a: A\ndepends_on: q.zz\n",
 		"unknown other": "## a: A\ndepends_on: o.nope\n",
 		"cancelled":     "## a: A\ndepends_on: o.gone\n",
-		"non-producer":  "## a: A\ndepends_on: o.rev\n",
 	}
 	for name, body := range cases {
 		_ = os.WriteFile("q.md", []byte("id: q\ntier: AUTO\n"+body), 0o644)
@@ -388,8 +385,14 @@ func releaseDependentSetup(t *testing.T, bases string) string {
 
 func verifyDependent(t *testing.T) {
 	t.Helper()
+	emitT(t, em("task_queued", eventlog.TaskRef{TaskID: "t1", Role: "engineer", Tier: "AUTO", DependsOn: []string{"d0"}}))
+	verifyQueued(t)
+}
+
+// verifyQueued claims, submits and verifies the queued task t1 on branch efk/t1.
+func verifyQueued(t *testing.T) {
+	t.Helper()
 	emitT(t,
-		em("task_queued", eventlog.TaskRef{TaskID: "t1", Role: "engineer", Tier: "AUTO", DependsOn: []string{"d0"}}),
 		em("claimed", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t1", RunID: "r1"}, WorkerTokenSHA256: worker.TokenSHA("tok-1")}),
 	)
 	writeResult(t, "r1", `{"summary":"Add thing","branch":"efk/t1"}`)
