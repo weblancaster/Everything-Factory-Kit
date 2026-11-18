@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { OverviewView, STAGE_META, ago, recentStatus } from "./Overview";
+import { FactoryNav } from "./OverviewScreen";
+import { previewRows } from "./factories.fixtures";
 import { defaultStage, keepSelection, nextTab, stageItems } from "./overviewLayout";
 import { EMPTY, FULL, LONG_UNICODE, PARTIAL } from "./overview.fixtures";
 import { pickFactory, previewProps } from "./OverviewScreen";
@@ -206,11 +208,12 @@ test("AC-1: main column is 4 metric cards then the Recent tasks card, no stage r
   expect(out.match(/data-metric-chart=/g)?.length).toBe(4);
 });
 
-test("AC-2: right column order is Controls, Needs you, Pipeline (Daemon when controls absent)", () => {
-  const withControls = h2s(html(<OverviewView data={FULL} controls={<section aria-label="Controls"><h2>Controls</h2></section>} />));
-  expect(withControls).toEqual(["Recent tasks", "Controls", "Needs you", "Pipeline"]);
-  const without = h2s(html(<OverviewView data={EMPTY} />));
-  expect(without).toEqual(["Recent tasks", "Daemon", "Needs you", "Pipeline"]);
+test("AC-5: no Controls card in the right column; order is Needs you, Pipeline (Daemon first when not installed)", () => {
+  const withButton = html(<OverviewView data={FULL} controls={<button aria-haspopup="dialog">Daemon running</button>} />);
+  expect(h2s(withButton)).toEqual(["Recent tasks", "Needs you", "Pipeline"]);
+  expect(h2s(html(<OverviewView data={FULL} />))).toEqual(["Recent tasks", "Needs you", "Pipeline"]);
+  expect(h2s(html(<OverviewView data={EMPTY} />))).toEqual(["Recent tasks", "Daemon", "Needs you", "Pipeline"]);
+  expect(text(withButton)).not.toContain("Daemon installed");
 });
 
 test("AC-3: headings read Overview, Controls, Pipeline; no Factory-prefixed titles", () => {
@@ -292,4 +295,17 @@ test("recent rows are buttons; drawer snapshot and sheet markup (AC-7)", async (
   expect(html(<Modal title="T" onClose={() => {}}>x</Modal>)).not.toContain("data-sheet");
   expect(html(<Modal title="T" onClose={() => {}}>x</Modal>)).toContain("m-auto w-full max-w-lg");
   expect(taskShowArgv("t-1")).toEqual(["task", "show", "t-1"]);
+});
+
+test("AC-3: breadcrumb link then switcher; no back button or factory-name line", () => {
+  const rows = previewRows("many");
+  const nav = <FactoryNav route={{ kind: "overview", id: rows[0].id }} rows={rows} />;
+  const out = html(<OverviewView data={FULL} factoryName="my-factory" nav={nav} />);
+  expect(out).toContain('aria-label="Breadcrumb"');
+  expect(out).toMatch(/<a href="#factories"[^>]*>All factories<\/a>/);
+  expect(out.indexOf("All factories")).toBeLessThan(out.indexOf("aria-haspopup"));
+  expect(out.match(/All factories/g)?.length).toBe(1);
+  expect(out).not.toMatch(/<button[^>]*>[^<]*(<svg[\s\S]*?<\/svg>)?\s*All factories/);
+  expect(out).not.toContain("my-factory");
+  expect(out.indexOf("Breadcrumb")).toBeLessThan(out.indexOf("<h1"));
 });

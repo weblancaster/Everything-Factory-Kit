@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { daemonInstallArgv, killswitchOnArgv, loadControls, reasonError, type Call } from "./actions";
-import { ControlsView } from "./screens/FactoryControls";
+import { ControlsView, DaemonStatusButton, daemonPill } from "./screens/FactoryControls";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const ctx = { call: (async () => null) as Call, factory: "f", onDone: () => undefined };
@@ -51,4 +51,21 @@ test("AC-4: uninstall needs a plain confirm; nothing runs on render", async () =
   const m = mock({}, [], {});
   html(<ControlsView ctx={{ ...ctx, call: m.call }} controls={base} />);
   expect(m.calls).toEqual([]);
+});
+
+test("AC-4: daemonPill label, tone and workers for all four cases", () => {
+  expect(daemonPill(base)).toEqual({ label: "Daemon running", tone: "ok", workers: "2 workers" });
+  expect(daemonPill({ ...base, daemon: { installed: true, running: false } })).toMatchObject({ label: "Daemon stopped", tone: "warn" });
+  expect(daemonPill({ ...base, killswitch: true })).toMatchObject({ label: "Killswitch on", tone: "bad" });
+  expect(daemonPill({ ...base, daemon: { installed: false, running: false }, maxWorkers: null })).toEqual({ label: "Daemon not installed", tone: "neutral", workers: null });
+});
+
+test("AC-5: status button is a dialog trigger; popover holds uninstall, killswitch and max workers", () => {
+  const closed = html(<DaemonStatusButton ctx={ctx} controls={base} />);
+  expect(closed).toContain('aria-haspopup="dialog"');
+  expect(text(closed)).toContain("Daemon running 2 workers");
+  expect(closed).not.toContain('role="dialog"');
+  const open = html(<DaemonStatusButton ctx={ctx} controls={base} defaultOpen />);
+  expect(open).toContain('role="dialog"');
+  expect(text(open)).toMatch(/Uninstall daemon.*Killswitch.*Turn on.*Max workers 2.*Change it in \.factory\/efk\.yaml/);
 });
