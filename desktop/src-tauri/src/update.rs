@@ -621,6 +621,9 @@ mod tests {
         }
     }
 
+    // Tests that set process-wide env vars (EFK_UPDATE_FEED, EFK_TEST_*) hold this lock.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn temp_dir(name: &str) -> PathBuf {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -687,6 +690,7 @@ mod tests {
 
     #[test]
     fn ac3_update_apply_swap_and_integrity_and_rollback_and_cleanup_warning() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = temp_dir("ac3-home");
         let app_data = temp_dir("ac3-app-data");
         let feed = home.join(".efk").join("updates");
@@ -735,6 +739,7 @@ mod tests {
 
     #[test]
     fn ac4_update_apply_runs_install_self_and_restarts_or_defers_factories() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = temp_dir("ac4-home");
         let app_data = temp_dir("ac4-data");
         let feed = home.join(".efk").join("updates");
