@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronRight, CircleAlert, FileText, Hand, RotateCcw, Ban, CircleSlash } from "lucide-react";
+import { ChevronRight, CircleAlert, FileText } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
@@ -15,7 +15,7 @@ import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import { ItemActions, type ActionsCtx } from "./NeedsYouActions";
 import { TaskDrawer } from "./TaskActions";
-import type { OffPathId, Overview, OverviewError, OverviewItem, StageId } from "@/overview";
+import type { Overview, OverviewError, OverviewItem, StageId } from "@/overview";
 
 export const STAGE_META: Record<StageId, { label: string; sub: string; tone: StageTone }> = {
   planning: { label: "Planning", sub: "draft, in review", tone: "muted" },
@@ -26,12 +26,9 @@ export const STAGE_META: Record<StageId, { label: string; sub: string; tone: Sta
   released: { label: "Released (7d)", sub: "merged in the last 7 days", tone: "ok" },
 };
 
-export const OFF_META: Record<OffPathId, { label: string; Icon: typeof Hand }> = {
-  needs_you: { label: "Needs you", Icon: Hand },
-  retrying: { label: "Retrying", Icon: RotateCcw },
-  blocked: { label: "Blocked", Icon: CircleSlash },
-  cancelled: { label: "Cancelled (7d)", Icon: Ban },
-};
+const TAB_TONE: Record<StageTone, string> = { default: "bg-panel", muted: "bg-canvas", running: "bg-running-fill", ok: "bg-ok-fill" };
+const TAB_INK: Record<StageTone, string> = { default: "text-ink", muted: "text-ink", running: "text-running-ink", ok: "text-ok-ink" };
+
 
 /** Board status → shared status vocabulary (never colour-only: the icon carries an sr-only label). */
 export function recentStatus(status: string): { status: Status; label: string } {
@@ -125,23 +122,6 @@ function Metrics({ data, loading }: { data?: Overview; loading?: boolean }) {
   );
 }
 
-function OffPath({ data }: { data: Overview }) {
-  return (
-    <ul aria-label="Off the main path" className="m-0 flex list-none flex-wrap gap-2 p-0">
-      {data.off_path.filter((b) => b.id !== "needs_you").map((b) => {
-        const { label, Icon } = OFF_META[b.id];
-        return (
-          <li key={b.id} data-off-path={b.id} aria-label={`${label}, ${fmtCount(b.count)} items`} className="inline-flex items-center gap-1.5 rounded-pill border border-line bg-card px-3 py-1 text-label text-ink">
-            <Icon aria-hidden="true" className="stroke-icon size-3.5 text-ink-2" />
-            <span>{label}</span>
-            <span className="font-semibold tabular-nums">{fmtCount(b.count)}</span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview; loading?: boolean; onSelectStage?: (id: StageId) => void; selected?: StageId }) {
   const [picked, setPicked] = useState<StageId | null>(null);
   const empty = data && data.stages.every((s) => s.count === 0) && data.off_path.every((b) => b.count === 0);
@@ -159,7 +139,7 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
     select(data.stages[n].id, true);
   };
   return (
-    <Panel surface="panel" title="Pipeline" subtitle="Every plan and task, from planning to released">
+    <Panel title="Pipeline" subtitle="Every plan and task, from planning to released">
       {empty && <p data-empty-caption className="m-0 text-label text-ink-2">Nothing in the pipeline yet. Approve a plan to start.</p>}
       {loading ? (
         <ol aria-label="Pipeline stages" aria-busy="true" className="m-0 flex list-none flex-col gap-2 p-0">
@@ -167,7 +147,7 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
         </ol>
       ) : data && stage ? (
         <>
-          <div role="tablist" aria-label="Pipeline stages" className="flex gap-0.5 rounded-pill bg-panel p-1">
+          <div role="tablist" aria-label="Pipeline stages" className="flex gap-1">
             {data.stages.map((s, i) => {
               const on = s.id === current;
               const meta = STAGE_META[s.id];
@@ -184,9 +164,9 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
                   tabIndex={on ? 0 : -1}
                   onClick={() => select(s.id)}
                   onKeyDown={(e) => onKey(e, i)}
-                  className={cn("flex min-w-0 flex-auto flex-col items-center rounded-pill px-1 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-focus", on ? "bg-card shadow-sm" : "hover:bg-canvas")}
+                  className={cn("flex min-w-0 flex-auto flex-col items-center rounded-pill px-1 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-focus", TAB_TONE[meta.tone], on ? "outline-2 outline-ink" : "hover:brightness-95")}
                 >
-                  <span data-count className="text-body leading-tight font-semibold text-ink tabular-nums">{fmtCount(s.count)}</span>
+                  <span className={cn("flex items-center gap-1 text-body leading-tight font-semibold tabular-nums", TAB_INK[meta.tone])}>{meta.tone === "running" && s.count > 0 && <Spinner size="sm" decorative />}<span data-count>{fmtCount(s.count)}</span></span>
                   <span className="max-w-full truncate text-caption tracking-tight whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
                 </button>
               );
@@ -195,7 +175,6 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
           <StagePanel data={data} stage={stage} onSelectStage={onSelectStage} />
         </>
       ) : null}
-      {data && <OffPath data={data} />}
     </Panel>
   );
 }
@@ -273,7 +252,6 @@ function Recent({ data, loading, actions }: { data?: Overview; loading?: boolean
   }, [open]);
   return (
     <Panel title="Recent tasks" subtitle={recent.length ? `Last ${recent.length} status changes · click a task for details` : undefined}>
-      <Metrics data={data} loading={loading} />
       {loading ? (
         <ul aria-busy="true" className="m-0 flex flex-col gap-2 p-0">
           {Array.from({ length: 10 }, (_, i) => <li key={i} data-skeleton className="skeleton h-12 list-none rounded-md bg-panel" />)}
@@ -335,6 +313,7 @@ export function OverviewView(p: OverviewViewProps) {
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-overview">
           <div className="flex min-w-0 flex-col gap-6">
+            <Metrics data={data} loading={loading && !data} />
             <Recent data={data} loading={loading && !data} actions={p.actions} />
           </div>
           <div className="flex min-w-0 flex-col gap-6">

@@ -21,10 +21,27 @@ test("numbers match the payload: stage counts and metric values (AC-13)", () => 
   expect(out).toContain("+1 7d");
   expect(out).toContain("+4.4 pt 7d");
   expect(out).toContain("+0.5 7d");
-  // off-path chips
-  expect(out).toContain('aria-label="Retrying, 1 items"');
-  expect(out).toContain('aria-label="Blocked, 0 items"');
-  expect(out).toContain('aria-label="Cancelled (7d), 2 items"');
+  // no off-path chips in the pipeline card
+  expect(out).not.toContain("data-off-path");
+  expect(out).not.toContain('aria-label="Retrying');
+});
+
+test("metric charts sit outside the Recent tasks card, each in its own card", () => {
+  const out = html(<OverviewView data={FULL} />);
+  const recent = out.slice(out.indexOf('aria-label="Recent tasks"'));
+  const recentCard = recent.slice(0, recent.indexOf("</section>"));
+  expect(recentCard).not.toContain("data-metric-chart");
+  expect(out.indexOf("data-metric-chart")).toBeLessThan(out.indexOf('aria-label="Recent tasks"'));
+});
+
+test("stage tabs keep their stage tone colours", () => {
+  const out = html(<OverviewView data={FULL} />);
+  const tab = (id: string) => out.match(new RegExp(`<button[^>]*data-stage="${id}"[^>]*>`))![0];
+  expect(tab("building")).toContain("bg-running-fill");
+  expect(tab("verifying")).toContain("bg-running-fill");
+  expect(tab("released")).toContain("bg-ok-fill");
+  expect(tab("planning")).toContain("bg-canvas");
+  expect(tab("queued")).toContain("bg-panel");
 });
 
 test("stages render in contract order with labels; no stage bar", () => {
@@ -180,12 +197,12 @@ test("running spinner: recent claimed/submitted rows spin; selected Building pan
 
 const h2s = (out: string) => [...out.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
 
-test("AC-1: main card is Recent tasks with 4 metric charts then the list, no stage rows", () => {
+test("AC-1: main column is 4 metric cards then the Recent tasks card, no stage rows", () => {
   const out = html(<OverviewView data={FULL} />);
   const main = out.match(/<section aria-label="Recent tasks"[\s\S]*?<\/section>/)![0];
-  expect(main.match(/data-metric-chart=/g)?.length).toBe(4);
+  expect(main).not.toContain("data-metric-chart");
   expect(main).not.toContain("data-stage=");
-  expect(main.indexOf("data-metric-chart")).toBeLessThan(main.indexOf("self.t104"));
+  expect(main).toContain("self.t104");
   expect(out.match(/data-metric-chart=/g)?.length).toBe(4);
 });
 
