@@ -4,6 +4,9 @@ import { cn } from "@/lib/utils";
 export type MetricParts = { integer: string; fraction: string; unit: string } | null;
 
 /** Number contract (plan "Metric"): en-US grouping, fixed digits, U+2212 minus, no compaction, -0 → 0. */
+/** Unit suffix: rate units ("/h") attach without a space; others get one ("17 tasks", "92.4 %"). */
+export const unitSuffix = (u: string) => (u ? (u.startsWith("/") ? u : ` ${u}`) : "");
+
 export function formatMetric(value: number | null, fractionDigits = 1, unit = ""): MetricParts {
   if (value === null || !Number.isFinite(value)) return null;
   const s = new Intl.NumberFormat("en-US", { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits }).format(value);
@@ -39,7 +42,7 @@ export function Metric({ value, fractionDigits = 1, unit, label, variant, state 
       ) : parts ? (
         <span className="text-metric leading-tight font-semibold tracking-tight text-ink tabular-nums">
           <span data-part="integer">{parts.integer}</span>
-          <span className="text-heading font-medium text-ink-2"><span data-part="fraction">{parts.fraction}</span>{parts.unit && <> <span data-part="unit">{parts.unit}</span></>}</span>
+          <span className="text-heading font-medium text-ink-2"><span data-part="fraction">{parts.fraction}</span>{parts.unit && <>{parts.unit.startsWith("/") ? "" : " "}<span data-part="unit">{parts.unit}</span></>}</span>
         </span>
       ) : (
         <span aria-label={`${label}: no data`} className="text-metric leading-tight font-semibold text-ink-2">—</span>

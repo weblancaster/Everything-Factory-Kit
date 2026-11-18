@@ -9,7 +9,13 @@ export type StatusIconProps = { status: Status; label?: string; className?: stri
 
 /** Status glyph with a visually hidden text label (never colour-only). */
 export function StatusIcon({ status, label = STATUS_LABEL[status], className }: StatusIconProps) {
-  if (status === "running") return <Spinner size="sm" label={label} className={cn(STATUS_INK.running, className)} />;
+  if (status === "running")
+    return (
+      <span data-status={status} className={cn("inline-flex items-center", STATUS_INK.running, className)}>
+        <Spinner size="sm" decorative />
+        <span className="sr-only">{label}</span>
+      </span>
+    );
   const Icon = ICON[status];
   return (
     <span data-status={status} className={cn("inline-flex items-center", STATUS_INK[status], className)}>

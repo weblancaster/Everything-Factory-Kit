@@ -14,11 +14,11 @@ test("numbers match the payload: stage counts and metric values (AC-13)", () => 
   expect(out).toMatch(/data-metric-chart="In flight"[\s\S]*?data-value[^>]*>17<span[^>]*> tasks</);
   expect(out).toMatch(/data-metric-chart="Released \(7d\)"[\s\S]*?data-value[^>]*>15</);
   expect(out).toMatch(/data-metric-chart="Pass rate"[\s\S]*?data-value[^>]*>92<span[^>]*>\.4 %</);
-  expect(out).toMatch(/data-metric-chart="Throughput"[\s\S]*?data-value[^>]*>0<span[^>]*>\.6 \/h</);
+  expect(out).toMatch(/data-metric-chart="Throughput"[\s\S]*?data-value[^>]*>0<span[^>]*>\.6\/h</);
   // deltas from metrics.deltas, never recomputed
   expect(out).toContain("+5 7d");
   expect(out).toContain("+1 7d");
-  expect(out).toContain("+4.4% 7d");
+  expect(out).toContain("+4.4 pt 7d");
   expect(out).toContain("+0.5 7d");
   // off-path chips
   expect(out).toContain('aria-label="Retrying, 1 items"');
@@ -77,6 +77,8 @@ test("empty factory: zero rows, caption, 'No tasks yet', daemon not installed (A
 test("stale keeps data and shows badge (AC-12)", () => {
   const t = text(html(<OverviewView data={FULL} stale staleMinutes={3} />));
   expect(t).toContain("Stale · updated 3 min ago");
+  expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).toContain("Stale · updated just now");
+  expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).not.toContain("0 min");
   expect(t).toContain("Factory pipeline");
 });
 
@@ -129,4 +131,57 @@ test("helpers: status mapping, relative time, factory pick, preview routing", ()
   expect(previewStateFor("#overview?state=empty")).toBe("empty");
   expect(previewStateFor("")).toBe("full");
   expect(previewProps("notfactory").error?.code).toBe("NOT_A_FACTORY");
+});
+
+test("P2b QA fixes: skeleton stages busy, no empty status region, empty recent has no caption", () => {
+  const l = html(<OverviewView loading />);
+  expect(l).toMatch(/<ol aria-label="Pipeline stages" aria-busy="true"/);
+  const f = html(<OverviewView data={FULL} onSelectStage={() => {}} />);
+  expect(f).not.toMatch(/role="status"[^>]*>(<svg[\s\S]*?<\/svg>)?<span class="sr-only"><\/span>/);
+  expect(f).not.toContain('<span class="sr-only"></span>');
+  const e = text(html(<OverviewView data={{ ...EMPTY, recent: [] }} />));
+  expect(e).not.toContain("status changes");
+});
+
+test("owner feedback: metric cards 2-up below lg, one row of 4 from lg (1024px)", () => {
+  const out = html(<OverviewView data={FULL} />);
+  const grid = out.match(/<div class="([^"]*)"><div data-metric-chart/)?.[1] ?? "";
+  expect(grid.split(" ")).toEqual(expect.arrayContaining(["grid-cols-2", "lg:grid-cols-4"]));
+  expect(grid).not.toContain("xl:grid-cols-4");
+});
+
+test("owner feedback: Needs you column is 0.85x the old 2/5 track at a 1280px window", async () => {
+  const out = html(<OverviewView data={FULL} />);
+  expect(out).toContain("lg:grid-cols-overview");
+  const { compileCss } = await import("../ds/compile");
+  const css = await compileCss(["lg:grid-cols-overview"]);
+  const m = css.match(/minmax\(0,\s*(\d+)fr\)\s+minmax\(0,\s*(\d+)fr\)/)!;
+  const [main, side] = [Number(m[1]), Number(m[2])];
+  // 1280 window - 2x24 padding = 1232 content; gap-6 = 24px.
+  const old = ((1232 - 4 * 24) * 2) / 5 + 24;
+  const now = ((1232 - 24) * side) / (main + side);
+  expect(now / old).toBeCloseTo(0.85, 3);
+});
+
+test("owner feedback: every running task item shows an aria-hidden spinner with running text", () => {
+  const out = html(<OverviewView data={FULL} onSelectStage={() => {}} />);
+  for (const id of ["building", "verifying"]) {
+    const row = out.match(new RegExp(`<li data-stage="${id}"[\\s\\S]*?</li>`))![0];
+    const chips = row.match(/<span data-chip[\s\S]*?<\/span><\/span>/g) ?? [];
+    expect(chips.length).toBe(2);
+    for (const c of chips) {
+      expect(c).toContain("data-running");
+      expect(c).toMatch(/<span aria-hidden="true"[^>]*><svg[^>]*animate-spin motion-reduce:animate-pulse/);
+    }
+  }
+  for (const id of ["queued", "passed", "planning"]) {
+    const row = out.match(new RegExp(`<li data-stage="${id}"[\\s\\S]*?</li>`))![0];
+    expect(row).not.toContain("animate-spin");
+  }
+  // recent: claimed/submitted rows spin, text says Building/Verifying; no role=status per row
+  const recent = out.match(/<section aria-label="Recent tasks"[\s\S]*?<\/section>/)![0];
+  expect(recent.match(/animate-spin/g)?.length).toBe(2);
+  expect(recent).not.toContain('role="status"');
+  expect(text(recent)).toContain("self.t99 · Building");
+  expect(text(recent)).toContain("self.t100 · Verifying");
 });

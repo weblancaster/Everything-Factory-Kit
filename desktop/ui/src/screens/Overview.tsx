@@ -84,7 +84,7 @@ function Header({ factoryName, data, stale, staleMinutes }: Pick<OverviewViewPro
         {factoryName && <p title={factoryName} className="m-0 truncate text-label text-ink-2">{factoryName}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {stale && <Badge tone="warn" dot>{`Stale · updated ${staleMinutes ?? 0} min ago`}</Badge>}
+        {stale && <Badge tone="warn" dot>{staleMinutes ? `Stale · updated ${staleMinutes} min ago` : "Stale · updated just now"}</Badge>}
         {data && (data.daemon.installed ? <Badge tone="ok" dot>Daemon installed</Badge> : <Badge tone="warn" dot>Not installed</Badge>)}
       </div>
     </header>
@@ -95,10 +95,10 @@ function Metrics({ data, loading }: { data?: Overview; loading?: boolean }) {
   const m = data?.metrics;
   const none: (number | null)[] = [];
   return (
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <MetricChart label="In flight" tone="running" unit="tasks" loading={loading} value={m?.in_flight ?? null} series={m?.series.in_flight ?? none} delta={m?.deltas.in_flight ?? null} />
       <MetricChart label="Released (7d)" tone="ok" loading={loading} value={m?.released_window ?? null} series={m?.series.released ?? none} delta={m?.deltas.released ?? null} />
-      <MetricChart label="Pass rate" tone="accent-2" unit="%" deltaUnit="%" fractionDigits={1} loading={loading} value={m?.pass_rate ?? null} series={m?.series.pass_rate ?? none} delta={m?.deltas.pass_rate ?? null} />
+      <MetricChart label="Pass rate" tone="accent-2" unit="%" deltaUnit=" pt" fractionDigits={1} loading={loading} value={m?.pass_rate ?? null} series={m?.series.pass_rate ?? none} delta={m?.deltas.pass_rate ?? null} />
       <MetricChart label="Throughput" tone="accent" unit="/h" fractionDigits={1} loading={loading} value={m?.throughput_per_hour ?? null} series={m?.series.throughput ?? none} delta={m?.deltas.throughput ?? null} />
     </div>
   );
@@ -127,7 +127,7 @@ function Pipeline({ data, loading, onSelectStage }: { data?: Overview; loading?:
     <Panel surface="panel" title="Factory pipeline" subtitle="Every plan and task, from planning to released">
       <Metrics data={data} loading={loading} />
       {empty && <p data-empty-caption className="m-0 text-label text-ink-2">Nothing in the pipeline yet. Approve a plan to start.</p>}
-      <ol aria-label="Pipeline stages" className="m-0 flex list-none flex-col gap-2 p-0">
+      <ol aria-label="Pipeline stages" aria-busy={loading ? true : undefined} className="m-0 flex list-none flex-col gap-2 p-0">
         {loading
           ? Array.from({ length: 6 }, (_, i) => <li key={i} data-skeleton className="skeleton h-16 rounded-lg bg-panel" />)
           : data?.stages.map((s) => {
@@ -166,7 +166,7 @@ function NeedsYou({ data }: { data: Overview }) {
 function Recent({ data, loading }: { data?: Overview; loading?: boolean }) {
   const recent = data?.recent.slice(0, 10) ?? [];
   return (
-    <Panel title="Recent tasks" subtitle={data ? `Last ${recent.length} status changes` : undefined}>
+    <Panel title="Recent tasks" subtitle={recent.length ? `Last ${recent.length} status changes` : undefined}>
       {loading ? (
         <ul aria-busy="true" className="m-0 flex flex-col gap-2 p-0">
           {Array.from({ length: 10 }, (_, i) => <li key={i} data-skeleton className="skeleton h-12 list-none rounded-md bg-panel" />)}
@@ -211,11 +211,11 @@ export function OverviewView(p: OverviewViewProps) {
           />
         </Panel>
       ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-5">
-          <div className="flex min-w-0 flex-col gap-6 lg:col-span-3">
+        <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-overview">
+          <div className="flex min-w-0 flex-col gap-6">
             <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} />
           </div>
-          <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">
+          <div className="flex min-w-0 flex-col gap-6">
             {data && <NeedsYou data={data} />}
             {data && !data.daemon.installed && (
               <Panel title="Daemon" badge={<Badge tone="warn" dot>Not installed</Badge>}>

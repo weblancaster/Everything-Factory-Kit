@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { formatMetric } from "./Metric";
+import { formatMetric, unitSuffix } from "./Metric";
 
 export type ChartTone = "running" | "ok" | "accent-2" | "accent";
 export type ChartPoint = { x: number; y: number; i: number };
@@ -41,7 +41,7 @@ const areaPath = (seg: ChartPoint[], h: number) =>
 
 function fmt(v: number, digits: number, unit: string): string {
   const p = formatMetric(v, digits, unit);
-  return p ? `${p.integer}${p.fraction}${p.unit ? ` ${p.unit}` : ""}` : "—";
+  return p ? `${p.integer}${p.fraction}${unitSuffix(p.unit)}` : "—";
 }
 
 /** "+5", "−2.3", "0" — signed delta with the metric's digits. */
@@ -89,9 +89,9 @@ export function MetricChart({ label, value, series, delta, tone, fractionDigits 
         {d && <span data-delta className="shrink-0 text-caption text-ink-2 tabular-nums">{d} 7d</span>}
       </div>
       {parts ? (
-        <span data-value title={`${parts.integer}${parts.fraction}${parts.unit ? ` ${parts.unit}` : ""}`} className={cn("min-w-0 leading-tight font-semibold tracking-tight break-all text-ink tabular-nums", parts.integer.length > 6 ? "text-heading" : "text-title")}>
+        <span data-value title={`${parts.integer}${parts.fraction}${unitSuffix(parts.unit)}`} className={cn("min-w-0 leading-tight font-semibold tracking-tight break-all text-ink tabular-nums", parts.integer.length > 6 ? "text-heading" : "text-title")}>
           {parts.integer}
-          <span className="text-body font-medium text-ink-2">{parts.fraction}{parts.unit && ` ${parts.unit}`}</span>
+          <span className="text-body font-medium text-ink-2">{parts.fraction}{unitSuffix(parts.unit)}</span>
         </span>
       ) : loading ? (
         <span data-skeleton className="skeleton block h-8 w-24 rounded-sm bg-panel" />

@@ -2,7 +2,11 @@ import { Spinner } from "./Spinner";
 import { cn } from "@/lib/utils";
 
 export type StageTone = "default" | "muted" | "running" | "ok";
-export type StageItem = { id: string; kind: string; title: string };
+export type StageItem = { id: string; kind: string; title: string; status?: string };
+
+/** Task statuses that mean work is running right now (worker building or gates verifying). */
+export const RUNNING_STATUSES = new Set(["claimed", "submitted"]);
+export const isRunning = (status?: string) => !!status && RUNNING_STATUSES.has(status);
 
 const TONE: Record<StageTone, string> = {
   default: "bg-card",
@@ -35,7 +39,7 @@ export function StageRow({ id, label, sublabel, count, items, tone = "default", 
     <>
       <span className="flex w-32 min-w-0 shrink-0 flex-col">
         <span className={cn("flex min-w-0 items-center gap-1.5 text-body font-semibold", LABEL_INK[tone])}>
-          {tone === "running" && count > 0 && <Spinner size="sm" label="" />}
+          {tone === "running" && count > 0 && <Spinner size="sm" decorative />}
           <span title={label} className="truncate">{label}</span>
         </span>
         <span title={sublabel} className="truncate text-caption text-ink-2">{sublabel}</span>
@@ -46,8 +50,11 @@ export function StageRow({ id, label, sublabel, count, items, tone = "default", 
           <span className="text-label text-ink-2">No items</span>
         ) : (
           shown.map((it) => (
-            <span key={it.id} data-chip className="flex min-w-0 flex-1 flex-col rounded-md bg-panel px-2.5 py-1">
-              <span title={it.kind === "task" ? it.id : it.kind} className="truncate font-mono text-caption text-ink-2">{it.kind === "task" ? it.id : it.kind}</span>
+            <span key={it.id} data-chip data-running={isRunning(it.status) || undefined} className="flex min-w-0 flex-1 flex-col rounded-md bg-panel px-2.5 py-1">
+              <span className="flex min-w-0 items-center gap-1 text-running-ink">
+                {isRunning(it.status) && <Spinner size="sm" decorative />}
+                <span title={it.kind === "task" ? it.id : it.kind} className="truncate font-mono text-caption text-ink-2">{it.kind === "task" ? it.id : it.kind}</span>
+              </span>
               <span title={it.title} className="truncate text-label text-ink">{it.title || it.id}</span>
             </span>
           ))

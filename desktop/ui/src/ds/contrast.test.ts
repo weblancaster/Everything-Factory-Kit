@@ -66,6 +66,10 @@ for (const s of SURFACES) {
     test(`${hue}-ink on ${hue}-fill over ${s} >= 4.5`, () =>
       expect(contrast(`${hue}-ink`, `${hue}-fill`, s)).toBeGreaterThanOrEqual(4.5));
   }
+  test(`muted ink-2 on running/ok lane fills over ${s} >= 4.5`, () => {
+    expect(contrast("ink-2", "running-fill", s)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("ink-2", "ok-fill", s)).toBeGreaterThanOrEqual(4.5);
+  });
   test(`ink on glass over ${s} >= 4.5`, () => expect(contrast("ink", "glass", s)).toBeGreaterThanOrEqual(4.5));
 }
 

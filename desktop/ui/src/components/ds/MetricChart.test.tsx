@@ -75,7 +75,7 @@ test("delta label: signed, U+2212 minus, zero unsigned", () => {
 
 test("value formatting and tones: accents are strokes, not text", () => {
   const out = html(<MetricChart label="Throughput" tone="accent" value={6.4} fractionDigits={1} unit="/h" series={[1, 2]} delta={2.3} />);
-  expect(out).toMatch(/data-value[^>]*>6<span[^>]*>\.4 \/h<\/span>/);
+  expect(out).toMatch(/data-value[^>]*>6<span[^>]*>\.4\/h<\/span>/);
   expect(out).toContain("stroke-accent");
   expect(out).toContain("fill-accent-fill");
   expect(out).not.toMatch(/text-accent\b/);
