@@ -17,7 +17,7 @@ const REMEDIATION: Record<string, string> = {
 
 export const remediationFor = (e: ActionError) => e.remediation ?? REMEDIATION[e.code] ?? e.message;
 
-function useStore<S>(s: { get: () => S; subscribe: (f: () => void) => () => void }): S {
+export function useStore<S>(s: { get: () => S; subscribe: (f: () => void) => () => void }): S {
   return useSyncExternalStore(s.subscribe, s.get, s.get);
 }
 
@@ -87,7 +87,7 @@ function Details({ b, onReload }: { b: Binding; onReload: () => void }) {
  * Native modal <dialog>: focus trap and Escape come from the platform (no extra bundle). Escape and a
  * click on the backdrop both close it, which is "No". `focusNo` puts initial focus on the No button.
  */
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -144,7 +144,7 @@ export function ConfirmDialog({ title, confirmLabel, run, state, onClose }: { ti
 }
 
 /** A one-click action (reject, unblock) with pending / error states. */
-function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: "primary" | "secondary" }) {
+export function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: "primary" | "secondary" }) {
   const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const s = useStore(r.store);
   return (

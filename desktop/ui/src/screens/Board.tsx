@@ -6,6 +6,8 @@ import { ListRow } from "@/components/ds/ListRow";
 import { Panel } from "@/components/ds/Panel";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import { STAGE_IDS, type Overview, type OverviewError, type StageId } from "@/overview";
+import { TaskRowControls } from "./TaskActions";
+import type { ActionsCtx } from "./NeedsYouActions";
 import { STAGE_META, ago, fmtCount, recentStatus } from "./Overview";
 
 export const boardHash = (id: StageId) => `#board?stage=${id}`;
@@ -25,13 +27,15 @@ export type BoardViewProps = {
   onBack: () => void;
   /** Header navigation: "All factories" link + factory switcher. */
   nav?: ReactNode;
+  /** Task actions and the read-only drawer; absent in the browser preview. */
+  actions?: ActionsCtx;
 };
 
 /**
  * Board filtered to one stage. Items come straight from the overview payload's
  * stage bucket (Go `internal/overview` classifies; nothing is re-derived here).
  */
-export function BoardView({ stage, data, error, loading, onBack, nav }: BoardViewProps) {
+export function BoardView({ stage, data, error, loading, onBack, nav, actions }: BoardViewProps) {
   const bucket = stage && data ? data.stages.find((s) => s.id === stage) : undefined;
   const meta = stage ? STAGE_META[stage] : null;
   const back = (
@@ -64,7 +68,14 @@ export function BoardView({ stage, data, error, loading, onBack, nav }: BoardVie
                 title={it.title || it.id}
                 subtitle={when ? `${kind} · ${when}` : kind}
                 media={<FileText aria-hidden="true" className="stroke-icon size-4" />}
-                trailing={it.kind === "task" ? <StatusIcon status={st.status} label={st.label} /> : undefined}
+                trailing={
+                  it.kind === "task" ? (
+                    <>
+                      {actions && <TaskRowControls ctx={actions} taskId={it.id} status={it.status} />}
+                      <StatusIcon status={st.status} label={st.label} />
+                    </>
+                  ) : undefined
+                }
               />
             );
           })}

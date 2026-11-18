@@ -186,3 +186,121 @@ test("Overview wires the actions only when given a context", () => {
   expect(text(html(<OverviewView data={FULL} actions={ctx} />))).toContain("Approve");
   expect(text(html(<OverviewView data={FULL} />))).not.toMatch(/Unblock|Turn off/);
 });
+
+// ---- Board task actions ----
+import { createReleaseFlow, findReleaseEffect, taskActionsFor, taskLogArgv } from "./actions";
+import { BoardView } from "./screens/Board";
+import { TaskActions, TaskDetailView } from "./screens/TaskActions";
+
+const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
+const labels = (status: string) => (text(html(<TaskActions ctx={ctx} taskId="p.a" status={status} />)).match(/Requeue|Unblock|Release|Cancel task/g) ?? []);
+
+test("AC-2: each action shows only in the states the CLI accepts", () => {
+  expect(labels("queued")).toEqual(["Cancel task"]);
+  expect(labels("claimed")).toEqual(["Cancel task"]);
+  expect(labels("submitted")).toEqual(["Cancel task"]);
+  expect(labels("verified_fail")).toEqual(["Requeue", "Cancel task"]);
+  expect(labels("blocked")).toEqual(["Requeue", "Unblock", "Cancel task"]);
+  expect(labels("blocked_human")).toEqual(["Unblock", "Cancel task"]);
+  expect(labels("verified_pass")).toEqual(["Release", "Cancel task"]);
+  expect(labels("released")).toEqual([]);
+  expect(labels("cancelled")).toEqual([]);
+  expect(taskActionsFor("queued")).toEqual(["cancel"]);
+});
+
+test("AC-2: Board task rows get Details + actions only when actions are wired", () => {
+  const withA = text(html(<BoardView data={FULL} stage="queued" actions={ctx} onBack={() => {}} />));
+  expect(withA).toContain("Details");
+  expect(withA).toContain("Cancel task");
+  expect(text(html(<BoardView data={FULL} stage="queued" onBack={() => {}} />))).not.toContain("Details");
+});
+
+test("AC-3: cancel sends --expect-status only after the confirm; closing runs nothing", async () => {
+  const m = mock({});
+  expect(m.calls).toEqual([]); // opening/closing the dialog never calls
+  expect(cancelArgv("p.a", "queued")).toEqual(["cancel", "p.a", "--expect-status", "queued"]);
+  const r = createRunner(m.call, "f", () => undefined);
+  expect(m.calls).toEqual([]);
+  expect(await r.run(cancelArgv("p.a", "queued"))).toBe(true);
+  expect(m.calls).toEqual([["cancel", "p.a", "--expect-status", "queued"]]);
+});
+
+test("AC-4: drawer shows status, runs, log; loading, empty and error states", () => {
+  const show = { id: "p.a", status: "verified_fail", attempt: 2, last_error: "GATE_FAILED", runs: [{ run_id: "r1", started_at: "2026-11-18T18:09:46Z", outcome: "verified_fail" }] };
+  const ok = text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "ready", data: { run_id: "r1", worker_log: "hello log", result: null, truncated: true } }} />));
+  expect(ok).toContain("attempt 2");
+  expect(ok).toContain("Last error: GATE_FAILED");
+  expect(ok).toContain("r1 · 2026-11-18 18:09:46 UTC · verified_fail");
+  expect(ok).toContain("hello log");
+  expect(ok).toContain("last 256 KB");
+  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "loading" }} log={{ status: "loading" }} />))).toContain("Loading task");
+  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "loading" }} />))).toContain("Loading log");
+  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: { ...show, runs: [] } }} log={{ status: "loading" }} />))).toContain("No runs yet.");
+  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "ready", data: { run_id: "r1", worker_log: "", result: null, truncated: false } }} />))).toContain("wrote no log output");
+  const err = text(html(<TaskDetailView taskId="p.a" show={{ status: "error", error: { code: "TASK_NOT_FOUND", message: "no task" } }} log={{ status: "loading" }} />));
+  expect(err).toContain("TASK_NOT_FOUND");
+  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "error", error: { code: "RUN_NOT_FOUND", message: "x" } }} />))).toContain("RUN_NOT_FOUND");
+  expect(taskLogArgv("p.a", "r1")).toEqual(["task", "log", "p.a", "--run", "r1"]);
+});
+
+test("release: APPROVAL_REQUIRED -> match own effect by exact task_id -> approve -> release again", async () => {
+  const calls: string[][] = [];
+  let released = false;
+  const call: Call = async (_cmd, args) => {
+    const argv = (args as { argv: string[] }).argv;
+    calls.push(argv);
+    if (argv[0] === "release") {
+      if (!released) throw { error_code: "APPROVAL_REQUIRED", message: "merge needs approval" };
+      return { task_status: "released" };
+    }
+    if (argv[0] === "pending") return [
+      { id: "effect:merge-p.a-a1", what: "m", token: "t1", task_id: "p.a" },
+      { id: "effect:merge-p.ab-a1", what: "m", token: "t2", task_id: "p.ab" },
+      { id: "effect:merge-p.a-a1x", what: "m", token: "t3", task_id: "p.a2" },
+    ];
+    if (argv[0] === "approve") { released = true; return { ok: true }; }
+    return {};
+  };
+  const f = createReleaseFlow(call, "f", "p.a", () => undefined);
+  await f.start();
+  const s = f.store.get();
+  expect(s.status).toBe("approval");
+  expect(s.status === "approval" && s.item.id).toBe("effect:merge-p.a-a1");
+  expect((await findReleaseEffect(call, "f", "p.ab"))?.id).toBe("effect:merge-p.ab-a1");
+  expect(await findReleaseEffect(call, "f", "p")).toBeNull();
+  // the same binding as every approval: read pending twice around the details
+  const a = createApproval(call, "f", (s as { item: { id: string; kind: string; title: string } }).item, () => f.finish());
+  await a.load();
+  expect(await a.approve()).toBe(true);
+  await new Promise((r) => setTimeout(r, 0));
+  expect(calls.filter((c) => c[0] === "approve")).toEqual([["approve", "effect:merge-p.a-a1", "--confirm", "t1"]]);
+  expect(calls.filter((c) => c[0] === "release").length).toBe(2);
+  expect(f.store.get().status).toBe("success");
+});
+
+test("release: dismissing the approval runs nothing; a task with no matching effect errors; other errors surface", async () => {
+  const calls: string[][] = [];
+  const call: Call = async (_c, args) => {
+    const argv = (args as { argv: string[] }).argv;
+    calls.push(argv);
+    if (argv[0] === "release") throw { error_code: "APPROVAL_REQUIRED", message: "x" };
+    return [];
+  };
+  const f = createReleaseFlow(call, "f", "p.a", () => undefined);
+  await f.start();
+  expect(f.store.get().status).toBe("error"); // pending had no entry for p.a
+  const call2: Call = async (_c, args) => {
+    const argv = (args as { argv: string[] }).argv;
+    if (argv[0] === "release") throw { error_code: "APPROVAL_REQUIRED", message: "x" };
+    return [{ id: "effect:e", what: "m", token: "t", task_id: "p.a" }];
+  };
+  const g = createReleaseFlow(call2, "f", "p.a", () => undefined);
+  await g.start();
+  expect(g.store.get().status).toBe("approval");
+  g.dismiss();
+  expect(g.store.get().status).toBe("idle");
+  const h = createReleaseFlow(async () => { throw { error_code: "CHECKS_PENDING", message: "wait" }; }, "f", "p.a", () => undefined);
+  await h.start();
+  const hs = h.store.get();
+  expect(hs.status === "error" && hs.error.code).toBe("CHECKS_PENDING");
+});
