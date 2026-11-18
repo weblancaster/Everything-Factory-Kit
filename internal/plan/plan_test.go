@@ -103,3 +103,10 @@ func TestNoDependsOnKeyWithoutDeps(t *testing.T) {
 		t.Fatalf("depends_on in %s", b)
 	}
 }
+
+func TestMarkdownTitle(t *testing.T) {
+	p, err := Parse("x.md", []byte("# Ship the thing\nid: x\n## a: do it\nrole: engineer\nbody\n"), "engineer")
+	if err != nil || p.Title != "Ship the thing" || strings.Contains(p.Context, "Ship") {
+		t.Fatalf("%v %+v", err, p)
+	}
+}

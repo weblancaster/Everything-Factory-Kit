@@ -1,0 +1,189 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button } from "@/components/ds/Button";
+import { Spinner } from "@/components/ds/Spinner";
+import {
+  actionKind, canApprove, cancelArgv, createApproval, createRunner, improveCommand, normalizeError, rejectArgv, unblockArgv,
+  type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanShow, type RunState,
+} from "@/actions";
+
+export type ActionsCtx = { call: Call; factory: string; onDone: () => Promise<unknown> | void };
+
+const REMEDIATION: Record<string, string> = {
+  STATUS_CHANGED: "The task changed since you opened this. Check its new status, then try again.",
+  APPROVAL_STALE: "This item changed after you opened it. Close and reopen it to review the new version.",
+  ACTION_REJECTED: "The app refused this action. Update the app, then try again.",
+  COMMAND_FAILED: "The efk command did not finish. Try again; if it keeps failing, run it from a terminal.",
+};
+
+export const remediationFor = (e: ActionError) => e.remediation ?? REMEDIATION[e.code] ?? e.message;
+
+function useStore<S>(s: { get: () => S; subscribe: (f: () => void) => () => void }): S {
+  return useSyncExternalStore(s.subscribe, s.get, s.get);
+}
+
+/** Inline failure: code plus the remediation, announced to assistive tech. */
+export function ErrorLine({ error }: { error: ActionError }) {
+  return (
+    <p role="alert" className="m-0 text-caption text-bad-ink">
+      {`${error.code}. ${remediationFor(error)}`}
+    </p>
+  );
+}
+
+const fmtVal = (v: unknown) => (v === null || v === undefined ? "none" : typeof v === "string" ? v : JSON.stringify(v));
+
+export function ConfigDiff({ changes }: { changes: ConfigChange[] }) {
+  if (changes.length === 0) return <p className="m-0 text-body text-ink-2">No changes to apply.</p>;
+  return (
+    <ul aria-label="Config changes" className="m-0 flex max-h-64 flex-col gap-2 overflow-auto p-0">
+      {changes.map((c) => (
+        <li key={c.path} className="list-none text-label text-ink">
+          <span className="font-medium">{c.path}</span>
+          <span className="text-ink-2">{`: ${fmtVal(c.from)} → ${fmtVal(c.to)}`}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function PlanDetails({ show }: { show: PlanShow }) {
+  const r = show.review;
+  return (
+    <div className="flex max-h-80 flex-col gap-3 overflow-auto">
+      <p className="m-0 text-body font-medium text-ink">{show.title || show.plan.id}</p>
+      <p className="m-0 text-label text-ink-2">
+        {r ? `Review: ${r.verdict ?? "none"} · ${r.blocker_count ?? 0} blockers` : "Review: none yet"}
+      </p>
+      <ul aria-label="Plan tasks" className="m-0 flex flex-col gap-3 p-0">
+        {show.plan.tasks.map((t) => (
+          <li key={t.id} className="list-none rounded-md border border-line p-3">
+            <p className="m-0 text-body font-medium text-ink">{t.id}</p>
+            <p className="m-0 text-label text-ink-2">{`Role: ${t.role ?? "none"} · Depends on: ${t.depends_on?.length ? t.depends_on.join(", ") : "none"}`}</p>
+            <p className="m-0 mt-2 whitespace-pre-wrap text-label text-ink">{t.description ?? ""}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Details({ b, onReload }: { b: Binding; onReload: () => void }) {
+  if (b.status === "loading") return <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
+  if (b.status === "changed") {
+    return (
+      <div className="flex flex-col gap-2">
+        <p role="alert" className="m-0 text-body text-ink">This item changed while you were reading it, so nothing was approved.</p>
+        <div><Button size="sm" onClick={onReload}>Reload</Button></div>
+      </div>
+    );
+  }
+  if (b.status === "error") return <div className="flex flex-col gap-2"><ErrorLine error={b.error} /><div><Button size="sm" onClick={onReload}>Retry</Button></div></div>;
+  if (b.details.kind === "plan") return <PlanDetails show={b.details.show} />;
+  if (b.details.kind === "config") return <ConfigDiff changes={b.details.changes} />;
+  return null;
+}
+
+/**
+ * Native modal <dialog>: focus trap and Escape come from the platform (no extra bundle). Escape and a
+ * click on the backdrop both close it, which is "No". `focusNo` puts initial focus on the No button.
+ */
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    d?.querySelector<HTMLElement>("[data-default-focus]")?.focus();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby="modal-title"
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onClick={(e) => { if (e.target === ref.current) onClose(); }}
+      className="m-auto w-full max-w-lg rounded-md border border-line bg-card p-0 text-ink backdrop:bg-ink/40"
+    >
+      <div className="flex flex-col gap-4 p-6">
+        <h2 id="modal-title" className="m-0 text-body font-semibold">{title}</h2>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+/** "Do you approve <item>?" — No is the default focus; Escape and outside click equal No. */
+export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef; onClose: () => void }) {
+  const a = useMemo(() => createApproval(ctx.call, ctx.factory, { id: item.id, kind: item.kind, title: item.title }, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone, item.id, item.kind, item.title]);
+  const b = useStore(a.binding);
+  const run = useStore(a.runner.store);
+  useEffect(() => { void a.load(); }, [a]);
+  useEffect(() => { if (run.status === "success") onClose(); }, [run.status, onClose]);
+  const pending = run.status === "pending";
+  return (
+    <Modal title={`Do you approve ${item.title || item.id}?`} onClose={onClose}>
+      <Details b={b} onReload={() => void a.load()} />
+      {run.status === "error" && <ErrorLine error={run.error} />}
+      <div className="flex justify-end gap-2">
+        <button type="button" data-default-focus onClick={onClose} className="inline-flex h-8 items-center rounded-pill border border-line-strong bg-card px-3 text-label font-medium text-ink outline-none hover:bg-panel">No</button>
+        <Button size="sm" variant="primary" disabled={!canApprove(b)} loading={pending} onClick={() => void a.approve()}>Approve</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Plain confirm (no codes): runs once on the primary button. */
+export function ConfirmDialog({ title, confirmLabel, run, state, onClose }: { title: string; confirmLabel: string; run: () => void; state: RunState; onClose: () => void }) {
+  return (
+    <Modal title={title} onClose={onClose}>
+      {state.status === "error" && <ErrorLine error={state.error} />}
+      <div className="flex justify-end gap-2">
+        <Button size="sm" onClick={onClose}>No</Button>
+        <Button size="sm" variant="danger" loading={state.status === "pending"} onClick={run}>{confirmLabel}</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** A one-click action (reject, unblock) with pending / error states. */
+function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: "primary" | "secondary" }) {
+  const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
+  const s = useStore(r.store);
+  return (
+    <>
+      <Button size="sm" variant={variant} loading={s.status === "pending"} onClick={() => void r.run(argv)}>{label}</Button>
+      {s.status === "error" && <ErrorLine error={s.error} />}
+    </>
+  );
+}
+
+/** Cancel with a plain confirm; the dialog's status rides along as --expect-status. */
+export function CancelTask({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: string; status: string }) {
+  const [open, setOpen] = useState(false);
+  const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
+  const s = useStore(r.store);
+  useEffect(() => { if (s.status === "success") setOpen(false); }, [s.status]);
+  return (
+    <>
+      <Button size="sm" onClick={() => { r.reset(); setOpen(true); }}>Cancel task</Button>
+      {open && <ConfirmDialog title={`Cancel ${taskId}?`} confirmLabel="Cancel task" state={s} run={() => void r.run(cancelArgv(taskId, status))} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** Actions for one Needs you row, by kind. Improve rows are read-only and show the CLI command. */
+export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef }) {
+  const [open, setOpen] = useState(false);
+  const kind = actionKind(item);
+  if (kind === null) return null;
+  if (kind === "improve") return <code className="text-caption text-ink-2">{improveCommand(item)}</code>;
+  if (kind === "task") return <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv(item)} />;
+  const label = kind === "config" ? "Apply" : kind === "killswitch" ? "Turn off" : "Approve";
+  return (
+    <>
+      {kind === "plan" && <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />}
+      <Button size="sm" variant="primary" onClick={() => setOpen(true)}>{label}</Button>
+      {open && <ApprovalDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+export { normalizeError };

@@ -61,7 +61,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 11] = [
+pub const ALLOW_LIST: [&str; 12] = [
     "install_self",
     "guide",
     "factories",
@@ -73,6 +73,7 @@ pub const ALLOW_LIST: [&str; 11] = [
     "update_check",
     "update_apply",
     "overview",
+    "run_action",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -187,6 +188,151 @@ pub fn parse_overview(stdout: &str) -> Result<Value, ApiError> {
         Some(1) => Ok(value),
         _ => Err(ApiError::new("PARSE_FAILED", "Unsupported overview payload version")),
     }
+}
+
+/// How one allowlisted efk invocation is shaped: fixed words, positional ids, and flags with a
+/// value check. Nothing outside this table can be run from the UI.
+#[derive(Clone, Copy)]
+enum Val {
+    /// `^[A-Za-z0-9._:-]+$`, not starting with `-`.
+    Id,
+    /// A task status the board knows.
+    Status,
+    /// 1..=500 chars after trim; one argv element, never interpolated.
+    Reason,
+}
+
+struct ActionSpec {
+    words: &'static [&'static str],
+    /// Number of positional ids after the words.
+    ids: usize,
+    /// (flag, value check, required).
+    flags: &'static [(&'static str, Val, bool)],
+    /// Human approval: Rust appends `--via app`; the UI can never pass it (or `--quote`).
+    approval: bool,
+    /// Prefix the first id must carry (`effect:`), if any.
+    id_prefix: Option<&'static str>,
+}
+
+const TASK_STATUSES: [&str; 8] = [
+    "queued",
+    "claimed",
+    "submitted",
+    "verified_pass",
+    "verified_fail",
+    "blocked",
+    "blocked_human",
+    "released",
+];
+
+const ACTIONS: &[ActionSpec] = &[
+    ActionSpec { words: &["pending"], ids: 0, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["plan", "show"], ids: 1, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["plan", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None },
+    ActionSpec { words: &["plan", "reject"], ids: 1, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["config", "diff"], ids: 0, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["apply"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None },
+    ActionSpec { words: &["approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: Some("effect:") },
+    ActionSpec { words: &["killswitch", "off"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None },
+    ActionSpec { words: &["killswitch", "on"], ids: 0, flags: &[("--reason", Val::Reason, true)], approval: false, id_prefix: None },
+    ActionSpec { words: &["unblock"], ids: 1, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["requeue"], ids: 1, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["cancel"], ids: 1, flags: &[("--expect-status", Val::Status, false)], approval: false, id_prefix: None },
+];
+
+pub const MAX_REASON_CHARS: usize = 500;
+
+fn action_err(msg: impl Into<String>) -> ApiError {
+    ApiError::new("ACTION_REJECTED", msg)
+}
+
+pub fn valid_action_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+}
+
+fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
+    let ok = match kind {
+        Val::Id => valid_action_id(value),
+        Val::Status => TASK_STATUSES.contains(&value),
+        Val::Reason => {
+            let n = value.trim().chars().count();
+            (1..=MAX_REASON_CHARS).contains(&n)
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(action_err(format!("Invalid value for {flag}")))
+    }
+}
+
+/// Validates a UI-supplied argv against the allowlist and builds the exact command. `--dir` and
+/// `--via app` are added here; the UI cannot send `--dir`, `--via` or `--quote` (nor any flag the
+/// verb does not list, nor a repeated flag).
+pub fn build_action(installed_efk: &Path, root: &str, argv: &[String]) -> Result<CommandSpec, ApiError> {
+    let spec = ACTIONS
+        .iter()
+        .find(|a| argv.len() >= a.words.len() && a.words.iter().zip(argv).all(|(w, g)| w == g))
+        .ok_or_else(|| action_err("Unknown action"))?;
+    let rest = &argv[spec.words.len()..];
+    if rest.len() < spec.ids {
+        return Err(action_err("Missing id"));
+    }
+    let (ids, flags) = rest.split_at(spec.ids);
+    for (i, id) in ids.iter().enumerate() {
+        if !valid_action_id(id) || (i == 0 && spec.id_prefix.is_some_and(|p| !id.starts_with(p))) {
+            return Err(action_err("Invalid id"));
+        }
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out_flags: Vec<String> = Vec::new();
+    let mut it = flags.iter();
+    while let Some(flag) = it.next() {
+        let (name, kind, _) = spec
+            .flags
+            .iter()
+            .find(|(n, _, _)| n == flag)
+            .ok_or_else(|| action_err(format!("Flag not allowed: {flag}")))?;
+        if seen.contains(name) {
+            return Err(action_err(format!("Repeated flag: {flag}")));
+        }
+        seen.push(name);
+        let value = it.next().ok_or_else(|| action_err(format!("Missing value for {flag}")))?;
+        check_val(*kind, name, value)?;
+        out_flags.push(name.to_string());
+        out_flags.push(if matches!(kind, Val::Reason) { value.trim().to_string() } else { value.clone() });
+    }
+    for (name, _, required) in spec.flags {
+        if *required && !seen.contains(name) {
+            return Err(action_err(format!("Missing flag: {name}")));
+        }
+    }
+    let mut args: Vec<String> = vec![installed_efk.display().to_string()];
+    args.extend(spec.words.iter().map(|w| w.to_string()));
+    args.extend(ids.iter().cloned());
+    args.extend(out_flags);
+    if spec.approval {
+        args.push("--via".to_string());
+        args.push("app".to_string());
+    }
+    args.push("--dir".to_string());
+    args.push(Path::new(root).join(".factory").display().to_string());
+    Ok(CommandSpec { argv: args, cwd: Some(root.to_string()) })
+}
+
+/// Read-only verbs print one JSON object per line (empty stdout = nothing); the rest print one object.
+pub fn parse_action_output(argv: &[String], stdout: &str) -> Result<Value, ApiError> {
+    let many = matches!(argv.first().map(String::as_str), Some("pending")) || argv.get(..2) == Some(&["config".to_string(), "diff".to_string()][..]);
+    if !many {
+        return parse_json_stdout(stdout);
+    }
+    let mut rows = Vec::new();
+    for line in stdout.lines().filter(|l| !l.trim().is_empty()) {
+        rows.push(parse_json_stdout(line)?);
+    }
+    Ok(Value::Array(rows))
 }
 
 pub fn build_daemon_install(installed_efk: &Path, root: &str) -> CommandSpec {
@@ -461,6 +607,22 @@ mod app_commands {
     }
 
     #[tauri::command]
+    pub async fn run_action(id: String, argv: Vec<String>, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
+            let spec = build_action(&installed, &row.root, &argv)?;
+            let out = run_with_mapping(runner, &spec, &env)?;
+            parse_action_output(&argv, &out.stdout)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
     pub async fn overview(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
         let runner = ctx.runner.clone();
@@ -677,7 +839,8 @@ pub fn run() {
             app_commands::reassign_port,
             app_commands::update_check,
             app_commands::update_apply,
-            app_commands::overview
+            app_commands::overview,
+            app_commands::run_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -712,7 +875,7 @@ mod tests {
 
     #[test]
     fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 11);
+        assert_eq!(ALLOW_LIST.len(), 12);
         assert!(ALLOW_LIST.contains(&"overview"));
     }
 
@@ -1002,5 +1165,121 @@ mod tests {
         assert_eq!(parse_overview("").unwrap_err().code, "PARSE_FAILED");
         let no_remediation = serde_json::to_value(ApiError::new("X", "y")).expect("ser");
         assert!(no_remediation.get("remediation").is_none());
+    }
+
+    fn act(argv: &[&str]) -> Result<CommandSpec, ApiError> {
+        let v: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        build_action(Path::new("/bin/efk"), "/tmp/r", &v)
+    }
+
+    fn argv_of(argv: &[&str]) -> Vec<String> {
+        act(argv).expect("allowed").argv
+    }
+
+    #[test]
+    fn ac2_each_action_builds_exactly_the_expected_argv() {
+        let dir = "/tmp/r/.factory";
+        assert_eq!(argv_of(&["pending"]), ["/bin/efk", "pending", "--dir", dir]);
+        assert_eq!(argv_of(&["plan", "show", "p1"]), ["/bin/efk", "plan", "show", "p1", "--dir", dir]);
+        assert_eq!(argv_of(&["config", "diff"]), ["/bin/efk", "config", "diff", "--dir", dir]);
+        assert_eq!(
+            argv_of(&["plan", "approve", "p1", "--confirm", "ab12cd34"]),
+            ["/bin/efk", "plan", "approve", "p1", "--confirm", "ab12cd34", "--via", "app", "--dir", dir]
+        );
+        assert_eq!(argv_of(&["plan", "reject", "p1"]), ["/bin/efk", "plan", "reject", "p1", "--dir", dir]);
+        assert_eq!(
+            argv_of(&["approve", "effect:e1", "--confirm", "ab12cd34"]),
+            ["/bin/efk", "approve", "effect:e1", "--confirm", "ab12cd34", "--via", "app", "--dir", dir]
+        );
+        assert_eq!(argv_of(&["apply", "--confirm", "ab12cd34"]), ["/bin/efk", "apply", "--confirm", "ab12cd34", "--via", "app", "--dir", dir]);
+        assert_eq!(
+            argv_of(&["killswitch", "off", "--confirm", "ab12cd34"]),
+            ["/bin/efk", "killswitch", "off", "--confirm", "ab12cd34", "--via", "app", "--dir", dir]
+        );
+        assert_eq!(argv_of(&["unblock", "p.a"]), ["/bin/efk", "unblock", "p.a", "--dir", dir]);
+        assert_eq!(act(&["pending"]).expect("spec").cwd.as_deref(), Some("/tmp/r"));
+        for spec in ["plan approve p1 --confirm ab12cd34", "apply --confirm ab12cd34", "killswitch off --confirm ab12cd34"] {
+            let v: Vec<&str> = spec.split(' ').collect();
+            let argv = argv_of(&v);
+            assert!(argv.windows(2).any(|w| w == ["--via", "app"]));
+            assert!(!argv.iter().any(|a| a == "--quote"));
+        }
+    }
+
+    #[test]
+    fn ac10_cancel_argv_carries_the_dialog_status() {
+        assert_eq!(
+            argv_of(&["cancel", "p.a", "--expect-status", "queued"]),
+            ["/bin/efk", "cancel", "p.a", "--expect-status", "queued", "--dir", "/tmp/r/.factory"]
+        );
+        assert!(act(&["cancel", "p.a", "--expect-status", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn ac1_unknown_verb_rejected() {
+        assert!(act(&["rm", "-rf", "x"]).is_err());
+        assert!(act(&["plan", "add", "f.md"]).is_err());
+        assert!(act(&[]).is_err());
+    }
+
+    #[test]
+    fn ac1_unknown_flag_rejected() {
+        assert!(act(&["plan", "show", "p1", "--force"]).is_err());
+        assert!(act(&["unblock", "p.a", "--reason", "x"]).is_err());
+        assert!(act(&["plan", "approve", "p1", "--confirm", "ab12cd34", "--via", "app"]).is_err());
+    }
+
+    #[test]
+    fn ac1_bad_ids_rejected() {
+        for id in ["-x", "a b", "a;b", "", "a/b", "$(x)", "--dir"] {
+            assert!(act(&["plan", "show", id]).is_err(), "{id}");
+        }
+        assert!(act(&["approve", "p1", "--confirm", "ab12cd34"]).is_err());
+        assert!(act(&["plan", "approve", "p1", "--confirm", "-x"]).is_err());
+    }
+
+    #[test]
+    fn ac1_quote_rejected_everywhere() {
+        assert!(act(&["plan", "approve", "p1", "--confirm", "ab12cd34", "--quote", "yes"]).is_err());
+        assert!(act(&["apply", "--confirm", "ab12cd34", "--quote", "yes"]).is_err());
+        assert!(act(&["approve", "effect:e1", "--quote", "yes", "--confirm", "ab12cd34"]).is_err());
+        assert!(act(&["killswitch", "off", "--confirm", "ab12cd34", "--quote", "y"]).is_err());
+        assert!(act(&["plan", "reject", "p1", "--quote", "y"]).is_err());
+    }
+
+    #[test]
+    fn ac1_killswitch_reason_bounds() {
+        assert!(act(&["killswitch", "on", "--reason", ""]).is_err());
+        assert!(act(&["killswitch", "on", "--reason", "   "]).is_err());
+        assert!(act(&["killswitch", "on", "--reason", &"x".repeat(501)]).is_err());
+        assert!(act(&["killswitch", "on"]).is_err());
+        let ok = act(&["killswitch", "on", "--reason", &"x".repeat(500)]).expect("500 ok");
+        assert_eq!(ok.argv[4].len(), 500);
+        let spaced = act(&["killswitch", "on", "--reason", "  stop; rm -rf  "]).expect("one element");
+        assert_eq!(spaced.argv[4], "stop; rm -rf");
+    }
+
+    #[test]
+    fn ac1_second_dir_rejected() {
+        assert!(act(&["pending", "--dir", "/etc"]).is_err());
+        assert!(act(&["plan", "show", "p1", "--dir", "/a", "--dir", "/b"]).is_err());
+        assert!(act(&["unblock", "p.a", "--dir", "/a"]).is_err());
+    }
+
+    #[test]
+    fn ac1_repeated_flag_rejected() {
+        assert!(act(&["apply", "--confirm", "ab12cd34", "--confirm", "ab12cd34"]).is_err());
+    }
+
+    #[test]
+    fn action_output_parses_lines_for_read_verbs() {
+        let argv = vec!["pending".to_string()];
+        assert_eq!(parse_action_output(&argv, "").expect("empty"), json!([]));
+        assert_eq!(parse_action_output(&argv, "{\"id\":\"a\"}\n{\"id\":\"b\"}\n").expect("rows"), json!([{"id":"a"},{"id":"b"}]));
+        let diff = vec!["config".to_string(), "diff".to_string()];
+        assert_eq!(parse_action_output(&diff, "").expect("no diff"), json!([]));
+        let show = vec!["plan".to_string(), "show".to_string(), "p".to_string()];
+        assert_eq!(parse_action_output(&show, "{\"title\":\"t\"}").expect("obj"), json!({"title":"t"}));
+        assert!(parse_action_output(&show, "nope").is_err());
     }
 }

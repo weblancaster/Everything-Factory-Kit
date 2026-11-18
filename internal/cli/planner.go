@@ -203,7 +203,7 @@ func draftPlanItems(b board.Board, applied *config.Config) []pendingItem {
 
 // approvePlan is `efk plan approve <id> --confirm T [--quote Q]` / `efk plan reject <id>`:
 // a human decision on a draft plan. Approval queues its tasks in the same write.
-func (e *cfgEnv) decidePlan(verb, id, confirm, quote string, out io.Writer) error {
+func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot approve or reject plans")
 	}
@@ -244,7 +244,7 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote string, out io.Writer) erro
 		if item == nil {
 			return efkerr.New("PLAN_NOT_FOUND", "no draft plan "+id+" awaiting a decision")
 		}
-		proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: confirm, Quote: quote})
+		proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: confirm, Quote: quote, Via: via})
 		if err != nil {
 			return err
 		}

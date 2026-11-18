@@ -81,11 +81,14 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const row = rows.find((r) => r.id === route.id);
   const nav = <FactoryNav route={route} rows={rows} />;
   const staleMinutes = q.dataUpdatedAt ? Math.max(0, Math.floor((now - q.dataUpdatedAt) / 60000)) : 0;
+  const refetch = q.refetch;
+  const actions = useMemo(() => ({ call: call ?? invoke, factory: route.id, onDone: () => refetch() }), [call, route.id, refetch]);
   if (route.kind === "board")
     return <BoardView nav={nav} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} onBack={() => go(overviewHash(route.id))} />;
   return (
     <OverviewView
       nav={nav}
+      actions={actions}
       onSelectStage={(s) => go(boardHashFor(route.id, s))}
       factoryName={row ? factoryName(row) : route.id}
       data={q.data}
