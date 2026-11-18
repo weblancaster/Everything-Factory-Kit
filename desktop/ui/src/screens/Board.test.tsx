@@ -8,13 +8,14 @@ import { routeFor } from "../App";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
-test("every stage row is a keyboard-reachable button named '{label}, {count} items' (AC-14)", () => {
-  const out = html(<OverviewView data={FULL} onSelectStage={() => {}} />);
+test("every stage is a keyboard-reachable tab named '{label}, {count} items'; the selected panel opens the board (AC-14)", () => {
+  const out = html(<OverviewView data={FULL} onSelectStage={() => {}} selected="queued" />);
   for (const s of FULL.stages) {
-    expect(out).toMatch(new RegExp(`<button type="button" aria-label="${STAGE_META[s.id].label.replace(/[()]/g, "\\$&")}, ${s.count} items"`));
+    expect(out).toMatch(new RegExp(`role="tab"[^>]*aria-label="${STAGE_META[s.id].label.replace(/[()]/g, "\\$&")}, ${s.count} items"`));
   }
-  expect(out.match(/<button type="button" aria-label="[^"]+, \d+ items"/g)?.length).toBe(6);
-  expect(out).not.toMatch(/tabindex="-1"/);
+  expect(out.match(/role="tab"/g)?.length).toBe(6);
+  expect(out.match(/tabindex="-1"/g)?.length).toBe(5);
+  expect(out).toContain(">Open board</button>");
 });
 
 test("routing: #board?stage=<id> (AC-11)", () => {
