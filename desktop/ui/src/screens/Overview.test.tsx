@@ -46,7 +46,7 @@ test("needs you lists items with count badge", () => {
 test("recent: up to 10, PR numbers, status text, relative time", () => {
   const many = { ...FULL, recent: [...FULL.recent, ...FULL.recent.map((r) => ({ ...r, id: r.id + "x" }))] };
   const out = html(<OverviewView data={many} />);
-  const section = out.slice(out.indexOf('aria-label="Recent tasks"'));
+  const section = out.match(/<section aria-label="Recent tasks"[\s\S]*?<\/section>/)![0];
   expect(section.match(/<li /g)?.length).toBe(10);
   expect(text(section)).toContain("#341");
   expect(text(section)).toContain("self.t104 · Released · 4 min ago");
@@ -55,7 +55,7 @@ test("recent: up to 10, PR numbers, status text, relative time", () => {
 
 test("loading: 6 stage skeletons, 10 recent skeletons, metrics busy (AC-12)", () => {
   const out = html(<OverviewView loading />);
-  const pipe = out.slice(0, out.indexOf('aria-label="Recent tasks"'));
+  const pipe = out.slice(out.indexOf('aria-label="Pipeline stages"'));
   expect(pipe.match(/data-skeleton="true" class="skeleton h-16/g)?.length).toBe(6);
   expect(out.match(/data-skeleton="true" class="skeleton h-12/g)?.length).toBe(10);
   expect(out.match(/aria-busy="true"/g)!.length).toBeGreaterThanOrEqual(4);
@@ -79,7 +79,7 @@ test("stale keeps data and shows badge (AC-12)", () => {
   expect(t).toContain("Stale · updated 3 min ago");
   expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).toContain("Stale · updated just now");
   expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).not.toContain("0 min");
-  expect(t).toContain("Factory pipeline");
+  expect(t).toContain("Pipeline");
 });
 
 test("error: efk missing and NOT_A_FACTORY with remediation; data panels hidden (AC-9, AC-12)", () => {
@@ -184,4 +184,29 @@ test("owner feedback: every running task item shows an aria-hidden spinner with 
   expect(recent).not.toContain('role="status"');
   expect(text(recent)).toContain("self.t99 · Building");
   expect(text(recent)).toContain("self.t100 · Verifying");
+});
+
+const h2s = (out: string) => [...out.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
+
+test("AC-1: main card is Recent tasks with 4 metric charts then the list, no stage rows", () => {
+  const out = html(<OverviewView data={FULL} />);
+  const main = out.match(/<section aria-label="Recent tasks"[\s\S]*?<\/section>/)![0];
+  expect(main.match(/data-metric-chart=/g)?.length).toBe(4);
+  expect(main).not.toContain("data-stage=");
+  expect(main.indexOf("data-metric-chart")).toBeLessThan(main.indexOf("self.t104"));
+  expect(out.match(/data-metric-chart=/g)?.length).toBe(4);
+});
+
+test("AC-2: right column order is Controls, Needs you, Pipeline (Daemon when controls absent)", () => {
+  const withControls = h2s(html(<OverviewView data={FULL} controls={<section aria-label="Controls"><h2>Controls</h2></section>} />));
+  expect(withControls).toEqual(["Recent tasks", "Controls", "Needs you", "Pipeline"]);
+  const without = h2s(html(<OverviewView data={EMPTY} />));
+  expect(without).toEqual(["Recent tasks", "Daemon", "Needs you", "Pipeline"]);
+});
+
+test("AC-3: headings read Overview, Controls, Pipeline; no Factory-prefixed titles", () => {
+  const out = html(<OverviewView data={FULL} error={null} />);
+  expect(out).toMatch(/<h1[^>]*>Overview<\/h1>/);
+  expect(text(out)).not.toMatch(/Factory (overview|controls|pipeline)/);
+  expect(text(html(<OverviewView error={{ code: "NOT_INSTALLED", message: "x" }} />))).toContain("Pipeline");
 });
