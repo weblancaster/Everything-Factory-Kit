@@ -15,7 +15,7 @@
 // Worker credential (M4b): every worker is spawned with EFK_WORKER_TOKEN, a per-run random token
 // whose sha256 is recorded on its `claimed` event. Any caller presenting a worker token is an
 // agent and is refused (APPROVAL_FROM_WORKER) regardless of TTY or quote; EFK_RUN_ID is refused
-// too. A human yes = no worker token AND (a real terminal OR --quote).
+// too. A human yes = no worker token AND (a real terminal OR --quote OR --via app).
 //
 // Honest limit: a worker runs as the same OS user. One that unsets its own EFK_WORKER_TOKEN and
 // EFK_RUN_ID and invents a --quote is not stopped by this process. The real fix is OS-level
@@ -35,6 +35,9 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
 
+// ViaApp is the approval channel of the desktop app (`--via app`).
+const ViaApp = "app"
+
 // Request is what the human is asked to approve. Content is the exact bytes they were shown.
 type Request struct {
 	ID      string
@@ -52,6 +55,9 @@ func Token(content []byte) string {
 type Input struct {
 	Confirm string
 	Quote   string
+	// Via names a non-terminal approval channel. Only "app" (the desktop app, after its modal
+	// showed the human the item) is accepted; it carries no quote.
+	Via string
 }
 
 // Approver decides whether in is a valid human yes for r.
@@ -85,7 +91,18 @@ func (l Local) Approve(_ context.Context, r Request, in Input) (eventlog.Approva
 		return eventlog.Approval{}, efkerr.New("APPROVAL_FROM_WORKER", fmt.Sprintf("%s: approval is refused from a worker run", r.What))
 	}
 	quote := strings.TrimSpace(in.Quote)
-	if quote == "" && !tty() {
+	app := false
+	switch in.Via {
+	case "":
+	case ViaApp:
+		if quote != "" {
+			return eventlog.Approval{}, efkerr.New("USAGE", "--via app does not take --quote; the app's Approve button is the human's yes")
+		}
+		app = true
+	default:
+		return eventlog.Approval{}, efkerr.New("USAGE", "--via must be \"app\" when given")
+	}
+	if !app && quote == "" && !tty() {
 		return eventlog.Approval{}, efkerr.New("APPROVAL_QUOTE_REQUIRED", fmt.Sprintf("%s: stdin is not a terminal; pass --quote with the human's exact words", r.What))
 	}
 	want, given := Token(r.Content), strings.ToLower(strings.TrimSpace(in.Confirm))
@@ -102,6 +119,9 @@ func (l Local) Approve(_ context.Context, r Request, in Input) (eventlog.Approva
 	}
 	c := who()
 	a := eventlog.Approval{ApprovedVia: "tty", Confirm: want, PPID: c.PPID, ParentName: c.Parent, TTYPath: c.TTY}
+	if app {
+		a.ApprovedVia = ViaApp
+	}
 	if quote != "" {
 		s := sha256.Sum256([]byte(quote))
 		a.ApprovedVia, a.Quote, a.QuoteSHA256 = "chat", quote, hex.EncodeToString(s[:])

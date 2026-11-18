@@ -42,6 +42,9 @@ type Plan struct {
 	// Context is the plan-wide text before the first task (shared constraints, gates, ...), shown
 	// to reviewers and workers. Omitted when empty, so plans without a preamble hash as before.
 	Context string `yaml:"context,omitempty" json:"context,omitempty"`
+	// Title is the markdown `# Title` line, shown by `efk plan show`. Omitted when empty, so
+	// plans without a title hash as before.
+	Title string `yaml:"title,omitempty" json:"title,omitempty"`
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -246,6 +249,8 @@ func parseMarkdown(b []byte) Plan {
 			}
 		case cur != nil:
 			desc = append(desc, line)
+		case cur == nil && p.Title == "" && strings.HasPrefix(trim, "# "):
+			p.Title = strings.TrimSpace(trim[2:])
 		case len(p.Tasks) == 0 && !strings.HasPrefix(trim, "# "):
 			pre = append(pre, strings.TrimRight(line, " \t\r"))
 		}

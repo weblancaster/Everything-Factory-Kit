@@ -29,6 +29,8 @@ type pendingItem struct {
 	// Review fields are set for a reviewed plan.
 	ReviewVerdict string `json:"review_verdict,omitempty"`
 	Blockers      int    `json:"blockers,omitempty"`
+	// TaskID is the task an effect belongs to (effect items only; empty if none).
+	TaskID string `json:"task_id,omitempty"`
 	// ErrorCode is set for a blocked_human task.
 	ErrorCode string `json:"error_code,omitempty"`
 	// Self-approved effects waiting to execute are listed for visibility (no token: nothing to approve).
@@ -70,7 +72,7 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 		}
 		if ef.Status == board.EffectProposed && ef.NeedsYes {
 			c := []byte(id + ":" + ef.ParamsSHA256)
-			effects = append(effects, pendingItem{ID: "effect:" + id, What: "execute " + ef.Kind + " " + id, Token: approve.Token(c), content: c})
+			effects = append(effects, pendingItem{ID: "effect:" + id, What: "execute " + ef.Kind + " " + id, TaskID: ef.TaskID, Token: approve.Token(c), content: c})
 		}
 	}
 	sort.Slice(effects, func(i, j int) bool { return effects[i].ID < effects[j].ID })
@@ -123,6 +125,11 @@ func approvalFlags(fs *flag.FlagSet) (*string, *string) {
 		fs.String("quote", "", "the human's exact words (required when not at a terminal)")
 }
 
+// viaFlag adds `--via app`: the desktop app's approval channel (no terminal, no quote).
+func viaFlag(fs *flag.FlagSet) *string {
+	return fs.String("via", "", "approval channel: app (the desktop app; takes no --quote)")
+}
+
 // Pending implements `efk pending`: one JSON object per item awaiting approval.
 func Pending(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
@@ -160,7 +167,7 @@ func Pending(reg *effect.Registry) VerbFunc {
 // the APPLIED config allows self-approval for the kind; see config.SelfApproveAllowed).
 func Approve(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk approve effect:<id> --confirm <token> [--quote \"<human words>\"] | effect:<id> --justify \"<why>\" (agents)  (config: efk apply; killswitch: efk killswitch off)")
+		usage := efkerr.New("USAGE", "efk approve effect:<id> --confirm <token> [--quote \"<human words>\" | --via app] | effect:<id> --justify \"<why>\" (agents)  (config: efk apply; killswitch: efk killswitch off)")
 		if len(args) == 0 || !strings.HasPrefix(args[0], "effect:") {
 			return usage
 		}
@@ -169,6 +176,7 @@ func Approve(reg *effect.Registry) VerbFunc {
 		fs.SetOutput(errw)
 		e.flags(fs)
 		confirm, quote := approvalFlags(fs)
+		via := viaFlag(fs)
 		justify := fs.String("justify", "", "agents: why this effect is safe and needed (self-approval)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return efkerr.New("USAGE", err.Error())
@@ -199,7 +207,7 @@ func Approve(reg *effect.Registry) VerbFunc {
 			if self {
 				proof, err = selfProof(tx.Board, blobs, reg, who, id, *justify)
 			} else {
-				proof, err = approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote})
+				proof, err = approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote, Via: *via})
 			}
 			if err != nil {
 				return err
@@ -293,8 +301,9 @@ func Apply(reg *effect.Registry) VerbFunc {
 		fs.SetOutput(errw)
 		e.flags(fs)
 		confirm, quote := approvalFlags(fs)
+		via := viaFlag(fs)
 		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-			return efkerr.New("USAGE", "efk apply --confirm <token> [--quote \"<human words>\"]")
+			return efkerr.New("USAGE", "efk apply --confirm <token> [--quote \"<human words>\" | --via app]")
 		}
 		ctx := context.Background()
 		file, err := config.Load(e.file(), e.opts())
@@ -322,7 +331,7 @@ func Apply(reg *effect.Registry) VerbFunc {
 					"next": "efk config diff   # review, then: efk apply --confirm " + item.Token}
 				return nil
 			}
-			proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote})
+			proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote, Via: *via})
 			if err != nil {
 				return err
 			}

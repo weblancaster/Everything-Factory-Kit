@@ -109,7 +109,7 @@ type KillswitchData struct {
 // ApprovedVia "tty"/"chat" is a human yes; "self" is an agent approving its own effect with a
 // written justification (allowed only where the applied config permits it).
 type Approval struct {
-	ApprovedVia string `json:"approved_via,omitempty"` // "chat" | "tty" | "self"
+	ApprovedVia string `json:"approved_via,omitempty"` // "chat" | "tty" | "app" | "self"
 	Quote       string `json:"quote,omitempty"`
 	QuoteSHA256 string `json:"quote_sha256,omitempty"`
 	Confirm     string `json:"confirm,omitempty"`

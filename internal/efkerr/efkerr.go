@@ -57,6 +57,7 @@ var remediations = map[string]string{
 	"HARNESS_MCP_UNSUPPORTED":        "This harness has no per-run MCP flag; use claude-code, codex or pi for roles that need MCP servers.",
 	"ROLE_NOT_FOUND":                 "Use a role id from roles: in .factory/efk.yaml (`efk config show --effective`).",
 	"WORKER_TOKEN_REQUIRED":          "Run efk submit from inside the worker run (EFK_WORKER_TOKEN is set by efk next).",
+	"STATUS_CHANGED":                 "Re-read the board (`efk board`), check the task's new status, and retry only if the action is still right.",
 	"TASK_NOT_CLAIMED":               "The run's claim is gone (expired, requeued or already submitted); stop and let efk next start a fresh run.",
 	"RESULT_INVALID":                 "Write $EFK_RUN_DIR/result.json as {\"summary\": ...} plus only the optional fields the capsule names (artifacts, branch, title, effects), no unknown fields; the task was requeued.",
 	"VERIFY_FROM_WORKER":             "Run efk verify from the supervisor or a human terminal, not from a worker run.",

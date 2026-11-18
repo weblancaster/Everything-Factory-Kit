@@ -101,7 +101,7 @@ func baseActor(ctx context.Context, s store.Store) eventlog.Actor {
 }
 
 // killswitchUsage states plainly what the switch stops (review #295-8).
-const killswitchUsage = "efk killswitch on [--reason R] | off --confirm <token> [--quote \"<human words>\"]: " +
+const killswitchUsage = "efk killswitch on [--reason R] | off --confirm <token> [--quote \"<human words>\" | --via app]: " +
 	"on denies every irreversible and financial effect (propose and execute); reversible effects still run"
 
 // Killswitch: `on` is allowed for any actor (stopping is always allowed); `off` goes through
@@ -116,6 +116,7 @@ func Killswitch(args []string, out, errw io.Writer) error {
 	dir := fs.String("dir", ".factory", "factory state dir")
 	reason := fs.String("reason", "", "why")
 	confirm, quote := approvalFlags(fs)
+	via := viaFlag(fs)
 	if err := fs.Parse(args[1:]); err != nil {
 		return efkerr.New("USAGE", err.Error())
 	}
@@ -129,7 +130,7 @@ func Killswitch(args []string, out, errw io.Writer) error {
 			if !tx.Board.Killswitch {
 				return efkerr.New("KILLSWITCH_NOT_ENGAGED", "the killswitch is not engaged")
 			}
-			proof, err := approver.Approve(ctx, killswitchItem(tx.Board).request(), approve.Input{Confirm: *confirm, Quote: *quote})
+			proof, err := approver.Approve(ctx, killswitchItem(tx.Board).request(), approve.Input{Confirm: *confirm, Quote: *quote, Via: *via})
 			if err != nil {
 				return err
 			}

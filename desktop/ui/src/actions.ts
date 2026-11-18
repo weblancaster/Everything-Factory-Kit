@@ -1,0 +1,155 @@
+// Needs-you actions: the argv each action sends to the Rust `run_action` allowlist, the approval
+// binding (token read before and after the details), and a tiny run-state store. Pure: no React.
+
+export type Call = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+export type ActionError = { code: string; message: string; remediation?: string };
+export type PendingRow = { id: string; what: string; token?: string; task_id?: string };
+export type ConfigChange = { path: string; from: unknown; to: unknown };
+export type PlanTask = { id: string; role?: string; description?: string; depends_on?: string[] };
+export type PlanShow = {
+  title?: string;
+  plan: { id: string; tasks: PlanTask[] };
+  status?: string;
+  review?: { verdict?: string; blocker_count?: number; note_count?: number };
+};
+
+export const MAX_REASON = 500;
+
+/** Item kinds the Needs you list can carry; only these have actions. */
+export type ActionKind = "plan" | "effect" | "config" | "killswitch" | "task";
+export type ItemRef = { id: string; kind: string; title: string };
+
+export function actionKind(it: ItemRef): ActionKind | "improve" | null {
+  switch (it.kind) {
+    case "plan": case "effect": case "config": case "killswitch": case "task": return it.kind;
+    case "improve": return "improve";
+    default: return null;
+  }
+}
+
+const strip = (id: string, prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : id);
+
+export function normalizeError(err: unknown): ActionError {
+  const e = (err ?? {}) as Record<string, unknown>;
+  const code = typeof e.code === "string" ? e.code : typeof e.error_code === "string" ? e.error_code : "COMMAND_FAILED";
+  const message = typeof e.message === "string" ? e.message : typeof err === "string" ? err : "The command failed.";
+  return { code, message, remediation: typeof e.remediation === "string" ? e.remediation : undefined };
+}
+
+export const runAction = (call: Call, factory: string, argv: string[]) => call("run_action", { id: factory, argv });
+
+/** Argv for the approval of an item. The token is T1 from the binding; `--via app` is added in Rust. */
+export function approveArgv(it: ItemRef, token: string): string[] {
+  switch (it.kind) {
+    case "plan": return ["plan", "approve", strip(it.id, "plan:"), "--confirm", token];
+    case "effect": return ["approve", it.id, "--confirm", token];
+    case "config": return ["apply", "--confirm", token];
+    default: return ["killswitch", "off", "--confirm", token];
+  }
+}
+
+export const rejectArgv = (it: ItemRef): string[] => ["plan", "reject", strip(it.id, "plan:")];
+export const unblockArgv = (it: ItemRef): string[] => ["unblock", it.id];
+export const improveCommand = (it: ItemRef, token = "<token>") => `efk improve promote ${strip(it.id, "improve:")} --confirm ${token}`;
+
+/** Cancel (plain confirm, no code): carries the status the dialog showed. */
+export const cancelArgv = (taskId: string, status: string): string[] => ["cancel", taskId, "--expect-status", status];
+
+// ---- run state ----
+
+export type RunState = { status: "idle" } | { status: "pending" } | { status: "success" } | { status: "error"; error: ActionError };
+
+export function createStore<S>(initial: S) {
+  let state = initial;
+  const subs = new Set<() => void>();
+  return {
+    get: () => state,
+    set(next: S) { state = next; subs.forEach((f) => f()); },
+    subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; },
+  };
+}
+
+/** Runs one command at a time: a second `run` while one is in flight does nothing (AC-5). */
+export function createRunner(call: Call, factory: string, onSuccess: () => Promise<unknown> | void) {
+  const store = createStore<RunState>({ status: "idle" });
+  let inflight = false;
+  async function run(argv: string[]): Promise<boolean> {
+    if (inflight) return false;
+    inflight = true;
+    store.set({ status: "pending" });
+    try {
+      await runAction(call, factory, argv);
+    } catch (err) {
+      store.set({ status: "error", error: normalizeError(err) });
+      inflight = false;
+      return false;
+    }
+    store.set({ status: "success" });
+    try { await onSuccess(); } catch { /* the next poll refetches */ }
+    inflight = false;
+    return true;
+  }
+  return { store, run, reset: () => store.set({ status: "idle" }) };
+}
+
+// ---- approval binding ----
+
+export type Details = { kind: "plan"; show: PlanShow } | { kind: "config"; changes: ConfigChange[] } | { kind: "none" };
+export type Binding =
+  | { status: "loading" }
+  | { status: "ready"; token: string; details: Details }
+  | { status: "changed" }
+  | { status: "error"; error: ActionError };
+
+async function readPending(call: Call, factory: string): Promise<PendingRow[]> {
+  const rows = await runAction(call, factory, ["pending"]);
+  return Array.isArray(rows) ? (rows as PendingRow[]) : [];
+}
+
+async function readDetails(call: Call, factory: string, it: ItemRef): Promise<Details> {
+  if (it.kind === "plan") return { kind: "plan", show: (await runAction(call, factory, ["plan", "show", strip(it.id, "plan:")])) as PlanShow };
+  if (it.kind === "config") {
+    const rows = await runAction(call, factory, ["config", "diff"]);
+    return { kind: "config", changes: Array.isArray(rows) ? (rows as ConfigChange[]) : [] };
+  }
+  return { kind: "none" };
+}
+
+/**
+ * Reads `pending` (T1), then the details, then `pending` again (T2). Approve is only offered when
+ * T1 == T2, so what the human saw is what the token binds to; otherwise the caller reloads.
+ */
+export async function loadBinding(call: Call, factory: string, it: ItemRef): Promise<Binding> {
+  try {
+    const t1 = (await readPending(call, factory)).find((r) => r.id === it.id)?.token;
+    if (!t1) return { status: "error", error: { code: "ACTION_GONE", message: "This item is no longer waiting on you.", remediation: "Close this dialog; the list refreshes on its own." } };
+    const details = await readDetails(call, factory, it);
+    const t2 = (await readPending(call, factory)).find((r) => r.id === it.id)?.token;
+    if (t2 !== t1) return { status: "changed" };
+    return { status: "ready", token: t1, details };
+  } catch (err) {
+    return { status: "error", error: normalizeError(err) };
+  }
+}
+
+export const canApprove = (b: Binding): b is Extract<Binding, { status: "ready" }> =>
+  b.status === "ready" && (b.details.kind !== "config" || b.details.changes.length > 0);
+
+/** Approval modal controller: load (and reload) the binding, then approve with T1 exactly once. */
+export function createApproval(call: Call, factory: string, it: ItemRef, onSuccess: () => Promise<unknown> | void) {
+  const binding = createStore<Binding>({ status: "loading" });
+  const runner = createRunner(call, factory, onSuccess);
+  let seq = 0;
+  async function load() {
+    const mine = ++seq;
+    binding.set({ status: "loading" });
+    const b = await loadBinding(call, factory, it);
+    if (mine === seq) binding.set(b);
+  }
+  async function approve(): Promise<boolean> {
+    const b = binding.get();
+    if (!canApprove(b)) return false;
+    return runner.run(approveArgv(it, b.token));
+  }
+  return { binding, runner, load, approve };
+}

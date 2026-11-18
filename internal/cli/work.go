@@ -336,7 +336,8 @@ func TaskVerb(name string) VerbFunc {
 		fs := flag.NewFlagSet(name, flag.ContinueOnError)
 		fs.SetOutput(errw)
 		dir := dirFlag(fs)
-		usage := efkerr.New("USAGE", "efk "+name+" <task_id> [--dir D]")
+		expect := fs.String("expect-status", "", "refuse with STATUS_CHANGED unless the task is in this status (the app sends the status its dialog showed)")
+		usage := efkerr.New("USAGE", "efk "+name+" <task_id> [--expect-status S] [--dir D]")
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 			return usage
 		}
@@ -354,6 +355,9 @@ func TaskVerb(name string) VerbFunc {
 			t := tx.Board.Tasks[id]
 			if t == nil {
 				return efkerr.New("TASK_NOT_FOUND", "no task "+id)
+			}
+			if *expect != "" && t.Status != *expect {
+				return efkerr.New("STATUS_CHANGED", fmt.Sprintf("task %s is %s, not %s; it changed since you looked", id, t.Status, *expect))
 			}
 			if !slices.Contains(v.from, t.Status) {
 				return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s; %s needs one of %s", id, t.Status, name, strings.Join(v.from, ", ")))

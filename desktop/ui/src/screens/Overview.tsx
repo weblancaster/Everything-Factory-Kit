@@ -9,6 +9,7 @@ import { Panel } from "@/components/ds/Panel";
 import { StageRow, type StageTone } from "@/components/ds/StageRow";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
+import { ItemActions, type ActionsCtx } from "./NeedsYouActions";
 import type { OffPathId, Overview, OverviewError, OverviewItem, StageId } from "@/overview";
 
 export const STAGE_META: Record<StageId, { label: string; sub: string; tone: StageTone }> = {
@@ -64,6 +65,8 @@ const REMEDIATION: Record<string, string> = {
 };
 
 export type OverviewViewProps = {
+  /** Wires Needs you row actions; omitted in static previews and tests. */
+  actions?: ActionsCtx;
   factoryName?: string;
   data?: Overview;
   error?: OverviewError | null;
@@ -152,7 +155,7 @@ function needsYouSub(it: OverviewItem, now: string): string {
   return when ? `${kind} · ${when}` : kind;
 }
 
-function NeedsYou({ data }: { data: Overview }) {
+function NeedsYou({ data, actions }: { data: Overview; actions?: ActionsCtx }) {
   const b = data.off_path.find((x) => x.id === "needs_you");
   if (!b) return null;
   return (
@@ -160,7 +163,7 @@ function NeedsYou({ data }: { data: Overview }) {
       {b.items.length > 0 && (
         <ul className="m-0 p-0">
           {b.items.map((it) => (
-            <ListRow key={it.id} title={it.title || it.id} subtitle={needsYouSub(it, data.generated_at)} media={<CircleAlert aria-hidden="true" className="stroke-icon size-4 text-human-ink" />} />
+            <ListRow key={it.id} title={it.title || it.id} subtitle={needsYouSub(it, data.generated_at)} media={<CircleAlert aria-hidden="true" className="stroke-icon size-4 text-human-ink" />} trailing={actions && <ItemActions ctx={actions} item={it} />} />
           ))}
         </ul>
       )}
@@ -222,7 +225,7 @@ export function OverviewView(p: OverviewViewProps) {
             <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} />
           </div>
           <div className="flex min-w-0 flex-col gap-6">
-            {data && <NeedsYou data={data} />}
+            {data && <NeedsYou data={data} actions={p.actions} />}
             {data && !data.daemon.installed && (
               <Panel title="Daemon" badge={<Badge tone="warn" dot>Not installed</Badge>}>
                 <p className="m-0 text-body text-ink-2">The daemon is not installed for this factory.</p>
