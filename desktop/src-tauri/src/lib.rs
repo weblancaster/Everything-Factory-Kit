@@ -130,9 +130,18 @@ pub fn valid_factory<'a>(id: &str, rows: &'a [FactoryRow]) -> Result<&'a Factory
     Ok(found)
 }
 
-pub fn build_install_self(sidecar: &Path) -> CommandSpec {
+/// Installs the bundled efk where the app runs it from (`--to` the installed binary's dir);
+/// without `--to`, install-self would write ~/.local/bin and leave the app on a stale binary.
+pub fn build_install_self(sidecar: &Path, installed_efk: &Path) -> CommandSpec {
+    let to = installed_efk.parent().unwrap_or_else(|| Path::new("."));
     CommandSpec {
-        argv: vec![sidecar.display().to_string(), "install-self".to_string(), "--json".to_string()],
+        argv: vec![
+            sidecar.display().to_string(),
+            "install-self".to_string(),
+            "--json".to_string(),
+            "--to".to_string(),
+            to.display().to_string(),
+        ],
         cwd: None,
     }
 }
@@ -364,7 +373,7 @@ mod app_commands {
         let env = base_env(&ctx);
         tauri::async_runtime::spawn_blocking(move || {
             let sidecar = sidecar_path()?;
-            let out = run_with_mapping(runner, &build_install_self(&sidecar), &env)?;
+            let out = run_with_mapping(runner, &build_install_self(&sidecar, &installed_path()), &env)?;
             parse_json_stdout(&out.stdout)
         })
         .await
@@ -926,6 +935,28 @@ mod tests {
             installed_efk_path_for("windows", "C:/Users/Alice", Some("C:/Users/Alice/AppData/Local")),
             "C:/Users/Alice/AppData/Local/efk/bin/efk.exe"
         );
+    }
+
+    #[test]
+    fn install_self_targets_the_installed_efk_dir() {
+        let spec = build_install_self(&PathBuf::from("/App/efk"), &PathBuf::from("/Users/alice/.efk/bin/efk"));
+        assert_eq!(spec.argv, vec!["/App/efk", "install-self", "--json", "--to", "/Users/alice/.efk/bin"]);
+    }
+
+    /// Contract: the Go `efk factories --json` golden (internal/cli/factories_test.go writes and
+    /// checks the same file) parses into the rows the app uses.
+    #[test]
+    fn go_factories_golden_parses_into_factory_rows() {
+        let raw = include_str!("../tests/fixtures/factories.json");
+        let parsed: FactoriesResponse = serde_json::from_value(parse_json_stdout(raw).expect("json")).expect("shape");
+        assert_eq!(parsed.factories_path, "/tmp/efk-fixture/factories.json");
+        assert_eq!(parsed.factories.len(), 4);
+        let r = &parsed.factories[0];
+        assert_eq!((r.id.as_str(), r.name.as_str(), r.root.as_str(), r.watch_port), ("efk-fixture0", "running", "/tmp/efk-fixture/running", 4747));
+        assert!(r.valid && !r.missing);
+        assert!(valid_factory("efk-fixture1", &parsed.factories).is_ok());
+        assert_eq!(valid_factory("efk-fixture2", &parsed.factories).unwrap_err().code, "FACTORY_INVALID");
+        assert_eq!(valid_factory("efk-fixture3", &parsed.factories).unwrap_err().code, "FACTORY_INVALID");
     }
 
     #[test]

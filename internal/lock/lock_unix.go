@@ -41,3 +41,18 @@ func Acquire(ctx context.Context, path string) (*Lock, error) {
 		}
 	}
 }
+
+// Held reports whether another process holds the lock at path. It never creates the file
+// (a missing file means not held) and releases its probe immediately.
+func Held(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return true
+	}
+	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+	return false
+}

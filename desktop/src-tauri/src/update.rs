@@ -471,7 +471,17 @@ pub fn apply_update(
 
     let new_bundle_efk = current_bundle.join("Contents").join("MacOS").join("efk");
     let install_spec = CommandSpec {
-        argv: vec![new_bundle_efk.display().to_string(), "install-self".to_string(), "--json".to_string()],
+        argv: vec![
+            new_bundle_efk.display().to_string(),
+            "install-self".to_string(),
+            "--json".to_string(),
+            "--to".to_string(),
+            installed_path(&platform, home)
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .display()
+                .to_string(),
+        ],
         cwd: None,
     };
     if let Err(err) = run_spec(runner.clone(), &install_spec, &env) {
@@ -765,7 +775,8 @@ mod tests {
 
         let calls = runner.calls.lock().expect("calls");
         let cmd0 = &calls[0].argv;
-        assert_eq!(cmd0[1..], ["install-self", "--json"]);
+        let to = home.join(".efk").join("bin").display().to_string();
+        assert_eq!(cmd0[1..], ["install-self", "--json", "--to", to.as_str()]);
         let mut saw_r1_uninstall_install = false;
         for window in calls.windows(2) {
             if window[0].cwd.as_deref() == Some("/tmp/r1")
