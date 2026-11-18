@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { ArrowUpRight, Bell, Flag, FileText } from "lucide-react";
 import { Badge, type BadgeTone } from "@/components/ds/Badge";
+import { FactoryRow, type FactoryRowProps } from "@/components/ds/FactoryRow";
+import { FactorySwitcher } from "@/components/ds/FactorySwitcher";
 import { Button, type ButtonSize, type ButtonVariant } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
 import { IconButton } from "@/components/ds/IconButton";
@@ -30,6 +32,10 @@ const TONES: BadgeTone[] = ["neutral", "accent", "accent-2", ...STATUSES];
 const ROLES = ["display", "title", "heading", "body", "label", "caption"] as const;
 
 /** Every primitive × variant × size × state shown in #gallery. */
+const FROW: FactoryRowProps = { id: "efk", name: "Everything Factory Kit", root: "/Users/me/Code/Everything-Factory-Kit", kind: "ok", inFlight: 17, needsYou: 2, released: 15, daemon: "running", onOpen: () => undefined };
+const frow = (p: Partial<FactoryRowProps>) => <ul className="m-0 p-0"><FactoryRow {...FROW} {...p} /></ul>;
+const SWITCH_OPTS = [{ id: "efk", name: "Everything Factory Kit" }, { id: "site", name: "site" }, { id: "old", name: "old-repo", disabledReason: "Not a factory — run `efk init` in this folder" }];
+
 export const GALLERY: GalleryEntry[] = [
   ...ROLES.map((r) => entry("Text", r, "-", "default", () => <Text role={r}>General overview</Text>)),
   entry("Text", "body", "-", "overflow", () => <Text truncate>{LONG}</Text>),
@@ -67,6 +73,17 @@ export const GALLERY: GalleryEntry[] = [
     <ol className="m-0 p-0"><StageRow id="queued" label="Queued" sublabel="approved, waiting" tone={t} count={6} items={[{ id: "self.t110", kind: "task", title: "Sidecar health check" }, { id: "self.t111", kind: "task", title: "Port reassign" }]} /></ol>)),
   entry("StageRow", "default", "-", "empty", () => <ol className="m-0 p-0"><StageRow id="blocked" label="Passed" sublabel="awaiting release" count={0} items={[]} /></ol>),
   entry("StageRow", "default", "-", "overflow", () => <ol className="m-0 p-0"><StageRow id="planning" label={LONG} sublabel={LONG} count={1234567} items={[{ id: "p", kind: "plan", title: LONG }]} /></ol>),
+  entry("FactoryRow", "running", "-", "default", () => frow({})),
+  entry("FactoryRow", "not_installed", "-", "default", () => frow({ id: "b", daemon: "not_installed", needsYou: 0 })),
+  entry("FactoryRow", "stale", "-", "default", () => frow({ id: "s", kind: "stale", errorCode: "TIMEOUT", daemon: "installed" })),
+  entry("FactoryRow", "-", "-", "loading", () => frow({ id: "l", kind: "loading", inFlight: null, needsYou: null, released: null, daemon: "checking" })),
+  entry("FactoryRow", "-", "-", "error", () => frow({ id: "e", kind: "error", errorCode: "NOT_A_FACTORY", inFlight: null, needsYou: null, released: null, daemon: "unknown" })),
+  entry("FactoryRow", "invalid", "-", "disabled", () => frow({ id: "i", kind: "invalid", name: "old-repo", inFlight: null, needsYou: null, released: null, daemon: null })),
+  entry("FactoryRow", "missing", "-", "disabled", () => frow({ id: "m", kind: "missing", name: "gone", inFlight: null, needsYou: null, released: null, daemon: null })),
+  entry("FactoryRow", "-", "-", "overflow", () => frow({ id: "o", name: LONG, root: LONG, inFlight: 1234567, needsYou: 1234567, released: 1234567 })),
+  entry("FactorySwitcher", "closed", "-", "default", () => <FactorySwitcher current={SWITCH_OPTS[0]} options={SWITCH_OPTS} onSelect={() => undefined} onAll={() => undefined} />),
+  entry("FactorySwitcher", "open", "-", "default", () => <div className="h-64"><FactorySwitcher current={SWITCH_OPTS[0]} options={SWITCH_OPTS} onSelect={() => undefined} onAll={() => undefined} defaultOpen /></div>),
+  entry("FactorySwitcher", "-", "-", "overflow", () => <FactorySwitcher current={{ id: "o", name: LONG }} options={[{ id: "o", name: LONG }]} onSelect={() => undefined} onAll={() => undefined} />),
   entry("EmptyState", "-", "-", "empty", () => <EmptyState title="No data yet" description="Tasks appear here once a factory runs." />),
   entry("EmptyState", "-", "-", "error", () => <EmptyState tone="error" title="Could not load tasks" action={<Button size="sm">Retry</Button>} />),
 ];

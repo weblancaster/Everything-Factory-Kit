@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ArrowLeft, FileText } from "lucide-react";
 import { Button } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
@@ -22,13 +23,15 @@ export type BoardViewProps = {
   error?: OverviewError | null;
   loading?: boolean;
   onBack: () => void;
+  /** Header navigation: "All factories" link + factory switcher. */
+  nav?: ReactNode;
 };
 
 /**
  * Board filtered to one stage. Items come straight from the overview payload's
  * stage bucket (Go `internal/overview` classifies; nothing is re-derived here).
  */
-export function BoardView({ stage, data, error, loading, onBack }: BoardViewProps) {
+export function BoardView({ stage, data, error, loading, onBack, nav }: BoardViewProps) {
   const bucket = stage && data ? data.stages.find((s) => s.id === stage) : undefined;
   const meta = stage ? STAGE_META[stage] : null;
   const back = (
@@ -71,6 +74,7 @@ export function BoardView({ stage, data, error, loading, onBack }: BoardViewProp
     );
   return (
     <main className="flex min-h-screen min-w-0 flex-col gap-6 bg-canvas p-6 text-ink">
+      {nav}
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Board</h1>
         {back}

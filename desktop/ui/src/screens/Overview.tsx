@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CircleAlert, FileText, Hand, RotateCcw, Ban, CircleSlash } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
@@ -74,10 +75,14 @@ export type OverviewViewProps = {
   onInstallDaemon?: () => void;
   /** P2c hook point: stage row → filtered board. Rows are static until provided. */
   onSelectStage?: (id: StageId) => void;
+  /** Header navigation: "All factories" link + factory switcher. */
+  nav?: ReactNode;
 };
 
-function Header({ factoryName, data, stale, staleMinutes }: Pick<OverviewViewProps, "factoryName" | "data" | "stale" | "staleMinutes">) {
+function Header({ factoryName, data, stale, staleMinutes, nav }: Pick<OverviewViewProps, "factoryName" | "data" | "stale" | "staleMinutes" | "nav">) {
   return (
+    <>
+    {nav}
     <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div className="flex min-w-0 flex-col">
         <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Factory overview</h1>
@@ -88,6 +93,7 @@ function Header({ factoryName, data, stale, staleMinutes }: Pick<OverviewViewPro
         {data && (data.daemon.installed ? <Badge tone="ok" dot>Daemon installed</Badge> : <Badge tone="warn" dot>Not installed</Badge>)}
       </div>
     </header>
+    </>
   );
 }
 
@@ -200,7 +206,7 @@ export function OverviewView(p: OverviewViewProps) {
   const failed = !data && !!error;
   return (
     <main className="flex min-h-screen min-w-0 flex-col gap-6 bg-canvas p-6 text-ink">
-      <Header factoryName={p.factoryName} data={data} stale={p.stale} staleMinutes={p.staleMinutes} />
+      <Header factoryName={p.factoryName} data={data} stale={p.stale} staleMinutes={p.staleMinutes} nav={p.nav} />
       {failed ? (
         <Panel title="Factory pipeline">
           <EmptyState

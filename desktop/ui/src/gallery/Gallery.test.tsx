@@ -15,7 +15,7 @@ test("Button covers 4 variants × 2 sizes × 3 states = 24 (B-AC4)", () => {
 });
 test("every primitive appears; states cover overflow/empty/error/loading/disabled", () => {
   const comps = new Set(GALLERY.map((e) => e.component));
-  for (const c of ["Text", "Stack", "Spinner", "StatusIcon", "Button", "IconButton", "Badge", "StatusPill", "Metric", "Panel", "ListRow", "EmptyState", "MetricChart", "StageRow"]) expect(comps).toContain(c);
+  for (const c of ["Text", "Stack", "Spinner", "StatusIcon", "Button", "IconButton", "Badge", "StatusPill", "Metric", "Panel", "ListRow", "EmptyState", "MetricChart", "StageRow", "FactoryRow", "FactorySwitcher"]) expect(comps).toContain(c);
   expect(new Set(GALLERY.map((e) => e.state))).toEqual(new Set(["default", "disabled", "loading", "empty", "error", "overflow"]));
 });
 test("#gallery route", () => {

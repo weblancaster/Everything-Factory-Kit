@@ -1,46 +1,29 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useOverview, type OverviewError } from "@/overview";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ds/Button";
+import { FactorySwitcher } from "@/components/ds/FactorySwitcher";
+import { REASON_COPY } from "@/components/ds/FactoryRow";
+import { FailureStreak, useOverview, type OverviewError } from "@/overview";
 import { inTauri } from "@/runtime";
+import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
+import { factoriesHash, overviewHash, boardHashFor, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
 import { OverviewView } from "./Overview";
-import { BoardView, boardHash } from "./Board";
-import type { Overview, StageId } from "@/overview";
+import { BoardView } from "./Board";
+import { FactoriesView } from "./Factories";
+import type { Overview } from "@/overview";
 import { EMPTY, FULL, PARTIAL } from "./overview.fixtures";
+import { previewInvoke, previewRows } from "./factories.fixtures";
 
-type BoardRoute = { stage: StageId | null } | null;
+type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+type FactoryRoute = Exclude<Resolved, { kind: "factories" }>;
 
-const openStage = (id: StageId) => { window.location.hash = boardHash(id); };
-const backToOverview = () => { window.location.hash = "#overview"; };
+const go = (hash: string) => { window.location.hash = hash; };
 
-type FactoryRow = { id: string; name: string; valid: boolean; missing: boolean };
-
-/** First usable factory from the Rust registry (picker is a later unit). */
+/** First usable factory from the registry. */
 export function pickFactory(rows: FactoryRow[]): FactoryRow | null {
-  return rows.find((r) => r.valid && !r.missing) ?? null;
-}
-
-function LiveOverview({ factory, board }: { factory: FactoryRow; board: BoardRoute }) {
-  const q = useOverview(factory.id);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(t);
-  }, []);
-  const staleMinutes = q.dataUpdatedAt ? Math.max(0, Math.floor((now - q.dataUpdatedAt) / 60000)) : 0;
-  if (board) return <BoardView stage={board.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} onBack={backToOverview} />;
-  return (
-    <OverviewView
-      onSelectStage={openStage}
-      factoryName={factory.name || factory.id}
-      data={q.data}
-      error={q.error as OverviewError | null}
-      loading={q.isPending}
-      stale={q.stale}
-      staleMinutes={staleMinutes}
-      onRetry={() => void q.refetch()}
-      onInstallDaemon={() => void invoke("daemon_install", { id: factory.id }).then(() => q.refetch(), () => undefined)}
-    />
-  );
+  return rows.find(isUsable) ?? null;
 }
 
 /** Browser preview: `#overview?state=full|empty|partial|loading|stale|error|notfactory`. */
@@ -62,25 +45,97 @@ export function previewData(state: string): Overview | undefined {
   return "data" in p ? p.data : undefined;
 }
 
-export function OverviewScreen({ previewState, board = null }: { previewState: string; board?: BoardRoute }) {
-  const [factory, setFactory] = useState<FactoryRow | null | undefined>(undefined);
-  const [err, setErr] = useState<OverviewError | null>(null);
-  const tauri = inTauri();
+/** "All factories" back link + switcher, shown above the Overview and Board headers. */
+export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: FactoryRow[] }) {
+  const cur = rows.find((r) => r.id === route.id);
+  const options = rows.map((r) => ({
+    id: r.id,
+    name: factoryName(r),
+    disabledReason: r.missing ? REASON_COPY.missing : !r.valid ? REASON_COPY.invalid : undefined,
+  }));
+  return (
+    <nav aria-label="Factory" className="flex min-w-0 items-center gap-2">
+      <Button size="sm" variant="ghost" onClick={() => go(factoriesHash)}>
+        <ArrowLeft aria-hidden="true" className="stroke-icon size-4" />
+        All factories
+      </Button>
+      <FactorySwitcher
+        className="max-w-xs"
+        current={{ id: route.id, name: cur ? factoryName(cur) : route.id }}
+        options={options}
+        onSelect={(id) => { writeLastFactory(id); go(switchHash(route, id)); }}
+        onAll={() => go(factoriesHash)}
+      />
+    </nav>
+  );
+}
+
+function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: FactoryRow[]; call?: Invoke }) {
+  const q = useOverview(route.id, call);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!tauri) return;
-    invoke<{ factories: FactoryRow[] }>("factories").then(
-      (r) => {
-        const f = pickFactory(r.factories);
-        setFactory(f);
-        if (!f) setErr({ code: "FACTORY_UNKNOWN", message: "No registered factory" });
-      },
-      (e: unknown) => setErr(e && typeof e === "object" && "code" in e ? (e as OverviewError) : { code: "COMMAND_FAILED", message: String(e) }),
-    );
-  }, [tauri]);
-  if (!tauri) {
-    if (board) return <BoardView stage={board.stage} onBack={backToOverview} data={previewData(previewState)} />;
-    return <OverviewView onSelectStage={openStage} factoryName="Browser preview" onRetry={() => undefined} onInstallDaemon={() => undefined} {...previewProps(previewState)} />;
+    writeLastFactory(route.id);
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, [route.id]);
+  const row = rows.find((r) => r.id === route.id);
+  const nav = <FactoryNav route={route} rows={rows} />;
+  const staleMinutes = q.dataUpdatedAt ? Math.max(0, Math.floor((now - q.dataUpdatedAt) / 60000)) : 0;
+  if (route.kind === "board")
+    return <BoardView nav={nav} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} onBack={() => go(overviewHash(route.id))} />;
+  return (
+    <OverviewView
+      nav={nav}
+      onSelectStage={(s) => go(boardHashFor(route.id, s))}
+      factoryName={row ? factoryName(row) : route.id}
+      data={q.data}
+      error={q.error as OverviewError | null}
+      loading={q.isPending}
+      stale={q.stale}
+      staleMinutes={staleMinutes}
+      onRetry={() => void q.refetch()}
+      onInstallDaemon={() => void (call ?? invoke)("daemon_install", { id: route.id }).then(() => q.refetch(), () => undefined)}
+    />
+  );
+}
+
+/** All factories: one overview query per usable row (shared key with the Overview screen, 15 s poll). */
+function LiveFactories({ rows, notice, call }: { rows: FactoryRow[]; notice: boolean; call?: Invoke }) {
+  const streaks = useRef(new Map<string, FailureStreak>());
+  const streak = (id: string) => {
+    let s = streaks.current.get(id);
+    if (!s) streaks.current.set(id, (s = new FailureStreak()));
+    return s;
+  };
+  const usable = rows.filter(isUsable);
+  const qs = useQueries({ queries: usable.map((r) => listOverviewOptions(r.id, streak(r.id), call)) });
+  const byId = new Map(usable.map((r, i) => [r.id, qs[i]]));
+  const models = rows.map((r) => {
+    const q = byId.get(r.id);
+    return toRowModel(r, { data: q?.data, error: (q?.error as OverviewError | null) ?? null, failures: streak(r.id).count });
+  });
+  return <FactoriesView rows={models} notice={notice} onOpen={(id) => { writeLastFactory(id); go(overviewHash(id)); }} />;
+}
+
+/** App shell below the gallery: registry → route → All factories / Overview / Board. */
+export function OverviewScreen({ hash, previewState }: { hash: string; previewState: string }) {
+  const tauri = inTauri();
+  const call = useMemo<Invoke | undefined>(() => (tauri ? undefined : previewInvoke(previewState)), [tauri, previewState]);
+  const reg = useQuery({ ...factoriesQueryOptions(call), queryKey: ["factories", tauri ? "" : previewState] as const });
+  const parsed = parseRoute(hash);
+  if (parsed.kind === "gallery") return null;
+
+  // Browser preview of the single-factory fixture states (`#overview?state=stale`, `#board?stage=x&state=y`).
+  if (!tauri && (parsed.kind === "overview" || parsed.kind === "board") && parsed.id === null) {
+    const rows = previewRows("many");
+    const r: FactoryRoute = parsed.kind === "board" ? { kind: "board", id: rows[0].id, stage: parsed.stage } : { kind: "overview", id: rows[0].id };
+    const nav = <FactoryNav route={r} rows={rows} />;
+    if (parsed.kind === "board") return <BoardView nav={nav} stage={parsed.stage} onBack={() => go("#overview")} data={previewData(previewState)} />;
+    return <OverviewView nav={nav} onSelectStage={(s) => go(`#board?stage=${s}`)} factoryName={factoryName(rows[0])} onRetry={() => undefined} onInstallDaemon={() => undefined} {...previewProps(previewState)} />;
   }
-  if (factory) return <LiveOverview factory={factory} board={board} />;
-  return <OverviewView error={err} loading={!err} onRetry={() => window.location.reload()} />;
+
+  if (!reg.data) return <FactoriesView loading={!reg.error} error={(reg.error as OverviewError | null) ?? null} onRetry={() => void reg.refetch()} />;
+  const route = resolveRoute(parsed, reg.data, readLastFactory());
+  if (route.kind === "factories") return <LiveFactories rows={reg.data} notice={route.notice} call={call} />;
+  return <LiveFactory key={route.id} route={route} rows={reg.data} call={call} />;
 }
