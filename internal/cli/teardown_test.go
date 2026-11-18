@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -422,5 +425,45 @@ func TestTeardownRefusesNonFactoryDir(t *testing.T) {
 	mustWrite(t, "efk.yaml", "name: x\n") // even with efk.yaml, the repo root itself is refused
 	if _, err := planTeardown(".", "uninstall", false); err == nil {
 		t.Fatal("--dir . must be refused")
+	}
+}
+
+// The launchd plist is well-formed XML: it starts with the XML declaration (html/template
+// escaped it to "&lt;?xml", which launchd rejects) and special characters in paths are escaped.
+func TestDaemonInstallPlistIsValidXML(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "a&b <c>")
+	if err := os.MkdirAll(filepath.Join(root, ".factory"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	mustWrite(t, ".factory/efk.yaml", "x: 1\n")
+	withService(t, "darwin")
+	if err := daemonService([]string{"install"}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(serviceFileForTest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(b, []byte(`<?xml version="1.0" encoding="UTF-8"?>`)) {
+		t.Fatalf("plist does not start with the XML declaration: %.60q", b)
+	}
+	d := xml.NewDecoder(bytes.NewReader(b))
+	d.Strict = true
+	var strs []string
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("plist is not well-formed XML: %v", err)
+		}
+		if c, ok := tok.(xml.CharData); ok {
+			strs = append(strs, string(c))
+		}
+	}
+	if !strings.Contains(strings.Join(strs, "\n"), root) {
+		t.Fatalf("decoded plist lacks the repo path %q", root)
 	}
 }

@@ -2,10 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"encoding/xml"
 	"flag"
 	"fmt"
 	"html"
-	htmltmpl "html/template"
 	"io"
 	"os"
 	"os/exec"
@@ -122,13 +122,16 @@ func daemonService(args []string, out, errw io.Writer) error {
 	if serviceOS == "darwin" {
 		tmpl = launchdPlist
 	}
-	var buf bytes.Buffer
-	if serviceOS == "darwin" { // plist is XML: escape paths
-		err = htmltmpl.Must(htmltmpl.New("svc").Parse(tmpl)).Execute(&buf, sp)
-	} else {
-		err = template.Must(template.New("svc").Parse(tmpl)).Execute(&buf, sp)
+	data := sp
+	if serviceOS == "darwin" { // plist is XML: escape the values, never the template
+		for _, f := range []*string{&data.Label, &data.Bin, &data.Dir, &data.Root, &data.Path, &data.Log} {
+			var e bytes.Buffer
+			_ = xml.EscapeText(&e, []byte(*f))
+			*f = e.String()
+		}
 	}
-	if err != nil {
+	var buf bytes.Buffer
+	if err := template.Must(template.New("svc").Parse(tmpl)).Execute(&buf, data); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(sp.File), 0o755); err != nil {
