@@ -73,3 +73,18 @@ func TestSettleReviewWithoutAnyFileBlocks(t *testing.T) { // AC-6
 		t.Fatalf("%+v", rt)
 	}
 }
+
+func TestSettleSynthesizedInvalidReviewFailsIngest(t *testing.T) { // QA: invalid review.json still submits, then ingest rejects it
+	src := filepath.Join(t.TempDir(), "bad.txt")
+	_ = os.WriteFile(src, []byte(`{"verdict":"MAYBE"}`), 0o644)
+	reviewerSetup(t, "", "cp "+src+" \"$1/review.json\"; exit 0")
+	addGated(t, "g1")
+	daemonTicks(t, 2)
+	rt := boardOf(t).Tasks["g1.plan-review"]
+	if rt.LastError != "PLAN_REVIEW_INVALID" {
+		t.Fatalf("%+v", rt)
+	}
+	if b := boardOf(t); b.Plans["g1"].Status == "approved" {
+		t.Fatalf("%+v", b.Plans["g1"])
+	}
+}
