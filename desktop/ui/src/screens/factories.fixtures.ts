@@ -39,6 +39,13 @@ export function previewInvoke(state: string) {
       return FULL;
     }
     if (cmd === "daemon_install") return null;
+    if (cmd === "run_action") {
+      const argv = (args?.argv ?? []) as string[];
+      if (argv[0] === "daemon" && argv[1] === "status") return { installed: true, running: true };
+      if (argv[0] === "config" && argv[1] === "show") return { limits: { max_workers: 2 } };
+      if (argv[0] === "pending") return [];
+      return { ok: true };
+    }
     throw { code: "COMMAND_FAILED", message: `preview: ${cmd}` };
   };
 }

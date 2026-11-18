@@ -76,6 +76,8 @@ export type OverviewViewProps = {
   staleMinutes?: number;
   onRetry?: () => void;
   onInstallDaemon?: () => void;
+  /** Live daemon / killswitch / max-workers panel; replaces the static daemon panel when given. */
+  controls?: ReactNode;
   /** P2c hook point: stage row → filtered board. Rows are static until provided. */
   onSelectStage?: (id: StageId) => void;
   /** Header navigation: "All factories" link + factory switcher. */
@@ -226,7 +228,8 @@ export function OverviewView(p: OverviewViewProps) {
           </div>
           <div className="flex min-w-0 flex-col gap-6">
             {data && <NeedsYou data={data} actions={p.actions} />}
-            {data && !data.daemon.installed && (
+            {data && p.controls}
+            {data && !p.controls && !data.daemon.installed && (
               <Panel title="Daemon" badge={<Badge tone="warn" dot>Not installed</Badge>}>
                 <p className="m-0 text-body text-ink-2">The daemon is not installed for this factory.</p>
                 {p.onInstallDaemon && <div><Button size="sm" variant="primary" onClick={p.onInstallDaemon}>Install daemon</Button></div>}

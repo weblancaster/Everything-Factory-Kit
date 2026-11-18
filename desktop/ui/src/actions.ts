@@ -60,6 +60,38 @@ export const releaseArgv = (taskId: string): string[] => ["release", taskId];
 export const taskShowArgv = (taskId: string): string[] => ["task", "show", taskId];
 export const taskLogArgv = (taskId: string, runId?: string): string[] => (runId ? ["task", "log", taskId, "--run", runId] : ["task", "log", taskId]);
 
+// ---- daemon, killswitch, workers ----
+
+export const daemonStatusArgv = (): string[] => ["daemon", "status"];
+export const daemonInstallArgv = (): string[] => ["daemon", "install"];
+export const daemonUninstallArgv = (): string[] => ["daemon", "uninstall"];
+export const killswitchOnArgv = (reason: string): string[] => ["killswitch", "on", "--reason", reason.trim()];
+export const effectiveConfigArgv = (): string[] => ["config", "show"];
+
+export type FactoryControls = { daemon: { installed: boolean; running: boolean }; killswitch: boolean; maxWorkers: number | null };
+
+/** Reads daemon status, the killswitch (a `killswitch` row in `pending`) and limits.max_workers. */
+export async function loadControls(call: Call, factory: string): Promise<FactoryControls> {
+  const [d, pending, cfg] = await Promise.all([
+    runAction(call, factory, daemonStatusArgv()),
+    readPending(call, factory),
+    runAction(call, factory, effectiveConfigArgv()),
+  ]);
+  const ds = (d ?? {}) as { installed?: unknown; running?: unknown };
+  const n = (cfg as { limits?: { max_workers?: unknown } } | null)?.limits?.max_workers;
+  return {
+    daemon: { installed: ds.installed === true, running: ds.running === true },
+    killswitch: pending.some((r) => r.id === "killswitch"),
+    maxWorkers: typeof n === "number" ? n : null,
+  };
+}
+
+/** The reason box: trimmed, 1..500 chars (the same bounds Rust enforces). */
+export const reasonError = (r: string): string | null => {
+  const n = r.trim().length;
+  return n === 0 ? "Enter a reason." : n > MAX_REASON ? `Keep it under ${MAX_REASON} characters.` : null;
+};
+
 // ---- task actions by state (mirrors what the Go verbs accept) ----
 
 export type TaskAction = "requeue" | "unblock" | "release" | "cancel";

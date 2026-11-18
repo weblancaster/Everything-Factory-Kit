@@ -10,6 +10,7 @@ import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
 import { factoriesHash, overviewHash, boardHashFor, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
 import { OverviewView } from "./Overview";
+import { FactoryControls } from "./FactoryControls";
 import { BoardView } from "./Board";
 import { FactoriesView } from "./Factories";
 import type { Overview } from "@/overview";
@@ -97,7 +98,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
       stale={q.stale}
       staleMinutes={staleMinutes}
       onRetry={() => void q.refetch()}
-      onInstallDaemon={() => void (call ?? invoke)("daemon_install", { id: route.id }).then(() => q.refetch(), () => undefined)}
+      controls={<FactoryControls ctx={actions} />}
     />
   );
 }
