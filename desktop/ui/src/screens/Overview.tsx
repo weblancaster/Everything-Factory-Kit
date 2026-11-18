@@ -167,7 +167,7 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
         </ol>
       ) : data && stage ? (
         <>
-          <div role="tablist" aria-label="Pipeline stages" className="grid grid-cols-6 gap-1 rounded-pill bg-panel p-1">
+          <div role="tablist" aria-label="Pipeline stages" className="flex gap-0.5 rounded-pill bg-panel p-1">
             {data.stages.map((s, i) => {
               const on = s.id === current;
               const meta = STAGE_META[s.id];
@@ -184,10 +184,10 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
                   tabIndex={on ? 0 : -1}
                   onClick={() => select(s.id)}
                   onKeyDown={(e) => onKey(e, i)}
-                  className={cn("flex min-w-0 flex-col items-center rounded-pill px-1 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-focus", on ? "bg-card shadow-sm" : "hover:bg-canvas")}
+                  className={cn("flex min-w-0 flex-auto flex-col items-center rounded-pill px-1 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-focus", on ? "bg-card shadow-sm" : "hover:bg-canvas")}
                 >
                   <span data-count className="text-body leading-tight font-semibold text-ink tabular-nums">{fmtCount(s.count)}</span>
-                  <span className="max-w-full truncate text-caption whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
+                  <span className="max-w-full truncate text-caption tracking-tight whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
                 </button>
               );
             })}
