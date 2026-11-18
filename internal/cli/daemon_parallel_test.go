@@ -419,3 +419,16 @@ func TestDaemonLimitLoweredMidFlight(t *testing.T) {
 		t.Fatalf("after drain: starts %d overlap %d\n%s", s, p, logs.String())
 	}
 }
+
+// A tick error that is not a signal-driven cancel (here: no efk.yaml) still fails the daemon, in
+// --once and in the loop; it is not hidden as a clean shutdown.
+func TestDaemonTickErrorNotHiddenAsShutdown(t *testing.T) {
+	t.Chdir(t.TempDir())
+	Register("daemon", Daemon(effect.NewRegistry(), nil))
+	_ = os.MkdirAll(".factory", 0o755)
+	for _, args := range [][]string{{"daemon", "--once"}, {"daemon", "--interval", "10ms"}} {
+		if c, _, e := run(t, nil, args...); c == 0 || !strings.Contains(e, "CONFIG_NOT_FOUND") {
+			t.Fatalf("%v: %d %s", args, c, e)
+		}
+	}
+}
