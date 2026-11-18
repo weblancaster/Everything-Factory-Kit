@@ -61,7 +61,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 10] = [
+pub const ALLOW_LIST: [&str; 11] = [
     "install_self",
     "guide",
     "factories",
@@ -72,12 +72,15 @@ pub const ALLOW_LIST: [&str; 10] = [
     "reassign_port",
     "update_check",
     "update_apply",
+    "overview",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApiError {
     pub code: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remediation: Option<String>,
 }
 
 impl ApiError {
@@ -85,6 +88,7 @@ impl ApiError {
         Self {
             code: code.to_string(),
             message: message.into(),
+            remediation: None,
         }
     }
 }
@@ -100,9 +104,19 @@ fn stderr_tail(stderr: &str) -> String {
 fn parse_cli_error(stderr: &str) -> Option<ApiError> {
     let line = stderr.lines().last()?.trim();
     let parsed: Value = serde_json::from_str(line).ok()?;
-    let code = parsed.get("code")?.as_str()?;
+    // efkerr writes {"error_code","message","remediation"}; "code" is the legacy key.
+    let code = parsed
+        .get("error_code")
+        .or_else(|| parsed.get("code"))?
+        .as_str()?;
     let message = parsed.get("message")?.as_str()?;
-    Some(ApiError::new(code, message))
+    let mut err = ApiError::new(code, message);
+    err.remediation = parsed
+        .get("remediation")
+        .and_then(Value::as_str)
+        .filter(|r| !r.is_empty())
+        .map(str::to_string);
+    Some(err)
 }
 
 pub fn valid_factory<'a>(id: &str, rows: &'a [FactoryRow]) -> Result<&'a FactoryRow, ApiError> {
@@ -146,6 +160,23 @@ pub fn build_daemon_status(installed_efk: &Path, root: &str) -> CommandSpec {
     CommandSpec {
         argv: vec![installed_efk.display().to_string(), "daemon".to_string(), "status".to_string()],
         cwd: Some(root.to_string()),
+    }
+}
+
+/// `efk overview --json` runs in the factory root so its default `--dir .factory` resolves there.
+pub fn build_overview(installed_efk: &Path, root: &str) -> CommandSpec {
+    CommandSpec {
+        argv: vec![installed_efk.display().to_string(), "overview".to_string(), "--json".to_string()],
+        cwd: Some(root.to_string()),
+    }
+}
+
+/// Parses overview stdout and rejects payloads that are not the v1 contract.
+pub fn parse_overview(stdout: &str) -> Result<Value, ApiError> {
+    let value = parse_json_stdout(stdout)?;
+    match value.get("v").and_then(Value::as_i64) {
+        Some(1) => Ok(value),
+        _ => Err(ApiError::new("PARSE_FAILED", "Unsupported overview payload version")),
     }
 }
 
@@ -421,6 +452,21 @@ mod app_commands {
     }
 
     #[tauri::command]
+    pub async fn overview(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
+            let out = run_with_mapping(runner, &build_overview(&installed, &row.root), &env)?;
+            parse_overview(&out.stdout)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
     pub async fn daemon_install(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
         let runner = ctx.runner.clone();
@@ -621,7 +667,8 @@ pub fn run() {
             app_commands::watch_stop,
             app_commands::reassign_port,
             app_commands::update_check,
-            app_commands::update_apply
+            app_commands::update_apply,
+            app_commands::overview
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -656,7 +703,8 @@ mod tests {
 
     #[test]
     fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 10);
+        assert_eq!(ALLOW_LIST.len(), 11);
+        assert!(ALLOW_LIST.contains(&"overview"));
     }
 
     #[test]
@@ -878,5 +926,50 @@ mod tests {
             installed_efk_path_for("windows", "C:/Users/Alice", Some("C:/Users/Alice/AppData/Local")),
             "C:/Users/Alice/AppData/Local/efk/bin/efk.exe"
         );
+    }
+
+    #[test]
+    fn ac8_overview_spec_runs_efk_overview_json_in_factory_root() {
+        let spec = build_overview(&PathBuf::from("/bin/efk"), "/tmp/r");
+        assert_eq!(spec.argv, vec!["/bin/efk", "overview", "--json"]);
+        assert_eq!(spec.cwd.as_deref(), Some("/tmp/r"));
+    }
+
+    #[test]
+    fn ac9_efkerr_envelope_maps_error_code_and_remediation() {
+        let runner = Arc::new(FakeRunner::default());
+        runner.push(Ok(CommandOutput {
+            status: 1,
+            stdout: String::new(),
+            stderr: "{\"error_code\":\"NOT_A_FACTORY\",\"message\":\"no factory\",\"remediation\":\"Run efk init\"}\n".to_string(),
+        }));
+        let err = run_with_mapping(runner, &build_overview(&PathBuf::from("/bin/efk"), "/tmp/r"), &HashMap::new()).unwrap_err();
+        assert_eq!(err.code, "NOT_A_FACTORY");
+        assert_eq!(err.message, "no factory");
+        assert_eq!(err.remediation.as_deref(), Some("Run efk init"));
+        let json = serde_json::to_value(&err).expect("serialize");
+        assert_eq!(json["code"], "NOT_A_FACTORY");
+        assert_eq!(json["remediation"], "Run efk init");
+    }
+
+    #[test]
+    fn ac9_missing_binary_maps_to_command_failed() {
+        let out = run_with_mapping(
+            Arc::new(StdCommandRunner),
+            &CommandSpec { argv: vec!["/nonexistent/efk-overview-test".to_string(), "overview".to_string()], cwd: None },
+            &HashMap::new(),
+        )
+        .unwrap_err();
+        assert_eq!(out.code, "COMMAND_FAILED");
+    }
+
+    #[test]
+    fn ac9_overview_payload_must_be_json_v1() {
+        assert_eq!(parse_overview("{\"v\":1,\"stages\":[]}").expect("v1")["v"], 1);
+        assert_eq!(parse_overview("{\"v\":2}").unwrap_err().code, "PARSE_FAILED");
+        assert_eq!(parse_overview("{\"stages\":").unwrap_err().code, "PARSE_FAILED");
+        assert_eq!(parse_overview("").unwrap_err().code, "PARSE_FAILED");
+        let no_remediation = serde_json::to_value(ApiError::new("X", "y")).expect("ser");
+        assert!(no_remediation.get("remediation").is_none());
     }
 }
