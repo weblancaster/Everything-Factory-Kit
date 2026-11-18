@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { CircleAlert, FileText, Hand, RotateCcw, Ban, CircleSlash } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
@@ -6,7 +6,11 @@ import { EmptyState } from "@/components/ds/EmptyState";
 import { ListRow } from "@/components/ds/ListRow";
 import { MetricChart } from "@/components/ds/MetricChart";
 import { Panel } from "@/components/ds/Panel";
-import { StageRow, type StageTone } from "@/components/ds/StageRow";
+import type { StageTone } from "@/components/ds/StageRow";
+import { Spinner } from "@/components/ds/Spinner";
+import { isRunning } from "@/components/ds/StageRow";
+import { cn } from "@/lib/utils";
+import { keepSelection, nextTab, stageItems } from "./overviewLayout";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import { ItemActions, type ActionsCtx } from "./NeedsYouActions";
@@ -57,6 +61,9 @@ export function ago(at: string | null, now: string): string {
 const count = new Intl.NumberFormat("en-US");
 export const fmtCount = (n: number) => count.format(n);
 
+const SHORT_LABEL: Record<StageId, string> = { planning: "Plan", queued: "Queued", building: "Build", verifying: "Verify", passed: "Passed", released: "Released" };
+const items = (n: number) => `${fmtCount(n)} ${n === 1 ? "item" : "items"}`;
+
 const REMEDIATION: Record<string, string> = {
   NOT_INSTALLED: "Install the efk CLI (`efk install`), then retry.",
   NOT_A_FACTORY: "Run `efk init` in the project folder, or pick another factory.",
@@ -80,6 +87,8 @@ export type OverviewViewProps = {
   controls?: ReactNode;
   /** P2c hook point: stage row → filtered board. Rows are static until provided. */
   onSelectStage?: (id: StageId) => void;
+  /** Initial/forced selected stage (tests and previews); the user's pick otherwise. */
+  selected?: StageId;
   /** Header navigation: "All factories" link + factory switcher. */
   nav?: ReactNode;
 };
@@ -132,21 +141,95 @@ function OffPath({ data }: { data: Overview }) {
   );
 }
 
-function Pipeline({ data, loading, onSelectStage }: { data?: Overview; loading?: boolean; onSelectStage?: (id: StageId) => void }) {
+function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview; loading?: boolean; onSelectStage?: (id: StageId) => void; selected?: StageId }) {
+  const [picked, setPicked] = useState<StageId | null>(null);
   const empty = data && data.stages.every((s) => s.count === 0) && data.off_path.every((b) => b.count === 0);
+  const current = data ? keepSelection(selected ?? picked, data.stages) : null;
+  const stage = data?.stages.find((s) => s.id === current);
+  const select = (id: StageId, focus = false) => {
+    setPicked(id);
+    if (focus) document.getElementById(`stage-tab-${id}`)?.focus();
+  };
+  const onKey = (e: KeyboardEvent, i: number) => {
+    if (!data) return;
+    const n = nextTab(i, e.key, data.stages.length);
+    if (n === i && !["Home", "End", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    select(data.stages[n].id, true);
+  };
   return (
     <Panel surface="panel" title="Pipeline" subtitle="Every plan and task, from planning to released">
       {empty && <p data-empty-caption className="m-0 text-label text-ink-2">Nothing in the pipeline yet. Approve a plan to start.</p>}
-      <ol aria-label="Pipeline stages" aria-busy={loading ? true : undefined} className="m-0 flex list-none flex-col gap-2 p-0">
-        {loading
-          ? Array.from({ length: 6 }, (_, i) => <li key={i} data-skeleton className="skeleton h-16 rounded-lg bg-panel" />)
-          : data?.stages.map((s) => {
+      {loading ? (
+        <ol aria-label="Pipeline stages" aria-busy="true" className="m-0 flex list-none flex-col gap-2 p-0">
+          {Array.from({ length: 6 }, (_, i) => <li key={i} data-skeleton className="skeleton h-16 rounded-lg bg-panel" />)}
+        </ol>
+      ) : data && stage ? (
+        <>
+          <div role="tablist" aria-label="Pipeline stages" className="grid grid-cols-6 gap-1 rounded-pill bg-panel p-1">
+            {data.stages.map((s, i) => {
+              const on = s.id === current;
               const meta = STAGE_META[s.id];
-              return <StageRow key={s.id} id={s.id} label={meta.label} sublabel={meta.sub} tone={meta.tone} count={s.count} items={s.items} onSelect={onSelectStage ? () => onSelectStage(s.id) : undefined} />;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  id={`stage-tab-${s.id}`}
+                  data-stage={s.id}
+                  aria-selected={on}
+                  aria-controls="stage-panel"
+                  aria-label={`${meta.label}, ${items(s.count)}`}
+                  tabIndex={on ? 0 : -1}
+                  onClick={() => select(s.id)}
+                  onKeyDown={(e) => onKey(e, i)}
+                  className={cn("flex min-w-0 flex-col items-center rounded-pill px-1 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-focus", on ? "bg-card shadow-sm" : "hover:bg-canvas")}
+                >
+                  <span data-count className="text-body leading-tight font-semibold text-ink tabular-nums">{fmtCount(s.count)}</span>
+                  <span className="max-w-full truncate text-caption whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
+                </button>
+              );
             })}
-      </ol>
+          </div>
+          <StagePanel data={data} stage={stage} onSelectStage={onSelectStage} />
+        </>
+      ) : null}
       {data && <OffPath data={data} />}
     </Panel>
+  );
+}
+
+function StagePanel({ data, stage, onSelectStage }: { data: Overview; stage: Overview["stages"][number]; onSelectStage?: (id: StageId) => void }) {
+  const meta = STAGE_META[stage.id];
+  const { shown, more } = stageItems(stage);
+  return (
+    <div role="tabpanel" id="stage-panel" aria-labelledby={`stage-tab-${stage.id}`} className="flex min-w-0 flex-col gap-2">
+      <p className="m-0 text-label text-ink-2">{`${meta.label} · ${items(stage.count)}`}</p>
+      {shown.length === 0 ? (
+        <p className="m-0 text-body text-ink-2">{`Nothing in ${meta.label}.`}</p>
+      ) : (
+        <ul className="m-0 p-0">
+          {shown.map((it) => {
+            const when = ago(it.since, data.generated_at);
+            const id = it.kind === "task" ? it.id : it.kind;
+            return (
+              <ListRow
+                key={it.id}
+                title={it.title || it.id}
+                subtitle={when ? `${id} · ${when}` : id}
+                media={isRunning(it.status) ? <Spinner size="sm" decorative /> : <FileText aria-hidden="true" className="stroke-icon size-4" />}
+              />
+            );
+          })}
+        </ul>
+      )}
+      {more > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-1 text-caption text-ink-2">
+          {`Showing ${shown.length} of ${fmtCount(stage.count)} · `}
+          <button type="button" onClick={onSelectStage ? () => onSelectStage(stage.id) : undefined} className="rounded-sm text-caption font-medium text-ink underline focus-visible:outline-2 focus-visible:outline-focus">Open board</button>
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -235,7 +318,7 @@ export function OverviewView(p: OverviewViewProps) {
               </Panel>
             )}
             {data && <NeedsYou data={data} actions={p.actions} />}
-            <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} />
+            <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} selected={p.selected} />
           </div>
         </div>
       )}

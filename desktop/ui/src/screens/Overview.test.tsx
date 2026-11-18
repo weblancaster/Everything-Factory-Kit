@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { OverviewView, STAGE_META, ago, recentStatus } from "./Overview";
+import { defaultStage, keepSelection, nextTab, stageItems } from "./overviewLayout";
 import { EMPTY, FULL, LONG_UNICODE, PARTIAL } from "./overview.fixtures";
 import { pickFactory, previewProps } from "./OverviewScreen";
 import { previewStateFor } from "../App";
@@ -34,6 +35,7 @@ test("stages render in contract order with labels; no stage bar", () => {
   expect(out).not.toContain("data-stage-bar");
   expect(out.match(/data-metric-chart=/g)?.length).toBe(4);
   expect(out).toContain('aria-label="Planning, 4 items"');
+  expect(out).toContain('aria-label="Building, 3 items"');
 });
 
 test("needs you lists items with count badge", () => {
@@ -66,7 +68,7 @@ test("empty factory: zero rows, caption, 'No tasks yet', daemon not installed (A
   const t = text(out);
   expect(t).toContain("Nothing in the pipeline yet. Approve a plan to start.");
   expect(t).toContain("No tasks yet");
-  expect(out.match(/No items/g)?.length).toBe(6);
+  expect(t).toContain("Nothing in Planning.");
   for (const s of EMPTY.stages) expect(stageCount(out, s.id)).toBe("0");
   expect(t).toContain("Not installed");
   expect(t).toContain("The daemon is not installed for this factory.");
@@ -163,27 +165,17 @@ test("owner feedback: Needs you column is 0.85x the old 2/5 track at a 1280px wi
   expect(now / old).toBeCloseTo(0.85, 3);
 });
 
-test("owner feedback: every running task item shows an aria-hidden spinner with running text", () => {
-  const out = html(<OverviewView data={FULL} onSelectStage={() => {}} />);
-  for (const id of ["building", "verifying"]) {
-    const row = out.match(new RegExp(`<li data-stage="${id}"[\\s\\S]*?</li>`))![0];
-    const chips = row.match(/<span data-chip[\s\S]*?<\/span><\/span>/g) ?? [];
-    expect(chips.length).toBe(2);
-    for (const c of chips) {
-      expect(c).toContain("data-running");
-      expect(c).toMatch(/<span aria-hidden="true"[^>]*><svg[^>]*animate-spin motion-reduce:animate-pulse/);
-    }
-  }
-  for (const id of ["queued", "passed", "planning"]) {
-    const row = out.match(new RegExp(`<li data-stage="${id}"[\\s\\S]*?</li>`))![0];
-    expect(row).not.toContain("animate-spin");
-  }
-  // recent: claimed/submitted rows spin, text says Building/Verifying; no role=status per row
+test("running spinner: recent claimed/submitted rows spin; selected Building panel spins its items", () => {
+  const out = html(<OverviewView data={FULL} onSelectStage={() => {}} selected="building" />);
   const recent = out.match(/<section aria-label="Recent tasks"[\s\S]*?<\/section>/)![0];
   expect(recent.match(/animate-spin/g)?.length).toBe(2);
   expect(recent).not.toContain('role="status"');
   expect(text(recent)).toContain("self.t99 · Building");
   expect(text(recent)).toContain("self.t100 · Verifying");
+  const panel = out.match(/<div role="tabpanel"[\s\S]*?<\/ul>/)![0];
+  expect(panel.match(/animate-spin/g)?.length).toBe(3);
+  const queued = html(<OverviewView data={FULL} selected="queued" />).match(/<div role="tabpanel"[\s\S]*?<\/ul>/)![0];
+  expect(queued).not.toContain("animate-spin");
 });
 
 const h2s = (out: string) => [...out.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
@@ -209,4 +201,58 @@ test("AC-3: headings read Overview, Controls, Pipeline; no Factory-prefixed titl
   expect(out).toMatch(/<h1[^>]*>Overview<\/h1>/);
   expect(text(out)).not.toMatch(/Factory (overview|controls|pipeline)/);
   expect(text(html(<OverviewView error={{ code: "NOT_INSTALLED", message: "x" }} />))).toContain("Pipeline");
+});
+
+test("AC-4: one tablist of 6 tabs, counts match, accessible names, default selection", () => {
+  const out = html(<OverviewView data={FULL} />);
+  expect(out.match(/role="tablist"/g)?.length).toBe(1);
+  expect(out.match(/role="tab"/g)?.length).toBe(6);
+  for (const s of FULL.stages) expect(stageCount(out, s.id)).toBe(String(s.count));
+  expect(out).toContain('aria-label="Building, 3 items"');
+  expect(out).toContain('aria-label="Released (7d), 15 items"');
+  const one = { ...FULL, stages: FULL.stages.map((s) => (s.id === "building" ? { ...s, count: 1, items: s.items.slice(0, 1) } : s)) };
+  expect(html(<OverviewView data={one} />)).toContain('aria-label="Building, 1 item"');
+  for (const l of ["Plan", "Queued", "Build", "Verify", "Passed", "Released"]) expect(text(out)).toContain(` ${l} `);
+  expect(out).toMatch(/id="stage-tab-planning"[^>]*aria-selected="true"/);
+  expect(out).toMatch(/id="stage-tab-queued"[^>]*aria-selected="false"/);
+  // default: first non-empty stage
+  const skip = { ...FULL, stages: FULL.stages.map((s) => (s.id === "planning" ? { ...s, count: 0, items: [] } : s)) };
+  expect(html(<OverviewView data={skip} />)).toMatch(/id="stage-tab-queued"[^>]*aria-selected="true"/);
+});
+
+test("AC-5: selected stage shows items, Open board only when more, Nothing in <stage> when empty", () => {
+  const q = html(<OverviewView data={FULL} selected="queued" onSelectStage={() => {}} />);
+  const panel = q.match(/<div role="tabpanel"[\s\S]*?<\/div><\/div>|<div role="tabpanel"[\s\S]*$/)![0];
+  expect(text(panel)).toContain("Queued · 6 items");
+  expect(text(panel)).toContain("Sidecar health check");
+  expect(text(panel)).toContain("self.t110 · 3 h ago");
+  expect(text(panel)).toContain("Showing 3 of 6 · Open board");
+  const p = html(<OverviewView data={FULL} selected="passed" />);
+  expect(text(p)).toContain("Showing 1 of 6");
+  const r = html(<OverviewView data={{ ...FULL, stages: FULL.stages.map((s) => (s.id === "released" ? { ...s, count: 1 } : s)) }} selected="released" />);
+  expect(text(r)).not.toContain("Open board");
+  expect(text(html(<OverviewView data={EMPTY} />))).toContain("Nothing in Planning.");
+  expect(text(html(<OverviewView data={EMPTY} selected="verifying" />))).toContain("Nothing in Verifying.");
+});
+
+test("stageItems, defaultStage, keepSelection, nextTab (AC-5, AC-6)", () => {
+  const queued = FULL.stages.find((s) => s.id === "queued")!;
+  const { shown, more } = stageItems(queued);
+  expect(shown.length).toBe(3);
+  expect(more).toBe(3);
+  const big = { ...queued, count: 9, items: Array.from({ length: 8 }, (_, i) => ({ ...queued.items[0], id: `x${i}` })) };
+  expect(stageItems(big).shown.length).toBe(5);
+  expect(stageItems(big).more).toBe(4);
+  for (const s of EMPTY.stages) expect(stageItems(s)).toEqual({ shown: [], more: 0 });
+  expect(defaultStage(FULL.stages)).toBe("planning");
+  expect(defaultStage(EMPTY.stages)).toBe("planning");
+  expect(defaultStage(FULL.stages.map((s) => (s.id === "planning" ? { ...s, count: 0 } : s)))).toBe("queued");
+  expect(keepSelection("building", EMPTY.stages)).toBe("building");
+  expect(keepSelection(null, FULL.stages)).toBe("planning");
+  expect(keepSelection("bogus" as never, FULL.stages)).toBe("planning");
+  expect(nextTab(5, "ArrowRight")).toBe(0);
+  expect(nextTab(0, "ArrowLeft")).toBe(5);
+  expect(nextTab(3, "Home")).toBe(0);
+  expect(nextTab(3, "End")).toBe(5);
+  expect(nextTab(3, "x")).toBe(3);
 });
