@@ -142,3 +142,43 @@ test("P2b QA fixes: skeleton stages busy, no empty status region, empty recent h
   const e = text(html(<OverviewView data={{ ...EMPTY, recent: [] }} />));
   expect(e).not.toContain("status changes");
 });
+
+test("owner feedback: metric cards 2-up below lg, one row of 4 from lg (1024px)", () => {
+  const out = html(<OverviewView data={FULL} />);
+  const grid = out.match(/<div class="([^"]*)"><div data-metric-chart/)?.[1] ?? "";
+  expect(grid.split(" ")).toEqual(expect.arrayContaining(["grid-cols-2", "lg:grid-cols-4"]));
+  expect(grid).not.toContain("xl:grid-cols-4");
+});
+
+test("owner feedback: Needs you column is 0.85x the old 2/5 track (33fr/17fr token)", async () => {
+  const out = html(<OverviewView data={FULL} />);
+  expect(out).toContain("lg:grid-cols-overview");
+  const { compileCss } = await import("../ds/compile");
+  const css = await compileCss(["lg:grid-cols-overview"]);
+  const m = css.match(/minmax\(0,\s*(\d+)fr\)\s+minmax\(0,\s*(\d+)fr\)/)!;
+  const [main, side] = [Number(m[1]), Number(m[2])];
+  expect(side / (main + side)).toBeCloseTo(0.85 * (2 / 5), 6);
+});
+
+test("owner feedback: every running task item shows an aria-hidden spinner with running text", () => {
+  const out = html(<OverviewView data={FULL} onSelectStage={() => {}} />);
+  for (const id of ["building", "verifying"]) {
+    const row = out.match(new RegExp(`<li data-stage="${id}"[\\s\\S]*?</li>`))![0];
+    const chips = row.match(/<span data-chip[\s\S]*?<\/span><\/span>/g) ?? [];
+    expect(chips.length).toBe(2);
+    for (const c of chips) {
+      expect(c).toContain("data-running");
+      expect(c).toMatch(/<span aria-hidden="true"[^>]*><svg[^>]*animate-spin motion-reduce:animate-pulse/);
+    }
+  }
+  for (const id of ["queued", "passed", "planning"]) {
+    const row = out.match(new RegExp(`<li data-stage="${id}"[\\s\\S]*?</li>`))![0];
+    expect(row).not.toContain("animate-spin");
+  }
+  // recent: claimed/submitted rows spin, text says Building/Verifying; no role=status per row
+  const recent = out.match(/<section aria-label="Recent tasks"[\s\S]*?<\/section>/)![0];
+  expect(recent.match(/animate-spin/g)?.length).toBe(2);
+  expect(recent).not.toContain('role="status"');
+  expect(text(recent)).toContain("self.t99 · Building");
+  expect(text(recent)).toContain("self.t100 · Verifying");
+});

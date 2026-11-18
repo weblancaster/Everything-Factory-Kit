@@ -91,6 +91,9 @@
   --leading-body: var(--leading-body);
   --tracking-tight: var(--tracking-tight);
 
+  /* Layout: Overview main | Needs-you column. Side = 0.85 x the old 2/5 track (34%). */
+  --grid-template-columns-overview: minmax(0, 33fr) minmax(0, 17fr);
+
   /* Radius / shadow */
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);

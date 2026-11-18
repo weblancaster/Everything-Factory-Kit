@@ -52,3 +52,15 @@ test("empty stage, loading, unknown stage", () => {
   expect(html(<BoardView loading stage="queued" onBack={() => {}} />)).toContain('aria-busy="true"');
   expect(text(html(<BoardView data={FULL} stage={null} onBack={() => {}} />))).toContain("Unknown stage");
 });
+
+test("owner feedback: running board items show aria-hidden spinner + status text", () => {
+  for (const stage of ["building", "verifying"] as const) {
+    const out = html(<BoardView data={FULL} stage={stage} onBack={() => {}} />);
+    const list = out.match(/<ul data-board-items[\s\S]*?<\/ul>/)![0];
+    const n = FULL.stages.find((s) => s.id === stage)!.items.length;
+    expect(list.match(/animate-spin motion-reduce:animate-pulse/g)?.length).toBe(n);
+    expect(list).not.toContain('role="status"');
+    expect(text(list)).toContain(stage === "building" ? "Building" : "Verifying");
+  }
+  expect(html(<BoardView data={FULL} stage="queued" onBack={() => {}} />)).not.toContain("animate-spin");
+});

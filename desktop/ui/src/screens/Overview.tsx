@@ -95,7 +95,7 @@ function Metrics({ data, loading }: { data?: Overview; loading?: boolean }) {
   const m = data?.metrics;
   const none: (number | null)[] = [];
   return (
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <MetricChart label="In flight" tone="running" unit="tasks" loading={loading} value={m?.in_flight ?? null} series={m?.series.in_flight ?? none} delta={m?.deltas.in_flight ?? null} />
       <MetricChart label="Released (7d)" tone="ok" loading={loading} value={m?.released_window ?? null} series={m?.series.released ?? none} delta={m?.deltas.released ?? null} />
       <MetricChart label="Pass rate" tone="accent-2" unit="%" deltaUnit=" pt" fractionDigits={1} loading={loading} value={m?.pass_rate ?? null} series={m?.series.pass_rate ?? none} delta={m?.deltas.pass_rate ?? null} />
@@ -211,11 +211,11 @@ export function OverviewView(p: OverviewViewProps) {
           />
         </Panel>
       ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-5">
-          <div className="flex min-w-0 flex-col gap-6 lg:col-span-3">
+        <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-overview">
+          <div className="flex min-w-0 flex-col gap-6">
             <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} />
           </div>
-          <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">
+          <div className="flex min-w-0 flex-col gap-6">
             {data && <NeedsYou data={data} />}
             {data && !data.daemon.installed && (
               <Panel title="Daemon" badge={<Badge tone="warn" dot>Not installed</Badge>}>
