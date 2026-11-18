@@ -10,7 +10,7 @@ import type { StageTone } from "@/components/ds/StageRow";
 import { Spinner } from "@/components/ds/Spinner";
 import { isRunning } from "@/components/ds/StageRow";
 import { cn } from "@/lib/utils";
-import { drawerSnapshot, keepSelection, nextTab, stageItems, type DrawerSnapshot } from "./overviewLayout";
+import { drawerSnapshot, keepSelection, minutesDelta, minutesPerTask, minutesSeries, nextTab, stageItems, type DrawerSnapshot } from "./overviewLayout";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import { ItemActions, type ActionsCtx } from "./NeedsYouActions";
@@ -114,7 +114,7 @@ function Metrics({ data, loading }: { data?: Overview; loading?: boolean }) {
       <MetricChart label="In flight" tone="running" unit="tasks" loading={loading} value={m?.in_flight ?? null} series={m?.series.in_flight ?? none} delta={m?.deltas.in_flight ?? null} />
       <MetricChart label="Released (7d)" tone="ok" loading={loading} value={m?.released_window ?? null} series={m?.series.released ?? none} delta={m?.deltas.released ?? null} />
       <MetricChart label="Pass rate" tone="accent-2" unit="%" deltaUnit=" pt" fractionDigits={1} loading={loading} value={m?.pass_rate ?? null} series={m?.series.pass_rate ?? none} delta={m?.deltas.pass_rate ?? null} />
-      <MetricChart label="Throughput" tone="accent" unit="/h" fractionDigits={1} loading={loading} value={m?.throughput_per_hour ?? null} series={m?.series.throughput ?? none} delta={m?.deltas.throughput ?? null} />
+      <MetricChart label="Time per task" tone="accent" unit="min / task" deltaUnit=" min" loading={loading} value={minutesPerTask(m?.throughput_per_hour)} series={m ? minutesSeries(m.series.throughput) : none} delta={m ? minutesDelta(m.throughput_per_hour, m.deltas.throughput) : null} />
     </div>
   );
 }
@@ -144,30 +144,35 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
         </ol>
       ) : data && stage ? (
         <>
-          <div role="tablist" aria-label="Pipeline stages" className="flex gap-1">
-            {data.stages.map((s, i) => {
-              const on = s.id === current;
-              const meta = STAGE_META[s.id];
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  role="tab"
-                  id={`stage-tab-${s.id}`}
-                  data-stage={s.id}
-                  aria-selected={on}
-                  aria-controls="stage-panel"
-                  aria-label={`${meta.label}, ${items(s.count)}`}
-                  tabIndex={on ? 0 : -1}
-                  onClick={() => select(s.id)}
-                  onKeyDown={(e) => onKey(e, i)}
-                  className={cn("flex min-w-0 flex-auto flex-col items-center rounded-pill px-1 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-focus", TAB_TONE[meta.tone], on ? "outline-2 outline-ink" : "hover:brightness-95")}
-                >
-                  <span className={cn("flex items-center gap-1 text-body leading-tight font-semibold tabular-nums", TAB_INK[meta.tone])}>{meta.tone === "running" && s.count > 0 && <Spinner size="sm" decorative />}<span data-count>{fmtCount(s.count)}</span></span>
-                  <span className="max-w-full truncate text-caption tracking-tight whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
-                </button>
-              );
-            })}
+          <div className="relative">
+            <div aria-hidden="true" data-pipeline-track className="pipeline-track absolute inset-x-5 top-5 h-0.5 -translate-y-1/2" />
+            <div role="tablist" aria-label="Pipeline stages" className="relative flex justify-between gap-1">
+              {data.stages.map((s, i) => {
+                const on = s.id === current;
+                const meta = STAGE_META[s.id];
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    id={`stage-tab-${s.id}`}
+                    data-stage={s.id}
+                    aria-selected={on}
+                    aria-controls="stage-panel"
+                    aria-label={`${meta.label}, ${items(s.count)}`}
+                    tabIndex={on ? 0 : -1}
+                    onClick={() => select(s.id)}
+                    onKeyDown={(e) => onKey(e, i)}
+                    className="flex min-w-0 flex-1 flex-col items-center gap-1 rounded-md bg-transparent focus-visible:outline-2 focus-visible:outline-focus"
+                  >
+                    <span className={cn("flex size-10 items-center justify-center rounded-pill text-body leading-tight font-semibold tabular-nums transition-colors duration-150", TAB_TONE[meta.tone], TAB_INK[meta.tone], on ? "ring-2 ring-ink" : "hover:brightness-95", meta.tone === "running" && s.count > 0 && "pipeline-glow")}>
+                      <span data-count>{fmtCount(s.count)}</span>
+                    </span>
+                    <span className="max-w-full truncate text-caption tracking-tight whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <StagePanel data={data} stage={stage} onSelectStage={onSelectStage} />
         </>
@@ -181,7 +186,7 @@ function StagePanel({ data, stage, onSelectStage }: { data: Overview; stage: Ove
   const { shown, more } = stageItems(stage);
   return (
     <div role="tabpanel" id="stage-panel" aria-labelledby={`stage-tab-${stage.id}`} className="flex min-w-0 flex-col gap-2">
-      <p className="m-0 text-label text-ink-2">{`${meta.label} · ${items(stage.count)}`}</p>
+      <p className="m-0 text-label text-ink-2">{`${meta.label} · ${items(stage.count)} · newest first`}</p>
       {shown.length === 0 ? (
         <p className="m-0 text-body text-ink-2">{`Nothing in ${meta.label}.`}</p>
       ) : (
@@ -193,7 +198,8 @@ function StagePanel({ data, stage, onSelectStage }: { data: Overview; stage: Ove
               <ListRow
                 key={it.id}
                 title={it.title || it.id}
-                subtitle={when ? `${id} · ${when}` : id}
+                subtitle={id}
+                trailing={when ? <span data-when className="text-caption whitespace-nowrap text-ink-2">{when}</span> : undefined}
                 media={isRunning(it.status) ? <Spinner size="sm" decorative /> : <FileText aria-hidden="true" className="stroke-icon size-4" />}
               />
             );

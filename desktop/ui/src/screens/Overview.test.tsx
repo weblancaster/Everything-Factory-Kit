@@ -3,7 +3,7 @@ import { renderToStaticMarkup as html } from "react-dom/server";
 import { OverviewView, STAGE_META, ago, recentStatus } from "./Overview";
 import { FactoryNav } from "./OverviewScreen";
 import { previewRows } from "./factories.fixtures";
-import { defaultStage, keepSelection, nextTab, stageItems } from "./overviewLayout";
+import { minutesPerTask, defaultStage, keepSelection, nextTab, stageItems } from "./overviewLayout";
 import { EMPTY, FULL, LONG_UNICODE, PARTIAL } from "./overview.fixtures";
 import { pickFactory, previewProps } from "./OverviewScreen";
 import { previewStateFor } from "../App";
@@ -17,12 +17,12 @@ test("numbers match the payload: stage counts and metric values (AC-13)", () => 
   expect(out).toMatch(/data-metric-chart="In flight"[\s\S]*?data-value[^>]*>17<span[^>]*> tasks</);
   expect(out).toMatch(/data-metric-chart="Released \(7d\)"[\s\S]*?data-value[^>]*>15</);
   expect(out).toMatch(/data-metric-chart="Pass rate"[\s\S]*?data-value[^>]*>92<span[^>]*>\.4 %</);
-  expect(out).toMatch(/data-metric-chart="Throughput"[\s\S]*?data-value[^>]*>0<span[^>]*>\.6\/h</);
+  expect(out).toMatch(/data-metric-chart="Time per task"[\s\S]*?data-value[^>]*>100<span[^>]*> min \/ task</);
   // deltas from metrics.deltas, never recomputed
   expect(out).toContain("+5 7d");
   expect(out).toContain("+1 7d");
   expect(out).toContain("+4.4 pt 7d");
-  expect(out).toContain("+0.5 7d");
+  expect(out).toContain("\u2212500 min 7d");
   // no off-path chips in the pipeline card
   expect(out).not.toContain("data-off-path");
   expect(out).not.toContain('aria-label="Retrying');
@@ -38,7 +38,7 @@ test("metric charts sit outside the Recent tasks card, each in its own card", ()
 
 test("stage tabs keep their stage tone colours", () => {
   const out = html(<OverviewView data={FULL} />);
-  const tab = (id: string) => out.match(new RegExp(`<button[^>]*data-stage="${id}"[^>]*>`))![0];
+  const tab = (id: string) => out.match(new RegExp(`<button[^>]*data-stage="${id}"[^>]*><span[^>]*>`))![0];
   expect(tab("building")).toContain("bg-running-fill");
   expect(tab("verifying")).toContain("bg-running-fill");
   expect(tab("released")).toContain("bg-ok-fill");
@@ -99,7 +99,7 @@ test("stale keeps data and shows badge (AC-12)", () => {
   const t = text(html(<OverviewView data={FULL} stale staleMinutes={3} />));
   expect(t).toContain("Stale · updated 3 min ago");
   expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).toContain("Stale · updated just now");
-  expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).not.toContain("0 min");
+  expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).not.toContain("updated 0 min");
   expect(t).toContain("Pipeline");
 });
 
@@ -131,7 +131,7 @@ test("partial: null metrics, gaps, huge counts, long unicode title (AC-12)", () 
   expect(out).toContain(`title="${LONG_UNICODE}"`);
   expect(text(out)).toContain("#123456");
   // pass-rate delta null → no delta label on that card
-  const pass = out.slice(out.indexOf('data-metric-chart="Pass rate"'), out.indexOf('data-metric-chart="Throughput"'));
+  const pass = out.slice(out.indexOf('data-metric-chart="Pass rate"'), out.indexOf('data-metric-chart="Time per task"'));
   expect(pass).not.toContain("data-delta");
 });
 
@@ -243,9 +243,9 @@ test("AC-4: one tablist of 6 tabs, counts match, accessible names, default selec
 test("AC-5: selected stage shows items, Open board only when more, Nothing in <stage> when empty", () => {
   const q = html(<OverviewView data={FULL} selected="queued" onSelectStage={() => {}} />);
   const panel = q.match(/<div role="tabpanel"[\s\S]*?<\/div><\/div>|<div role="tabpanel"[\s\S]*$/)![0];
-  expect(text(panel)).toContain("Queued · 6 items");
+  expect(text(panel)).toContain("Queued · 6 items · newest first");
   expect(text(panel)).toContain("Sidecar health check");
-  expect(text(panel)).toContain("self.t110 · 3 h ago");
+  expect(text(panel)).toContain("self.t110 3 h ago");
   expect(text(panel)).toContain("Showing 3 of 6 · Open board");
   const p = html(<OverviewView data={FULL} selected="passed" />);
   expect(text(p)).toContain("Showing 1 of 6");
@@ -308,4 +308,32 @@ test("AC-3: breadcrumb link then switcher; no back button or factory-name line",
   expect(out).not.toMatch(/<button[^>]*>[^<]*(<svg[\s\S]*?<\/svg>)?\s*All factories/);
   expect(out).not.toContain("my-factory");
   expect(out.indexOf("Breadcrumb")).toBeLessThan(out.indexOf("<h1"));
+});
+
+test("AC-7: minutesPerTask and the Time per task card", () => {
+  expect(minutesPerTask(0.4)).toBe(150);
+  expect(minutesPerTask(0)).toBeNull();
+  expect(minutesPerTask(null)).toBeNull();
+  const out = html(<OverviewView data={EMPTY} />);
+  expect(out).toContain('data-metric-chart="Time per task"');
+  expect(out).toContain("Time per task: no data");
+  expect(text(html(<OverviewView data={FULL} />))).toContain("min / task");
+});
+
+test("AC-2: rows keep payload order with a trailing relative time", () => {
+  const out = html(<OverviewView data={FULL} selected="queued" />);
+  expect(out.match(/data-when/g)?.length).toBe(3);
+  expect(out).toContain(">3 h ago<");
+});
+
+test("AC-6: six nodes in one tablist with a track; ring on selected; reduced-motion CSS", async () => {
+  const out = html(<OverviewView data={FULL} selected="building" />);
+  expect(out.match(/role="tablist"/g)?.length).toBe(1);
+  expect(out).toContain("data-pipeline-track");
+  expect(out.match(/role="tab"/g)?.length).toBe(6);
+  expect(out.match(/ring-2 ring-ink/g)?.length).toBe(1);
+  expect(out).toMatch(/data-stage="building"[\s\S]*?bg-running-fill/);
+  expect(out).toMatch(/data-stage="released"[\s\S]*?bg-ok-fill/);
+  const css = await Bun.file(new URL("../styles.css", import.meta.url)).text();
+  expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.pipeline-track[^}]*\.pipeline-glow[^}]*animation: none/);
 });
