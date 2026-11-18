@@ -241,6 +241,11 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["release"], ids: 1, flags: &[], approval: false, id_prefix: None },
     ActionSpec { words: &["task", "show"], ids: 1, flags: &[], approval: false, id_prefix: None },
     ActionSpec { words: &["task", "log"], ids: 1, flags: &[("--run", Val::Id, false)], approval: false, id_prefix: None },
+    // Daemon and worker controls. `--efk-bin` (install) and `--effective` (config show) are added in Rust.
+    ActionSpec { words: &["daemon", "status"], ids: 0, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["daemon", "uninstall"], ids: 0, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["config", "show"], ids: 0, flags: &[], approval: false, id_prefix: None },
 ];
 
 pub const MAX_REASON_CHARS: usize = 500;
@@ -316,6 +321,14 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String]) -> Result
     args.extend(spec.words.iter().map(|w| w.to_string()));
     args.extend(ids.iter().cloned());
     args.extend(out_flags);
+    if spec.words == ["daemon", "install"] {
+        // The service runs the installed efk, never a UI-supplied path.
+        args.push("--efk-bin".to_string());
+        args.push(installed_efk.display().to_string());
+    }
+    if spec.words == ["config", "show"] {
+        args.push("--effective".to_string());
+    }
     if spec.approval {
         args.push("--via".to_string());
         args.push("app".to_string());
@@ -327,6 +340,9 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String]) -> Result
 
 /// Read-only verbs print one JSON object per line (empty stdout = nothing); the rest print one object.
 pub fn parse_action_output(argv: &[String], stdout: &str) -> Result<Value, ApiError> {
+    if argv.get(..2) == Some(&["config".to_string(), "show".to_string()][..]) {
+        return parse_effective_limits(stdout);
+    }
     let many = matches!(argv.first().map(String::as_str), Some("pending")) || argv.get(..2) == Some(&["config".to_string(), "diff".to_string()][..]);
     if !many {
         return parse_json_stdout(stdout);
@@ -336,6 +352,24 @@ pub fn parse_action_output(argv: &[String], stdout: &str) -> Result<Value, ApiEr
         rows.push(parse_json_stdout(line)?);
     }
     Ok(Value::Array(rows))
+}
+
+/// `config show --effective` prints YAML; only `limits.max_workers` is read, as
+/// `{"limits":{"max_workers":N}}` (no YAML dependency: the key is a 4-space-indented scalar).
+pub fn parse_effective_limits(stdout: &str) -> Result<Value, ApiError> {
+    let mut in_limits = false;
+    for line in stdout.lines() {
+        if !line.starts_with(' ') && !line.trim().is_empty() {
+            in_limits = line.trim_end() == "limits:";
+        } else if in_limits {
+            if let Some(v) = line.trim().strip_prefix("max_workers:") {
+                if let Ok(n) = v.trim().parse::<u32>() {
+                    return Ok(serde_json::json!({ "limits": { "max_workers": n } }));
+                }
+            }
+        }
+    }
+    Err(ApiError::new("PARSE_FAILED", "limits.max_workers not found in the effective config"))
 }
 
 pub fn build_daemon_install(installed_efk: &Path, root: &str) -> CommandSpec {
@@ -1207,6 +1241,36 @@ mod tests {
             assert!(argv.windows(2).any(|w| w == ["--via", "app"]));
             assert!(!argv.iter().any(|a| a == "--quote"));
         }
+    }
+
+    #[test]
+    fn factory_actions_allowlist_is_exactly_the_new_verbs() {
+        let dir = "/tmp/r/.factory";
+        assert_eq!(argv_of(&["daemon", "status"]), ["/bin/efk", "daemon", "status", "--dir", dir]);
+        assert_eq!(argv_of(&["daemon", "uninstall"]), ["/bin/efk", "daemon", "uninstall", "--dir", dir]);
+        assert_eq!(
+            argv_of(&["daemon", "install"]),
+            ["/bin/efk", "daemon", "install", "--efk-bin", "/bin/efk", "--dir", dir]
+        );
+        assert_eq!(argv_of(&["config", "show"]), ["/bin/efk", "config", "show", "--effective", "--dir", dir]);
+        // The UI cannot choose the binary, widen config show, or set values.
+        assert!(act(&["daemon", "install", "--efk-bin", "/tmp/evil"]).is_err());
+        assert!(act(&["config", "show", "--set", "limits.max_workers=9"]).is_err());
+        assert!(act(&["config", "show", "--config", "/etc/x"]).is_err());
+        assert!(act(&["daemon", "status", "--dir", "/x"]).is_err());
+        assert!(act(&["daemon", "uninstall", "x"]).is_err());
+        assert!(act(&["daemon"]).is_err());
+        assert!(act(&["daemon", "--once"]).is_err());
+        assert!(act(&["config", "set"]).is_err());
+    }
+
+    #[test]
+    fn effective_config_yields_max_workers_only() {
+        let yaml = "name: s\nlimits:\n    max_concurrent_gates: 1\n    max_workers: 3\nother:\n    max_workers: 9\n";
+        assert_eq!(parse_effective_limits(yaml).expect("ok")["limits"]["max_workers"], 3);
+        assert_eq!(parse_effective_limits("other:\n    max_workers: 9\n").unwrap_err().code, "PARSE_FAILED");
+        let argv: Vec<String> = ["config", "show"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(parse_action_output(&argv, yaml).expect("ok")["limits"]["max_workers"], 3);
     }
 
     #[test]
