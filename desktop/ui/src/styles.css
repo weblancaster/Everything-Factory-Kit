@@ -152,3 +152,30 @@
 @utility stroke-icon {
   stroke-width: var(--stroke-icon);
 }
+
+/* Pipeline flow: dashes travel left to right along the track; running stages glow. */
+@keyframes pipeline-flow {
+  from { background-position: 0 0; }
+  to { background-position: 16px 0; }
+}
+
+@keyframes pipeline-glow {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 6px var(--running-fill); }
+}
+
+.pipeline-track {
+  background-image: repeating-linear-gradient(90deg, var(--line-strong) 0 8px, transparent 8px 16px);
+  animation: pipeline-flow 1.1s linear infinite;
+}
+
+.pipeline-glow {
+  animation: pipeline-glow 1.6s var(--ease-in-out) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pipeline-track,
+  .pipeline-glow {
+    animation: none;
+  }
+}

@@ -38,3 +38,17 @@ export type DrawerSnapshot = { id: string; title: string; planId: string; pr: nu
 export function drawerSnapshot(row: OverviewRecent): DrawerSnapshot {
   return { id: row.id, title: row.title, planId: row.plan_id, pr: row.pr, status: row.status };
 }
+
+/** Minutes per task from tasks/hour; null when there is no throughput. */
+export function minutesPerTask(perHour: number | null | undefined): number | null {
+  return perHour && Number.isFinite(perHour) && perHour > 0 ? Math.round(60 / perHour) : null;
+}
+
+export const minutesSeries = (perHour: number[]): (number | null)[] => perHour.map(minutesPerTask);
+
+/** Change in minutes per task over the window (negative = faster); null when either end has no throughput. */
+export function minutesDelta(perHour: number, deltaPerHour: number): number | null {
+  const now = minutesPerTask(perHour);
+  const before = minutesPerTask(perHour - deltaPerHour);
+  return now === null || before === null ? null : now - before;
+}
