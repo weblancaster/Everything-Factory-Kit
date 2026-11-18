@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"html"
 	htmltmpl "html/template"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"text/template"
@@ -59,7 +61,17 @@ StandardError=append:{{.Log}}
 WantedBy=default.target
 `
 
-type serviceSpec struct{ Label, Bin, Dir, Root, Path, Log, File string }
+type serviceSpec struct {
+	Label, Bin, Dir, Root, Path, Log, File string
+	// Legacy lists older service files for this same factory (pre per-factory naming):
+	// Bun-era io.everythingfactory.<id> and folder-only dev.efk.daemon.<slug>.
+	Legacy []legacyService `json:"-"`
+}
+
+type legacyService struct {
+	Label string `json:"label"`
+	File  string `json:"file"`
+}
 
 // daemonService implements `efk daemon install|uninstall|status`: a per-user launchd agent
 // (macOS) or systemd --user unit (Linux) running `efk daemon` in this repo, as the current user
@@ -93,7 +105,7 @@ func daemonService(args []string, out, errw io.Writer) error {
 		_, err := os.Stat(sp.File)
 		running := lock.Held(filepath.Join(sp.Dir, "locks", "daemon.lock"))
 		return writeJSON(out, map[string]any{"installed": err == nil, "file": sp.File, "label": sp.Label,
-			"running": running, "service": map[string]any{"installed": err == nil}})
+			"running": running, "service": map[string]any{"installed": err == nil}, "legacy": sp.Legacy})
 	case "uninstall":
 		if err := stopService(sp); err != nil {
 			return err
@@ -136,11 +148,18 @@ func daemonService(args []string, out, errw io.Writer) error {
 	if err != nil {
 		return efkerr.New("SERVICE_FAILED", err.Error())
 	}
+	// Migrate only once the new service loaded (a failed load keeps the old one): stop and
+	// remove older services for this factory; the new daemon takes the lock once they exit.
+	for _, l := range sp.Legacy {
+		if err := stopUnit(l.Label, l.File); err != nil {
+			return efkerr.New("SERVICE_FAILED", "remove legacy service "+l.File+": "+err.Error())
+		}
+	}
 	// Register only after the service loaded, so a failure leaves no ghost entry.
 	if _, err := registry.Upsert(sp.Root); err != nil {
 		return err
 	}
-	return writeJSON(out, map[string]any{"installed": sp.File, "label": sp.Label, "log": sp.Log})
+	return writeJSON(out, map[string]any{"installed": sp.File, "label": sp.Label, "log": sp.Log, "migrated": sp.Legacy})
 }
 
 // repoRoot is the repo a factory dir belongs to: its parent (<repo>/.factory), never the process
@@ -173,24 +192,93 @@ func serviceFor(dir, root string) (serviceSpec, error) {
 		return sp, err
 	}
 	sp.Root, sp.Path, sp.Log = root, os.Getenv("PATH"), filepath.Join(sp.Dir, "daemon.log")
-	sp.Label = "dev.efk.daemon." + plan.Slug(filepath.Base(root))
+	// The label carries the registry id's hash so same-named folders get distinct services.
+	real := root
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		real = r
+	}
+	id := registry.IDFor(real)
+	slug := "dev.efk.daemon." + plan.Slug(filepath.Base(root))
+	sp.Label = slug + "-" + strings.TrimPrefix(id, "efk-")
+	svcDir, ext := filepath.Join(home, ".config", "systemd", "user"), ".service"
 	if serviceOS == "darwin" {
-		sp.File = filepath.Join(home, "Library", "LaunchAgents", sp.Label+".plist")
-	} else {
-		sp.File = filepath.Join(home, ".config", "systemd", "user", sp.Label+".service")
+		svcDir, ext = filepath.Join(home, "Library", "LaunchAgents"), ".plist"
+	}
+	sp.File = filepath.Join(svcDir, sp.Label+ext)
+	sp.Legacy = []legacyService{}
+	if f := filepath.Join(svcDir, "io.everythingfactory."+id+ext); fileExists(f) {
+		sp.Legacy = append(sp.Legacy, legacyService{"io.everythingfactory." + id, f})
+	}
+	// The folder-only name may belong to another same-named repo: claim it only if it runs this dir.
+	if f := filepath.Join(svcDir, slug+ext); fileExists(f) && legacyOwns(f, sp.Dir) {
+		sp.Legacy = append(sp.Legacy, legacyService{slug, f})
 	}
 	return sp, nil
 }
 
-// stopService unloads/disables the per-user service and removes its file. Missing file is fine.
-func stopService(sp serviceSpec) error {
-	if serviceOS == "darwin" {
-		_ = serviceRunner("launchctl", "unload", sp.File)
-	} else {
-		_ = serviceRunner("systemctl", "--user", "disable", "--now", sp.Label+".service")
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// legacyOwns reports whether a service file runs `efk daemon --dir <this factory dir>`: the exact
+// --dir value (plist <string> or systemd ExecStart arg) compared after unescaping and resolving
+// symlinks, so /x/api never claims /x/api-old's service.
+func legacyOwns(file, dir string) bool {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return false
 	}
-	if err := os.Remove(sp.File); err != nil && !os.IsNotExist(err) {
+	m := legacyDirRe.FindSubmatch(b)
+	if m == nil {
+		return false
+	}
+	got := string(m[1])
+	if got == "" {
+		got = string(m[2])
+	}
+	return canonical(html.UnescapeString(got)) == canonical(dir)
+}
+
+var legacyDirRe = regexp.MustCompile(`<string>--dir</string>\s*<string>([^<]*)</string>|daemon --dir (\S+)`)
+
+func canonical(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		p = a
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+// stopService unloads/disables the per-user service and removes its file. Missing file is fine.
+// Legacy services for the same factory are removed too.
+func stopService(sp serviceSpec) error {
+	for _, l := range sp.Legacy {
+		if err := stopUnit(l.Label, l.File); err != nil {
+			return err
+		}
+	}
+	return stopUnit(sp.Label, sp.File)
+}
+
+func stopUnit(label, file string) error {
+	if serviceOS == "darwin" {
+		_ = serviceRunner("launchctl", "unload", file)
+	} else {
+		_ = serviceRunner("systemctl", "--user", "disable", "--now", label+".service")
+	}
+	if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	return nil
+}
+
+// installedFile is the first present service file for this factory (current, else legacy), or "".
+func (sp serviceSpec) installedFile() string {
+	if fileExists(sp.File) {
+		return sp.File
+	}
+	if len(sp.Legacy) > 0 {
+		return sp.Legacy[0].File
+	}
+	return ""
 }

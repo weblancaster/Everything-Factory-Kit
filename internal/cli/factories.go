@@ -65,8 +65,8 @@ func Factories(args []string, out, errw io.Writer) error {
 		return err
 	}
 	if sp, err := serviceFor(filepath.Join(e.Root, ".factory"), e.Root); err == nil {
-		if _, err := os.Stat(sp.File); err == nil {
-			return efkerr.New("DAEMON_INSTALLED", "factory "+id+" still has an installed daemon service ("+sp.File+")")
+		if f := sp.installedFile(); f != "" {
+			return efkerr.New("DAEMON_INSTALLED", "factory "+id+" still has an installed daemon service ("+f+")")
 		}
 	}
 	if _, err := registry.Forget(id); err != nil {
