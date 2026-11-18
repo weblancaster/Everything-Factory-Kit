@@ -266,7 +266,7 @@ func (a *acc) add(it Item, at time.Time, has bool, isTask bool) {
 	a.entries = append(a.entries, entry{it, at, has})
 }
 
-// bucket sorts oldest-since first (null last, then id) and caps the display sample; the counts stay full.
+// bucket sorts newest-since first (null last, then id) and caps the display sample; the counts stay full.
 func (a *acc) bucket(title func(string) string) Bucket {
 	sort.Slice(a.entries, func(i, j int) bool {
 		x, y := a.entries[i], a.entries[j]
@@ -274,7 +274,7 @@ func (a *acc) bucket(title func(string) string) Bucket {
 			return x.has
 		}
 		if x.has && !x.at.Equal(y.at) {
-			return x.at.Before(y.at)
+			return x.at.After(y.at)
 		}
 		return x.it.ID < y.it.ID
 	})
