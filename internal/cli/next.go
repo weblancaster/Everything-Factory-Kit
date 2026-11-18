@@ -122,6 +122,9 @@ func Next(reg *effect.Registry) VerbFunc {
 				return err
 			}
 			desc = taskDescription(tx.Board, e.blobs(), task)
+			if task.Stage == "PLAN_REVIEW" {
+				desc = reviewCapsuleText(tx.Board, e.blobs(), task, filepath.Join(artDir, "review.json"), dir)
+			}
 			kitIDs = installedKit(tx.Board)
 			roleBody = liveRoleBody(tx.Board, e.blobs(), *role)
 			d.TaskID, d.RunID, d.WorkerTokenSHA256, d.Workspace = task.TaskID, runID, tokSHA, root

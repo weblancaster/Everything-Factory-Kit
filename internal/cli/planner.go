@@ -171,7 +171,7 @@ func failPlan(e *cfgEnv, t *board.Task, code, msg string) (map[string]any, error
 	defer func() { _ = s.Close(ctx) }()
 	ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
 	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
-		_, err := tx.Emit("verified_fail", eventlog.RunData{TaskRef: ref, ErrorCode: code})
+		_, err := tx.Emit("verified_fail", eventlog.RunData{TaskRef: ref, ErrorCode: code, Message: msg})
 		return err
 	})
 	if err != nil {
