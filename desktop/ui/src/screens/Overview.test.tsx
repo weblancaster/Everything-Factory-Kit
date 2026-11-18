@@ -1,0 +1,132 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup as html } from "react-dom/server";
+import { OverviewView, STAGE_META, ago, recentStatus } from "./Overview";
+import { EMPTY, FULL, LONG_UNICODE, PARTIAL } from "./overview.fixtures";
+import { pickFactory, previewProps } from "./OverviewScreen";
+import { previewStateFor } from "../App";
+
+const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const stageCount = (out: string, id: string) => out.match(new RegExp(`data-stage="${id}"[\\s\\S]*?data-count[^>]*>([^<]*)<`))?.[1];
+
+test("numbers match the payload: stage counts and metric values (AC-13)", () => {
+  const out = html(<OverviewView data={FULL} />);
+  for (const s of FULL.stages) expect(stageCount(out, s.id)).toBe(String(s.count));
+  expect(out).toMatch(/data-metric-chart="In flight"[\s\S]*?data-value[^>]*>17<span[^>]*> tasks</);
+  expect(out).toMatch(/data-metric-chart="Released \(7d\)"[\s\S]*?data-value[^>]*>15</);
+  expect(out).toMatch(/data-metric-chart="Pass rate"[\s\S]*?data-value[^>]*>92<span[^>]*>\.4 %</);
+  expect(out).toMatch(/data-metric-chart="Throughput"[\s\S]*?data-value[^>]*>0<span[^>]*>\.6 \/h</);
+  // deltas from metrics.deltas, never recomputed
+  expect(out).toContain("+5 7d");
+  expect(out).toContain("+1 7d");
+  expect(out).toContain("+4.4% 7d");
+  expect(out).toContain("+0.5 7d");
+  // off-path chips
+  expect(out).toContain('aria-label="Retrying, 1 items"');
+  expect(out).toContain('aria-label="Blocked, 0 items"');
+  expect(out).toContain('aria-label="Cancelled (7d), 2 items"');
+});
+
+test("stages render in contract order with labels; no stage bar", () => {
+  const out = html(<OverviewView data={FULL} />);
+  const ids = [...out.matchAll(/data-stage="([a-z_]+)"/g)].map((m) => m[1]);
+  expect(ids).toEqual(["planning", "queued", "building", "verifying", "passed", "released"]);
+  for (const m of Object.values(STAGE_META)) expect(text(out)).toContain(m.label);
+  expect(out).not.toContain("data-stage-bar");
+  expect(out.match(/data-metric-chart=/g)?.length).toBe(4);
+  expect(out).toContain('aria-label="Planning, 4 items"');
+});
+
+test("needs you lists items with count badge", () => {
+  const t = text(html(<OverviewView data={FULL} />));
+  expect(t).toContain("Needs you 3");
+  expect(t).toContain("feat(cli): factories --json for desktop");
+  expect(t).toContain("Approve plan billing");
+});
+
+test("recent: up to 10, PR numbers, status text, relative time", () => {
+  const many = { ...FULL, recent: [...FULL.recent, ...FULL.recent.map((r) => ({ ...r, id: r.id + "x" }))] };
+  const out = html(<OverviewView data={many} />);
+  const section = out.slice(out.indexOf('aria-label="Recent tasks"'));
+  expect(section.match(/<li /g)?.length).toBe(10);
+  expect(text(section)).toContain("#341");
+  expect(text(section)).toContain("self.t104 · Released · 4 min ago");
+  expect(text(section)).toContain("Last 10 status changes");
+});
+
+test("loading: 6 stage skeletons, 10 recent skeletons, metrics busy (AC-12)", () => {
+  const out = html(<OverviewView loading />);
+  const pipe = out.slice(0, out.indexOf('aria-label="Recent tasks"'));
+  expect(pipe.match(/data-skeleton="true" class="skeleton h-16/g)?.length).toBe(6);
+  expect(out.match(/data-skeleton="true" class="skeleton h-12/g)?.length).toBe(10);
+  expect(out.match(/aria-busy="true"/g)!.length).toBeGreaterThanOrEqual(4);
+});
+
+test("empty factory: zero rows, caption, 'No tasks yet', daemon not installed (AC-12)", () => {
+  const out = html(<OverviewView data={EMPTY} onInstallDaemon={() => {}} />);
+  const t = text(out);
+  expect(t).toContain("Nothing in the pipeline yet. Approve a plan to start.");
+  expect(t).toContain("No tasks yet");
+  expect(out.match(/No items/g)?.length).toBe(6);
+  for (const s of EMPTY.stages) expect(stageCount(out, s.id)).toBe("0");
+  expect(t).toContain("Not installed");
+  expect(t).toContain("The daemon is not installed for this factory.");
+  expect(t).toContain("Install daemon");
+  expect(out).toContain("Pass rate: no data");
+});
+
+test("stale keeps data and shows badge (AC-12)", () => {
+  const t = text(html(<OverviewView data={FULL} stale staleMinutes={3} />));
+  expect(t).toContain("Stale · updated 3 min ago");
+  expect(t).toContain("Factory pipeline");
+});
+
+test("error: efk missing and NOT_A_FACTORY with remediation; data panels hidden (AC-9, AC-12)", () => {
+  const a = text(html(<OverviewView error={{ code: "NOT_INSTALLED", message: "efk not found" }} onRetry={() => {}} />));
+  expect(a).toContain("Couldn't read the factory. NOT_INSTALLED");
+  expect(a).toContain("Install the efk CLI");
+  expect(a).toContain("Retry");
+  expect(a).not.toContain("Recent tasks");
+  const b = html(<OverviewView error={{ code: "NOT_A_FACTORY", message: "nope", remediation: "Run `efk init` in this folder." }} onRetry={() => {}} />);
+  expect(text(b)).toContain("Couldn't read the factory. NOT_A_FACTORY");
+  expect(text(b)).toContain("Run `efk init` in this folder.");
+  expect(b).toContain('role="alert"');
+  const c = text(html(<OverviewView error={{ code: "WEIRD", message: "raw message" }} />));
+  expect(c).toContain("raw message");
+});
+
+test("error after a success keeps data (stale path, not error panel)", () => {
+  const t = text(html(<OverviewView data={FULL} error={{ code: "COMMAND_FAILED", message: "x" }} stale />));
+  expect(t).not.toContain("Couldn't read the factory");
+  expect(t).toContain("Recent tasks");
+});
+
+test("partial: null metrics, gaps, huge counts, long unicode title (AC-12)", () => {
+  const out = html(<OverviewView data={PARTIAL} />);
+  expect(out).toContain("Pass rate: no data");
+  expect(out).toMatch(/data-metric-chart="In flight"[\s\S]*?data-value[^>]*>1,234,590</);
+  expect(stageCount(out, "queued")).toBe("1,234,567");
+  expect(out).toContain(`title="${LONG_UNICODE}"`);
+  expect(text(out)).toContain("#123456");
+  // pass-rate delta null → no delta label on that card
+  const pass = out.slice(out.indexOf('data-metric-chart="Pass rate"'), out.indexOf('data-metric-chart="Throughput"'));
+  expect(pass).not.toContain("data-delta");
+});
+
+test("helpers: status mapping, relative time, factory pick, preview routing", () => {
+  expect(recentStatus("released")).toEqual({ status: "ok", label: "Released" });
+  expect(recentStatus("blocked_human").label).toBe("Needs you");
+  expect(recentStatus("verified_fail").label).toBe("Retrying");
+  expect(recentStatus("weird").label).toBe("Queued");
+  const now = "2026-11-17T12:00:00Z";
+  expect(ago("2026-11-17T11:59:30Z", now)).toBe("just now");
+  expect(ago("2026-11-17T11:00:00Z", now)).toBe("1 h ago");
+  expect(ago("2026-11-15T12:00:00Z", now)).toBe("2 d ago");
+  expect(ago("2026-11-17T13:00:00Z", now)).toBe("just now");
+  expect(ago(null, now)).toBe("");
+  expect(ago("garbage", now)).toBe("");
+  expect(pickFactory([{ id: "a", name: "", valid: false, missing: false }, { id: "b", name: "B", valid: true, missing: false }])?.id).toBe("b");
+  expect(pickFactory([])).toBeNull();
+  expect(previewStateFor("#overview?state=empty")).toBe("empty");
+  expect(previewStateFor("")).toBe("full");
+  expect(previewProps("notfactory").error?.code).toBe("NOT_A_FACTORY");
+});
