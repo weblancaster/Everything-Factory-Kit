@@ -127,3 +127,34 @@ func TestRetryCapsuleSaysWhy(t *testing.T) { // AC-5
 func blobsOf() eventlog.Blobs {
 	return eventlog.Blobs{Dir: filepath.Join(".factory", "blobs", "sha256")}
 }
+
+func TestLocateReviewCanonicalWinsSameRunOnly(t *testing.T) {
+	d := t.TempDir()
+	put := func(p, s string) {
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte(s), 0o644)
+	}
+	put(filepath.Join(d, "artifacts", "r1", "review.json"), "canon")
+	put(filepath.Join(d, "runs", "r1", "artifacts", "review.json"), "fb1")
+	put(filepath.Join(d, "runs", "r1", "review.json"), "fb2")
+	put(filepath.Join(d, "runs", "r2", "review.json"), "other")
+	if raw, _, rel := locateReview(d, "r1"); string(raw) != "canon" || rel {
+		t.Fatalf("%q %v", raw, rel)
+	}
+	_ = os.Remove(filepath.Join(d, "artifacts", "r1", "review.json"))
+	if raw, _, rel := locateReview(d, "r1"); string(raw) != "fb1" || !rel {
+		t.Fatalf("%q %v", raw, rel)
+	}
+	if _, found, _ := locateReview(d, "r3"); found != "" {
+		t.Fatalf("read another run's review: %s", found)
+	}
+}
+
+func TestRetrySectionEmptyMessage(t *testing.T) {
+	if s := retrySection(&board.Task{Attempt: 1, LastError: "PLAN_REVIEW_MISSING"}); !strings.Contains(s, "Previous attempt failed: PLAN_REVIEW_MISSING\n") {
+		t.Fatal(s)
+	}
+	if s := retrySection(&board.Task{Attempt: 0, LastError: "X"}); s != "" {
+		t.Fatal(s)
+	}
+}
