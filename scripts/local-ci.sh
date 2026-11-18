@@ -45,10 +45,16 @@ run_one() { # pr-number or sha
     sha=$(git -C "$ROOT" rev-parse "$1")
   fi
   local wt="$STATE/wt-${sha:0:12}" log="$STATE/logs/${sha:0:12}.log"
-  git -C "$ROOT" fetch -q origin "$sha" 2>/dev/null || git -C "$ROOT" fetch -q origin
+  # Fork PR heads are only reachable via refs/pull/*; fetch those as a fallback.
+  git -C "$ROOT" fetch -q origin "$sha" 2>/dev/null ||
+    git -C "$ROOT" fetch -q origin '+refs/pull/*/head:refs/remotes/origin/pr/*' || true
   git -C "$ROOT" worktree remove --force "$wt" 2>/dev/null || true
-  git -C "$ROOT" worktree add -q --detach "$wt" "$sha"
-  status "$sha" pending "running on $(hostname -s)"
+  # Explicit checks: sweep calls run_one under `||`, which disables set -e here.
+  if ! git -C "$ROOT" worktree add -q --detach "$wt" "$sha"; then
+    echo "local-ci ${sha:0:7}: cannot check out commit" >&2; return 1
+  fi
+  trap 'git -C "$ROOT" worktree remove --force "$wt" 2>/dev/null; status "$sha" error "interrupted" 2>/dev/null; exit 130' INT TERM
+  status "$sha" pending "running on $(hostname -s)" || true
   local start=$SECONDS rc=0 failed=""
   : >"$log"
   for gate in lint test build docs-check e2e desktop-check; do
@@ -56,12 +62,13 @@ run_one() { # pr-number or sha
     if ! (cd "$wt" && make "$gate") >>"$log" 2>&1; then rc=1; failed="$gate"; break; fi
   done
   git -C "$ROOT" worktree remove --force "$wt" || true
+  trap - INT TERM
   local secs=$((SECONDS - start))
   if [ "$rc" = 0 ]; then
     status "$sha" success "all gates passed in ${secs}s on $(hostname -s)"
     echo "local-ci ${sha:0:7}: success (${secs}s) log=$log"
   else
-    status "$sha" failure "make $failed failed (log: $log)"
+    status "$sha" failure "make $failed failed on $(hostname -s) (log: ${log/#$HOME/~})"
     echo "local-ci ${sha:0:7}: failure at make $failed (${secs}s) log=$log"
   fi
   return "$rc"
@@ -74,7 +81,7 @@ sweep() {
     rm -rf "$lock"; mkdir "$lock"
   fi
   echo $$ >"$lock/pid"
-  trap 'rm -rf "$lock"' EXIT
+  trap "rm -rf '$lock'" EXIT
   local shas
   shas=$( { gh pr list -R "$REPO" --state open --json headRefOid -q '.[].headRefOid'
             gh api "repos/$REPO/branches/main" -q .commit.sha; } | sort -u)
