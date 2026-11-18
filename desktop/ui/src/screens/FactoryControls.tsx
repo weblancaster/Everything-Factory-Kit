@@ -89,7 +89,7 @@ function KillswitchRow({ ctx, on }: { ctx: ActionsCtx; on: boolean }) {
 /** Pure view: daemon, killswitch and (read-only) max workers. */
 export function ControlsView({ ctx, controls, loading, error }: { ctx?: ActionsCtx; controls?: Controls; loading?: boolean; error?: ActionError | null }) {
   return (
-    <Panel title="Factory controls">
+    <Panel title="Controls">
       {loading && !controls && <p role="status" className="m-0 text-body text-ink-2">Loading controls</p>}
       {error && !controls && <ErrorLine error={error} />}
       {controls && ctx && (

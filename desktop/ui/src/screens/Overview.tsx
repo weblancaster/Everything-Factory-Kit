@@ -90,7 +90,7 @@ function Header({ factoryName, data, stale, staleMinutes, nav }: Pick<OverviewVi
     {nav}
     <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
       <div className="flex min-w-0 flex-col">
-        <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Factory overview</h1>
+        <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Overview</h1>
         {factoryName && <p title={factoryName} className="m-0 truncate text-label text-ink-2">{factoryName}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
@@ -135,8 +135,7 @@ function OffPath({ data }: { data: Overview }) {
 function Pipeline({ data, loading, onSelectStage }: { data?: Overview; loading?: boolean; onSelectStage?: (id: StageId) => void }) {
   const empty = data && data.stages.every((s) => s.count === 0) && data.off_path.every((b) => b.count === 0);
   return (
-    <Panel surface="panel" title="Factory pipeline" subtitle="Every plan and task, from planning to released">
-      <Metrics data={data} loading={loading} />
+    <Panel surface="panel" title="Pipeline" subtitle="Every plan and task, from planning to released">
       {empty && <p data-empty-caption className="m-0 text-label text-ink-2">Nothing in the pipeline yet. Approve a plan to start.</p>}
       <ol aria-label="Pipeline stages" aria-busy={loading ? true : undefined} className="m-0 flex list-none flex-col gap-2 p-0">
         {loading
@@ -178,6 +177,7 @@ function Recent({ data, loading }: { data?: Overview; loading?: boolean }) {
   const recent = data?.recent.slice(0, 10) ?? [];
   return (
     <Panel title="Recent tasks" subtitle={recent.length ? `Last ${recent.length} status changes` : undefined}>
+      <Metrics data={data} loading={loading} />
       {loading ? (
         <ul aria-busy="true" className="m-0 flex flex-col gap-2 p-0">
           {Array.from({ length: 10 }, (_, i) => <li key={i} data-skeleton className="skeleton h-12 list-none rounded-md bg-panel" />)}
@@ -213,7 +213,7 @@ export function OverviewView(p: OverviewViewProps) {
     <main className="flex min-h-screen min-w-0 flex-col gap-6 bg-canvas p-6 text-ink">
       <Header factoryName={p.factoryName} data={data} stale={p.stale} staleMinutes={p.staleMinutes} nav={p.nav} />
       {failed ? (
-        <Panel title="Factory pipeline">
+        <Panel title="Pipeline">
           <EmptyState
             tone="error"
             title={`Couldn't read the factory. ${error.code}`}
@@ -224,10 +224,9 @@ export function OverviewView(p: OverviewViewProps) {
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-overview">
           <div className="flex min-w-0 flex-col gap-6">
-            <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} />
+            <Recent data={data} loading={loading && !data} />
           </div>
           <div className="flex min-w-0 flex-col gap-6">
-            {data && <NeedsYou data={data} actions={p.actions} />}
             {data && p.controls}
             {data && !p.controls && !data.daemon.installed && (
               <Panel title="Daemon" badge={<Badge tone="warn" dot>Not installed</Badge>}>
@@ -235,7 +234,8 @@ export function OverviewView(p: OverviewViewProps) {
                 {p.onInstallDaemon && <div><Button size="sm" variant="primary" onClick={p.onInstallDaemon}>Install daemon</Button></div>}
               </Panel>
             )}
-            <Recent data={data} loading={loading && !data} />
+            {data && <NeedsYou data={data} actions={p.actions} />}
+            <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} />
           </div>
         </div>
       )}
