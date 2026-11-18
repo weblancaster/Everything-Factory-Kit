@@ -192,3 +192,77 @@ func TestDaemonFetchFailedRetriesNextTick(t *testing.T) {
 		t.Fatalf("not retried: %+v\n%s", tk, buf.String())
 	}
 }
+
+// AC-T10/T19 (planner ingest): each invalid cross-plan dependency fails the planning task with
+// PLAN_INVALID and adds no plan; a stage-less producer role is accepted.
+func TestPlannerIngestDepRules(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dep  string
+		seed func(t *testing.T)
+		ok   bool
+	}{
+		"cancelled":  {"o.gone", func(t *testing.T) { queue(t, "o.gone"); cancelled(t, "o.gone") }, false},
+		"plan stage": {"ask-x.plan", func(t *testing.T) { queueRole(t, "planner", "ask-x.plan") }, false},
+		"legacy 2 bases": {"o.legacy", func(t *testing.T) {
+			releasedDep(t, "o.legacy", "")
+			reapply(t, "base_branches: [main]", "base_branches: [main, dev]")
+		}, false},
+		"stage-less role": {"o.free", func(t *testing.T) { addFreeRole(t); queueRole(t, "free", "o.free") }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plannerSetup(t, strings.ReplaceAll(plannerDepScript, "DEP", tc.dep))
+			fakeGHBin(t, `exit 0`)
+			tc.seed(t)
+			if c, out, e := run(t, nil, "ask", "add a hello file", "--id", "hello"); c != 0 {
+				t.Fatal(out, e)
+			}
+			daemonTicks(t, 2)
+			p := boardOf(t).Plans["hello"]
+			if tc.ok != (p != nil) {
+				t.Fatalf("plan added=%v, want %v; planner task %+v", p != nil, tc.ok, task(t, "ask-hello.plan"))
+			}
+			if !tc.ok && task(t, "ask-hello.plan").LastError != "PLAN_INVALID" {
+				t.Fatalf("%+v", task(t, "ask-hello.plan"))
+			}
+		})
+	}
+}
+
+// AC-T10/T19 (plan approve): approve re-checks deps against the board at approval time.
+func TestPlannerApproveRechecksDeps(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T){
+		"legacy now 2 bases": func(t *testing.T) { reapply(t, "base_branches: [main]", "base_branches: [main, dev]") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			plannerSetup(t, strings.ReplaceAll(plannerDepScript, "DEP", "o.legacy"))
+			fakeGHBin(t, `exit 0`)
+			releasedDep(t, "o.legacy", "")
+			if c, out, e := run(t, nil, "ask", "add a hello file", "--id", "hello"); c != 0 {
+				t.Fatal(out, e)
+			}
+			daemonTicks(t, 2)
+			if p := boardOf(t).Plans["hello"]; p == nil || p.Status != "draft" {
+				t.Fatalf("%+v", p)
+			}
+			change(t)
+			if c, _, e := run(t, nil, "plan", "approve", "hello", "--confirm", token(t, "plan:hello")); c == 0 || !strings.Contains(e, "PLAN_INVALID") {
+				t.Fatalf("%d %s", c, e)
+			}
+		})
+	}
+}
+
+func cancelled(t *testing.T, id string) {
+	t.Helper()
+	emitT(t, em("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id}}))
+}
+
+// addFreeRole applies a role with no stage (a producer by default).
+func addFreeRole(t *testing.T) {
+	t.Helper()
+	cfg, _ := os.ReadFile(".factory/efk.yaml")
+	_ = os.WriteFile(".factory/efk.yaml", []byte(strings.Replace(string(cfg), "roles:\n", "roles:\n  free: {command: \"true\"}\n", 1)), 0o644)
+	if c, _, e := run(t, nil, "apply", "--confirm", token(t, "config")); c != 0 {
+		t.Fatal(e)
+	}
+}

@@ -224,19 +224,26 @@ func TestNextTaskDependencyPending(t *testing.T) {
 // AC-T7: a cross-plan dependency holds the dependent until the other plan's task is released.
 func TestCrossPlanDependencyHolds(t *testing.T) {
 	workSetup(t, "")
-	queue(t, "other.a")
-	queueDep(t, "p.b", "other.a")
-	b, _ := store.Open(".factory", store.Options{}).Board(context.Background())
-	if got := oldestQueued(b, "engineer"); got == nil || got.TaskID != "other.a" {
-		t.Fatalf("%+v", got)
+	Register("next", Next(nil))
+	ref := eventlog.TaskRef{TaskID: "other.a", RunID: "r-other.a"}
+	emitT(t,
+		em("task_queued", eventlog.TaskRef{TaskID: "other.a", Role: "engineer"}),
+		em("claimed", eventlog.RunData{TaskRef: ref}),
+		em("submitted", eventlog.RunData{TaskRef: ref}),
+		em("verified_pass", eventlog.RunData{TaskRef: ref}),
+		em("task_queued", eventlog.TaskRef{TaskID: "p.b", Role: "engineer", DependsOn: []string{"other.a"}}),
+	)
+	// verified_pass is not released: next has nothing to claim and p.b stays queued.
+	_, out, _ := run(t, nil, "next", "--role", "engineer")
+	if strings.Contains(out, `"task_id":"p.b"`) || task(t, "p.b").Status != board.StatusQueued {
+		t.Fatalf("dependent claimed before release: %s", out)
 	}
-	b.Tasks["other.a"].Status = board.StatusVerifiedPass // verified is not enough
-	if got := oldestQueued(b, "engineer"); got != nil {
-		t.Fatalf("held dependent claimable: %+v", got)
-	}
-	b.Tasks["other.a"].Status = board.StatusReleased
-	if got := oldestQueued(b, "engineer"); got == nil || got.TaskID != "p.b" {
-		t.Fatalf("%+v", got)
+	emitT(t,
+		em("effect_proposed", eventlog.EffectData{EffectID: "merge-other.a", Kind: MergeKind, TaskRef: eventlog.TaskRef{TaskID: "other.a"}, Base: "main"}),
+		em("effect_executed", eventlog.EffectData{EffectID: "merge-other.a", Kind: MergeKind, TaskRef: eventlog.TaskRef{TaskID: "other.a"}}),
+	)
+	if c, out, e := run(t, nil, "next", "--role", "engineer"); c != 0 || !strings.Contains(out, `"task_id":"p.b"`) {
+		t.Fatalf("%d %s %s", c, out, e)
 	}
 }
 
@@ -277,6 +284,10 @@ func TestCancelCascadeOrderPendingAndUnblock(t *testing.T) {
 	qa := task(t, "q.a")
 	if err := cancelTask(&cfgEnv{dir: ".factory"}, &qa, "TEST"); err != nil {
 		t.Fatal(err)
+	}
+	evs = events(t)
+	if n := len(evs); n < 2 || evs[n-2].Type != "task_cancelled" || evs[n-1].Type != "blocked_human" || !strings.Contains(string(evs[n-1].Data), `"task_id":"q.b"`) {
+		t.Fatal("cancelTask: cascade is not the event right after task_cancelled")
 	}
 	if tk := task(t, "q.b"); tk.Status != board.StatusBlockedHuman || tk.LastError != "DEPENDENCY_CANCELLED" {
 		t.Fatalf("%+v", tk)
@@ -328,8 +339,8 @@ func TestPlanAddDependencyRules(t *testing.T) {
 	}
 }
 
-// AC-T10/T19 at the validator shared by add, planner ingest, approve and review PASS: a role with
-// no stage is a valid target; a legacy released dep is rejected only with several bases.
+// AC-T10/T19 unit check of validateDeps: a role with no stage is a valid target; a legacy
+// released dep is rejected only with several bases. Path coverage is in deps_cli2_test.go.
 func TestValidateDepsRules(t *testing.T) {
 	workSetup(t, "sdlc:\n  repos: [o/r]\n  base_branches: [main, dev]\n")
 	releasedDep(t, "o.legacy", "")
