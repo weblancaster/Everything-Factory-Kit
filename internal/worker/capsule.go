@@ -3,16 +3,21 @@ package worker
 import (
 	"bytes"
 	_ "embed"
+	"strings"
 	"text/template"
 )
 
 //go:embed capsule.md.tmpl
 var capsuleTmpl string
 
-var capsuleT = template.Must(template.New("capsule").Parse(capsuleTmpl))
+var capsuleT = template.Must(template.New("capsule").Funcs(template.FuncMap{"join": strings.Join}).Parse(capsuleTmpl))
 
 // CapsuleSkill is one vendored skill: Path is the absolute SKILL.md.
-type CapsuleSkill struct{ Name, Description, Path string }
+type CapsuleSkill struct {
+	Name, Description, Path string
+	// Scripts are absolute paths of the skill's third-party scripts (sorted).
+	Scripts []string
+}
 
 // Capsule is everything a worker is told for one run. Rendered to <run_dir>/capsule.md.
 type Capsule struct {

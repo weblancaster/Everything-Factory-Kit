@@ -22,7 +22,7 @@ import (
 // kit_removed; the next run wires the item's worker-side MCP server, never its kernel side.
 func Kit(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk kit list | suggest | add <id> | remove <id> | audit-skill <dir>  [--dir D]  (add mcp:<slug> --command <bin> [--arg a]...)")
+		usage := efkerr.New("USAGE", "efk kit list | suggest | add <id> | remove <id> | audit-skill <dir>  [--dir D]  (add mcp:<slug> --command <bin> [--arg a]...; add skill:<id> --accept-warnings)")
 		if len(args) == 0 {
 			return usage
 		}
@@ -32,6 +32,7 @@ func Kit(reg *effect.Registry) VerbFunc {
 		e.flags(fs)
 		var mcpArgs multi
 		command := fs.String("command", "", "MCP server command (add mcp:<slug> only)")
+		acceptWarnings := fs.Bool("accept-warnings", false, "accept skill audit warnings (add skill:<id> only)")
 		fs.Var(&mcpArgs, "arg", "MCP server argument (repeatable; add mcp:<slug> only)")
 		rest := args[1:]
 		var id string
@@ -49,6 +50,9 @@ func Kit(reg *effect.Registry) VerbFunc {
 		if given && !(args[0] == "add" && strings.HasPrefix(id, "mcp:")) {
 			return usage
 		}
+		if *acceptWarnings && !(args[0] == "add" && strings.HasPrefix(id, "skill:")) {
+			return usage
+		}
 		switch args[0] {
 		case "list":
 			return e.kitList(out)
@@ -64,7 +68,7 @@ func Kit(reg *effect.Registry) VerbFunc {
 		case "suggest":
 			return e.kitSuggest(out)
 		case "add", "remove":
-			return e.kitChange(args[0], id, *command, given, mcpArgs, out)
+			return e.kitChange(args[0], id, *command, given, mcpArgs, *acceptWarnings, out)
 		}
 		return usage
 	}
@@ -112,7 +116,7 @@ func installedKit(b board.Board) []string {
 	return ids
 }
 
-func (e *cfgEnv) kitChange(verb, id, command string, commandGiven bool, mcpArgs []string, out io.Writer) error {
+func (e *cfgEnv) kitChange(verb, id, command string, commandGiven bool, mcpArgs []string, acceptWarnings bool, out io.Writer) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot change the kit")
 	}
@@ -121,7 +125,7 @@ func (e *cfgEnv) kitChange(verb, id, command string, commandGiven bool, mcpArgs 
 		if verb == "remove" {
 			return e.kitRemoveDiscovered(id, out)
 		}
-		return e.kitAddSkill(id, out)
+		return e.kitAddSkill(id, acceptWarnings, out)
 	case strings.HasPrefix(id, "mcp:"):
 		if verb == "remove" {
 			return e.kitRemoveDiscovered(id, out)
@@ -166,6 +170,9 @@ type kitListInstalled struct {
 	Source string `json:"source"`
 	Wired  bool   `json:"wired"`
 	Note   string `json:"note,omitempty"`
+	// Warnings are the audit warnings accepted at install; Digest pins the vendored files.
+	Warnings []string `json:"warnings,omitempty"`
+	Digest   string   `json:"digest,omitempty"`
 }
 
 const mcpNote = "recorded only; not passed to workers (no tool allowlist yet)"
@@ -188,7 +195,7 @@ func (e *cfgEnv) kitList(out io.Writer) error {
 			it := b.Kit[id]
 			switch {
 			case strings.HasPrefix(id, "skill:"):
-				res = append(res, kitListInstalled{ID: id, Type: it.Type, Trust: it.Trust, Source: it.Source, Wired: true})
+				res = append(res, kitListInstalled{ID: id, Type: it.Type, Trust: it.Trust, Source: it.Source, Wired: true, Warnings: it.Warnings, Digest: it.Digest})
 			case strings.HasPrefix(id, "mcp:"):
 				res = append(res, kitListInstalled{ID: id, Type: it.Type, Trust: it.Trust, Source: it.Source, Wired: false, Note: mcpNote})
 			}

@@ -98,6 +98,16 @@ func TestSkillAuditDrops(t *testing.T) {
 	}
 }
 
+func TestSkillFencedCurlRecommended(t *testing.T) {
+	f := newFake(t)
+	f.pages["https://raw.githubusercontent.com/anthropics/skills/HEAD/skills/code-review/SKILL.md"] =
+		fixture(t, "skill_ok.md") + "\n```sh\ncurl https://example.com/x\n```\n"
+	res := Skills(context.Background(), pk("code review"), Env{Src: f})
+	if len(res.Recs) != 1 || res.Failed != 0 {
+		t.Fatalf("%+v", res)
+	}
+}
+
 func TestParseOwners(t *testing.T) {
 	got := strings.Join(parseOwners(fixture(t, "official.html")), ",")
 	if got != "anthropics,github,microsoft,vercel-labs" {

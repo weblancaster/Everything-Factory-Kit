@@ -42,7 +42,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | `board` · `runs --by model` · `sweep` | State views and stale-claim sweep. |
 | `effects [--list]` | Registered effect kinds. |
 | `discover [--json]` | After `interview done`: recommend official skills (skills.sh), official MCP servers (mcpservers.org) and catalogue items for `.factory/intent.yaml`, by deterministic keyword match (recommendations must match the repo toolchain, or a pack when no toolchain is detected); logs `kit_suggested`. Installs nothing; offline it falls back to the catalogue and lists skipped sources. |
-| `kit list \| suggest \| add <id> \| remove <id> \| audit-skill <dir>` | Tool catalogue; effect-gated tools never reach workers. `add skill:<owner>/<repo>/<skill>` vendors an audited official skill into `.factory/kit/skills/` (PRODUCE capsules list it); `add mcp:<slug> --command <bin> [--arg a]...` records an official MCP server (not passed to workers); `remove` works for both. |
+| `kit list \| suggest \| add <id> \| remove <id> \| audit-skill <dir>` | Tool catalogue; effect-gated tools never reach workers. `add skill:<owner>/<repo>/<skill>` vendors an audited official skill into `.factory/kit/skills/` (PRODUCE capsules list it). A skill with audit warnings (scripts, network or secret mentions outside code fences, 64KB-512KB size) exits `SKILL_AUDIT_WARNINGS` listing them with script sha256s until rerun with `--accept-warnings`; the install is pinned by digest and a changed or newly warned skill is dropped from capsules. `audit-skill` prints `warnings`, `scripts`, `digest`; `add mcp:<slug> --command <bin> [--arg a]...` records an official MCP server (not passed to workers); `remove` works for both. |
 | `verify-log [--log F]` | Check the event log's hash chain. |
 | `import-v2 --from <v2 .factory> --to <dir> [--dry-run]` | Migrate a TypeScript-era factory. |
 
@@ -152,7 +152,8 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `SELF_APPROVE_DISABLED` | Ask a human to approve it (`efk pending`, then `efk approve effect:<id> --confirm <token>`), or have a human enable self-approval for this kind with `efk apply`. |
 | `SERVICE_FAILED` | Check launchctl/systemctl output; run `efk daemon` in a terminal to see the error directly. |
 | `SERVICE_UNSUPPORTED` | Run `efk daemon` under your own supervisor (tmux, a service manager). |
-| `SKILL_AUDIT_FAILED` | Fix or drop the flagged files; EFK installs only skills that pass the audit. |
+| `SKILL_AUDIT_FAILED` | Fix or drop the flagged files; this code covers blockers only, which --accept-warnings cannot override. |
+| `SKILL_AUDIT_WARNINGS` | Review the listed warnings and scripts (sha256 shown), then rerun with --accept-warnings to install. |
 | `SKILL_INSTALL_FAILED` | Check the named directory is writable and not a skill you own, then rerun efk skills install --harness <id>. |
 | `STATE_VERSION_CONFLICT` | Re-read the board and retry. |
 | `TASK_NOT_CLAIMED` | The run's claim is gone (expired, requeued or already submitted); stop and let efk next start a fresh run. |

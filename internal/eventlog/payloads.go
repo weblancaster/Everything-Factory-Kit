@@ -82,6 +82,9 @@ type KitData struct {
 	Stage  string `json:"stage,omitempty"`
 	Trust  string `json:"trust,omitempty"`
 	Source string `json:"source,omitempty"`
+	// Warnings are the audit warnings the human accepted at install; Digest pins the vendored files.
+	Warnings []string `json:"warnings,omitempty"`
+	Digest   string   `json:"digest,omitempty"`
 }
 
 type CandidateData struct {

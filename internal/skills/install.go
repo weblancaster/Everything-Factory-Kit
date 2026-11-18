@@ -128,8 +128,8 @@ func installOne(name, dst string) error {
 	if err != nil {
 		return err
 	}
-	if a := kit.AuditSkill(sub); !a.Pass {
-		return efkerr.New("SKILL_AUDIT_FAILED", name+": "+strings.Join(a.Reasons, "; "))
+	if err := auditShipped(name, sub); err != nil {
+		return err
 	}
 	if _, err := os.Stat(dst); err == nil {
 		if _, err := os.Stat(filepath.Join(dst, marker)); err != nil {
@@ -159,4 +159,13 @@ func installOne(name, dst string) error {
 		return err
 	}
 	return os.RemoveAll(old)
+}
+
+// auditShipped requires a shipped skill to pass with no warnings.
+func auditShipped(name string, fsys fs.FS) error {
+	a := kit.AuditSkill(fsys)
+	if a.Pass && len(a.Warnings) == 0 {
+		return nil
+	}
+	return efkerr.New("SKILL_AUDIT_FAILED", name+": "+strings.Join(append(append([]string(nil), a.Reasons...), a.Warnings...), "; "))
 }

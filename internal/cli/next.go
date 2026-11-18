@@ -348,6 +348,15 @@ func installedSkills(e *cfgEnv, kitIDs []string, stage, runDir string) []worker.
 		return nil
 	}
 	var out []worker.CapsuleSkill
+	installed := map[string]*board.KitItem{}
+	{
+		ctx := context.Background()
+		s := e.store()
+		if b, err := s.Board(ctx); err == nil {
+			installed = b.Kit
+		}
+		_ = s.Close(ctx)
+	}
 	for _, id := range kitIDs {
 		key, ok := skillKeyOf(id)
 		if !ok {
@@ -355,14 +364,31 @@ func installedSkills(e *cfgEnv, kitIDs []string, stage, runDir string) []worker.
 		}
 		d := filepath.Join(e.skillsRoot(), key)
 		a := kit.AuditSkill(os.DirFS(d))
-		if !a.Pass {
+		var item board.KitItem
+		if it := installed[id]; it != nil {
+			item = *it
+		}
+		reason := ""
+		switch {
+		case !a.Pass:
+			reason = strings.Join(a.Reasons, "; ")
+		case !subsetOf(a.Warnings, item.Warnings):
+			reason = "new audit warnings"
+		case item.Digest != "" && item.Digest != a.Digest:
+			reason = "digest mismatch"
+		}
+		if reason != "" {
 			if f, err := os.OpenFile(filepath.Join(runDir, "worker.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
-				_, _ = fmt.Fprintf(f, "efk: skipped installed skill %s: %s\n", id, strings.Join(a.Reasons, "; "))
+				_, _ = fmt.Fprintf(f, "efk: skipped installed skill %s: %s\n", id, reason)
 				_ = f.Close()
 			}
 			continue
 		}
-		out = append(out, worker.CapsuleSkill{Name: a.Name, Description: a.Description, Path: filepath.Join(d, "SKILL.md")})
+		var scripts []string
+		for _, sc := range a.Scripts {
+			scripts = append(scripts, filepath.Join(d, filepath.FromSlash(sc.Path)))
+		}
+		out = append(out, worker.CapsuleSkill{Name: a.Name, Description: a.Description, Path: filepath.Join(d, "SKILL.md"), Scripts: scripts})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
@@ -371,4 +397,18 @@ func installedSkills(e *cfgEnv, kitIDs []string, stage, runDir string) []worker.
 		return out[i].Path < out[j].Path
 	})
 	return out
+}
+
+// subsetOf reports whether every string in got appears in allowed.
+func subsetOf(got, allowed []string) bool {
+	ok := map[string]bool{}
+	for _, a := range allowed {
+		ok[a] = true
+	}
+	for _, g := range got {
+		if !ok[g] {
+			return false
+		}
+	}
+	return true
 }
