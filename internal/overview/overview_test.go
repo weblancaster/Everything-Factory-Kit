@@ -258,8 +258,8 @@ func TestCapsAndOrdering(t *testing.T) {
 	if q.Count != 25 || q.TaskCount != 25 || len(q.Items) != 20 {
 		t.Fatalf("queued %d/%d/%d", q.Count, q.TaskCount, len(q.Items))
 	}
-	if q.Items[0].ID != "q00" || q.Items[19].ID != "q19" {
-		t.Errorf("oldest first: %s..%s", q.Items[0].ID, q.Items[19].ID)
+	if q.Items[0].ID != "q24" || q.Items[19].ID != "q05" {
+		t.Errorf("newest first: %s..%s", q.Items[0].ID, q.Items[19].ID)
 	}
 	if o.Metrics.OldestQueuedS == nil || *o.Metrics.OldestQueuedS != 100*60 {
 		t.Errorf("oldest_queued_s %v", o.Metrics.OldestQueuedS)
@@ -289,8 +289,8 @@ func TestPendingSince(t *testing.T) {
 	for _, it := range n.Items {
 		ids = append(ids, it.ID+":"+it.Kind)
 	}
-	// oldest first: effect(-4h) , plan(-3h), improve(-2h); nulls (config, improve:ghost) after, by id.
-	want := "effect:e1:effect plan:p1:plan improve:c1:improve config:config improve:ghost:improve"
+	// newest first: improve(-2h), plan(-3h), effect(-4h); nulls (config, improve:ghost) after, by id.
+	want := "improve:c1:improve plan:p1:plan effect:e1:effect config:config improve:ghost:improve"
 	if strings.Join(ids, " ") != want {
 		t.Fatalf("order %v", ids)
 	}
