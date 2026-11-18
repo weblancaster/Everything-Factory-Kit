@@ -256,3 +256,23 @@ test("stageItems, defaultStage, keepSelection, nextTab (AC-5, AC-6)", () => {
   expect(nextTab(3, "End")).toBe(5);
   expect(nextTab(3, "x")).toBe(3);
 });
+
+test("recent rows are buttons; drawer snapshot and sheet markup (AC-7)", async () => {
+  const { drawerSnapshot } = await import("./overviewLayout");
+  const { taskShowArgv } = await import("../actions");
+  const { SnapshotSummary } = await import("./TaskActions");
+  const { Modal } = await import("./NeedsYouActions");
+  const out = html(<OverviewView data={FULL} />);
+  expect((out.match(/data-recent-row/g) ?? []).length).toBe(Math.min(10, FULL.recent.length));
+  expect(out).toContain("click a task for details");
+  const r = FULL.recent[0];
+  const snap = drawerSnapshot(r);
+  expect(snap).toMatchObject({ id: r.id, title: r.title, planId: r.plan_id, pr: r.pr });
+  const md = text(html(<SnapshotSummary snap={snap} />));
+  for (const v of [r.id, r.title, r.plan_id]) expect(md).toContain(v);
+  if (r.pr !== null) expect(md).toContain(`#${r.pr}`);
+  expect(html(<Modal title="T" sheet onClose={() => {}}>x</Modal>)).toContain("data-sheet");
+  expect(html(<Modal title="T" onClose={() => {}}>x</Modal>)).not.toContain("data-sheet");
+  expect(html(<Modal title="T" onClose={() => {}}>x</Modal>)).toContain("m-auto w-full max-w-lg");
+  expect(taskShowArgv("t-1")).toEqual(["task", "show", "t-1"]);
+});

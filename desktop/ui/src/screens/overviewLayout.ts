@@ -1,4 +1,4 @@
-import type { OverviewBucket, OverviewItem, StageId } from "@/overview";
+import type { OverviewBucket, OverviewItem, OverviewRecent, StageId } from "@/overview";
 
 /** Max items listed under a selected pipeline stage. */
 export const STAGE_ITEM_LIMIT = 5;
@@ -29,4 +29,12 @@ export function nextTab(index: number, key: string, length = 6): number {
 export function stageItems(stage: OverviewBucket<StageId>): { shown: OverviewItem[]; more: number } {
   const shown = stage.items.slice(0, STAGE_ITEM_LIMIT);
   return { shown, more: Math.max(0, stage.count - shown.length) };
+}
+
+
+/** What the drawer keeps of the clicked row, so it survives the row leaving `recent` on a refresh. */
+export type DrawerSnapshot = { id: string; title: string; planId: string; pr: number | null; status: string };
+
+export function drawerSnapshot(row: OverviewRecent): DrawerSnapshot {
+  return { id: row.id, title: row.title, planId: row.plan_id, pr: row.pr, status: row.status };
 }
