@@ -150,14 +150,17 @@ test("owner feedback: metric cards 2-up below lg, one row of 4 from lg (1024px)"
   expect(grid).not.toContain("xl:grid-cols-4");
 });
 
-test("owner feedback: Needs you column is 0.85x the old 2/5 track (33fr/17fr token)", async () => {
+test("owner feedback: Needs you column is 0.85x the old 2/5 track at a 1280px window", async () => {
   const out = html(<OverviewView data={FULL} />);
   expect(out).toContain("lg:grid-cols-overview");
   const { compileCss } = await import("../ds/compile");
   const css = await compileCss(["lg:grid-cols-overview"]);
   const m = css.match(/minmax\(0,\s*(\d+)fr\)\s+minmax\(0,\s*(\d+)fr\)/)!;
   const [main, side] = [Number(m[1]), Number(m[2])];
-  expect(side / (main + side)).toBeCloseTo(0.85 * (2 / 5), 6);
+  // 1280 window - 2x24 padding = 1232 content; gap-6 = 24px.
+  const old = ((1232 - 4 * 24) * 2) / 5 + 24;
+  const now = ((1232 - 24) * side) / (main + side);
+  expect(now / old).toBeCloseTo(0.85, 3);
 });
 
 test("owner feedback: every running task item shows an aria-hidden spinner with running text", () => {
