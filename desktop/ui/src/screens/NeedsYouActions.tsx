@@ -87,7 +87,7 @@ function Details({ b, onReload }: { b: Binding; onReload: () => void }) {
  * Native modal <dialog>: focus trap and Escape come from the platform (no extra bundle). Escape and a
  * click on the backdrop both close it, which is "No". `focusNo` puts initial focus on the No button.
  */
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, sheet }: { title: string; onClose: () => void; children: ReactNode; sheet?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -100,9 +100,12 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
       aria-labelledby="modal-title"
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
-      className="m-auto w-full max-w-lg rounded-md border border-line bg-card p-0 text-ink backdrop:bg-ink/40"
+      data-sheet={sheet ? "" : undefined}
+      className={sheet
+        ? "m-0 ml-auto h-dvh max-h-none w-[440px] max-w-full rounded-none border-0 border-l border-line bg-card p-0 text-ink backdrop:bg-ink/40"
+        : "m-auto w-full max-w-lg rounded-md border border-line bg-card p-0 text-ink backdrop:bg-ink/40"}
     >
-      <div className="flex flex-col gap-4 p-6">
+      <div className={sheet ? "flex h-full flex-col gap-4 overflow-auto p-6" : "flex flex-col gap-4 p-6"}>
         <h2 id="modal-title" className="m-0 text-body font-semibold">{title}</h2>
         {children}
       </div>

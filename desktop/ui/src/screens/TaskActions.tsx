@@ -7,6 +7,7 @@ import {
   type ActionError, type TaskLog, type TaskShow,
 } from "@/actions";
 import { recentStatus } from "./Overview";
+import type { DrawerSnapshot } from "./overviewLayout";
 import { ApprovalDialog, CancelTask, ErrorLine, Modal, QuickAction, useStore, type ActionsCtx } from "./NeedsYouActions";
 
 /** Release: step 1, then (on APPROVAL_REQUIRED) the approval modal, then release again. */
@@ -102,7 +103,16 @@ const toLoad = <T,>(q: { isPending: boolean; error: unknown; data?: T }): Load<T
   q.error ? { status: "error", error: normalizeError(q.error) } : q.data !== undefined ? { status: "ready", data: q.data } : { status: "loading" };
 
 /** Drawer: a modal panel over the board; opening it runs `task show` / `task log` (read-only). */
-export function TaskDrawer({ ctx, taskId, status, onClose }: { ctx: ActionsCtx; taskId: string; status: string; onClose: () => void }) {
+export function SnapshotSummary({ snap }: { snap: DrawerSnapshot }) {
+  return (
+    <div data-drawer-snapshot className="flex flex-col gap-0.5">
+      <p className="m-0 text-body font-medium text-ink">{snap.title || snap.id}</p>
+      <p className="m-0 text-label text-ink-2">{`${snap.id} · plan ${snap.planId || "none"} · ${snap.pr !== null ? `PR #${snap.pr}` : "no PR"}`}</p>
+    </div>
+  );
+}
+
+export function TaskDrawer({ ctx, taskId, status, onClose, snapshot }: { ctx: ActionsCtx; taskId: string; status: string; onClose: () => void; snapshot?: DrawerSnapshot }) {
   const [run, setRun] = useState<string | undefined>();
   const show = useQuery({ queryKey: ["task-show", ctx.factory, taskId, status], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskShowArgv(taskId) }) as Promise<TaskShow> });
   const runId = run ?? show.data?.runs.at(-1)?.run_id;
@@ -114,7 +124,8 @@ export function TaskDrawer({ ctx, taskId, status, onClose }: { ctx: ActionsCtx; 
     queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskLogArgv(taskId, runId) }) as Promise<TaskLog>,
   });
   return (
-    <Modal title={`Task ${taskId}`} onClose={onClose}>
+    <Modal title={`Task ${taskId}`} onClose={onClose} sheet={!!snapshot}>
+      {snapshot && <SnapshotSummary snap={snapshot} />}
       <TaskDetailView taskId={taskId} show={toLoad(show)} log={toLoad(log)} selectedRun={runId} onSelectRun={setRun} />
       <div className="flex flex-wrap items-center justify-end gap-2">
         <TaskActions ctx={ctx} taskId={taskId} status={show.data?.status ?? status} />

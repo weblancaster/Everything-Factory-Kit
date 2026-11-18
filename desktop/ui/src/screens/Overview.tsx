@@ -1,5 +1,5 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { CircleAlert, FileText, Hand, RotateCcw, Ban, CircleSlash } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ChevronRight, CircleAlert, FileText, Hand, RotateCcw, Ban, CircleSlash } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
@@ -10,10 +10,11 @@ import type { StageTone } from "@/components/ds/StageRow";
 import { Spinner } from "@/components/ds/Spinner";
 import { isRunning } from "@/components/ds/StageRow";
 import { cn } from "@/lib/utils";
-import { keepSelection, nextTab, stageItems } from "./overviewLayout";
+import { drawerSnapshot, keepSelection, nextTab, stageItems, type DrawerSnapshot } from "./overviewLayout";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import { ItemActions, type ActionsCtx } from "./NeedsYouActions";
+import { TaskDrawer } from "./TaskActions";
 import type { OffPathId, Overview, OverviewError, OverviewItem, StageId } from "@/overview";
 
 export const STAGE_META: Record<StageId, { label: string; sub: string; tone: StageTone }> = {
@@ -256,10 +257,22 @@ function NeedsYou({ data, actions }: { data: Overview; actions?: ActionsCtx }) {
   );
 }
 
-function Recent({ data, loading }: { data?: Overview; loading?: boolean }) {
+function Recent({ data, loading, actions }: { data?: Overview; loading?: boolean; actions?: ActionsCtx }) {
   const recent = data?.recent.slice(0, 10) ?? [];
+  const [open, setOpen] = useState<DrawerSnapshot | null>(null);
+  const closing = useRef<string | null>(null);
+  const close = () => { closing.current = open?.id ?? null; setOpen(null); };
+  useEffect(() => {
+    const id = closing.current;
+    if (open || !id) return;
+    closing.current = null;
+    const row = document.getElementById(`recent-row-${id}`);
+    if (row) { row.focus(); return; }
+    const h = document.querySelector<HTMLElement>('section[aria-label="Recent tasks"] h2');
+    if (h) { h.tabIndex = -1; h.focus(); }
+  }, [open]);
   return (
-    <Panel title="Recent tasks" subtitle={recent.length ? `Last ${recent.length} status changes` : undefined}>
+    <Panel title="Recent tasks" subtitle={recent.length ? `Last ${recent.length} status changes · click a task for details` : undefined}>
       <Metrics data={data} loading={loading} />
       {loading ? (
         <ul aria-busy="true" className="m-0 flex flex-col gap-2 p-0">
@@ -273,17 +286,32 @@ function Recent({ data, loading }: { data?: Overview; loading?: boolean }) {
             const st = recentStatus(t.status);
             const when = ago(t.at, data!.generated_at);
             return (
-              <ListRow
-                key={t.id}
-                title={t.title || t.id}
-                subtitle={when ? `${t.id} · ${st.label} · ${when}` : `${t.id} · ${st.label}`}
-                media={t.pr !== null ? <span className="text-caption font-semibold tabular-nums">{`#${t.pr}`}</span> : <FileText aria-hidden="true" className="stroke-icon size-4" />}
-                trailing={<StatusIcon status={st.status} label={st.label} />}
-              />
+              <li key={t.id} className="list-none border-b border-line last:border-b-0">
+                <button
+                  type="button"
+                  id={`recent-row-${t.id}`}
+                  data-recent-row
+                  onClick={() => setOpen(drawerSnapshot(t))}
+                  className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent py-3 text-left text-ink hover:bg-panel focus-visible:outline-2 focus-visible:outline-focus"
+                >
+                  <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-md bg-panel text-ink">
+                    {t.pr !== null ? <span className="text-caption font-semibold tabular-nums">{`#${t.pr}`}</span> : <FileText aria-hidden="true" className="stroke-icon size-4" />}
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span title={t.title || t.id} className="truncate text-body font-medium text-ink">{t.title || t.id}</span>
+                    <span className="truncate text-label text-ink-2">{when ? `${t.id} · ${st.label} · ${when}` : `${t.id} · ${st.label}`}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    <StatusIcon status={st.status} label={st.label} />
+                    <ChevronRight aria-hidden="true" className="stroke-icon size-4 text-ink-2" />
+                  </span>
+                </button>
+              </li>
             );
           })}
         </ul>
       )}
+      {open && actions && <TaskDrawer ctx={actions} taskId={open.id} status={open.status} snapshot={open} onClose={close} />}
     </Panel>
   );
 }
@@ -307,7 +335,7 @@ export function OverviewView(p: OverviewViewProps) {
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-overview">
           <div className="flex min-w-0 flex-col gap-6">
-            <Recent data={data} loading={loading && !data} />
+            <Recent data={data} loading={loading && !data} actions={p.actions} />
           </div>
           <div className="flex min-w-0 flex-col gap-6">
             {data && p.controls}
