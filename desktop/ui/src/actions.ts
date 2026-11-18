@@ -55,6 +55,82 @@ export const improveCommand = (it: ItemRef, token = "<token>") => `efk improve p
 /** Cancel (plain confirm, no code): carries the status the dialog showed. */
 export const cancelArgv = (taskId: string, status: string): string[] => ["cancel", taskId, "--expect-status", status];
 
+export const requeueArgv = (taskId: string): string[] => ["requeue", taskId];
+export const releaseArgv = (taskId: string): string[] => ["release", taskId];
+export const taskShowArgv = (taskId: string): string[] => ["task", "show", taskId];
+export const taskLogArgv = (taskId: string, runId?: string): string[] => (runId ? ["task", "log", taskId, "--run", runId] : ["task", "log", taskId]);
+
+// ---- task actions by state (mirrors what the Go verbs accept) ----
+
+export type TaskAction = "requeue" | "unblock" | "release" | "cancel";
+const TASK_ACTION_FROM: Record<TaskAction, string[]> = {
+  requeue: ["verified_fail", "blocked"],
+  unblock: ["blocked", "blocked_human"],
+  release: ["verified_pass"],
+  cancel: ["queued", "claimed", "submitted", "verified_pass", "verified_fail", "blocked", "blocked_human"],
+};
+export const taskActionsFor = (status: string): TaskAction[] =>
+  (["requeue", "unblock", "release", "cancel"] as const).filter((a) => TASK_ACTION_FROM[a].includes(status));
+
+export type TaskRun = { run_id: string; started_at: string; outcome: string };
+export type TaskShow = { id: string; status: string; attempt: number; last_error: string; runs: TaskRun[] };
+export type TaskLog = { run_id: string; worker_log: string; result: unknown; truncated: boolean };
+
+/** "2026-11-18T18:09:46Z" -> "2026-11-18 18:09:46 UTC" (RFC 3339 UTC in, stable text out). */
+export const fmtStarted = (at: string) => at.replace("T", " ").replace("Z", " UTC");
+
+// ---- release: step 1, approval (same pending-read-twice binding), then release again ----
+
+/** The pending effect entry whose task_id equals this task exactly (never a prefix match). */
+export async function findReleaseEffect(call: Call, factory: string, taskId: string): Promise<ItemRef | null> {
+  const row = (await readPending(call, factory)).find((r) => r.id.startsWith("effect:") && r.task_id === taskId);
+  return row ? { id: row.id, kind: "effect", title: `merge of ${taskId}` } : null;
+}
+
+export type ReleaseState =
+  | { status: "idle" }
+  | { status: "pending" }
+  | { status: "approval"; item: ItemRef }
+  | { status: "success" }
+  | { status: "error"; error: ActionError };
+
+export function createReleaseFlow(call: Call, factory: string, taskId: string, onSuccess: () => Promise<unknown> | void) {
+  const store = createStore<ReleaseState>({ status: "idle" });
+  let inflight = false;
+  async function release(): Promise<void> {
+    try {
+      await runAction(call, factory, releaseArgv(taskId));
+    } catch (err) {
+      const e = normalizeError(err);
+      if (e.code !== "APPROVAL_REQUIRED") return void store.set({ status: "error", error: e });
+      try {
+        const item = await findReleaseEffect(call, factory, taskId);
+        store.set(item ? { status: "approval", item } : { status: "error", error: { code: "ACTION_GONE", message: "No approval is waiting for this task.", remediation: "Refresh the board and try again." } });
+      } catch (err2) {
+        store.set({ status: "error", error: normalizeError(err2) });
+      }
+      return;
+    }
+    store.set({ status: "success" });
+    try { await onSuccess(); } catch { /* the next poll refetches */ }
+  }
+  async function run(): Promise<void> {
+    if (inflight) return;
+    inflight = true;
+    store.set({ status: "pending" });
+    try { await release(); } finally { inflight = false; }
+  }
+  return {
+    store,
+    /** Step 1. */
+    start: run,
+    /** After Approve: run release again to execute the merge. */
+    finish: run,
+    /** No / Escape: back to idle, nothing runs. */
+    dismiss() { if (store.get().status === "approval") store.set({ status: "idle" }); },
+  };
+}
+
 // ---- run state ----
 
 export type RunState = { status: "idle" } | { status: "pending" } | { status: "success" } | { status: "error"; error: ActionError };

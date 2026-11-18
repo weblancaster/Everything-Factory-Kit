@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -538,5 +539,49 @@ func TestCancelVerifiedPassDeniesMergeEffect(t *testing.T) {
 	}
 	if _, out, _ := run(t, nil, "pending"); strings.Contains(out, "effect:merge-t1") {
 		t.Fatal(out)
+	}
+}
+
+// The desktop app's release path (AC-6): release -> APPROVAL_REQUIRED -> `pending` entry whose
+// task_id is exactly this task -> `approve effect:<id> --confirm T --via app` -> release again.
+func TestReleaseViaAppApprovalFlow(t *testing.T) {
+	releaseSetup(t, "HUMAN")
+	fakeGHBin(t, "exit 0")
+	Register("approve", Approve(effect.NewRegistry()))
+	withTTY(t, false)
+	c, _, e := run(t, nil, "release", "t1")
+	if c == 0 || !strings.Contains(e, "APPROVAL_REQUIRED") {
+		t.Fatalf("step 1: %d %s", c, e)
+	}
+	_, out, _ := run(t, nil, "pending")
+	var id, tok string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		var it struct{ ID, Token, TaskID string }
+		it.TaskID = ""
+		var raw map[string]any
+		if json.Unmarshal([]byte(line), &raw) != nil {
+			continue
+		}
+		it.ID, _ = raw["id"].(string)
+		it.Token, _ = raw["token"].(string)
+		it.TaskID, _ = raw["task_id"].(string)
+		if strings.HasPrefix(it.ID, "effect:") && it.TaskID == "t1" {
+			id, tok = it.ID, it.Token
+		}
+	}
+	if id != "effect:merge-t1-a1" || tok == "" {
+		t.Fatalf("pending lacks the task's effect: %s", out)
+	}
+	if c, _, e := run(t, nil, "approve", id, "--confirm", tok, "--via", "app"); c != 0 {
+		t.Fatalf("approve: %s", e)
+	}
+	if a := lastApproval(t, "effect_approved"); a.ApprovedVia != "app" {
+		t.Fatalf("approval not recorded via app: %+v", a)
+	}
+	if c, out, e := run(t, nil, "release", "t1"); c != 0 || task(t, "t1").Status != board.StatusReleased {
+		t.Fatalf("step 3: %d %s %s", c, out, e)
+	}
+	if b, _ := store.Open(".factory", store.Options{}).Board(context.Background()); b.Effects["merge-t1-a1"].Status != board.EffectExecuted {
+		t.Fatalf("effect not executed: %+v", b.Effects["merge-t1-a1"])
 	}
 }

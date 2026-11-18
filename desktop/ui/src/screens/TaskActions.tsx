@@ -1,0 +1,137 @@
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ds/Button";
+import { Spinner } from "@/components/ds/Spinner";
+import {
+  createReleaseFlow, createRunner, fmtStarted, normalizeError, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
+  type ActionError, type TaskLog, type TaskShow,
+} from "@/actions";
+import { recentStatus } from "./Overview";
+import { ApprovalDialog, CancelTask, ErrorLine, Modal, QuickAction, useStore, type ActionsCtx } from "./NeedsYouActions";
+
+/** Release: step 1, then (on APPROVAL_REQUIRED) the approval modal, then release again. */
+function ReleaseTask({ ctx, taskId }: { ctx: ActionsCtx; taskId: string }) {
+  const f = useMemo(() => createReleaseFlow(ctx.call, ctx.factory, taskId, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone, taskId]);
+  const s = useStore(f.store);
+  const item = s.status === "approval" ? s.item : null;
+  // After Approve succeeds the dialog's onDone runs release again, which executes the merge.
+  const approvalCtx = useMemo(() => ({ ...ctx, onDone: () => f.finish() }), [ctx, f]);
+  return (
+    <>
+      <Button size="sm" variant="primary" loading={s.status === "pending"} onClick={() => void f.start()}>Release</Button>
+      {s.status === "error" && <ErrorLine error={s.error} />}
+      {item && <ApprovalDialog ctx={approvalCtx} item={item} onClose={f.dismiss} />}
+    </>
+  );
+}
+
+/** Only the actions the CLI accepts in this task state (see `taskActionsFor`). */
+export function TaskActions({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: string; status: string }) {
+  const actions = taskActionsFor(status);
+  return (
+    <>
+      {actions.includes("requeue") && <QuickAction ctx={ctx} label="Requeue" argv={requeueArgv(taskId)} />}
+      {actions.includes("unblock") && <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv({ id: taskId, kind: "task", title: taskId })} />}
+      {actions.includes("release") && <ReleaseTask ctx={ctx} taskId={taskId} />}
+      {actions.includes("cancel") && <CancelTask ctx={ctx} taskId={taskId} status={status} />}
+    </>
+  );
+}
+
+export type Load<T> = { status: "loading" } | { status: "error"; error: ActionError } | { status: "ready"; data: T };
+
+/** Read-only task detail: status, runs and the selected run's worker log. */
+export function TaskDetailView({ taskId, show, log, onSelectRun, selectedRun }: {
+  taskId: string;
+  show: Load<TaskShow>;
+  log: Load<TaskLog>;
+  selectedRun?: string;
+  onSelectRun?: (runId: string) => void;
+}) {
+  if (show.status === "loading") return <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading task</p>;
+  if (show.status === "error") return <ErrorLine error={show.error} />;
+  const t = show.data;
+  const st = recentStatus(t.status);
+  return (
+    <div className="flex max-h-[70vh] flex-col gap-4 overflow-auto">
+      <p className="m-0 text-label text-ink-2">{`${taskId} · ${st.label} · attempt ${t.attempt}`}</p>
+      {t.last_error && <p className="m-0 text-label text-bad-ink">{`Last error: ${t.last_error}`}</p>}
+      <section aria-label="Runs" className="flex flex-col gap-2">
+        <h3 className="m-0 text-label font-semibold text-ink">Runs</h3>
+        {t.runs.length === 0 ? (
+          <p className="m-0 text-label text-ink-2">No runs yet.</p>
+        ) : (
+          <ul className="m-0 flex flex-col gap-1 p-0">
+            {t.runs.map((r) => (
+              <li key={r.run_id} className="list-none text-label text-ink">
+                <button
+                  type="button"
+                  aria-pressed={selectedRun === r.run_id}
+                  onClick={() => onSelectRun?.(r.run_id)}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-left text-label text-ink underline-offset-2 hover:underline"
+                >
+                  {`${r.run_id} · ${fmtStarted(r.started_at)} · ${r.outcome}`}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section aria-label="Worker log" className="flex flex-col gap-2">
+        <h3 className="m-0 text-label font-semibold text-ink">Worker log</h3>
+        {t.runs.length === 0 ? (
+          <p className="m-0 text-label text-ink-2">No log yet. The task has not run.</p>
+        ) : log.status === "loading" ? (
+          <p role="status" className="m-0 flex items-center gap-2 text-label text-ink-2"><Spinner size="sm" decorative />Loading log</p>
+        ) : log.status === "error" ? (
+          <ErrorLine error={log.error} />
+        ) : log.data.worker_log === "" ? (
+          <p className="m-0 text-label text-ink-2">This run wrote no log output.</p>
+        ) : (
+          <>
+            {log.data.truncated && <p className="m-0 text-caption text-ink-2">Showing the last 256 KB of this log.</p>}
+            <pre tabIndex={0} aria-label="Worker log output" className="m-0 max-h-72 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-panel p-3 text-caption text-ink">{log.data.worker_log}</pre>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+const toLoad = <T,>(q: { isPending: boolean; error: unknown; data?: T }): Load<T> =>
+  q.error ? { status: "error", error: normalizeError(q.error) } : q.data !== undefined ? { status: "ready", data: q.data } : { status: "loading" };
+
+/** Drawer: a modal panel over the board; opening it runs `task show` / `task log` (read-only). */
+export function TaskDrawer({ ctx, taskId, status, onClose }: { ctx: ActionsCtx; taskId: string; status: string; onClose: () => void }) {
+  const [run, setRun] = useState<string | undefined>();
+  const show = useQuery({ queryKey: ["task-show", ctx.factory, taskId, status], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskShowArgv(taskId) }) as Promise<TaskShow> });
+  const runId = run ?? show.data?.runs.at(-1)?.run_id;
+  useEffect(() => { setRun(undefined); }, [taskId]);
+  const hasRuns = (show.data?.runs.length ?? 0) > 0;
+  const log = useQuery({
+    queryKey: ["task-log", ctx.factory, taskId, runId],
+    enabled: hasRuns,
+    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskLogArgv(taskId, runId) }) as Promise<TaskLog>,
+  });
+  return (
+    <Modal title={`Task ${taskId}`} onClose={onClose}>
+      <TaskDetailView taskId={taskId} show={toLoad(show)} log={toLoad(log)} selectedRun={runId} onSelectRun={setRun} />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <TaskActions ctx={ctx} taskId={taskId} status={show.data?.status ?? status} />
+        <Button size="sm" onClick={onClose}>Close</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** The Board row's trailing controls: Details (opens the drawer) plus the state's actions. */
+export function TaskRowControls({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: string; status: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>Details</Button>
+      <TaskActions ctx={ctx} taskId={taskId} status={status} />
+      {open && <TaskDrawer ctx={ctx} taskId={taskId} status={status} onClose={() => setOpen(false)} />}
+    </>
+  );
+}

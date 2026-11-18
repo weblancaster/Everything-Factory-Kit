@@ -1,0 +1,168 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+)
+
+// MaxTaskLogBytes is how much of a run's worker.log `efk task log` returns (its tail).
+const MaxTaskLogBytes = 256 * 1024
+
+type taskRun struct {
+	RunID     string `json:"run_id"`
+	StartedAt string `json:"started_at"`
+	Outcome   string `json:"outcome"`
+}
+
+// taskRuns lists a task's runs oldest first: one per claimed event, started_at the claim time
+// (RFC 3339 UTC), outcome the last event recorded for that run ("claimed" while it is open).
+func taskRuns(ctx context.Context, s store.Store, id string) (found bool, status string, attempt int, lastErr string, runs []taskRun, err error) {
+	b, err := s.Board(ctx)
+	if err != nil {
+		return false, "", 0, "", nil, err
+	}
+	t := b.Tasks[id]
+	if t == nil {
+		return false, "", 0, "", nil, nil
+	}
+	runs = []taskRun{}
+	idx := map[string]int{}
+	err = s.Tail(ctx, 0, func(ev eventlog.Event) error {
+		var d eventlog.RunData
+		if json.Unmarshal(ev.Data, &d) != nil || d.TaskID != id || d.RunID == "" {
+			return nil
+		}
+		if ev.Type == "claimed" {
+			if _, ok := idx[d.RunID]; !ok {
+				idx[d.RunID] = len(runs)
+				runs = append(runs, taskRun{RunID: d.RunID, StartedAt: ev.TS.UTC().Format(time.RFC3339), Outcome: "claimed"})
+			}
+			return nil
+		}
+		if i, ok := idx[d.RunID]; ok {
+			runs[i].Outcome = ev.Type
+		}
+		return nil
+	})
+	return true, t.Status, t.Attempt, t.LastError, runs, err
+}
+
+func taskNotFound(id string) error { return efkerr.New("TASK_NOT_FOUND", "no task "+id) }
+
+// taskShow implements `efk task show <task> [--dir D]` (read-only).
+func taskShow(args []string, out, errw io.Writer) error {
+	usage := efkerr.New("USAGE", "efk task show <task_id> [--dir D]")
+	fs := flag.NewFlagSet("task show", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	dir := dirFlag(fs)
+	if len(args) == 0 || len(args[0]) == 0 || args[0][0] == '-' {
+		return usage
+	}
+	id := args[0]
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+		return usage
+	}
+	ctx := context.Background()
+	s := store.Open(filepath.Clean(*dir), store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	found, status, attempt, lastErr, runs, err := taskRuns(ctx, s, id)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return taskNotFound(id)
+	}
+	return writeJSON(out, map[string]any{"id": id, "status": status, "attempt": attempt, "last_error": lastErr, "runs": runs})
+}
+
+// taskLog implements `efk task log <task> [--run R] [--dir D]` (read-only): the last 256 KB of
+// the run's worker.log plus its result.json. The run must belong to the task.
+func taskLog(args []string, out, errw io.Writer) error {
+	usage := efkerr.New("USAGE", "efk task log <task_id> [--run R] [--dir D]")
+	fs := flag.NewFlagSet("task log", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	dir := dirFlag(fs)
+	run := fs.String("run", "", "run id (default: the latest run)")
+	if len(args) == 0 || len(args[0]) == 0 || args[0][0] == '-' {
+		return usage
+	}
+	id := args[0]
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+		return usage
+	}
+	ctx := context.Background()
+	s := store.Open(filepath.Clean(*dir), store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	found, _, _, _, runs, err := taskRuns(ctx, s, id)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return taskNotFound(id)
+	}
+	runID := *run
+	switch {
+	case runID == "" && len(runs) > 0:
+		runID = runs[len(runs)-1].RunID
+	case runID == "":
+		return writeJSON(out, map[string]any{"run_id": "", "worker_log": "", "result": nil, "truncated": false})
+	default:
+		ok := false
+		for _, r := range runs {
+			ok = ok || r.RunID == runID
+		}
+		if !ok {
+			return efkerr.New("RUN_NOT_FOUND", "task "+id+" has no run "+runID)
+		}
+	}
+	runDir := filepath.Join(filepath.Clean(*dir), "runs", runID)
+	logText, truncated, err := tailFile(filepath.Join(runDir, "worker.log"), MaxTaskLogBytes)
+	if err != nil {
+		return err
+	}
+	var result any
+	if b, err := os.ReadFile(filepath.Join(runDir, "result.json")); err == nil {
+		var raw json.RawMessage
+		if json.Unmarshal(b, &raw) == nil {
+			result = raw
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writeJSON(out, map[string]any{"run_id": runID, "worker_log": logText, "result": result, "truncated": truncated})
+}
+
+// tailFile returns the last max bytes of path ("" when it does not exist).
+func tailFile(path string, max int64) (string, bool, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", false, err
+	}
+	off, truncated := int64(0), false
+	if fi.Size() > max {
+		off, truncated = fi.Size()-max, true
+	}
+	buf := make([]byte, fi.Size()-off)
+	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
+		return "", false, err
+	}
+	return string(buf), truncated, nil
+}

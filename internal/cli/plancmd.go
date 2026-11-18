@@ -59,7 +59,13 @@ func Plan(reg *effect.Registry) VerbFunc {
 // TaskAdd implements `efk task add <id> "<description>" [--role R]`: a one-task plan.
 func TaskAdd(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk task add <task_id> \"<description>\" [--role R] [--dir D]")
+		if len(args) > 0 && args[0] == "show" {
+			return taskShow(args[1:], out, errw)
+		}
+		if len(args) > 0 && args[0] == "log" {
+			return taskLog(args[1:], out, errw)
+		}
+		usage := efkerr.New("USAGE", "efk task add <task_id> \"<description>\" [--role R] [--dir D] | show <task_id> | log <task_id> [--run R]")
 		if len(args) < 3 || args[0] != "add" {
 			return usage
 		}

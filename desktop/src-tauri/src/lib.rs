@@ -238,6 +238,9 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["unblock"], ids: 1, flags: &[], approval: false, id_prefix: None },
     ActionSpec { words: &["requeue"], ids: 1, flags: &[], approval: false, id_prefix: None },
     ActionSpec { words: &["cancel"], ids: 1, flags: &[("--expect-status", Val::Status, false)], approval: false, id_prefix: None },
+    ActionSpec { words: &["release"], ids: 1, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["task", "show"], ids: 1, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["task", "log"], ids: 1, flags: &[("--run", Val::Id, false)], approval: false, id_prefix: None },
 ];
 
 pub const MAX_REASON_CHARS: usize = 500;
@@ -1213,6 +1216,36 @@ mod tests {
             ["/bin/efk", "cancel", "p.a", "--expect-status", "queued", "--dir", "/tmp/r/.factory"]
         );
         assert!(act(&["cancel", "p.a", "--expect-status", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn board_actions_allowlist_is_exactly_the_new_verbs() {
+        let dir = "/tmp/r/.factory";
+        assert_eq!(argv_of(&["release", "p.a"]), ["/bin/efk", "release", "p.a", "--dir", dir]);
+        assert_eq!(argv_of(&["requeue", "p.a"]), ["/bin/efk", "requeue", "p.a", "--dir", dir]);
+        assert_eq!(argv_of(&["task", "show", "p.a"]), ["/bin/efk", "task", "show", "p.a", "--dir", dir]);
+        assert_eq!(argv_of(&["task", "log", "p.a"]), ["/bin/efk", "task", "log", "p.a", "--dir", dir]);
+        assert_eq!(
+            argv_of(&["task", "log", "p.a", "--run", "r-1"]),
+            ["/bin/efk", "task", "log", "p.a", "--run", "r-1", "--dir", dir]
+        );
+        // release never takes a token, quote or via from the UI; task add and other task verbs stay out
+        for bad in [
+            vec!["release", "p.a", "--confirm", "ab12cd34"],
+            vec!["release", "p.a", "--quote", "y"],
+            vec!["release", "p.a", "--via", "app"],
+            vec!["release"],
+            vec!["task", "add", "t", "desc"],
+            vec!["task", "show"],
+            vec!["task", "show", "-x"],
+            vec!["task", "show", "p.a", "--run", "r1"],
+            vec!["task", "log", "p.a", "--run", "../x"],
+            vec!["task", "log", "p.a", "--run", "r1", "--run", "r2"],
+            vec!["task", "log", "p.a", "--dir", "/x"],
+            vec!["task"],
+        ] {
+            assert!(act(&bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

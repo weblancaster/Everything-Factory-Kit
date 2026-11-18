@@ -84,7 +84,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const refetch = q.refetch;
   const actions = useMemo(() => ({ call: call ?? invoke, factory: route.id, onDone: () => refetch() }), [call, route.id, refetch]);
   if (route.kind === "board")
-    return <BoardView nav={nav} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} onBack={() => go(overviewHash(route.id))} />;
+    return <BoardView nav={nav} actions={actions} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} onBack={() => go(overviewHash(route.id))} />;
   return (
     <OverviewView
       nav={nav}
