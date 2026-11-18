@@ -79,6 +79,9 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
 		for {
 			if err := d.tick(ctx); err != nil {
+				if ctx.Err() != nil { // a signal cancelled the tick mid-flight: that is a shutdown, not a failure
+					return nil
+				}
 				return err
 			}
 			if *once {
