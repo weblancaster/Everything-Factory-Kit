@@ -3,9 +3,14 @@ import { detectRuntime, type Runtime } from "./runtime";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Gallery } from "./gallery/Gallery";
 import { OverviewScreen } from "./screens/OverviewScreen";
+import { stageFromHash } from "./screens/Board";
 
-export function routeFor(hash: string): "gallery" | "home" {
-  return hash === "#gallery" ? "gallery" : "home";
+export type Route = "gallery" | "board" | "home";
+
+export function routeFor(hash: string): Route {
+  if (hash === "#gallery") return "gallery";
+  if (hash === "#board" || hash.startsWith("#board?")) return "board";
+  return "home";
 }
 
 /** Browser-preview fixture name from `#overview?state=<name>`. */
@@ -44,7 +49,7 @@ export function App() {
   if (runtime === null) return <AppView runtime={runtime} />;
   return (
     <QueryClientProvider client={queryClient}>
-      <OverviewScreen previewState={previewStateFor(hash)} />
+      <OverviewScreen previewState={previewStateFor(hash)} board={route === "board" ? { stage: stageFromHash(hash) } : null} />
     </QueryClientProvider>
   );
 }

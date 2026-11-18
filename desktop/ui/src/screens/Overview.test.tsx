@@ -14,11 +14,11 @@ test("numbers match the payload: stage counts and metric values (AC-13)", () => 
   expect(out).toMatch(/data-metric-chart="In flight"[\s\S]*?data-value[^>]*>17<span[^>]*> tasks</);
   expect(out).toMatch(/data-metric-chart="Released \(7d\)"[\s\S]*?data-value[^>]*>15</);
   expect(out).toMatch(/data-metric-chart="Pass rate"[\s\S]*?data-value[^>]*>92<span[^>]*>\.4 %</);
-  expect(out).toMatch(/data-metric-chart="Throughput"[\s\S]*?data-value[^>]*>0<span[^>]*>\.6 \/h</);
+  expect(out).toMatch(/data-metric-chart="Throughput"[\s\S]*?data-value[^>]*>0<span[^>]*>\.6\/h</);
   // deltas from metrics.deltas, never recomputed
   expect(out).toContain("+5 7d");
   expect(out).toContain("+1 7d");
-  expect(out).toContain("+4.4% 7d");
+  expect(out).toContain("+4.4 pt 7d");
   expect(out).toContain("+0.5 7d");
   // off-path chips
   expect(out).toContain('aria-label="Retrying, 1 items"');
@@ -77,6 +77,8 @@ test("empty factory: zero rows, caption, 'No tasks yet', daemon not installed (A
 test("stale keeps data and shows badge (AC-12)", () => {
   const t = text(html(<OverviewView data={FULL} stale staleMinutes={3} />));
   expect(t).toContain("Stale · updated 3 min ago");
+  expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).toContain("Stale · updated just now");
+  expect(text(html(<OverviewView data={FULL} stale staleMinutes={0} />))).not.toContain("0 min");
   expect(t).toContain("Factory pipeline");
 });
 
@@ -129,4 +131,14 @@ test("helpers: status mapping, relative time, factory pick, preview routing", ()
   expect(previewStateFor("#overview?state=empty")).toBe("empty");
   expect(previewStateFor("")).toBe("full");
   expect(previewProps("notfactory").error?.code).toBe("NOT_A_FACTORY");
+});
+
+test("P2b QA fixes: skeleton stages busy, no empty status region, empty recent has no caption", () => {
+  const l = html(<OverviewView loading />);
+  expect(l).toMatch(/<ol aria-label="Pipeline stages" aria-busy="true"/);
+  const f = html(<OverviewView data={FULL} onSelectStage={() => {}} />);
+  expect(f).not.toMatch(/role="status"[^>]*>(<svg[\s\S]*?<\/svg>)?<span class="sr-only"><\/span>/);
+  expect(f).not.toContain('<span class="sr-only"></span>');
+  const e = text(html(<OverviewView data={{ ...EMPTY, recent: [] }} />));
+  expect(e).not.toContain("status changes");
 });

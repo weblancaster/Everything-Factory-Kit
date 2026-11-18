@@ -35,7 +35,7 @@ export function StageRow({ id, label, sublabel, count, items, tone = "default", 
     <>
       <span className="flex w-32 min-w-0 shrink-0 flex-col">
         <span className={cn("flex min-w-0 items-center gap-1.5 text-body font-semibold", LABEL_INK[tone])}>
-          {tone === "running" && count > 0 && <Spinner size="sm" label="" />}
+          {tone === "running" && count > 0 && <Spinner size="sm" decorative />}
           <span title={label} className="truncate">{label}</span>
         </span>
         <span title={sublabel} className="truncate text-caption text-ink-2">{sublabel}</span>
