@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -226,19 +227,26 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		if len(t.DependsOn) > 0 {
 			// A dependent's PR targets the base its worktree was built from, which must still be applied.
 			dbase, derr := dependencyBase(b, t, eff.SDLC.BaseBranches)
-			if derr == nil && !slices.Contains(eff.SDLC.BaseBranches, dbase) {
-				msg := fmt.Sprintf("%s: base %s (where its dependencies merged) is not in the applied sdlc.base_branches: %s", t.TaskID, dbase, strings.Join(eff.SDLC.BaseBranches, ", "))
+			code, msg := "", ""
+			if derr != nil {
+				var ee *efkerr.Error
+				if !errors.As(derr, &ee) {
+					return nil, derr
+				}
+				code, msg = ee.Code, ee.Message
+			} else if !slices.Contains(eff.SDLC.BaseBranches, dbase) {
+				code = "BASE_NOT_ALLOWED"
+				msg = fmt.Sprintf("%s: base %s (where its dependencies merged) is not in the applied sdlc.base_branches: %s", t.TaskID, dbase, strings.Join(eff.SDLC.BaseBranches, ", "))
+			}
+			if code != "" {
 				perr := s.Mutate(ctx, m, func(tx *store.Tx) error {
-					_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID}, ErrorCode: "BASE_NOT_ALLOWED", Message: msg})
+					_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID}, ErrorCode: code, Message: msg})
 					return err
 				})
 				if perr != nil {
 					return nil, perr
 				}
-				return nil, efkerr.New("BASE_NOT_ALLOWED", msg)
-			}
-			if derr != nil {
-				return nil, derr
+				return nil, efkerr.New(code, msg)
 			}
 			base = dbase
 		}

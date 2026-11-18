@@ -1,6 +1,8 @@
 package plan
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -65,5 +67,39 @@ func TestDependsOnParseAndRules(t *testing.T) {
 		if _, err := Parse(name+".yaml", []byte(body), "eng"); err == nil || !strings.Contains(err.Error(), "PLAN_INVALID") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// AC-T1: the markdown depends_on line parses whether it sits before or after role:.
+func TestMarkdownDependsOnEitherOrder(t *testing.T) {
+	for name, lines := range map[string]string{
+		"depends then role": "depends_on: a, other.b\nrole: eng\n",
+		"role then depends": "role: eng\ndepends_on: a, other.b\n",
+	} {
+		p, err := Parse("x.md", []byte("id: p\n## a: first\n## b: second\n"+lines), "eng")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := p.Tasks[1].DependsOn; !slices.Equal(got, []string{"a", "other.b"}) {
+			t.Errorf("%s: DependsOn = %v", name, got)
+		}
+		if got := p.Tasks[1].Role; got != "eng" {
+			t.Errorf("%s: role = %q", name, got)
+		}
+	}
+}
+
+// AC-T2: a plan without dependencies marshals without a depends_on key, so plan hashes are unchanged.
+func TestNoDependsOnKeyWithoutDeps(t *testing.T) {
+	p, err := Parse("x.md", []byte("id: p\n## a: first\n## b: second\n"), "eng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "depends_on") {
+		t.Fatalf("depends_on in %s", b)
 	}
 }

@@ -141,8 +141,9 @@ var taskMoves = map[string]struct {
 
 // prParkCodes are the only error codes that may move a live verified_pass task to blocked_human:
 // release found the PR itself unmergeable (conflict, closed, or merged outside EFK), or a dependent
-// task's derived base is no longer an applied base branch (BASE_NOT_ALLOWED).
-var prParkCodes = []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED"}
+// task's derived base is no longer usable (BASE_NOT_ALLOWED, DEPENDENCY_BASE_UNKNOWN,
+// DEPENDENCY_BASE_MISMATCH).
+var prParkCodes = []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED", "DEPENDENCY_BASE_UNKNOWN", "DEPENDENCY_BASE_MISMATCH"}
 
 // ImportActorID is the actor of events written by `efk import-v2`. Only those events may use
 // legacyFrom: moves the v2 reducer allowed (it set status from the event) that live v3 refuses.

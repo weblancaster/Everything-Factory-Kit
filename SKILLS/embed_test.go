@@ -55,3 +55,16 @@ func TestDocsKitDiscovered(t *testing.T) {
 		t.Error("efk SKILL.md still says plan B")
 	}
 }
+
+// AC-T24: the reference documents task dependencies.
+func TestReferenceDocsDependsOn(t *testing.T) {
+	b, err := os.ReadFile("../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"depends_on", "DEPENDENCY_CANCELLED"} {
+		if !strings.Contains(string(b), s) {
+			t.Errorf("docs/reference.md lacks %s", s)
+		}
+	}
+}

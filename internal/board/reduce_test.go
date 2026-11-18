@@ -496,3 +496,54 @@ func TestPlanRevisedOnlyFromDraftOrReviewed(t *testing.T) {
 		}
 	}
 }
+
+// AC-T4: a task without deps marshals with no depends_on key.
+func TestTaskJSONOmitsEmptyDependsOn(t *testing.T) {
+	b, err := json.Marshal(Task{TaskID: "t1", Status: StatusQueued})
+	if err != nil || strings.Contains(string(b), "depends_on") {
+		t.Fatalf("%v %s", err, b)
+	}
+}
+
+// AC-T16: effect_proposed{base} + effect_executed sets ReleasedBase, and replaying the log reproduces it.
+func TestReleasedBaseReplay(t *testing.T) {
+	evs := []eventlog.Event{
+		ev(1, "task_queued", task("t1")),
+		ev(2, "claimed", task("t1")),
+		ev(3, "submitted", task("t1")),
+		ev(4, "verified_pass", task("t1")),
+		ev(5, "effect_proposed", eventlog.EffectData{EffectID: "e1", Kind: "k", TaskID: "t1", Base: "dev"}),
+		ev(6, "effect_executed", eventlog.EffectData{EffectID: "e1", Kind: "k", TaskID: "t1"}),
+	}
+	replay := func() Board {
+		b := New()
+		for _, e := range evs {
+			var err error
+			if b, err = Reduce(b, e); err != nil {
+				t.Fatalf("seq %d %s: %v", e.Seq, e.Type, err)
+			}
+		}
+		return b
+	}
+	first, second := replay(), replay()
+	if tk := first.Tasks["t1"]; tk.Status != StatusReleased || tk.ReleasedBase != "dev" {
+		t.Fatalf("%+v", tk)
+	}
+	if !reflect.DeepEqual(first.Tasks["t1"], second.Tasks["t1"]) {
+		t.Fatal("replay differs")
+	}
+}
+
+// AC-T20: the reducer accepts verified_pass -> blocked_human for the dependency base codes,
+// and still refuses an arbitrary code.
+func TestPRParkCodesDependencyBase(t *testing.T) {
+	for code, ok := range map[string]bool{"DEPENDENCY_BASE_UNKNOWN": true, "DEPENDENCY_BASE_MISMATCH": true, "BASE_NOT_ALLOWED": true, "OTHER": false} {
+		got, err := Reduce(boardWithTask(StatusVerifiedPass, 1), ev(2, "blocked_human", eventlog.RunData{TaskRef: task("t1"), ErrorCode: code}))
+		if ok && (err != nil || got.Tasks["t1"].Status != StatusBlockedHuman || got.Tasks["t1"].LastError != code) {
+			t.Errorf("%s: %v %+v", code, err, got.Tasks["t1"])
+		}
+		if !ok && err == nil {
+			t.Errorf("%s: accepted", code)
+		}
+	}
+}
