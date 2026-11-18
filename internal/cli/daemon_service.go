@@ -14,7 +14,9 @@ import (
 	"text/template"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/registry"
 )
 
 // serviceRunner runs launchctl/systemctl; tests swap it (never touch the real service manager).
@@ -48,7 +50,7 @@ Description=EFK factory daemon ({{.Root}})
 [Service]
 WorkingDirectory={{.Root}}
 Environment=PATH={{.Path}}
-ExecStart={{.Bin}} daemon --dir {{.Dir}}
+ExecStart="{{.Bin}}" daemon --dir {{.Dir}}
 Restart=on-failure
 StandardOutput=append:{{.Log}}
 StandardError=append:{{.Log}}
@@ -66,8 +68,18 @@ func daemonService(args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("daemon "+args[0], flag.ContinueOnError)
 	fs.SetOutput(errw)
 	dir := dirFlag(fs)
+	efkBin := ""
+	if args[0] == "install" {
+		fs.StringVar(&efkBin, "efk-bin", "", "absolute path of the efk binary the service runs (default: this binary)")
+	}
+	usage := efkerr.New("USAGE", "efk daemon install [--efk-bin PATH] | uninstall | status [--dir D]")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
-		return efkerr.New("USAGE", "efk daemon install|uninstall|status [--dir D]")
+		return usage
+	}
+	if efkBin != "" {
+		if st, err := os.Stat(efkBin); !filepath.IsAbs(efkBin) || err != nil || st.IsDir() || st.Mode().Perm()&0o111 == 0 {
+			return usage
+		}
 	}
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot manage the daemon service")
@@ -79,7 +91,9 @@ func daemonService(args []string, out, errw io.Writer) error {
 	switch args[0] {
 	case "status":
 		_, err := os.Stat(sp.File)
-		return writeJSON(out, map[string]any{"installed": err == nil, "file": sp.File, "label": sp.Label})
+		running := lock.Held(filepath.Join(sp.Dir, "locks", "daemon.lock"))
+		return writeJSON(out, map[string]any{"installed": err == nil, "file": sp.File, "label": sp.Label,
+			"running": running, "service": map[string]any{"installed": err == nil}})
 	case "uninstall":
 		if err := stopService(sp); err != nil {
 			return err
@@ -88,6 +102,9 @@ func daemonService(args []string, out, errw io.Writer) error {
 	}
 	if _, err := os.Stat(filepath.Join(sp.Dir, "efk.yaml")); err != nil {
 		return efkerr.New("CONFIG_NOT_FOUND", "no "+filepath.Join(sp.Dir, "efk.yaml")+"; run `efk init` first")
+	}
+	if efkBin != "" {
+		sp.Bin = efkBin
 	}
 	tmpl := systemdUnit
 	if serviceOS == "darwin" {
@@ -118,6 +135,10 @@ func daemonService(args []string, out, errw io.Writer) error {
 	}
 	if err != nil {
 		return efkerr.New("SERVICE_FAILED", err.Error())
+	}
+	// Register only after the service loaded, so a failure leaves no ghost entry.
+	if _, err := registry.Upsert(sp.Root); err != nil {
+		return err
 	}
 	return writeJSON(out, map[string]any{"installed": sp.File, "label": sp.Label, "log": sp.Log})
 }

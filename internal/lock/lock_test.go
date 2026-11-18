@@ -70,3 +70,24 @@ func TestCrashReleases(t *testing.T) {
 	}
 	_ = l.Release()
 }
+
+func TestHeldProbeNeverCreatesAndSeesHolder(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "daemon.lock")
+	if Held(p) {
+		t.Fatal("missing file reported held")
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("probe created the lock file")
+	}
+	l, err := Acquire(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Held(p) {
+		t.Fatal("held lock not seen")
+	}
+	_ = l.Release()
+	if Held(p) {
+		t.Fatal("released lock reported held")
+	}
+}

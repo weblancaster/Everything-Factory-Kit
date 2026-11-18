@@ -137,6 +137,10 @@ var remediations = map[string]string{
 	"PACK_NOT_AVAILABLE":             "That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them).",
 	"DISCOVER_NO_INTENT":             "Run `efk interview start` and finish it with `efk interview done` first; discover reads .factory/intent.yaml.",
 	"INTENT_INVALID":                 "Fix intent.yaml: known keys only (packs, goals, constraints, never_without_me, success_metrics, cadence, harnesses, pack, clarifications) and at least one pack.",
+	"REGISTRY_CORRUPT":               "Fix or remove the factory registry file named in the message (~/.config/efk/factories.json by default), then retry.",
+	"FACTORY_UNKNOWN":                "Run `efk factories --json` to list registered factories.",
+	"DAEMON_INSTALLED":               "Run `efk daemon uninstall` in that factory first.",
+	"PORT_IN_USE":                    "Close some local listeners and retry.",
 	"NOT_A_FACTORY":                  "Run from a factory root or pass --dir; create one with `efk init`.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
