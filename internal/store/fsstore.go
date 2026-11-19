@@ -169,6 +169,8 @@ func logErr(err error) error {
 	switch {
 	case errors.Is(err, eventlog.ErrChain):
 		return efkerr.New("EVENT_LOG_TAMPERED", err.Error())
+	case errors.Is(err, eventlog.ErrFormatNewer):
+		return efkerr.New("FORMAT_NEWER", err.Error())
 	case errors.Is(err, eventlog.ErrCorrupt):
 		return efkerr.New("EVENT_LOG_CORRUPT", err.Error())
 	}

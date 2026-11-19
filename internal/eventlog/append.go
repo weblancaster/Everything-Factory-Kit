@@ -43,6 +43,9 @@ func appendLine(ctx context.Context, path string, e *Event, prevHash string, syn
 	if err != nil {
 		return 0, err
 	}
+	if err := CheckFormat(path); err != nil {
+		return 0, err
+	}
 	if err := fault("before-write"); err != nil {
 		return 0, err
 	}

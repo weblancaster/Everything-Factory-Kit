@@ -47,7 +47,10 @@ func ReadFrom(ctx context.Context, path string, off int64, prevHash string, prev
 		pos += int64(len(b))
 		if len(b) > 1 {
 			var e Event
-			if json.Unmarshal(b, &e) != nil || e.V != 3 {
+			if json.Unmarshal(b, &e) == nil && e.V > FormatVersion {
+				return fmt.Errorf("%w: event at byte %d has format v%d, this efk understands up to v%d", ErrFormatNewer, start, e.V, FormatVersion)
+			}
+			if json.Unmarshal(b, &e) != nil || e.V != FormatVersion {
 				return fmt.Errorf("%w: at byte %d", ErrCorrupt, start)
 			}
 			if e.Seq != last+1 {
