@@ -15,6 +15,7 @@ export type OverviewItem = {
   title: string;
   status: string;
   since: string | null;
+  blockers?: number; // plan-blocked only: review blocker count
 };
 
 export type OverviewBucket<Id extends string = StageId | OffPathId> = {
