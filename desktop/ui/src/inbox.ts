@@ -105,11 +105,11 @@ export function writeLastVisit(factory: string, at: string, store: Store | null)
 }
 export const isUnseen = (r: { at: string }, lastVisit: string | null): boolean => lastVisit !== null && Date.parse(r.at) > Date.parse(lastVisit);
 
-export const FEED_FILTERS = ["All", "Tasks", "Releases", "Plans", "Effects", "Factory"] as const;
+export const FEED_FILTERS = ["All", "Tasks", "Releases", "Plans", "Effects", "Improve", "Factory"] as const;
 export type FeedFilter = (typeof FEED_FILTERS)[number];
 /** A release is a successful merge effect (there is no `released` event type). */
 export const isRelease = (a: OverviewActivity): boolean => a.kind === "effect" && a.type === "effect_executed" && a.detail === "git.merge_pr";
-const FEED_KIND = { Tasks: "task", Plans: "plan", Effects: "effect", Factory: "factory" } as const;
+const FEED_KIND = { Tasks: "task", Plans: "plan", Effects: "effect", Improve: "improve", Factory: "factory" } as const;
 export function filterFeed(rows: OverviewActivity[], f: FeedFilter): OverviewActivity[] {
   if (f === "All") return rows;
   if (f === "Releases") return rows.filter(isRelease);

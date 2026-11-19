@@ -98,14 +98,15 @@ test("first run = all stages zero and no activity (R1)", () => {
 import { FEED_FILTERS, filterFeed } from "./inbox";
 test("feed chips return exact refs (AC-2, R2-4)", () => {
   const refs = (f: (typeof FEED_FILTERS)[number]) => filterFeed(FULL.activity!, f).map((a) => a.ref);
-  expect(FEED_FILTERS).toEqual(["All", "Tasks", "Releases", "Plans", "Effects", "Factory"]);
+  expect(FEED_FILTERS).toEqual(["All", "Tasks", "Releases", "Plans", "Effects", "Improve", "Factory"]);
   expect(refs("All")).toEqual(["eff-8", "self.t102", "self", "eff-9", "self.t101", "cand-1", "config", "eff-7", "self.t105", "killswitch"]);
   expect(refs("Tasks")).toEqual(["self.t102", "self.t101", "self.t105"]);
   expect(refs("Releases")).toEqual(["eff-8"]);
   expect(refs("Plans")).toEqual(["self"]);
   expect(refs("Effects")).toEqual(["eff-8", "eff-9", "eff-7"]);
+  expect(refs("Improve")).toEqual(["cand-1"]);
   expect(refs("Factory")).toEqual(["config", "killswitch"]);
-  for (const f of FEED_FILTERS.filter((x) => x !== "All")) expect(refs(f)).not.toContain("cand-1");
+  for (const f of FEED_FILTERS.filter((x) => x !== "All" && x !== "Improve")) expect(refs(f)).not.toContain("cand-1");
 });
 
 import { activityRow } from "./inbox";
