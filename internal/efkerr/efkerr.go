@@ -143,6 +143,7 @@ var remediations = map[string]string{
 	"DAEMON_INSTALLED":               "Run `efk daemon uninstall` in that factory first.",
 	"PORT_IN_USE":                    "Close some local listeners and retry.",
 	"NOT_A_FACTORY":                  "Run from a factory root or pass --dir; create one with `efk init`.",
+	"SCHEDULE_INVALID":               "Use 5 UTC cron fields (minute hour day-of-month month day-of-week, Sunday = 0) with numbers, lists, ranges and steps; the schedule must fire within 5 years.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }
 
