@@ -99,7 +99,7 @@ export function TaskDetailView({ taskId, show, log, onSelectRun, selectedRun }: 
   );
 }
 
-const toLoad = <T,>(q: { isPending: boolean; error: unknown; data?: T }): Load<T> =>
+export const toLoad = <T,>(q: { isPending: boolean; error: unknown; data?: T }): Load<T> =>
   q.error ? { status: "error", error: normalizeError(q.error) } : q.data !== undefined ? { status: "ready", data: q.data } : { status: "loading" };
 
 /** Drawer: a modal panel over the board; opening it runs `task show` / `task log` (read-only). */
@@ -150,19 +150,24 @@ export function TaskRowControls({ ctx, taskId, status }: { ctx: ActionsCtx; task
 /** `plan:<id>` and bare plan ids both resolve to the plan id `plan show` takes. */
 export const planIdOf = (id: string) => (id.startsWith("plan:") ? id.slice(5) : id);
 
+/** Plan body for a `plan show` result: loading, error, or the plan details. */
+export function PlanDrawerBody({ show }: { show: { isPending: boolean; error: unknown; data?: PlanShow } }) {
+  return show.isPending ? (
+    <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading plan</p>
+  ) : show.error ? (
+    <ErrorLine error={normalizeError(show.error)} />
+  ) : show.data ? (
+    <PlanDetails show={show.data} />
+  ) : null;
+}
+
 /** Read-only plan sheet (`plan show`), with the item's actions when it is waiting on the human. */
 function PlanDrawer({ ctx, item, onClose, withActions }: { ctx: ActionsCtx; item: ItemRef; onClose: () => void; withActions?: boolean }) {
   const pid = planIdOf(item.id);
   const show = useQuery({ queryKey: ["plan-show", ctx.factory, pid], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: ["plan", "show", pid] }) as Promise<PlanShow> });
   return (
     <Modal title={`Plan ${pid}`} onClose={onClose} sheet>
-      {show.isPending ? (
-        <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading plan</p>
-      ) : show.error ? (
-        <ErrorLine error={normalizeError(show.error)} />
-      ) : show.data ? (
-        <PlanDetails show={show.data} />
-      ) : null}
+      <PlanDrawerBody show={show} />
       <div className="flex flex-wrap items-center justify-end gap-2">
         {withActions && <ItemActions ctx={ctx} item={item} />}
         <Button size="sm" onClick={onClose}>Close</Button>
@@ -171,11 +176,16 @@ function PlanDrawer({ ctx, item, onClose, withActions }: { ctx: ActionsCtx; item
   );
 }
 
+/** What a non-task, non-plan item is: its kind and id. */
+export function ItemSheetBody({ item }: { item: ItemRef }) {
+  return <p className="m-0 text-label text-ink-2">{`${item.kind} · ${item.id}`}</p>;
+}
+
 /** Non-task, non-plan item (effect, config, killswitch, improve): what it is plus its actions. */
 function ItemSheet({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef & { since?: string | null }; onClose: () => void }) {
   return (
     <Modal title={item.title || item.id} onClose={onClose} sheet>
-      <p className="m-0 text-label text-ink-2">{`${item.kind} · ${item.id}`}</p>
+      <ItemSheetBody item={item} />
       <div className="flex flex-wrap items-center justify-end gap-2">
         <ItemActions ctx={ctx} item={item} />
         <Button size="sm" onClick={onClose}>Close</Button>

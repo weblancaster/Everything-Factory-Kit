@@ -1,0 +1,96 @@
+process.env.TZ = "America/Los_Angeles";
+import { expect, test } from "bun:test";
+import { FULL, EMPTY } from "./screens/overview.fixtures";
+import { KIND_META, decisionKind, decisions, needsYouCount } from "./inbox";
+
+test("decisions keep payload order and map to kind badges (AC-7)", () => {
+  const d = decisions(FULL);
+  expect(d.map((i) => i.id)).toEqual(FULL.off_path.find((b) => b.id === "needs_you")!.items.map((i) => i.id));
+  expect(d.map((i) => KIND_META[decisionKind(i)!].label)).toEqual(["Blocked", "Approve plan", "Effect"]);
+  expect(needsYouCount(FULL)).toBe(3);
+  expect(decisions(EMPTY)).toEqual([]);
+});
+test("every kind has a badge label (AC-7)", () => {
+  const k = (kind: string) => KIND_META[decisionKind({ id: "x", kind, title: "x", status: "x", since: null })!].label;
+  expect(["task", "plan", "plan-blocked", "effect", "config", "killswitch", "improve"].map(k)).toEqual(["Blocked", "Approve plan", "Plan blocked", "Effect", "Config", "Killswitch", "Improve"]);
+});
+test("unknown kinds are dropped", () => {
+  const ov = structuredClone(FULL);
+  ov.off_path.find((b) => b.id === "needs_you")!.items.push({ id: "z", kind: "mystery", title: "z", status: "x", since: null });
+  expect(decisions(ov).some((i) => i.id === "z")).toBe(false);
+});
+
+import { keepDecision, nextDecision, isTypingTarget } from "./inbox";
+const items = decisions(FULL); // ids: self.t101, plan:billing, eff-9
+test("selection survives refetch, else first (AC-8)", () => {
+  expect(keepDecision(items, "plan:billing")).toBe("plan:billing");
+  expect(keepDecision(items, "gone")).toBe("self.t101");
+  expect(keepDecision(items, null)).toBe("self.t101");
+  expect(keepDecision([], "x")).toBe(null);
+});
+test("j/k clamp (AC-16)", () => {
+  expect(nextDecision(items, "self.t101", "j")).toBe("plan:billing");
+  expect(nextDecision(items, "eff-9", "j")).toBe("eff-9");
+  expect(nextDecision(items, "self.t101", "k")).toBe("self.t101");
+  expect(nextDecision(items, "plan:billing", "x")).toBe("plan:billing");
+  expect(nextDecision([], null, "j")).toBe(null);
+});
+test("typing targets", () => {
+  expect(isTypingTarget({ tagName: "TEXTAREA" })).toBe(true);
+  expect(isTypingTarget({ tagName: "INPUT" })).toBe(true);
+  expect(isTypingTarget({ tagName: "DIV", isContentEditable: true })).toBe(true);
+  expect(isTypingTarget({ tagName: "BUTTON" })).toBe(false);
+  expect(isTypingTarget(null)).toBe(false);
+});
+
+import { stageHint } from "./inbox";
+test("stage hints only when the payload supports them (AC-6)", () => {
+  const ov = structuredClone(FULL);
+  ov.off_path.find((b) => b.id === "retrying")!.count = 1;
+  expect(stageHint(ov, "verifying")).toEqual({ text: "1 retrying", warn: true });
+  ov.off_path.find((b) => b.id === "retrying")!.count = 0;
+  expect(stageHint(ov, "verifying")).toBe(null);
+  ov.metrics.oldest_queued_s = 1320;
+  expect(stageHint(ov, "queued")!.text).toBe("oldest 22 min ago");
+  ov.metrics.oldest_queued_s = null;
+  expect(stageHint(ov, "queued")).toBe(null);
+  expect(stageHint(ov, "passed")).toEqual({ text: "awaiting you", warn: false });
+  expect(stageHint(EMPTY, "passed")).toBe(null);
+  expect(stageHint(ov, "building")).toBe(null);
+});
+
+import { filterActivity, firstRun, groupByDay, isUnseen, readLastVisit, writeLastVisit } from "./inbox";
+import { CLEAR } from "./screens/overview.fixtures";
+test("filters by status (AC-13)", () => {
+  expect(filterActivity(FULL.recent, "All").length).toBe(FULL.recent.length);
+  expect(filterActivity(FULL.recent, "Released").every((r) => r.status === "released")).toBe(true);
+  expect(filterActivity(FULL.recent, "Failed").map((r) => r.status).sort()).toEqual(["blocked_human", "verified_fail"]);
+  expect(filterActivity(FULL.recent, "In progress").map((r) => r.status)).toEqual(["verified_pass", "submitted", "claimed", "queued"]);
+});
+test("groups by local day (AC-12)", () => {
+  const now = new Date("2026-11-18T18:00:00Z"); // 10:00 PST
+  const rows = [
+    { ...FULL.recent[0], at: "2026-11-18T17:00:00Z" },
+    { ...FULL.recent[1], at: "2026-11-18T07:30:00Z" }, // 23:30 PST 17 Nov → Yesterday
+    { ...FULL.recent[2], at: "2026-11-16T20:00:00Z" },
+  ];
+  expect(groupByDay(rows, now).map((g) => g.label)).toEqual(["Today", "Yesterday", "Mon 16 Nov"]);
+});
+test("unseen + last visit store (AC-14)", () => {
+  const m = new Map<string, string>();
+  const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  expect(readLastVisit("f", store)).toBe(null);
+  writeLastVisit("f", "2026-11-17T23:30:00Z", store);
+  const lv = readLastVisit("f", store);
+  expect(isUnseen({ ...FULL.recent[0], at: "2026-11-17T23:47:00Z" }, lv)).toBe(true);
+  expect(isUnseen({ ...FULL.recent[0], at: "2026-11-17T23:00:00Z" }, lv)).toBe(false);
+  expect(isUnseen(FULL.recent[0], null)).toBe(false);
+  const boom = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); } };
+  expect(readLastVisit("f", boom)).toBe(null);
+  expect(() => writeLastVisit("f", "x", boom)).not.toThrow();
+});
+test("first run = all stages zero and no activity (R1)", () => {
+  expect(firstRun(EMPTY)).toBe(true);
+  expect(firstRun(CLEAR)).toBe(false);
+  expect(firstRun(FULL)).toBe(false);
+});

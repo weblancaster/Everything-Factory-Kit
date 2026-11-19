@@ -1,0 +1,28 @@
+// Pure display helpers shared by Overview and Inbox (no React).
+import type { Status } from "@/components/ds/status";
+
+/** Board status → shared status vocabulary (never colour-only: the icon carries an sr-only label). */
+export function recentStatus(status: string): { status: Status; label: string } {
+  switch (status) {
+    case "released": return { status: "ok", label: "Released" };
+    case "verified_pass": return { status: "ok", label: "Passed" };
+    case "claimed": return { status: "running", label: "Building" };
+    case "submitted": return { status: "running", label: "Verifying" };
+    case "verified_fail": return { status: "warn", label: "Retrying" };
+    case "blocked_human": return { status: "human", label: "Needs you" };
+    case "blocked": return { status: "bad", label: "Blocked" };
+    case "cancelled": return { status: "pending", label: "Cancelled" };
+    default: return { status: "pending", label: "Queued" };
+  }
+}
+
+/** "4 min ago" relative to the payload's generated_at (deterministic in tests). */
+export function ago(at: string | null, now: string): string {
+  if (!at) return "";
+  const s = Math.max(0, (Date.parse(now) - Date.parse(at)) / 1000);
+  if (!Number.isFinite(s)) return "";
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}

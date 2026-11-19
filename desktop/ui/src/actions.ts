@@ -252,6 +252,12 @@ export async function loadBinding(call: Call, factory: string, it: ItemRef): Pro
 export const canApprove = (b: Binding): b is Extract<Binding, { status: "ready" }> =>
   b.status === "ready" && (b.details.kind !== "config" || b.details.changes.length > 0);
 
+/** Inbox gate (I-5): canApprove, and a plan additionally needs review PASS at the current revision. */
+export function canApproveDecision(b: Binding): boolean {
+  if (!canApprove(b)) return false;
+  return b.details.kind !== "plan" || b.details.show.review?.verdict === "PASS";
+}
+
 /** Approval modal controller: load (and reload) the binding, then approve with T1 exactly once. */
 export function createApproval(call: Call, factory: string, it: ItemRef, onSuccess: () => Promise<unknown> | void) {
   const binding = createStore<Binding>({ status: "loading" });

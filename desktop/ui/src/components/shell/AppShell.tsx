@@ -1,0 +1,74 @@
+import type { ReactNode } from "react";
+import { Activity, CalendarClock, HeartPulse, Inbox, Power, Server, Workflow } from "lucide-react";
+import { Badge } from "@/components/ds/Badge";
+import { cn } from "@/lib/utils";
+
+export type ShellFactory = { id: string; name: string; needsYou: number | null; href: string; disabled?: boolean };
+export type ShellView = { id: "inbox" | "pipeline" | "routines" | "activity" | "health"; label: string; href: string; count?: number };
+export type ShellControls = { daemon: "running" | "stopped" | "not_installed" | "unknown"; killswitch: boolean | null };
+
+const VIEW_ICON = { inbox: Inbox, pipeline: Workflow, routines: CalendarClock, activity: Activity, health: HeartPulse } as const;
+const DAEMON = {
+  running: <Badge tone="ok" dot>Running</Badge>,
+  stopped: <Badge tone="warn" dot>Stopped</Badge>,
+  not_installed: <Badge tone="warn" dot>Not installed</Badge>,
+  unknown: <Badge>Unknown</Badge>,
+} as const;
+
+const item = (on: boolean) =>
+  cn(
+    "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-label focus-visible:outline-2 focus-visible:outline-focus",
+    on ? "bg-card font-medium text-ink shadow-1" : "text-ink-2 hover:text-ink",
+  );
+
+/** Sidebar (factories, views, daemon/killswitch) + scrolling main column + optional right pane. */
+export function AppShell({ factories, current, views, view, controls, children, aside }: {
+  factories: ShellFactory[];
+  current: string;
+  views: ShellView[];
+  view: ShellView["id"];
+  controls: ShellControls;
+  children: ReactNode;
+  aside?: ReactNode;
+}) {
+  return (
+    <div className="relative flex h-screen overflow-hidden bg-canvas text-ink">
+      <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-panel p-4">
+        <p className="m-0 text-heading font-semibold tracking-tight text-ink">EFK</p>
+        <nav aria-label="Factories" className="flex flex-col gap-1">
+          <p className="m-0 px-2 text-caption text-ink-2">Factories</p>
+          {factories.map((f) => (
+            <a key={f.id} href={f.disabled ? undefined : f.href} aria-current={f.id === current ? "page" : undefined} aria-disabled={f.disabled || undefined} className={item(f.id === current)}>
+              <span title={f.name} className="min-w-0 flex-1 truncate">{f.name}</span>
+              {f.needsYou ? <Badge tone="human">{f.needsYou}</Badge> : null}
+            </a>
+          ))}
+        </nav>
+        <nav aria-label="Views" className="flex flex-col gap-1">
+          <p className="m-0 px-2 text-caption text-ink-2">Views</p>
+          {views.map((v) => {
+            const I = VIEW_ICON[v.id];
+            return (
+              <a key={v.id} href={v.href} aria-current={v.id === view ? "page" : undefined} className={item(v.id === view)}>
+                <I aria-hidden="true" className="stroke-icon size-4" />
+                <span className="flex-1">{v.label}</span>
+                {v.count ? <Badge tone="human">{v.count}</Badge> : null}
+              </a>
+            );
+          })}
+        </nav>
+        <section aria-label="Factory status" className="mt-auto flex flex-col gap-2 rounded-lg bg-card p-3 shadow-1">
+          <div className="flex items-center gap-2 text-label">
+            <Server aria-hidden="true" className="stroke-icon size-4 shrink-0" />Daemon<span className="ml-auto">{DAEMON[controls.daemon]}</span>
+          </div>
+          <div className="flex items-center gap-2 text-label">
+            <Power aria-hidden="true" className="stroke-icon size-4 shrink-0" />Killswitch
+            <span className="ml-auto">{controls.killswitch === null ? <Badge>Unknown</Badge> : controls.killswitch ? <Badge tone="bad" dot>On</Badge> : <Badge tone="ok" dot>Off</Badge>}</span>
+          </div>
+        </section>
+      </aside>
+      <main className="flex min-w-0 flex-1 flex-col gap-6 relative overflow-y-auto p-6 *:shrink-0">{children}</main>
+      {aside}
+    </div>
+  );
+}

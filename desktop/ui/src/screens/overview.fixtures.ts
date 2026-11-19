@@ -86,3 +86,9 @@ export const PARTIAL: Overview = {
   },
   recent: [{ ...RECENT[0], title: LONG_UNICODE, pr: 123456 }],
 };
+
+/** Work in flight, nothing waiting on a human. */
+export const CLEAR: Overview = {
+  ...FULL,
+  off_path: FULL.off_path.map((b) => (b.id === "needs_you" ? { ...b, count: 0, task_count: 0, items: [] } : b)),
+};

@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { TabStrip } from "@/components/ds/TabStrip";
-import { OverviewView } from "./screens/Overview";
-import { BoardView } from "./screens/Board";
+import { AppShell } from "@/components/shell/AppShell";
 import { RoutinesView, RoutineSheetView, ROUTINES_COPY } from "./screens/Routines";
-import { tabHrefs } from "./screens/OverviewScreen";
+import { shellViews } from "./screens/LiveInbox";
 import { FULL } from "./screens/overview.fixtures";
 import { parseRoute, resolveRoute, routinesHash, switchHash } from "./routes";
 import { approveArgv } from "./actions";
@@ -15,7 +13,6 @@ import {
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const ZONE = "America/Los_Angeles";
-const tabs = (c: "overview" | "board" | "routines") => <TabStrip current={c} hrefs={tabHrefs("f1")} />;
 
 const NEXT = Date.UTC(2026, 10, 23, 17, 0) / 1000; // Mon 23 Nov 2026 09:00 PST
 const ROWS: RoutineRow[] = [
@@ -24,19 +21,14 @@ const ROWS: RoutineRow[] = [
   { id: "cleanup", status: "paused", schedule: "30 1 * * *", timezone: ZONE, tier: "REVIEWED", task_count: 3, text: "Every day at 01:30", next_unix: null, last_due_unix: NEXT - 86400, last_plan_id: "cleanup-20261122T0930", last_run_status: "running", last_skip_reason: "previous run active" },
 ];
 
-test("AC-13: all three headers render the tab strip with the current tab selected", () => {
-  const pages = {
-    overview: html(<OverviewView data={FULL} tabs={tabs("overview")} />),
-    board: html(<BoardView stage="queued" data={FULL} onBack={() => undefined} tabs={tabs("board")} />),
-    routines: html(<RoutinesView rows={ROWS} zone={ZONE} tabs={tabs("routines")} />),
-  };
-  for (const [cur, out] of Object.entries(pages)) {
-    const strip = out.match(/<nav aria-label="Sections">[\s\S]*?<\/nav>/)![0];
-    expect(strip.match(/aria-selected="true"/g)?.length).toBe(1);
-    expect(strip).toMatch(new RegExp(`aria-selected="true"[^>]*>${cur === "overview" ? "Overview" : cur === "board" ? "Board" : "Routines"}<`));
-    expect(strip.match(/role="tab"/g)?.length).toBe(3);
-  }
-  expect(pages.routines).toMatch(/<h1[^>]*>Routines<\/h1>/);
+test("AC-13: Routines is a sidebar view in the shell, current when open", () => {
+  const views = shellViews("f1", FULL);
+  expect(views.map((v) => v.id)).toContain("routines");
+  expect(views.find((v) => v.id === "routines")!.href).toBe("#f/f1/routines");
+  const out = html(<AppShell factories={[]} current="f1" views={views} view="routines" controls={{ daemon: "running", killswitch: false }}><RoutinesView rows={ROWS} zone={ZONE} /></AppShell>);
+  expect(out).toMatch(/href="#f\/f1\/routines" aria-current="page"[^>]*>[\s\S]*?Routines</);
+  expect(out.match(/aria-current="page"/g)?.length).toBe(1);
+  expect(out).toMatch(/<h1[^>]*>Routines<\/h1>/);
 });
 
 test("routes: routines tab round-trips and keeps the factory when switching", () => {

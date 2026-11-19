@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { approveArgv, canApprove, cancelArgv, createApproval, createRunner, loadBinding, normalizeError, type Call, type PlanShow } from "./actions";
 import { ConfigDiff, ErrorLine, ItemActions, PlanDetails } from "./screens/NeedsYouActions";
-import { OverviewView } from "./screens/Overview";
 import { FULL } from "./screens/overview.fixtures";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/\s+/g, " ");
@@ -195,11 +194,7 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
   expect(text(html(<ItemActions ctx={ctx} item={{ id: "plan:billing", kind: "plan", title: "t" }} />))).toContain("Approve");
 });
 
-test("Overview wires the actions only when given a context", () => {
-  const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
-  expect(text(html(<OverviewView data={FULL} actions={ctx} />))).toContain("Approve");
-  expect(text(html(<OverviewView data={FULL} />))).not.toMatch(/Unblock|Turn off/);
-});
+
 
 // ---- Board task actions ----
 import { createReleaseFlow, findReleaseEffect, taskActionsFor, taskLogArgv } from "./actions";
@@ -317,4 +312,16 @@ test("release: dismissing the approval runs nothing; a task with no matching eff
   await h.start();
   const hs = h.store.get();
   expect(hs.status === "error" && hs.error.code).toBe("CHECKS_PENDING");
+});
+
+import { canApproveDecision } from "./actions";
+test("canApproveDecision: plan needs review PASS; config needs changes (R9, I-5)", () => {
+  const plan = (verdict?: string) => ({ status: "ready" as const, token: "t", details: { kind: "plan" as const, show: { plan: { id: "p", tasks: [] }, review: verdict ? { verdict } : undefined } } });
+  expect(canApproveDecision(plan("PASS"))).toBe(true);
+  expect(canApproveDecision(plan("BLOCK"))).toBe(false);
+  expect(canApproveDecision(plan())).toBe(false);
+  expect(canApproveDecision({ status: "ready", token: "t", details: { kind: "config", changes: [] } })).toBe(false);
+  expect(canApproveDecision({ status: "ready", token: "t", details: { kind: "config", changes: [{ path: "a", from: 1, to: 2 }] } })).toBe(true);
+  expect(canApproveDecision({ status: "loading" })).toBe(false);
+  expect(canApproveDecision({ status: "changed" })).toBe(false);
 });

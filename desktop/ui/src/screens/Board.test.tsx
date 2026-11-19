@@ -1,22 +1,12 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { BoardView, boardHash, stageFromHash } from "./Board";
-import { OverviewView, STAGE_META } from "./Overview";
+import { STAGE_META } from "./Overview";
 import { FULL } from "./overview.fixtures";
 import { STAGE_IDS, type Overview } from "@/overview";
 import { routeFor } from "../App";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
-
-test("every stage is a keyboard-reachable tab named '{label}, {count} items'; the selected panel opens the board (AC-14)", () => {
-  const out = html(<OverviewView data={FULL} onSelectStage={() => {}} selected="queued" />);
-  for (const s of FULL.stages) {
-    expect(out).toMatch(new RegExp(`role="tab"[^>]*aria-label="${STAGE_META[s.id].label.replace(/[()]/g, "\\$&")}, ${s.count} items"`));
-  }
-  expect(out.match(/role="tab"/g)?.length).toBe(6);
-  expect(out.match(/tabindex="-1"/g)?.length).toBe(5);
-  expect(out).toContain(">Open board</button>");
-});
 
 test("routing: #board?stage=<id> (AC-11)", () => {
   expect(routeFor("#board?stage=queued")).toBe("board");
