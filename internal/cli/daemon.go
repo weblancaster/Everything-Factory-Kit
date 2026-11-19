@@ -380,6 +380,9 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 		return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
 	}
 	res, err := d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
+	if runID, _ := res["run_id"].(string); runID != "" {
+		rescueWorkspaceReview(ws, filepath.Clean(d.e.dir), runID)
+	}
 	after, perr := porcelain()
 	if perr == nil && after == before {
 		return res, err
@@ -392,6 +395,24 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 		return failPlan(d.e, cur, "PLAN_TOUCHED_REPO", "the planner or plan reviewer changed the main checkout (git status --porcelain differs)")
 	}
 	return res, efkerr.New("PLAN_TOUCHED_REPO", "the planner or plan reviewer changed the main checkout (git status --porcelain differs)")
+}
+
+// rescueWorkspaceReview copies <ws>/.factory/artifacts/<run>/review.json to the run's real
+// artifacts dir when the reviewer re-rooted the absolute path under its workspace (a hermes
+// reviewer did exactly that). The workspace is deleted right after the run, so without this the
+// review is lost and ingest reports PLAN_REVIEW_MISSING. A review already at the canonical path wins.
+func rescueWorkspaceReview(ws, factoryDir, runID string) {
+	dst := filepath.Join(factoryDir, "artifacts", runID, "review.json")
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(ws, ".factory", "artifacts", runID, "review.json"))
+	if err != nil {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(dst), 0o700) == nil {
+		_ = os.WriteFile(dst, b, 0o600)
+	}
 }
 
 func porcelain() (string, error) {
