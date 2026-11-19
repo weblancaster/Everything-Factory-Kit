@@ -12,7 +12,8 @@ var Names = []string{
 	"kit_suggested", "kit_installed", "kit_removed",
 	"candidate_proposed", "eval_recorded", "candidate_promoted", "candidate_rejected", "candidate_reverted",
 	"lesson_recorded",
-	"schedule_fired", "loop_started", "loop_stopped", "killswitch_engaged", "killswitch_released",
+	"schedule_fired", "routine_added", "routine_edited", "routine_approved", "routine_paused", "routine_resumed",
+	"loop_started", "loop_stopped", "killswitch_engaged", "killswitch_released",
 	"conflict_rejected", "imported_v2",
 	"config_applied", "config_reloaded", "config_reload_failed",
 }

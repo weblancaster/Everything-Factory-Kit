@@ -142,3 +142,26 @@ type IntentData struct {
 	Packs        []string `json:"packs,omitempty"`
 	Source       string   `json:"source,omitempty"`
 }
+
+// RoutineData is the payload of routine_added / routine_edited / routine_approved / routine_paused /
+// routine_resumed. RoutineSHA256 names the blob holding the routine file (schedule, zone, tier, tasks).
+type RoutineData struct {
+	RoutineID     string `json:"routine_id,omitempty"`
+	RoutineSHA256 string `json:"routine_sha256,omitempty"`
+	Schedule      string `json:"schedule,omitempty"`
+	Timezone      string `json:"timezone,omitempty"`
+	Tier          string `json:"tier,omitempty"`
+	TaskCount     int    `json:"task_count,omitempty"`
+	Approval
+}
+
+// ScheduleData is the payload of schedule_fired for a routine: Result is "fired" or "skipped"
+// (Reason says why); DueUnix is the cron slot (UTC unix seconds) the firing answers.
+type ScheduleData struct {
+	RoutineID string `json:"routine_id,omitempty"`
+	DueUnix   int64  `json:"due_unix,omitempty"`
+	PlanID    string `json:"plan_id,omitempty"`
+	Result    string `json:"result,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
+}
