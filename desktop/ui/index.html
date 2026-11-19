@@ -4,6 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>EFK Desktop</title>
+    <script>
+      // Boot theme before first paint. Keep in sync with src/theme.ts (tested together).
+      (function () {
+        var p = "system";
+        try {
+          var v = localStorage.getItem("efk.theme");
+          if (v === "light" || v === "dark") p = v;
+        } catch (e) {}
+        var t = p;
+        if (p === "system") {
+          try { t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; } catch (e) { t = "light"; }
+        }
+        document.documentElement.setAttribute("data-theme", t);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
