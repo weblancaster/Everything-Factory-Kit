@@ -4,6 +4,7 @@ import { isUsable, type FactoryRow } from "./factories";
 
 export type AppRoute =
   | { kind: "gallery" }
+  | { kind: "settings" }
   | { kind: "default" }
   | { kind: "factories" }
   | { kind: "overview"; id: string | null }
@@ -34,6 +35,7 @@ export function parseRoute(hash: string): AppRoute {
   const path = q < 0 ? h : h.slice(0, q);
   const query = q < 0 ? "" : h.slice(q + 1);
   if (path === "gallery") return { kind: "gallery" };
+  if (path === "settings") return { kind: "settings" };
   if (path === "factories") return { kind: "factories" };
   if (path === "overview") return { kind: "overview", id: null };
   if (path === "board") return { kind: "board", id: null, stage: stageOf(query) };
@@ -59,7 +61,7 @@ export function switchHash(route: Resolved, id: string): string {
  * Picks the screen. No hash: exactly one usable factory → its overview, otherwise All factories.
  * Legacy `#overview`/`#board` use the last-selected factory when still usable, else the first usable.
  */
-export function resolveRoute(route: Exclude<AppRoute, { kind: "gallery" }>, rows: FactoryRow[], last: string | null): Resolved {
+export function resolveRoute(route: Exclude<AppRoute, { kind: "gallery" } | { kind: "settings" }>, rows: FactoryRow[], last: string | null): Resolved {
   const usable = rows.filter(isUsable);
   if (route.kind === "factories") return { kind: "factories", notice: false };
   if (route.kind === "default") return usable.length === 1 ? { kind: "overview", id: usable[0].id } : { kind: "factories", notice: false };

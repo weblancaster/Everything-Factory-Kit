@@ -8,6 +8,8 @@ import { FailureStreak, useOverview, type OverviewError } from "@/overview";
 import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
 import { factoriesHash, overviewHash, boardHashFor, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
+import { SettingsView } from "./Settings";
+import { confirmUiLoaded, getUiStatus, reloadUi } from "@/uiStatus";
 import { OverviewView } from "./Overview";
 import { FactoryControls } from "./FactoryControls";
 import { BoardView } from "./Board";
@@ -124,13 +126,22 @@ function LiveFactories({ rows, notice, call }: { rows: FactoryRow[]; notice: boo
   return <FactoriesView rows={models} notice={notice} onOpen={(id) => { writeLastFactory(id); go(overviewHash(id)); }} />;
 }
 
+function LiveSettings({ tauri }: { tauri: boolean }) {
+  const q = useQuery({ queryKey: ["ui-status"], queryFn: () => getUiStatus(), enabled: tauri, retry: 0, networkMode: "always" });
+  const [reloading, setReloading] = useState(false);
+  return <SettingsView browser={!tauri} status={q.data} error={!!q.error} loading={q.isLoading} reloading={reloading} onReload={() => { setReloading(true); reloadUi().catch(() => setReloading(false)); }} />;
+}
+
 /** App shell below the gallery: registry → route → All factories / Overview / Board. */
 export function OverviewScreen({ hash, previewState }: { hash: string; previewState: string }) {
   const tauri = inTauri();
   const call = useMemo<Invoke | undefined>(() => (tauri ? undefined : previewInvoke(previewState)), [tauri, previewState]);
   const reg = useQuery({ ...factoriesQueryOptions(call), queryKey: ["factories", tauri ? "" : previewState] as const });
   const parsed = parseRoute(hash);
+  // Rendering at all proves this UI loaded: an installed bundle is not marked bad on next start.
+  useEffect(() => { if (tauri) void confirmUiLoaded().catch(() => undefined); }, [tauri]);
   if (parsed.kind === "gallery") return null;
+  if (parsed.kind === "settings") return <LiveSettings tauri={tauri} />;
 
   // Browser preview of the single-factory fixture states (`#overview?state=stale`, `#board?stage=x&state=y`).
   if (!tauri && (parsed.kind === "overview" || parsed.kind === "board") && parsed.id === null) {

@@ -1,1 +1,1 @@
-{"main-capability":{"identifier":"main-capability","description":"Main window capability","local":true,"windows":["main"],"permissions":["core:default"]}}
+{"main-capability":{"identifier":"main-capability","description":"Main window capability","remote":{"urls":["efkui://localhost/*","http://efkui.localhost/*"]},"local":true,"windows":["main"],"permissions":["core:default"]}}

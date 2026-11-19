@@ -46,6 +46,7 @@ export function FactoriesView({ rows, error, loading, notice, onOpen, onRetry }:
       <header className="flex min-w-0 flex-col">
         <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">{COPY.title}</h1>
         {rows && <p className="m-0 text-label text-ink-2">{COPY.registered(rows.length)}</p>}
+        <a href="#settings" className="w-fit rounded-sm text-label text-ink-2 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus">App settings</a>
       </header>
       {notice && <p role="status" className="m-0 rounded-lg bg-warn-fill px-4 py-2 text-label text-warn-ink">{COPY.notice}</p>}
       <Panel title="Factories" subtitle="In flight, waiting on you and released in the last 7 days">{body}</Panel>

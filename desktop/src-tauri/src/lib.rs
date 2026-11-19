@@ -1,5 +1,6 @@
 mod paths;
 mod runner;
+mod uiload;
 mod update;
 mod watch;
 
@@ -61,7 +62,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 12] = [
+pub const ALLOW_LIST: [&str; 15] = [
     "install_self",
     "guide",
     "factories",
@@ -74,6 +75,9 @@ pub const ALLOW_LIST: [&str; 12] = [
     "update_apply",
     "overview",
     "run_action",
+    "ui_status",
+    "ui_loaded",
+    "ui_reload",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -404,6 +408,42 @@ pub fn build_reassign_port(installed_efk: &Path, id: &str) -> CommandSpec {
     }
 }
 
+/// Which UI the main window shows. `state_dir` holds the pending-load marker (see `uiload`).
+struct UiState {
+    ui_root: PathBuf,
+    state_dir: PathBuf,
+    shell_version: String,
+    current: Mutex<uiload::Selection>,
+}
+
+const UI_SCHEME: &str = "efkui";
+
+fn ui_url(sel: &uiload::Selection) -> Option<tauri::Url> {
+    let raw = match sel.source {
+        "installed" => format!("{UI_SCHEME}://localhost/"),
+        _ if cfg!(target_os = "windows") => "http://tauri.localhost/".to_string(),
+        _ => "tauri://localhost/".to_string(),
+    };
+    tauri::Url::parse(&raw).ok()
+}
+
+fn ui_status_value(ui: &UiState) -> Value {
+    let cur = ui.current.lock().expect("ui lock poisoned");
+    json!({ "shell_version": ui.shell_version, "ui_version": cur.version, "source": cur.source })
+}
+
+fn serve_ui(ui: &UiState, path: &str) -> tauri::http::Response<Vec<u8>> {
+    let dir = ui.current.lock().expect("ui lock poisoned").dir.clone();
+    let found = dir.and_then(|d| uiload::resolve_asset(&d, path));
+    match found.and_then(|f| fs::read(&f).ok().map(|b| (f, b))) {
+        Some((f, body)) => tauri::http::Response::builder()
+            .header("Content-Type", uiload::mime_for(&f))
+            .body(body)
+            .unwrap_or_default(),
+        None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap_or_default(),
+    }
+}
+
 #[derive(Default)]
 struct WatchState {
     by_id: HashMap<String, WatchRecord>,
@@ -548,6 +588,32 @@ fn kill_pid(pid: u32) {
 
 mod app_commands {
     use super::*;
+
+    #[tauri::command]
+    pub fn ui_status(state: tauri::State<'_, Arc<UiState>>) -> Value {
+        ui_status_value(state.inner())
+    }
+
+    /// The UI rendered: the installed bundle (if any) is good and stays eligible next start.
+    #[tauri::command]
+    pub fn ui_loaded(state: tauri::State<'_, Arc<UiState>>) {
+        uiload::confirm_loaded(&state.state_dir);
+    }
+
+    /// Re-picks the UI (a bundle installed since start is used now) and reloads the main window.
+    #[tauri::command]
+    pub fn ui_reload(app: tauri::AppHandle, state: tauri::State<'_, Arc<UiState>>) -> Result<Value, ApiError> {
+        let ui = state.inner();
+        uiload::confirm_loaded(&ui.state_dir);
+        let sel = uiload::select_for_start(&ui.ui_root, &ui.state_dir, &ui.shell_version);
+        let url = ui_url(&sel).ok_or_else(|| ApiError::new("COMMAND_FAILED", "Bad UI url"))?;
+        *ui.current.lock().expect("ui lock poisoned") = sel;
+        let window = app
+            .get_webview_window("main")
+            .ok_or_else(|| ApiError::new("COMMAND_FAILED", "Main window not found"))?;
+        window.navigate(url).map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?;
+        Ok(ui_status_value(ui))
+    }
 
     #[tauri::command]
     pub async fn install_self(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
@@ -831,6 +897,10 @@ mod app_commands {
     }
 }
 
+fn app_data_dir_of(app: &tauri::App) -> PathBuf {
+    app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("efk-desktop"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut seen = HashSet::new();
@@ -842,6 +912,10 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .register_uri_scheme_protocol(UI_SCHEME, |ctx, request| match ctx.app_handle().try_state::<Arc<UiState>>() {
+            Some(ui) => serve_ui(ui.inner(), request.uri().path()),
+            None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap_or_default(),
+        })
         .setup(|app| {
             let app_data = app
                 .path()
@@ -863,6 +937,20 @@ pub fn run() {
                 restart_retry_running: Mutex::new(false),
             });
             app.manage(ctx);
+
+            // Hot-loaded UI: use the newest compatible installed bundle, else the bundled UI.
+            let shell_version = app.package_info().version.to_string();
+            let ui_root = app_data_dir_of(app).join("ui");
+            let state_dir = app_data_dir_of(app);
+            let sel = uiload::select_for_start(&ui_root, &state_dir, &shell_version);
+            let url = ui_url(&sel);
+            let installed = sel.source == "installed";
+            app.manage(Arc::new(UiState { ui_root, state_dir, shell_version, current: Mutex::new(sel) }));
+            if installed {
+                if let (Some(url), Some(window)) = (url, app.get_webview_window("main")) {
+                    let _ = window.navigate(url);
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -877,7 +965,10 @@ pub fn run() {
             app_commands::update_check,
             app_commands::update_apply,
             app_commands::overview,
-            app_commands::run_action
+            app_commands::run_action,
+            app_commands::ui_status,
+            app_commands::ui_loaded,
+            app_commands::ui_reload
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -912,7 +1003,7 @@ mod tests {
 
     #[test]
     fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 12);
+        assert_eq!(ALLOW_LIST.len(), 15);
         assert!(ALLOW_LIST.contains(&"overview"));
     }
 

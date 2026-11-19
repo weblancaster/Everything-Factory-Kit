@@ -3,6 +3,9 @@
   "identifier": "main-capability",
   "description": "Main window capability",
   "windows": ["main"],
+  "remote": {
+    "urls": ["efkui://localhost/*", "http://efkui.localhost/*"]
+  },
   "permissions": [
     "core:default"
   ]
