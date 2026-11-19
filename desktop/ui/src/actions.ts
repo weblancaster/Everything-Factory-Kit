@@ -217,6 +217,11 @@ export type Binding =
   | { status: "changed" }
   | { status: "error"; error: ActionError };
 
+/** The pending row's task_id for an overview effect item id (null when gone or not task-bound). */
+export async function loadPendingTaskId(call: Call, factory: string, id: string): Promise<string | null> {
+  return (await readPending(call, factory)).find((r) => r.id === id)?.task_id || null;
+}
+
 async function readPending(call: Call, factory: string): Promise<PendingRow[]> {
   const rows = await runAction(call, factory, ["pending"]);
   return Array.isArray(rows) ? (rows as PendingRow[]) : [];

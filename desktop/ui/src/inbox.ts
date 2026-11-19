@@ -1,7 +1,9 @@
 // Pure Inbox model. Every number is read from the overview payload; nothing is recounted (I-1).
 import type { BadgeTone } from "@/components/ds/Badge";
 import { actionKind } from "@/actions";
-import type { Overview, OverviewItem, OverviewRecent, StageId } from "@/overview";
+import type { Status } from "@/components/ds/status";
+import type { ShellControls } from "@/components/shell/AppShell";
+import type { Overview, OverviewActivity, OverviewEvidence, OverviewItem, StageId } from "@/overview";
 import { ago } from "@/time";
 
 export type DecisionKind = "task" | "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "improve";
@@ -70,18 +72,18 @@ const FILTER_STATUSES: Record<Exclude<ActivityFilter, "All">, string[]> = {
   Failed: ["verified_fail", "blocked", "blocked_human"],
   "In progress": ["queued", "claimed", "submitted", "verified_pass"],
 };
-export function filterActivity(rows: OverviewRecent[], f: ActivityFilter): OverviewRecent[] {
+export function filterActivity<T extends { status: string }>(rows: T[], f: ActivityFilter): T[] {
   return f === "All" ? rows : rows.filter((r) => FILTER_STATUSES[f].includes(r.status));
 }
 
 /** Local-day groups in payload order. Labels: Today, Yesterday, else e.g. "Mon 16 Nov". */
-export function groupByDay(rows: OverviewRecent[], now: Date): { label: string; rows: OverviewRecent[] }[] {
+export function groupByDay<T extends { at: string }>(rows: T[], now: Date): { label: string; rows: T[] }[] {
   const key = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   const today = key(now);
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
   const yesterday = key(y);
-  const out: { label: string; rows: OverviewRecent[] }[] = [];
+  const out: { label: string; rows: T[] }[] = [];
   for (const r of rows) {
     const d = new Date(r.at);
     const k = key(d);
@@ -101,4 +103,81 @@ export function readLastVisit(factory: string, store: Store | null): string | nu
 export function writeLastVisit(factory: string, at: string, store: Store | null): void {
   try { store?.setItem(LAST_VISIT_KEY(factory), at); } catch { /* private mode: unseen dots just won't persist */ }
 }
-export const isUnseen = (r: OverviewRecent, lastVisit: string | null): boolean => lastVisit !== null && Date.parse(r.at) > Date.parse(lastVisit);
+export const isUnseen = (r: { at: string }, lastVisit: string | null): boolean => lastVisit !== null && Date.parse(r.at) > Date.parse(lastVisit);
+
+export const FEED_FILTERS = ["All", "Tasks", "Releases", "Plans", "Effects", "Factory"] as const;
+export type FeedFilter = (typeof FEED_FILTERS)[number];
+/** A release is a successful merge effect (there is no `released` event type). */
+export const isRelease = (a: OverviewActivity): boolean => a.kind === "effect" && a.type === "effect_executed" && a.detail === "git.merge_pr";
+const FEED_KIND = { Tasks: "task", Plans: "plan", Effects: "effect", Factory: "factory" } as const;
+export function filterFeed(rows: OverviewActivity[], f: FeedFilter): OverviewActivity[] {
+  if (f === "All") return rows;
+  if (f === "Releases") return rows.filter(isRelease);
+  return rows.filter((r) => r.kind === FEED_KIND[f]);
+}
+
+const TYPE_LABEL: Record<string, [string, Status]> = {
+  task_queued: ["Queued", "pending"], task_cancelled: ["Cancelled", "pending"], submitted: ["Verifying", "running"],
+  verified_pass: ["Passed", "ok"], verified_fail: ["Retrying", "warn"], blocked: ["Blocked", "bad"], blocked_human: ["Needs you", "human"],
+  unblocked: ["Unblocked", "ok"], claim_expired: ["Claim expired", "warn"],
+  plan_added: ["Plan added", "pending"], plan_revised: ["Plan revised", "pending"], plan_reviewed: ["Plan reviewed", "ok"],
+  plan_approved: ["Plan approved", "ok"], plan_rejected: ["Plan rejected", "bad"], plan_autonomy_revoked: ["Autonomy revoked", "warn"],
+  effect_proposed: ["Effect proposed", "human"], effect_approved: ["Effect approved", "ok"], effect_executed: ["Effect executed", "ok"],
+  effect_denied: ["Effect denied", "bad"], effect_failed: ["Effect failed", "bad"],
+  candidate_proposed: ["Improvement proposed", "pending"], candidate_promoted: ["Improvement promoted", "pending"],
+  candidate_rejected: ["Improvement rejected", "pending"], candidate_reverted: ["Improvement reverted", "pending"],
+  kit_suggested: ["Kit suggested", "pending"], killswitch_engaged: ["Killswitch on", "bad"], killswitch_released: ["Killswitch off", "ok"],
+  config_applied: ["Config applied", "ok"], config_reloaded: ["Config reloaded", "ok"], config_reload_failed: ["Config reload failed", "bad"],
+};
+const humanise = (t: string) => { const s = t.replace(/_/g, " ").trim().toLowerCase(); return s ? s[0].toUpperCase() + s.slice(1) : t; };
+
+/** Icon status, type label and caption for one feed row; unknown types are humanised. */
+export function activityRow(a: OverviewActivity): { status: Status; label: string; caption: string } {
+  let [label, status]: [string, Status] = TYPE_LABEL[a.type] ?? [humanise(a.type), "pending"];
+  if (isRelease(a)) label = "Released";
+  if (a.type === "plan_reviewed" && a.detail === "FAIL") status = "warn";
+  return { status, label, caption: a.detail ? `${a.ref} · ${a.detail}` : a.ref };
+}
+
+export type EvidenceLine = { status: Status; text: string };
+/** Release checklist copy; `merges_clean: null` is "not checked", never clean. */
+export function evidenceLines(ev: OverviewEvidence, now: Date): EvidenceLine[] {
+  const out: EvidenceLine[] = [ev.gates_passed ? { status: "ok", text: "Gates passed" } : { status: "bad", text: "Gates did not pass" }];
+  const base = ev.base ?? "base branch";
+  const checked = ev.checked_at ? ` · checked ${ago(ev.checked_at, now.toISOString())}` : "";
+  if (ev.merges_clean === null) out.push({ status: "pending", text: "Merge not checked" });
+  else if (ev.merges_clean) out.push({ status: "ok", text: `Merges cleanly into ${base}${checked}` });
+  else out.push({ status: "bad", text: `Conflicts with ${base}${checked}` });
+  if (ev.overlaps.length === 0) out.push({ status: "ok", text: "No file overlap with other passed tasks" });
+  else {
+    const more = ev.overlaps.length > 3 ? ` +${ev.overlaps.length - 3} more` : "";
+    out.push({ status: "warn", text: `Overlaps with ${ev.overlaps.slice(0, 3).join(", ")}${more}` });
+  }
+  return out;
+}
+
+/** Passed-stage item for a release effect, via the pending row's task_id. null when unknown or no evidence. */
+export function releaseTask(ov: Overview, taskId: string | null | undefined): OverviewItem | null {
+  if (!taskId) return null;
+  const it = ov.stages.find((s) => s.id === "passed")?.items.find((i) => i.id === taskId);
+  return it?.evidence ? it : null;
+}
+export const planOf = (ov: Overview, taskId: string): string | null => ov.recent.find((r) => r.id === taskId)?.plan_id || null;
+export const isAutonomous = (ov: Overview, planId: string | null): boolean => !!planId && (ov.autonomy?.plans.includes(planId) ?? false);
+export type ReleaseView = { item: OverviewItem; auto: boolean; now: Date };
+/** The one function InboxAside calls: releaseTask + planOf + isAutonomous. */
+export function releaseView(ov: Overview, taskId: string | null | undefined, now: Date): ReleaseView | null {
+  const item = releaseTask(ov, taskId);
+  return item ? { item, auto: isAutonomous(ov, planOf(ov, item.id)), now } : null;
+}
+
+/** Sidebar autonomy badge text; null hides the row (older binary). */
+export const autonomyLabel = (ov?: Overview): string | null =>
+  !ov?.autonomy ? null : ov.autonomy.plans.length === 0 ? "Off" : `${ov.autonomy.plans.length} ${ov.autonomy.plans.length === 1 ? "plan" : "plans"} auto`;
+/** Payload wins when it has `running`; absent field → fall back to controls (older efk). */
+export function daemonState(ov: Overview | undefined, fallback: ShellControls["daemon"]): ShellControls["daemon"] {
+  const d = ov?.daemon;
+  if (!d || d.running === undefined) return fallback;
+  if (!d.installed) return "not_installed";
+  return d.running === null ? "unknown" : d.running ? "running" : "stopped";
+}

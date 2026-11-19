@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Activity, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Power, Server, Workflow } from "lucide-react";
+import { Activity, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Power, Server, Workflow } from "lucide-react";
 import { IconButton } from "@/components/ds/IconButton";
 import { useThemePreference, THEME_LABEL, type ThemePreference } from "@/theme";
 import { Badge } from "@/components/ds/Badge";
@@ -7,7 +7,12 @@ import { cn } from "@/lib/utils";
 
 export type ShellFactory = { id: string; name: string; needsYou: number | null; href: string; disabled?: boolean };
 export type ShellView = { id: "inbox" | "pipeline" | "routines" | "activity" | "health"; label: string; href: string; count?: number };
-export type ShellControls = { daemon: "running" | "stopped" | "not_installed" | "unknown"; killswitch: boolean | null };
+export type ShellControls = {
+  daemon: "running" | "stopped" | "not_installed" | "unknown";
+  killswitch: boolean | null;
+  /** Sidebar autonomy badge text (`1 plan auto` / `Off`); null/absent hides the row (older efk). */
+  autonomy?: string | null;
+};
 
 const VIEW_ICON = { inbox: Inbox, pipeline: Workflow, routines: CalendarClock, activity: Activity, health: HeartPulse } as const;
 const DAEMON = {
@@ -79,6 +84,12 @@ export function AppShell({ factories, current, views, view, controls, children, 
             <Power aria-hidden="true" className="stroke-icon size-4 shrink-0" />Killswitch
             <span className="ml-auto">{controls.killswitch === null ? <Badge>Unknown</Badge> : controls.killswitch ? <Badge tone="bad" dot>On</Badge> : <Badge tone="ok" dot>Off</Badge>}</span>
           </div>
+          {controls.autonomy != null && (
+            <div className="flex items-center gap-2 text-label">
+              <Bot aria-hidden="true" className="stroke-icon size-4 shrink-0" />Autonomy
+              <span className="ml-auto">{controls.autonomy === "Off" ? <Badge>Off</Badge> : <Badge tone="accent">{controls.autonomy}</Badge>}</span>
+            </div>
+          )}
           <ThemeToggle preference={preference} onCycle={cycle} />
         </section>
       </aside>

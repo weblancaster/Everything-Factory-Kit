@@ -1,5 +1,5 @@
 // Overview fixtures for tests and the browser preview (`#overview?state=<name>`).
-import { OFF_PATH_IDS, STAGE_IDS, type Overview, type OverviewItem, type OverviewRecent } from "@/overview";
+import { OFF_PATH_IDS, STAGE_IDS, type Overview, type OverviewActivity, type OverviewItem, type OverviewRecent } from "@/overview";
 
 const DAYS = ["2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17"];
 const item = (id: string, title: string, status: string, kind = "task", since: string | null = "2026-11-17T20:00:00Z"): OverviewItem => ({ id, kind, title, status, since });
@@ -19,6 +19,22 @@ const RECENT: OverviewRecent[] = [
   { id: "self.t96", title: "chore: bump deps", status: "cancelled", plan_id: "self", at: "2026-11-17T21:00:00Z", pr: null },
 ];
 
+const act = (at: string, kind: OverviewActivity["kind"], type: string, ref: string, title: string, detail = ""): OverviewActivity => ({ at, kind, type, ref, title, detail });
+
+/** Newest first, every kind (R2-4). */
+const ACTIVITY: OverviewActivity[] = [
+  act("2026-11-17T23:47:00Z", "effect", "effect_executed", "eff-8", "Merge PR #341", "git.merge_pr"),
+  act("2026-11-17T23:45:00Z", "task", "verified_pass", "self.t102", "fix(review): plan-review response parsing"),
+  act("2026-11-17T23:40:00Z", "plan", "plan_approved", "self", "EFK self-improvement"),
+  act("2026-11-17T23:35:00Z", "effect", "effect_proposed", "eff-9", "Merge PR #339", "git.merge_pr"),
+  act("2026-11-17T23:10:00Z", "task", "blocked_human", "self.t101", "feat(cli): factories --json for desktop"),
+  act("2026-11-17T23:00:00Z", "improve", "candidate_proposed", "cand-1", "Tighten review prompt"),
+  act("2026-11-17T22:50:00Z", "factory", "config_applied", "config", "limits.max_workers 2 → 4"),
+  act("2026-11-17T22:40:00Z", "effect", "effect_executed", "eff-7", "Write release notes", "fs.write"),
+  act("2026-11-17T22:30:00Z", "task", "submitted", "self.t105", "feat(desktop): activity feed chips"),
+  act("2026-11-17T22:00:00Z", "factory", "killswitch_released", "killswitch", "Killswitch released"),
+];
+
 export const FULL: Overview = {
   v: 1,
   generated_at: "2026-11-17T23:51:26Z",
@@ -28,7 +44,10 @@ export const FULL: Overview = {
     { id: "queued", count: 6, task_count: 6, items: [item("self.t110", "Sidecar health check", "queued"), item("self.t111", "Port reassign", "queued"), item("self.t97", "fix(board): stale task counts after retry", "queued")] },
     { id: "building", count: 3, task_count: 3, items: [item("self.t104b", "Design tokens", "claimed"), item("self.t107", "Watch event stream", "claimed"), item("self.t99", "feat(cli): watch command event stream", "claimed")] },
     { id: "verifying", count: 2, task_count: 2, items: [item("self.t103b", "Claim release on exit", "submitted"), item("self.t106", "Guide harness output", "submitted")] },
-    { id: "passed", count: 6, task_count: 6, items: [item("self.t102", "fix(review): plan-review response parsing", "verified_pass")] },
+    { id: "passed", count: 6, task_count: 6, items: [
+      { ...item("self.t102", "fix(review): plan-review response parsing", "verified_pass"), evidence: { gates_passed: true, merges_clean: true, overlaps: ["self.t105"], base: "main", head_sha: "a41c9e2d7b3f", checked_at: "2026-11-17T23:49:00Z" } },
+      { ...item("self.t105", "feat(desktop): activity feed chips", "verified_pass"), evidence: { gates_passed: true, merges_clean: null, overlaps: [], base: null, head_sha: "b52d0f1e8c4a", checked_at: null } },
+    ] },
     { id: "released", count: 15, task_count: 15, items: [item("self.t104", "feat(desktop): design tokens and drift guard", "released")] },
   ],
   off_path: [
@@ -54,8 +73,23 @@ export const FULL: Overview = {
     series_days: DAYS,
   },
   recent: RECENT,
-  daemon: { installed: true, label: "dev.efk.daemon" },
+  activity: ACTIVITY,
+  daemon: { installed: true, label: "dev.efk.daemon", running: true },
+  autonomy: { plans: ["self"] },
 };
+
+/** Fixture stand-in for pending rows: overview item id → pending task_id (live ids are "effect:<id>"). */
+export const PREVIEW_PENDING_TASK: Record<string, string> = { "eff-9": "self.t102" };
+
+/** Older efk binary: no activity, autonomy, daemon.running or evidence. */
+export const LEGACY: Overview = (() => {
+  const { activity: _a, autonomy: _b, ...rest } = FULL;
+  return {
+    ...rest,
+    stages: FULL.stages.map((s) => ({ ...s, items: s.items.map(({ evidence: _e, ...i }) => i) })),
+    daemon: { installed: true, label: "dev.efk.daemon" },
+  };
+})();
 
 export const EMPTY: Overview = {
   v: 1,
