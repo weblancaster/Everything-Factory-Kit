@@ -3,7 +3,7 @@ import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
   actionKind, canApprove, cancelArgv, createApproval, createRunner, improveCommand, normalizeError, rejectArgv, unblockArgv,
-  type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanShow, type RunState,
+  type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanShow, type RoutineDetail, type RunState,
 } from "@/actions";
 
 export type ActionsCtx = { call: Call; factory: string; onDone: () => Promise<unknown> | void };
@@ -72,6 +72,24 @@ export function PlanDetails({ show }: { show: PlanShow }) {
   );
 }
 
+export function RoutineDetails({ show }: { show: RoutineDetail }) {
+  return (
+    <div className="flex max-h-80 flex-col gap-3 overflow-auto">
+      <p className="m-0 text-body font-medium text-ink">{show.id}</p>
+      <p className="m-0 text-label text-ink-2">{`${show.text ?? show.schedule} · ${show.schedule} · ${show.timezone} · tier ${show.tier}`}</p>
+      <ul aria-label="Routine tasks" className="m-0 flex flex-col gap-3 p-0">
+        {(show.tasks ?? []).map((t) => (
+          <li key={t.id} className="list-none rounded-md border border-line p-3">
+            <p className="m-0 text-body font-medium text-ink">{t.id}</p>
+            <p className="m-0 text-label text-ink-2">{`Role: ${t.role ?? "none"} · Depends on: ${t.depends_on?.length ? t.depends_on.join(", ") : "none"}`}</p>
+            <p className="m-0 mt-2 whitespace-pre-wrap text-label text-ink">{t.description ?? ""}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Details({ b, onReload }: { b: Binding; onReload: () => void }) {
   if (b.status === "loading") return <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
   if (b.status === "changed") {
@@ -85,6 +103,7 @@ function Details({ b, onReload }: { b: Binding; onReload: () => void }) {
   if (b.status === "error") return <div className="flex flex-col gap-2"><ErrorLine error={b.error} /><div><Button size="sm" onClick={onReload}>Retry</Button></div></div>;
   if (b.details.kind === "plan") return <PlanDetails show={b.details.show} />;
   if (b.details.kind === "config") return <ConfigDiff changes={b.details.changes} />;
+  if (b.details.kind === "routine") return <RoutineDetails show={b.details.show} />;
   return null;
 }
 

@@ -1,0 +1,175 @@
+// Routines: argv for the Rust allowlist, the form -> routine file mapping, error mapping, role
+// eligibility, zone-aware formatting and the sheet scroll lock. Pure: no React. Cron previews and
+// next runs come from `efk routine preview`; nothing here parses or evaluates cron.
+import { normalizeError, runAction, type ActionError, type Call } from "./actions";
+
+export type RoutineStatus = "draft" | "approved" | "paused";
+export type RoutineRow = {
+  id: string;
+  status: RoutineStatus;
+  schedule: string;
+  timezone: string;
+  tier: string;
+  task_count: number;
+  text?: string;
+  next_unix: number | null;
+  last_due_unix: number | null;
+  last_plan_id: string | null;
+  last_run_status: "running" | "released" | "blocked" | "cancelled" | null;
+  last_skip_reason: string | null;
+};
+export type RoutineTask = { id: string; role?: string; description?: string; depends_on?: string[] };
+export type RoutineShow = RoutineRow & { tasks?: RoutineTask[] };
+export type RoutinePreview = { text: string; next: string[] };
+
+export const TIERS = ["AUTO", "REVIEWED", "HUMAN"] as const;
+export type Tier = (typeof TIERS)[number];
+
+// ---- argv ----
+export const routineListArgv = (): string[] => ["routine", "list"];
+export const routineShowArgv = (id: string): string[] => ["routine", "show", id];
+export const routinePreviewArgv = (schedule: string, zone?: string): string[] =>
+  zone ? ["routine", "preview", "--schedule", schedule, "--timezone", zone] : ["routine", "preview", "--schedule", schedule];
+export const routinePauseArgv = (id: string): string[] => ["routine", "pause", id];
+export const routineAddArgv = (): string[] => ["routine", "add", "--file", "-"];
+export const routineEditArgv = (id: string): string[] => ["routine", "edit", id, "--file", "-"];
+/** Approve a draft or resume a paused routine; `--via app` is added in Rust. */
+export const routineDecideArgv = (id: string, status: string, token: string): string[] => [
+  "routine", status === "paused" ? "resume" : "approve", id, "--confirm", token,
+];
+
+/** Sends a routine file body on stdin (never a path). */
+export const sendRoutineFile = (call: Call, factory: string, argv: string[], body: string) =>
+  runAction(call, factory, argv, body);
+
+export async function loadRoutines(call: Call, factory: string): Promise<RoutineRow[]> {
+  const rows = await runAction(call, factory, routineListArgv());
+  return Array.isArray(rows) ? (rows as RoutineRow[]) : [];
+}
+
+// ---- roles ----
+export type ConfigRoles = Record<string, { stage?: string }>;
+
+/** Producer-eligible roles: stage PRODUCE or the legacy empty stage (the rule `routine add` applies). */
+export function producerRoles(roles: ConfigRoles | null | undefined): string[] {
+  return Object.entries(roles ?? {})
+    .filter(([, r]) => !r?.stage || r.stage === "PRODUCE")
+    .map(([name]) => name)
+    .sort();
+}
+
+// ---- form ----
+export type TaskForm = { id: string; role: string; description: string; after: string };
+export type RoutineForm = { id: string; cron: string; tier: Tier; tasks: TaskForm[] };
+
+export const emptyTask = (role = ""): TaskForm => ({ id: "", role, description: "", after: "" });
+export const emptyForm = (role = ""): RoutineForm => ({ id: "", cron: "0 9 * * *", tier: "AUTO", tasks: [emptyTask(role)] });
+
+export function formFromShow(s: RoutineShow): RoutineForm {
+  const tier = (TIERS as readonly string[]).includes(s.tier) ? (s.tier as Tier) : "AUTO";
+  return {
+    id: s.id,
+    cron: s.schedule,
+    tier,
+    tasks: (s.tasks ?? []).map((t) => ({ id: t.id, role: t.role ?? "", description: t.description ?? "", after: t.depends_on?.[0] ?? "" })),
+  };
+}
+
+/** The routine file body (JSON is valid YAML, which the CLI parses). */
+export function routineFormToFile(form: RoutineForm, zone: string): string {
+  return JSON.stringify({
+    id: form.id.trim(),
+    schedule: form.cron.trim(),
+    timezone: zone,
+    tier: form.tier,
+    tasks: form.tasks.map((t) => ({
+      id: t.id.trim(),
+      ...(t.role ? { role: t.role } : {}),
+      ...(t.description.trim() ? { description: t.description.trim() } : {}),
+      ...(t.after ? { depends_on: [t.after] } : {}),
+    })),
+  });
+}
+
+export type FieldError = { field: "id" | "schedule" | "tasks" | "form"; message: string };
+
+/** Maps a CLI error to the field it belongs to; ROUTINE_INVALID about the id goes to the id field. */
+export function parseRoutineError(code: string, message = ""): FieldError {
+  switch (code) {
+    case "SCHEDULE_INVALID": return { field: "schedule", message: message || "That schedule isn't valid." };
+    case "ROUTINE_EXISTS": return { field: "id", message: "A routine with this name already exists." };
+    case "ROUTINE_INVALID": return { field: /routine id/i.test(message) ? "id" : "tasks", message: message || "Check the routine's tasks." };
+    default: return { field: "form", message: message || "The routine couldn't be saved." };
+  }
+}
+
+export const toFieldError = (err: unknown): FieldError => {
+  const e: ActionError = normalizeError(err);
+  return parseRoutineError(e.code, e.remediation ?? e.message);
+};
+
+// ---- schedule presets (build a cron string; the CLI previews and validates it) ----
+export type Preset = "hourly" | "daily" | "weekly" | "monthly" | "custom";
+export const PRESETS: { id: Preset; label: string }[] = [
+  { id: "hourly", label: "Hourly" }, { id: "daily", label: "Daily" }, { id: "weekly", label: "Weekly" },
+  { id: "monthly", label: "Monthly" }, { id: "custom", label: "Custom cron" },
+];
+export type PresetParts = { minute: number; hour: number; dow: number; dom: number };
+export function presetCron(p: Exclude<Preset, "custom">, v: PresetParts): string {
+  switch (p) {
+    case "hourly": return `${v.minute} * * * *`;
+    case "daily": return `${v.minute} ${v.hour} * * *`;
+    case "weekly": return `${v.minute} ${v.hour} * * ${v.dow}`;
+    default: return `${v.minute} ${v.hour} ${v.dom} * *`;
+  }
+}
+
+// ---- zones and times ----
+export const machineZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+/** "Pacific Standard Time" for an IANA zone. */
+export function zoneLongName(zone: string, at = new Date()): string {
+  try {
+    return Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? zone;
+  } catch {
+    return zone;
+  }
+}
+
+/** "Mon 23 Nov, 09:00" in the zone. */
+export function fmtWhen(unix: number, zone: string): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date(unix * 1000)).map((p) => [p.type, p.value]),
+  );
+  return `${parts.weekday} ${parts.day} ${parts.month}, ${parts.hour}:${parts.minute}`;
+}
+
+/** "in 4 days" / "in 3 hours" / "in 12 minutes". */
+export function fmtRelative(unix: number, nowMs: number): string {
+  const s = Math.round((unix * 1000 - nowMs) / 1000);
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "always" });
+  const abs = Math.abs(s);
+  if (abs >= 86400) return rtf.format(Math.round(s / 86400), "day");
+  if (abs >= 3600) return rtf.format(Math.round(s / 3600), "hour");
+  return rtf.format(Math.round(s / 60), "minute");
+}
+
+export const RUN_LABEL: Record<NonNullable<RoutineRow["last_run_status"]>, string> = {
+  running: "Running", released: "Released", blocked: "Blocked", cancelled: "Cancelled",
+};
+export const STATUS_PILL: Record<RoutineStatus, { status: "ok" | "human" | "warn"; label: string }> = {
+  approved: { status: "ok", label: "Active" },
+  draft: { status: "human", label: "Needs approval" },
+  paused: { status: "warn", label: "Paused" },
+};
+
+// ---- sheet scroll lock ----
+type Lockable = { body: { style: { overflow: string } } };
+
+/** Hides page scroll while the sheet is open; the returned function restores the previous value. */
+export function lockScroll(doc: Lockable = document): () => void {
+  const prev = doc.body.style.overflow;
+  doc.body.style.overflow = "hidden";
+  return () => { doc.body.style.overflow = prev; };
+}

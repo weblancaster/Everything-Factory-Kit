@@ -1,10 +1,13 @@
 use std::collections::HashMap;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandSpec {
     pub argv: Vec<String>,
     pub cwd: Option<String>,
+    /// Body written to the child's stdin (routine files); `None` leaves stdin closed.
+    pub stdin: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +37,22 @@ impl CommandRunner for StdCommandRunner {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let out = cmd.output().map_err(|err| err.to_string())?;
+        let out = match &spec.stdin {
+            None => cmd.output().map_err(|err| err.to_string())?,
+            Some(body) => {
+                let mut child = cmd
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|err| err.to_string())?;
+                if let Some(mut pipe) = child.stdin.take() {
+                    // A child that exits early closes the pipe; its exit status carries the error.
+                    let _ = pipe.write_all(body.as_bytes());
+                }
+                child.wait_with_output().map_err(|err| err.to_string())?
+            }
+        };
         Ok(CommandOutput {
             status: out.status.code().unwrap_or(1),
             stdout: String::from_utf8_lossy(&out.stdout).to_string(),

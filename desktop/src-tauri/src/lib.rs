@@ -144,6 +144,7 @@ pub fn build_install_self(sidecar: &Path, installed_efk: &Path) -> CommandSpec {
             to.display().to_string(),
         ],
         cwd: None,
+        stdin: None,
     }
 }
 
@@ -156,6 +157,7 @@ pub fn build_guide(installed_efk: &Path, harness: Harness) -> CommandSpec {
             harness.as_str().to_string(),
         ],
         cwd: None,
+        stdin: None,
     }
 }
 
@@ -163,6 +165,7 @@ pub fn build_factories(installed_efk: &Path) -> CommandSpec {
     CommandSpec {
         argv: vec![installed_efk.display().to_string(), "factories".to_string(), "--json".to_string()],
         cwd: None,
+        stdin: None,
     }
 }
 
@@ -170,6 +173,7 @@ pub fn build_daemon_status(installed_efk: &Path, root: &str) -> CommandSpec {
     CommandSpec {
         argv: vec![installed_efk.display().to_string(), "daemon".to_string(), "status".to_string()],
         cwd: Some(root.to_string()),
+        stdin: None,
     }
 }
 
@@ -178,6 +182,7 @@ pub fn build_overview(installed_efk: &Path, root: &str) -> CommandSpec {
     CommandSpec {
         argv: vec![installed_efk.display().to_string(), "overview".to_string(), "--json".to_string()],
         cwd: Some(root.to_string()),
+        stdin: None,
     }
 }
 
@@ -200,6 +205,12 @@ enum Val {
     Status,
     /// 1..=500 chars after trim; one argv element, never interpolated.
     Reason,
+    /// The literal `-` (read the routine file from stdin).
+    Dash,
+    /// A cron expression: 1..=120 chars, no control characters, not starting with `-`.
+    Cron,
+    /// An IANA zone name: 1..=64 chars of `[A-Za-z0-9_/+-]`, not starting with `-`.
+    Zone,
 }
 
 struct ActionSpec {
@@ -212,6 +223,8 @@ struct ActionSpec {
     approval: bool,
     /// Prefix the first id must carry (`effect:`), if any.
     id_prefix: Option<&'static str>,
+    /// Routine file verbs: the body arrives as `stdin` (<= 64 KB), never as a path.
+    stdin: bool,
 }
 
 const TASK_STATUSES: [&str; 8] = [
@@ -226,27 +239,39 @@ const TASK_STATUSES: [&str; 8] = [
 ];
 
 const ACTIONS: &[ActionSpec] = &[
-    ActionSpec { words: &["pending"], ids: 0, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["plan", "show"], ids: 1, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["plan", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None },
-    ActionSpec { words: &["plan", "reject"], ids: 1, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["config", "diff"], ids: 0, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["apply"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None },
-    ActionSpec { words: &["approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: Some("effect:") },
-    ActionSpec { words: &["killswitch", "off"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None },
-    ActionSpec { words: &["killswitch", "on"], ids: 0, flags: &[("--reason", Val::Reason, true)], approval: false, id_prefix: None },
-    ActionSpec { words: &["unblock"], ids: 1, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["requeue"], ids: 1, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["cancel"], ids: 1, flags: &[("--expect-status", Val::Status, false)], approval: false, id_prefix: None },
-    ActionSpec { words: &["release"], ids: 1, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["task", "show"], ids: 1, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["task", "log"], ids: 1, flags: &[("--run", Val::Id, false)], approval: false, id_prefix: None },
+    ActionSpec { words: &["pending"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["plan", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["plan", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
+    ActionSpec { words: &["plan", "reject"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "diff"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["apply"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
+    ActionSpec { words: &["approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: Some("effect:"), stdin: false },
+    ActionSpec { words: &["killswitch", "off"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
+    ActionSpec { words: &["killswitch", "on"], ids: 0, flags: &[("--reason", Val::Reason, true)], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["unblock"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["requeue"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["cancel"], ids: 1, flags: &[("--expect-status", Val::Status, false)], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["release"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["task", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["task", "log"], ids: 1, flags: &[("--run", Val::Id, false)], approval: false, id_prefix: None, stdin: false },
     // Daemon and worker controls. `--efk-bin` (install) and `--effective` (config show) are added in Rust.
-    ActionSpec { words: &["daemon", "status"], ids: 0, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["daemon", "uninstall"], ids: 0, flags: &[], approval: false, id_prefix: None },
-    ActionSpec { words: &["config", "show"], ids: 0, flags: &[], approval: false, id_prefix: None },
+    ActionSpec { words: &["daemon", "status"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["daemon", "uninstall"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "show"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    // Routines. Files go via stdin (`--file -` becomes the positional `-`); approval verbs get `--via app`.
+    ActionSpec { words: &["routine", "list"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "preview"], ids: 0, flags: &[("--schedule", Val::Cron, true), ("--timezone", Val::Zone, false)], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "add"], ids: 0, flags: &[("--file", Val::Dash, true)], approval: false, id_prefix: None, stdin: true },
+    ActionSpec { words: &["routine", "edit"], ids: 1, flags: &[("--file", Val::Dash, true)], approval: false, id_prefix: None, stdin: true },
+    ActionSpec { words: &["routine", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "resume"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "pause"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
 ];
+
+/// Largest routine file the app sends (the Go side enforces the same cap).
+pub const MAX_ROUTINE_BYTES: usize = 64 << 10;
 
 pub const MAX_REASON_CHARS: usize = 500;
 
@@ -268,6 +293,15 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
             let n = value.trim().chars().count();
             (1..=MAX_REASON_CHARS).contains(&n)
         }
+        Val::Dash => value == "-",
+        Val::Cron => {
+            let n = value.chars().count();
+            (1..=120).contains(&n) && !value.starts_with('-') && !value.chars().any(char::is_control)
+        }
+        Val::Zone => {
+            let n = value.len();
+            (1..=64).contains(&n) && !value.starts_with('-') && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '+' | '-'))
+        }
     };
     if ok {
         Ok(())
@@ -279,7 +313,7 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
 /// Validates a UI-supplied argv against the allowlist and builds the exact command. `--dir` and
 /// `--via app` are added here; the UI cannot send `--dir`, `--via` or `--quote` (nor any flag the
 /// verb does not list, nor a repeated flag).
-pub fn build_action(installed_efk: &Path, root: &str, argv: &[String]) -> Result<CommandSpec, ApiError> {
+pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
     let spec = ACTIONS
         .iter()
         .find(|a| argv.len() >= a.words.len() && a.words.iter().zip(argv).all(|(w, g)| w == g))
@@ -317,9 +351,23 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String]) -> Result
             return Err(action_err(format!("Missing flag: {name}")));
         }
     }
+    match (spec.stdin, stdin) {
+        (true, None) => return Err(action_err("Missing routine file")),
+        (true, Some(b)) if b.len() > MAX_ROUTINE_BYTES => return Err(action_err("Routine file is larger than 64 KB")),
+        (false, Some(_)) => return Err(action_err("This action takes no input")),
+        _ => {}
+    }
     let mut args: Vec<String> = vec![installed_efk.display().to_string()];
     args.extend(spec.words.iter().map(|w| w.to_string()));
     args.extend(ids.iter().cloned());
+    if spec.stdin {
+        // `--file -` is the positional `-` on the CLI; it must precede any flag.
+        out_flags.drain(..);
+        args.push("-".to_string());
+    }
+    if spec.words.first() == Some(&"routine") && matches!(spec.words.get(1), Some(&"list") | Some(&"show") | Some(&"preview")) {
+        args.push("--json".to_string());
+    }
     args.extend(out_flags);
     if spec.words == ["daemon", "install"] {
         // The service runs the installed efk, never a UI-supplied path.
@@ -335,13 +383,15 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String]) -> Result
     }
     args.push("--dir".to_string());
     args.push(Path::new(root).join(".factory").display().to_string());
-    Ok(CommandSpec { argv: args, cwd: Some(root.to_string()) })
+    Ok(CommandSpec { argv: args, cwd: Some(root.to_string()), stdin: stdin.map(str::to_string) })
 }
 
 /// Read-only verbs print one JSON object per line (empty stdout = nothing); the rest print one object.
 pub fn parse_action_output(argv: &[String], stdout: &str) -> Result<Value, ApiError> {
     if argv.get(..2) == Some(&["config".to_string(), "show".to_string()][..]) {
-        return parse_effective_limits(stdout);
+        let mut v = parse_effective_limits(stdout)?;
+        v["roles"] = parse_effective_roles(stdout);
+        return Ok(v);
     }
     let many = matches!(argv.first().map(String::as_str), Some("pending")) || argv.get(..2) == Some(&["config".to_string(), "diff".to_string()][..]);
     if !many {
@@ -352,6 +402,34 @@ pub fn parse_action_output(argv: &[String], stdout: &str) -> Result<Value, ApiEr
         rows.push(parse_json_stdout(line)?);
     }
     Ok(Value::Array(rows))
+}
+
+/// Role names and stages from the effective config: `{"<role>": {"stage": "PRODUCE"}}` (stage is
+/// omitted for a legacy role without one). Roles are 4-space-indented keys under `roles:`, their
+/// `stage:` an 8-space-indented scalar.
+pub fn parse_effective_roles(stdout: &str) -> Value {
+    let mut roles = serde_json::Map::new();
+    let mut in_roles = false;
+    let mut cur: Option<String> = None;
+    for line in stdout.lines() {
+        if !line.starts_with(' ') && !line.trim().is_empty() {
+            in_roles = line.trim_end() == "roles:";
+            cur = None;
+        } else if in_roles {
+            let indent = line.len() - line.trim_start().len();
+            let t = line.trim();
+            if indent == 4 && t.ends_with(':') {
+                let name = t.trim_end_matches(':').to_string();
+                roles.insert(name.clone(), json!({}));
+                cur = Some(name);
+            } else if indent == 8 {
+                if let (Some(name), Some(v)) = (&cur, t.strip_prefix("stage:")) {
+                    roles.insert(name.clone(), json!({ "stage": v.trim() }));
+                }
+            }
+        }
+    }
+    Value::Object(roles)
 }
 
 /// `config show --effective` prints YAML; only `limits.max_workers` is read, as
@@ -382,6 +460,7 @@ pub fn build_daemon_install(installed_efk: &Path, root: &str) -> CommandSpec {
             installed_efk.display().to_string(),
         ],
         cwd: Some(root.to_string()),
+        stdin: None,
     }
 }
 
@@ -389,6 +468,7 @@ pub fn build_watch_start(installed_efk: &Path, root: &str) -> CommandSpec {
     CommandSpec {
         argv: vec![installed_efk.display().to_string(), "watch".to_string()],
         cwd: Some(root.to_string()),
+        stdin: None,
     }
 }
 
@@ -401,6 +481,7 @@ pub fn build_reassign_port(installed_efk: &Path, id: &str) -> CommandSpec {
             id.to_string(),
         ],
         cwd: None,
+        stdin: None,
     }
 }
 
@@ -644,14 +725,14 @@ mod app_commands {
     }
 
     #[tauri::command]
-    pub async fn run_action(id: String, argv: Vec<String>, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+    pub async fn run_action(id: String, argv: Vec<String>, stdin: Option<String>, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
         let runner = ctx.runner.clone();
         let env = base_env(&ctx);
         tauri::async_runtime::spawn_blocking(move || {
             let installed = check_installed_exists()?;
             let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
-            let spec = build_action(&installed, &row.root, &argv)?;
+            let spec = build_action(&installed, &row.root, &argv, stdin.as_deref())?;
             let out = run_with_mapping(runner, &spec, &env)?;
             parse_action_output(&argv, &out.stdout)
         })
@@ -971,7 +1052,7 @@ mod tests {
             stdout: String::new(),
             stderr: "no json\nraw stderr".to_string(),
         }));
-        let out = run_with_mapping(runner, &CommandSpec { argv: vec!["efk".to_string()], cwd: None }, &HashMap::new()).unwrap_err();
+        let out = run_with_mapping(runner, &CommandSpec { argv: vec!["efk".to_string()], cwd: None, stdin: None }, &HashMap::new()).unwrap_err();
         assert_eq!(out.code, "COMMAND_FAILED");
         assert!(out.message.contains("raw stderr"));
 
@@ -987,7 +1068,7 @@ mod tests {
             stdout: String::new(),
             stderr: "{\"code\":\"FACTORY_UNKNOWN\",\"message\":\"x\"}".to_string(),
         }));
-        let out = run_with_mapping(runner, &CommandSpec { argv: vec!["efk".to_string()], cwd: None }, &HashMap::new()).unwrap_err();
+        let out = run_with_mapping(runner, &CommandSpec { argv: vec!["efk".to_string()], cwd: None, stdin: None }, &HashMap::new()).unwrap_err();
         assert_eq!(out.code, "FACTORY_UNKNOWN");
         assert_eq!(out.message, "x");
     }
@@ -1187,7 +1268,7 @@ mod tests {
     fn ac9_missing_binary_maps_to_command_failed() {
         let out = run_with_mapping(
             Arc::new(StdCommandRunner),
-            &CommandSpec { argv: vec!["/nonexistent/efk-overview-test".to_string(), "overview".to_string()], cwd: None },
+            &CommandSpec { argv: vec!["/nonexistent/efk-overview-test".to_string(), "overview".to_string()], cwd: None, stdin: None },
             &HashMap::new(),
         )
         .unwrap_err();
@@ -1206,7 +1287,7 @@ mod tests {
 
     fn act(argv: &[&str]) -> Result<CommandSpec, ApiError> {
         let v: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
-        build_action(Path::new("/bin/efk"), "/tmp/r", &v)
+        build_action(Path::new("/bin/efk"), "/tmp/r", &v, None)
     }
 
     fn argv_of(argv: &[&str]) -> Vec<String> {
@@ -1271,6 +1352,15 @@ mod tests {
         assert_eq!(parse_effective_limits("other:\n    max_workers: 9\n").unwrap_err().code, "PARSE_FAILED");
         let argv: Vec<String> = ["config", "show"].iter().map(|s| s.to_string()).collect();
         assert_eq!(parse_action_output(&argv, yaml).expect("ok")["limits"]["max_workers"], 3);
+    }
+
+    #[test]
+    fn effective_config_yields_roles_with_stages() {
+        let yaml = "name: s\nroles:\n    engineer:\n        stage: PRODUCE\n        model: m\n    legacy:\n        model: m\n    reviewer:\n        stage: VERIFY\nlimits:\n    max_workers: 2\n";
+        let argv: Vec<String> = ["config", "show"].iter().map(|s| s.to_string()).collect();
+        let v = parse_action_output(&argv, yaml).expect("ok");
+        assert_eq!(v["limits"]["max_workers"], 2);
+        assert_eq!(v["roles"], json!({"engineer": {"stage": "PRODUCE"}, "legacy": {}, "reviewer": {"stage": "VERIFY"}}));
     }
 
     #[test]
@@ -1378,5 +1468,70 @@ mod tests {
         let show = vec!["plan".to_string(), "show".to_string(), "p".to_string()];
         assert_eq!(parse_action_output(&show, "{\"title\":\"t\"}").expect("obj"), json!({"title":"t"}));
         assert!(parse_action_output(&show, "nope").is_err());
+    }
+
+    fn act_in(argv: &[&str], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
+        let v: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        build_action(Path::new("/bin/efk"), "/tmp/r", &v, stdin)
+    }
+
+    #[test]
+    fn ac12_routine_actions_build_exactly_the_expected_argv() {
+        let dir = "/tmp/r/.factory";
+        assert_eq!(argv_of(&["routine", "list"]), ["/bin/efk", "routine", "list", "--json", "--dir", dir]);
+        assert_eq!(argv_of(&["routine", "show", "nightly"]), ["/bin/efk", "routine", "show", "nightly", "--json", "--dir", dir]);
+        assert_eq!(
+            argv_of(&["routine", "preview", "--schedule", "0 9 * * 1", "--timezone", "America/Los_Angeles"]),
+            ["/bin/efk", "routine", "preview", "--json", "--schedule", "0 9 * * 1", "--timezone", "America/Los_Angeles", "--dir", dir]
+        );
+        assert_eq!(argv_of(&["routine", "pause", "nightly"]), ["/bin/efk", "routine", "pause", "nightly", "--dir", dir]);
+        for verb in ["approve", "resume"] {
+            assert_eq!(
+                argv_of(&["routine", verb, "nightly", "--confirm", "ab12cd34"]),
+                ["/bin/efk", "routine", verb, "nightly", "--confirm", "ab12cd34", "--via", "app", "--dir", dir]
+            );
+        }
+        let add = act_in(&["routine", "add", "--file", "-"], Some("id: a")).expect("add");
+        assert_eq!(add.argv, ["/bin/efk", "routine", "add", "-", "--dir", dir]);
+        assert_eq!(add.stdin.as_deref(), Some("id: a"));
+        let edit = act_in(&["routine", "edit", "nightly", "--file", "-"], Some("id: nightly")).expect("edit");
+        assert_eq!(edit.argv, ["/bin/efk", "routine", "edit", "nightly", "-", "--dir", dir]);
+        assert_eq!(edit.stdin.as_deref(), Some("id: nightly"));
+    }
+
+    #[test]
+    fn ac12_routine_files_are_stdin_only_and_capped_at_64kb() {
+        assert!(act_in(&["routine", "add", "--file", "-"], None).is_err());
+        assert!(act_in(&["routine", "add", "--file", "/etc/passwd"], Some("x")).is_err());
+        assert!(act_in(&["routine", "add"], Some("x")).is_err());
+        assert!(act_in(&["routine", "add", "--file", "-"], Some(&"a".repeat(MAX_ROUTINE_BYTES))).is_ok());
+        assert!(act_in(&["routine", "add", "--file", "-"], Some(&"a".repeat(MAX_ROUTINE_BYTES + 1))).is_err());
+        assert!(act_in(&["routine", "edit", "n", "--file", "-"], Some(&"a".repeat(MAX_ROUTINE_BYTES + 1))).is_err());
+        // stdin on a verb that takes none is refused
+        assert!(act_in(&["routine", "pause", "n"], Some("x")).is_err());
+        assert!(act_in(&["pending"], Some("x")).is_err());
+    }
+
+    #[test]
+    fn ac12_routine_approval_cannot_be_forged_or_widened() {
+        assert!(act(&["routine", "approve", "n", "--confirm", "ab12cd34", "--via", "app"]).is_err());
+        assert!(act(&["routine", "approve", "n", "--confirm", "ab12cd34", "--quote", "y"]).is_err());
+        assert!(act(&["routine", "approve", "n"]).is_err());
+        assert!(act(&["routine", "resume", "n"]).is_err());
+        assert!(act(&["routine", "pause", "n", "--confirm", "t"]).is_err());
+        assert!(act(&["routine", "preview"]).is_err());
+        assert!(act(&["routine", "preview", "--schedule", "--dir"]).is_err());
+        assert!(act(&["routine", "preview", "--schedule", "* * * * *", "--timezone", "../x y"]).is_err());
+        assert!(act(&["routine", "show", "-x"]).is_err());
+        assert!(act(&["routine", "delete", "n"]).is_err());
+        assert!(act(&["routine"]).is_err());
+    }
+
+    #[test]
+    fn ac12_routine_verbs_added_are_exactly_the_eight() {
+        let routine: Vec<_> = ACTIONS.iter().filter(|a| a.words[0] == "routine").map(|a| a.words[1]).collect();
+        assert_eq!(routine, ["list", "show", "preview", "add", "edit", "approve", "resume", "pause"]);
+        let approvals: Vec<_> = ACTIONS.iter().filter(|a| a.words[0] == "routine" && a.approval).map(|a| a.words[1]).collect();
+        assert_eq!(approvals, ["approve", "resume"]);
     }
 }
