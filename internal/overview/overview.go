@@ -320,6 +320,8 @@ func pendingKind(id string) string {
 	switch {
 	case strings.HasPrefix(id, "plan:"):
 		return "plan"
+	case strings.HasPrefix(id, "plan-blocked:"):
+		return "plan-blocked"
 	case strings.HasPrefix(id, "effect:"):
 		return "effect"
 	case strings.HasPrefix(id, "improve:"):
@@ -436,8 +438,8 @@ func Build(in Input) Overview {
 		var at time.Time
 		var has bool
 		switch kind {
-		case "plan":
-			pid := strings.TrimPrefix(p.ID, "plan:")
+		case "plan", "plan-blocked":
+			pid := strings.TrimPrefix(strings.TrimPrefix(p.ID, "plan-blocked:"), "plan:")
 			it.Title = pid
 			if pl := b.Plans[pid]; pl != nil {
 				it.Status = pl.Status

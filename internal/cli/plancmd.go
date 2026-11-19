@@ -319,6 +319,9 @@ func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 	}
 	if r := b.Plans[id].Review; r != nil {
 		res["review"] = r
+		if bl := priorBlockers(e.blobs(), r); len(bl) > 0 {
+			res["blockers"] = bl
+		}
 	}
 	return writeJSON(out, res)
 }

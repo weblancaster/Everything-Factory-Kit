@@ -96,7 +96,7 @@ func TestResponsesWithoutPriorReviewRefused(t *testing.T) {
 
 func TestReviseVoidsOldToken(t *testing.T) { // AC-6
 	blockedPlan(t)
-	tok := token(t, "plan:g1")
+	tok := "stale-token" // a BLOCK plan has no token; any pre-revision value must stay void
 	writeRevision("- b1: FIX a\n- b2: FIX b\n")
 	if c, _, e := run(t, nil, "plan", "add", "g1.md"); c != 0 {
 		t.Fatal(e)

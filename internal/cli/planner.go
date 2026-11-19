@@ -180,12 +180,26 @@ func failPlan(e *cfgEnv, t *board.Task, code, msg string) (map[string]any, error
 	return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedFail, "error_code": code, "reason": msg}, nil
 }
 
+// reviewPassedAtSHA: the plan's latest review is PASS and covers the plan's current text.
+func reviewPassedAtSHA(p *board.Plan) bool {
+	return p.Review != nil && p.Review.Verdict == "PASS" && p.Review.ReviewedSHA256 == p.PlanSHA256
+}
+
 // draftPlanItems lists planner-written plans awaiting a human yes (token binds id + plan sha).
 func draftPlanItems(b board.Board, applied *config.Config) []pendingItem {
 	var items []pendingItem
 	for id, p := range b.Plans {
 		if (p.Status == "draft" || p.Status == "reviewed") && !reviewRunning(b, id, applied) {
 			verdict := ""
+			gated := reviewRole(applied) != ""
+			if gated && !reviewPassedAtSHA(p) {
+				// Not approvable: a BLOCK plan is listed (no token) with its revise command; others are hidden.
+				if p.Review != nil && p.Review.Verdict == "BLOCK" {
+					items = append(items, pendingItem{ID: "plan-blocked:" + id, ReviewVerdict: "BLOCK", Blockers: p.Review.BlockerCount,
+						What: "plan " + id + " is blocked by its review (efk plan show " + id + "); revise it: efk plan add " + id + " --file <plan.md> (or answer blockers with --responses)"})
+				}
+				continue
+			}
 			it := pendingItem{ID: "plan:" + id, What: "approve plan " + id + " (efk plan show " + id + ")"}
 			it.ReviewVerdict = "none"
 			if p.Review != nil {
@@ -226,6 +240,9 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 			}
 		}
 		pl := tx.Board.Plans[id]
+		if verb != "reject" && pl != nil && (pl.Status == "draft" || pl.Status == "reviewed") && reviewRole(applied) != "" && !reviewPassedAtSHA(pl) {
+			return efkerr.New("REVIEW_NOT_PASSED", "plan "+id+" cannot be approved: its review is "+reviewState(pl)+" (needs PASS at the current plan text)")
+		}
 		ref := eventlog.TaskRef{PlanID: id}
 		if verb == "reject" {
 			// Looked up directly: a plan whose review is still running is hidden from pending but can be rejected.
@@ -284,4 +301,14 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 		return writeJSON(out, map[string]any{"plan_id": id, "status": "rejected"})
 	}
 	return writeJSON(out, map[string]any{"plan_id": id, "status": "approved", "queued": ids, "ts": time.Now().UTC().Format(time.RFC3339)})
+}
+
+func reviewState(p *board.Plan) string {
+	switch {
+	case p.Review == nil:
+		return "missing or running"
+	case p.Review.Verdict != "PASS":
+		return p.Review.Verdict
+	}
+	return "stale (reviewed an older version)"
 }

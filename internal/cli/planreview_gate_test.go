@@ -66,12 +66,14 @@ func countTasks(b board.Board, plan string) int {
 	return n
 }
 
-func pendingPlan(t *testing.T, id string) map[string]any {
+func pendingPlan(t *testing.T, id string) map[string]any { return pendingByID(t, "plan:"+id) }
+
+func pendingByID(t *testing.T, want string) map[string]any {
 	t.Helper()
 	_, out, _ := run(t, nil, "pending")
 	for _, l := range strings.Split(out, "\n") {
 		var im map[string]any
-		if json.Unmarshal([]byte(l), &im) == nil && im["id"] == "plan:"+id {
+		if json.Unmarshal([]byte(l), &im) == nil && im["id"] == want {
 			return im
 		}
 	}
@@ -151,9 +153,74 @@ func TestReviewBlockWaitsForHuman(t *testing.T) { // AC-5
 	if b.Plans["g1"].Status != "reviewed" || countTasks(b, "g1") != 0 {
 		t.Fatalf("%+v", b.Plans["g1"])
 	}
-	it := pendingPlan(t, "g1")
-	if it == nil || it["review_verdict"] != "BLOCK" || it["blockers"] != float64(1) {
+	if pendingPlan(t, "g1") != nil {
+		t.Fatal("BLOCK plan listed as approvable")
+	}
+	it := pendingByID(t, "plan-blocked:g1")
+	if it == nil || it["review_verdict"] != "BLOCK" || it["blockers"] != float64(1) || it["token"] != nil {
 		t.Fatalf("%v", it)
+	}
+	assertApproveRefused(t, "g1")
+}
+
+// assertApproveRefused: approve fails with REVIEW_NOT_PASSED and appends no event.
+func assertApproveRefused(t *testing.T, id string) {
+	t.Helper()
+	count := func() int {
+		n := 0
+		_ = eventlog.ReadFrom(context.Background(), ".factory/events.jsonl", 0, "", 0, func(eventlog.Event, int64) error { n++; return nil })
+		return n
+	}
+	before := count()
+	if c, _, e := run(t, nil, "plan", "approve", id, "--confirm", "x"); c == 0 || !strings.Contains(e, "REVIEW_NOT_PASSED") {
+		t.Fatalf("approve %s: code %d %s", id, c, e)
+	}
+	if after := count(); after != before {
+		t.Fatalf("events %d -> %d", before, after)
+	}
+}
+
+func TestApproveRefusedWhileReviewMissingOrRunning(t *testing.T) { // AC-2
+	reviewerSetup(t, passJSON, "")
+	addGated(t, "g1")
+	assertApproveRefused(t, "g1") // review queued
+	if pendingByID(t, "plan-blocked:g1") != nil {
+		t.Fatal("running review listed")
+	}
+	if c, out, e := run(t, nil, "cancel", "g1.plan-review"); c != 0 {
+		t.Fatal(out, e)
+	}
+	assertApproveRefused(t, "g1") // no review at all
+}
+
+func TestApproveRefusedWhenReviewStale(t *testing.T) { // AC-3
+	reviewerSetup(t, passJSON, "")
+	addGated(t, "g1")
+	if c, out, e := run(t, nil, "cancel", "g1.plan-review"); c != 0 {
+		t.Fatal(out, e)
+	}
+	emitReview(t, eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "g1"}, ReviewVerdict: "PASS", ReviewedSHA256: "old"})
+	assertApproveRefused(t, "g1")
+	if pendingPlan(t, "g1") != nil {
+		t.Fatal("stale PASS listed")
+	}
+}
+
+func TestApprovePassAtCurrentSHAListedWithToken(t *testing.T) { // AC-4, AC-5
+	reviewerSetup(t, passJSON, "")
+	addGated(t, "g1")
+	if c, out, e := run(t, nil, "cancel", "g1.plan-review"); c != 0 {
+		t.Fatal(out, e)
+	}
+	emitReview(t, eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "g1"}, ReviewVerdict: "PASS", ReviewedSHA256: boardOf(t).Plans["g1"].PlanSHA256})
+	if it := pendingPlan(t, "g1"); it == nil || it["token"] == nil {
+		t.Fatalf("%v", it)
+	}
+	if c, out, e := run(t, nil, "plan", "approve", "g1", "--confirm", token(t, "plan:g1")); c != 0 {
+		t.Fatal(out, e)
+	}
+	if boardOf(t).Plans["g1"].Status != "approved" {
+		t.Fatal("not approved")
 	}
 }
 
@@ -253,7 +320,7 @@ func TestCancelledReviewListsPlanAndRoleRemoved(t *testing.T) { // AC-7, AC-18
 	if c, out, e := run(t, nil, "cancel", "g1.plan-review"); c != 0 {
 		t.Fatal(out, e)
 	}
-	if it := pendingPlan(t, "g1"); it == nil || it["review_verdict"] != "none" {
+	if it := pendingPlan(t, "g1"); it != nil { // gate on, no review: not approvable
 		t.Fatalf("%v", it)
 	}
 	addGated(t, "g2")
@@ -373,7 +440,7 @@ func TestReviewBlockByLine(t *testing.T) { // AC-7
 	if b.Plans["g1"].Status != "reviewed" {
 		t.Fatalf("%+v %+v", b.Plans["g1"], b.Tasks["g1.plan-review"])
 	}
-	if it := pendingPlan(t, "g1"); it == nil || it["review_verdict"] != "BLOCK" || it["blockers"] != float64(1) {
+	if it := pendingByID(t, "plan-blocked:g1"); it == nil || it["review_verdict"] != "BLOCK" || it["blockers"] != float64(1) {
 		t.Fatalf("%v", it)
 	}
 }
