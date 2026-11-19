@@ -343,3 +343,23 @@ func TestVerifyTestsCommittedTree(t *testing.T) {
 		}
 	})
 }
+
+// AC-5: verified_pass records cached gates and their source run id. With --base-dir at the same
+// tree the baseline run stores the pass and the workspace run is answered from the cache.
+func TestVerifyRecordsCachedGates(t *testing.T) {
+	counter := filepath.Join(t.TempDir(), "count")
+	workSetup(t, "gates:\n  cache: \"on\"\n  fingerprint: \"echo tc1\"\n  commands:\n    test: \"echo x >> "+counter+"\"\n")
+	seedClaim(t, "tok-1")
+	submitted(t, "tok-1", "r1")
+	base, _ := os.Getwd()
+	if c, out, e := run(t, nil, "verify", "t1", "--base-dir", base); c != 0 || task(t, "t1").Status != board.StatusVerifiedPass {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	b, _ := os.ReadFile(counter)
+	if n := strings.Count(string(b), "x"); n != 1 {
+		t.Fatalf("gate command ran %d times, want 1 (second run cached)", n)
+	}
+	if d := lastData(t, "verified_pass"); d.GateCached["test"] != "r1" {
+		t.Fatalf("gate_cached = %+v", d.GateCached)
+	}
+}
