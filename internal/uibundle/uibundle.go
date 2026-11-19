@@ -58,6 +58,7 @@ func Read(r io.Reader) (Manifest, map[string][]byte, error) {
 	var m Manifest
 	files := map[string][]byte{}
 	var raw []byte
+	seen := map[string]bool{}
 	tr := tar.NewReader(r)
 	var total int64
 	for {
@@ -75,7 +76,7 @@ func Read(r io.Reader) (Manifest, map[string][]byte, error) {
 			return m, nil, bad("unsupported entry type for " + hd.Name)
 		}
 		name := path.Clean(strings.TrimPrefix(hd.Name, "./"))
-		if name == "." || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
+		if strings.ContainsAny(hd.Name, "\\\x00") || name == "." || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
 			return m, nil, bad("unsafe path " + hd.Name)
 		}
 		total += hd.Size
@@ -86,6 +87,10 @@ func Read(r io.Reader) (Manifest, map[string][]byte, error) {
 		if err != nil {
 			return m, nil, bad(err.Error())
 		}
+		if _, dup := seen[name]; dup {
+			return m, nil, bad("duplicate entry " + hd.Name)
+		}
+		seen[name] = true
 		if name == ManifestName {
 			raw = b
 			continue

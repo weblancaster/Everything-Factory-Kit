@@ -27,8 +27,9 @@ const (
 
 // Pending is one `efk pending` entry (self-approved effects already excluded by the caller).
 type Pending struct {
-	ID   string // plan:<id>, effect:<id>, improve:<id>, config, killswitch, task:<id>
-	What string
+	ID       string // plan:<id>, effect:<id>, improve:<id>, config, killswitch, task:<id>
+	What     string
+	Blockers int // review blocker_count (plan-blocked only)
 }
 
 // Daemon is the installed state of the daemon service for the factory's repo.
@@ -54,6 +55,8 @@ type Item struct {
 	Title  string  `json:"title"`
 	Status string  `json:"status"`
 	Since  *string `json:"since"`
+	// Blockers is the review blocker count (plan-blocked items only).
+	Blockers int `json:"blockers,omitempty"`
 }
 
 type Bucket struct {
@@ -105,15 +108,16 @@ type Older struct {
 }
 
 type Overview struct {
-	V           int      `json:"v"`
-	GeneratedAt string   `json:"generated_at"`
-	WindowDays  int      `json:"window_days"`
-	Stages      []Bucket `json:"stages"`
-	OffPath     []Bucket `json:"off_path"`
-	Metrics     Metrics  `json:"metrics"`
-	Recent      []Recent `json:"recent"`
-	Daemon      Daemon   `json:"daemon"`
-	Older       Older    `json:"-"`
+	V           int        `json:"v"`
+	GeneratedAt string     `json:"generated_at"`
+	WindowDays  int        `json:"window_days"`
+	Stages      []Bucket   `json:"stages"`
+	OffPath     []Bucket   `json:"off_path"`
+	Metrics     Metrics    `json:"metrics"`
+	Recent      []Recent   `json:"recent"`
+	Activity    []Activity `json:"activity"`
+	Daemon      Daemon     `json:"daemon"`
+	Older       Older      `json:"-"`
 }
 
 func isPlanner(t *board.Task) bool { return t.Stage == stagePlanReview || t.Stage == stagePlan }
@@ -435,6 +439,9 @@ func Build(in Input) Overview {
 			continue // task:<id> is taken from the board; unknown ids are not ours to show
 		}
 		it := Item{ID: p.ID, Kind: kind, Title: p.What, Status: "pending"}
+		if kind == "plan-blocked" {
+			it.Blockers = p.Blockers
+		}
 		var at time.Time
 		var has bool
 		switch kind {
@@ -468,6 +475,7 @@ func Build(in Input) Overview {
 	}
 	ov.Metrics = metrics(f, st, released, oldestQueued, now, starts, ends, days)
 	ov.Recent = recent(b, f, in.PR, title)
+	ov.Activity = activity(b.HeadSeq, in.Events, title)
 	return ov
 }
 

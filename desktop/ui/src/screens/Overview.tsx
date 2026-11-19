@@ -165,7 +165,7 @@ function Pipeline({ data, loading, onSelectStage, selected, actions }: { data?: 
         <>
           <div className="relative">
             <div aria-hidden="true" data-pipeline-track className="pipeline-track absolute inset-x-5 top-5 h-0.5 -translate-y-1/2" />
-            <div role="tablist" aria-label="Pipeline stages" className="relative flex justify-between gap-1">
+            <div role="tablist" aria-label="Pipeline stages" className="relative z-10 flex justify-between gap-1">
               {data.stages.map((s, i) => {
                 const on = s.id === current;
                 const meta = STAGE_META[s.id];
@@ -184,7 +184,7 @@ function Pipeline({ data, loading, onSelectStage, selected, actions }: { data?: 
                     onKeyDown={(e) => onKey(e, i)}
                     className="flex flex-1 flex-col items-center gap-1 rounded-md bg-transparent focus-visible:outline-2 focus-visible:outline-focus"
                   >
-                    <span className={cn("flex size-10 items-center justify-center rounded-pill text-body leading-tight font-semibold tabular-nums transition-colors duration-150", TAB_TONE[meta.tone], TAB_INK[meta.tone], on ? "ring-2 ring-ink" : "hover:brightness-95", meta.tone === "running" && s.count > 0 && "pipeline-glow")}>
+                    <span className={cn("pipeline-node flex size-10 items-center justify-center rounded-pill text-body leading-tight font-semibold tabular-nums transition-colors duration-150", TAB_TONE[meta.tone], TAB_INK[meta.tone], on ? "ring-2 ring-ink" : "hover:brightness-95", meta.tone === "running" && s.count > 0 && "pipeline-glow")}>
                       <span data-count>{fmtCount(s.count)}</span>
                     </span>
                     <span className="text-caption tracking-tight whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
@@ -240,7 +240,7 @@ function StagePanel({ data, stage, onSelectStage, actions }: { data: Overview; s
 }
 
 function needsYouSub(it: OverviewItem, now: string): string {
-  const kind = it.kind === "task" ? it.id : it.kind;
+  const kind = it.kind === "task" ? it.id : it.kind === "plan-blocked" ? `Review blocked · ${it.blockers ?? 0} blockers` : it.kind;
   const when = ago(it.since, now);
   return when ? `${kind} · ${when}` : kind;
 }

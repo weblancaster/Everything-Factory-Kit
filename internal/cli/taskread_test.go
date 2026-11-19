@@ -90,3 +90,45 @@ func TestTaskShowAndLog(t *testing.T) {
 		t.Fatalf("%d %s", c, e)
 	}
 }
+
+func TestTaskShowGateCached(t *testing.T) {
+	workSetup(t, "")
+	Register("task", TaskAdd(effect.NewRegistry()))
+	queue(t, "p.a", "p.b")
+	ref := func(r string) eventlog.TaskRef {
+		if r == "r2" {
+			return eventlog.TaskRef{TaskID: "p.b", RunID: r}
+		}
+		return eventlog.TaskRef{TaskID: "p.a", RunID: r}
+	}
+	emitT(t,
+		em("claimed", eventlog.RunData{TaskRef: ref("r1")}),
+		em("submitted", eventlog.RunData{TaskRef: ref("r1")}),
+		em("verified_pass", eventlog.RunData{TaskRef: ref("r1"), GateCached: map[string]string{"test": "r0", "lint": "r0"}}),
+		em("claimed", eventlog.RunData{TaskRef: ref("r2")}),
+		em("submitted", eventlog.RunData{TaskRef: ref("r2")}),
+		em("verified_pass", eventlog.RunData{TaskRef: ref("r2")}),
+	)
+	show := func(id string) (string, []taskRun, []map[string]json.RawMessage) {
+		c, out, e := run(t, nil, "task", "show", id)
+		if c != 0 {
+			t.Fatal(e)
+		}
+		var sh struct{ Runs []taskRun }
+		var raw struct{ Runs []map[string]json.RawMessage }
+		_ = json.Unmarshal([]byte(out), &sh)
+		_ = json.Unmarshal([]byte(out), &raw)
+		return out, sh.Runs, raw.Runs
+	}
+	out, runs, _ := show("p.a")
+	if len(runs) != 1 || len(runs[0].GateCached) != 2 || runs[0].GateCached["test"] != "r0" || runs[0].GateCached["lint"] != "r0" {
+		t.Fatalf("%s", out)
+	}
+	out, runs, raw := show("p.b")
+	if len(runs) != 1 || runs[0].GateCached != nil {
+		t.Fatalf("%s", out)
+	}
+	if _, ok := raw[0]["gate_cached"]; ok {
+		t.Fatalf("gate_cached must be absent: %s", out)
+	}
+}

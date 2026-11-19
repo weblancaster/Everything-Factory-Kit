@@ -188,7 +188,10 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
   expect(row).not.toContain("Approve");
   const d = text(html(<PlanDetails show={{ ...PLAN, review: { verdict: "BLOCK", blocker_count: 1 }, blockers: [{ id: "b1", text: "No rollback", line: 4 }] }} />));
   expect(d).toContain("Review blocked · 1 blockers");
-  expect(d).toContain("b1 (line 4): No rollback");
+  expect(d).toContain("No rollback");
+  expect(d).not.toContain("b1");
+  expect(d).toContain("Revise the plan file and run efk plan add <file>; it comes back here after the review passes.");
+  expect(d).toContain("Blockers");
   expect(text(html(<ItemActions ctx={ctx} item={{ id: "plan:billing", kind: "plan", title: "t" }} />))).toContain("Approve");
 });
 

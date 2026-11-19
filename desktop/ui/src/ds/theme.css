@@ -99,6 +99,36 @@
   --header-height: 72px;
 }
 
+/* Dark theme: overrides existing tokens only (AC-1 checks every key exists above). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0e0f11;
+  --panel: #16171a;
+  --card: #1c1d21;
+  --ink: #ecebe7;
+  --ink-2: #a3a5ab;
+  --line: rgba(236,235,231,.09);
+  --line-strong: #7d7f85;
+  --accent-ink: #f0b46a;
+  --accent-2-ink: #b4bdff;
+  --ok-ink: #7fdc9c;
+  --warn-ink: #f1e27a;
+  --bad-ink: #ff9aa6;
+  --running-ink: #9cc6ff;
+  --human-ink: #cdb8ff;
+  --ok-fill: color-mix(in srgb, var(--ok) 18%, transparent);
+  --warn-fill: color-mix(in srgb, var(--warn) 18%, transparent);
+  --bad-fill: color-mix(in srgb, var(--bad) 18%, transparent);
+  --running-fill: color-mix(in srgb, var(--running) 18%, transparent);
+  --human-fill: color-mix(in srgb, var(--human) 18%, transparent);
+  --accent-fill: color-mix(in srgb, var(--accent) 18%, transparent);
+  --accent-2-fill: color-mix(in srgb, var(--accent-2) 18%, transparent);
+  --glass: rgba(28,29,33,.6);
+  --focus: #f0b46a;
+  --shadow-1: 0 1px 2px rgba(0,0,0,.5);
+  --shadow-2: 0 8px 24px rgba(0,0,0,.55);
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-move-fast: 0s;

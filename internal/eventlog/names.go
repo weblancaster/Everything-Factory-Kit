@@ -7,7 +7,7 @@ var Names = []string{
 	"plan_added", "plan_revised", "plan_reviewed", "plan_approved", "plan_rejected", "plan_autonomy_revoked",
 	"task_queued", "task_cancelled", "claimed", "submitted", "checkpoint_passed",
 	"verified_pass", "verified_fail", "requeued", "blocked", "blocked_human", "unblocked",
-	"claim_expired", "result_invalid", "tamper_detected",
+	"claim_expired", "result_invalid", "tamper_detected", "run_usage",
 	"effect_proposed", "effect_denied", "effect_approved", "effect_executed", "effect_failed",
 	"kit_suggested", "kit_installed", "kit_removed",
 	"candidate_proposed", "eval_recorded", "candidate_promoted", "candidate_rejected", "candidate_reverted",

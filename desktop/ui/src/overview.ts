@@ -15,6 +15,7 @@ export type OverviewItem = {
   title: string;
   status: string;
   since: string | null;
+  blockers?: number; // plan-blocked only: review blocker count
 };
 
 export type OverviewBucket<Id extends string = StageId | OffPathId> = {
@@ -59,6 +60,17 @@ export type OverviewRecent = {
   pr: number | null;
 };
 
+export type OverviewActivityKind = "task" | "plan" | "effect" | "improve" | "factory";
+
+export type OverviewActivity = {
+  at: string;
+  kind: OverviewActivityKind;
+  type: string;
+  title: string;
+  ref: string;
+  detail: string;
+};
+
 export type OverviewDaemon = { installed: boolean; label: string };
 
 export type Overview = {
@@ -69,6 +81,8 @@ export type Overview = {
   off_path: OverviewBucket<OffPathId>[];
   metrics: OverviewMetrics;
   recent: OverviewRecent[];
+  /** Newest-first feed across event kinds (efk ≥ activity slice); absent from older binaries. */
+  activity?: OverviewActivity[];
   daemon: OverviewDaemon;
 };
 

@@ -78,6 +78,24 @@ type RunData struct {
 	VerifiedSHA string `json:"verified_sha,omitempty"`
 }
 
+// UsageData is the payload of run_usage: one per run, written after the worker process exits.
+// CostUSD nil (JSON null) = unpriced; a pointer to 0 = priced at zero. Only token counts, the
+// resolved model and ids are recorded, never prompt or file text.
+type UsageData struct {
+	TaskID           string   `json:"task_id"`
+	RunID            string   `json:"run_id"`
+	Role             string   `json:"role,omitempty"`
+	Model            string   `json:"model"`
+	ModelSource      string   `json:"model_source"` // usage | claimed | unknown
+	InputTokens      int64    `json:"input_tokens,omitempty"`
+	OutputTokens     int64    `json:"output_tokens,omitempty"`
+	CacheReadTokens  int64    `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64    `json:"cache_write_tokens,omitempty"`
+	CostUSD          *float64 `json:"cost_usd"`
+	PriceTable       string   `json:"price_table,omitempty"`
+	UsageSource      string   `json:"usage_source"` // harness | result | none
+}
+
 type KitData struct {
 	ItemID string `json:"item_id,omitempty"`
 	Type   string `json:"type,omitempty"`

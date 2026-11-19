@@ -38,3 +38,12 @@ export function themeTokens(): Map<string, string> {
 export function coreTokens(): Map<string, string> {
   return rootDecls(read(join(REPO_ROOT, "design/tokens.css")));
 }
+
+/** Declarations of the `:root[data-theme="dark"]` override block. */
+export function darkTokens(): Map<string, string> {
+  const css = read(join(DS_DIR, "theme.css")).replace(/\/\*[\s\S]*?\*\//g, "");
+  const out = new Map<string, string>();
+  const m = css.match(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/);
+  if (m) for (const d of m[1].matchAll(/--([a-z0-9-]+)\s*:\s*([^;}]+)/g)) out.set(d[1], d[2].trim());
+  return out;
+}

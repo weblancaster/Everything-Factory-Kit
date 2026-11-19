@@ -84,7 +84,7 @@ func Overview(reg *effect.Registry) VerbFunc {
 		}
 		var pend []overview.Pending
 		for _, it := range pendingItems(b, file, applied) { // selfApprovedItems need no human: left out
-			pend = append(pend, overview.Pending{ID: it.ID, What: it.What})
+			pend = append(pend, overview.Pending{ID: it.ID, What: it.What, Blockers: it.Blockers})
 		}
 		var dm overview.Daemon
 		if sp, serr := serviceFor(e.dir, repoRoot(e.dir)); serr == nil {

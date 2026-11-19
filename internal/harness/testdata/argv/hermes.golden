@@ -5,5 +5,7 @@
   "-m",
   "anthropic/claude-sonnet-4.6",
   "--reasoning",
-  "high"
+  "high",
+  "--usage-file",
+  "/f/runs/r1/usage.json"
 ]
