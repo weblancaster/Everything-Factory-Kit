@@ -145,3 +145,23 @@ test("pane layout: w-96, keyboard hint", () => {
   expect(out).toContain("w-96");
   expect(out).toContain("J / K to move · Enter to act");
 });
+
+import { InboxAside } from "./Inbox";
+import type { ShellControls } from "@/components/shell/AppShell";
+const aside = (data: typeof FULL, decision: ReturnType<typeof it> | null, controls: ShellControls = p.controls) =>
+  html(<InboxAside data={data} controls={controls} decision={decision} details={{ kind: "item" }} actions={acts} />);
+test("aside picks exactly one pane (R1)", () => {
+  expect(aside(FULL, it("effect", "eff-9"))).toContain('aria-label="Decision"');
+  const clear = aside(CLEAR, null);
+  expect(clear).toContain(">In flight<");
+  for (const s of ["building", "verifying"]) for (const i of CLEAR.stages.find((x) => x.id === s)!.items) expect(clear).toContain(i.title);
+  expect(clear).toContain(`${CLEAR.stages.find((s) => s.id === "queued")!.count} queued`);
+  expect(clear).not.toContain("Factory registered");
+  const empty = aside(EMPTY, null, { daemon: "not_installed", killswitch: false });
+  expect(empty).toContain("Factory registered");
+  expect(empty).toContain("Add a first plan");
+  expect(empty).toContain("Install daemon");
+  expect(empty).not.toContain(">In flight<");
+  expect(empty).not.toContain("New plan");
+  expect(aside(EMPTY, null, { daemon: "running", killswitch: false })).not.toContain("Install daemon");
+});

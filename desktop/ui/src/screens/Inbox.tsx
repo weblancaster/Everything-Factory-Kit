@@ -5,13 +5,16 @@ import { Button } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
 import { ListRow } from "@/components/ds/ListRow";
 import { Panel } from "@/components/ds/Panel";
+import { StatusIcon } from "@/components/ds/StatusIcon";
+import type { Status } from "@/components/ds/status";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { cn } from "@/lib/utils";
 import { KIND_META, decisionKind, decisions, firstRun, needsYouCount, stageHint, type DecisionKind } from "@/inbox";
-import { STAGE_IDS, type Overview, type OverviewError } from "@/overview";
+import { STAGE_IDS, type Overview, type OverviewError, type OverviewItem } from "@/overview";
 import { boardHashFor } from "@/routes";
 import { ago } from "@/time";
 import { ActivityList } from "./ActivityList";
+import { DecisionPane, type DecisionActions, type DecisionDetails } from "./DecisionPane";
 import { STAGE_META, fmtCount } from "./Overview";
 
 export type InboxViewProps = {
@@ -162,4 +165,69 @@ export function InboxView(p: InboxViewProps) {
       <ActivityList recent={data.recent} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} />
     </>
   );
+}
+
+const PANE = "flex w-96 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line bg-card p-6";
+
+/** Nothing needs you: what is building and verifying right now, plus the queue size. */
+export function InFlightPane({ data }: { data: Overview }) {
+  const items = data.stages.filter((s) => s.id === "building" || s.id === "verifying").flatMap((s) => s.items);
+  const queued = data.stages.find((s) => s.id === "queued")?.count ?? 0;
+  return (
+    <aside aria-label="In flight" className={PANE}>
+      <h2 className="m-0 text-heading font-semibold tracking-tight text-ink">In flight</h2>
+      {items.length === 0 ? <p className="m-0 text-label text-ink-2">Nothing is building or verifying.</p> : (
+        <ul className="m-0 flex flex-col p-0">
+          {items.map((it) => <ListRow key={it.id} title={it.title || it.id} subtitle={it.id} media={<StatusIcon status="running" label={recentLabel(it.status)} />} />)}
+        </ul>
+      )}
+      <p className="m-0 text-caption text-ink-2">{`${fmtCount(queued)} queued`}</p>
+    </aside>
+  );
+}
+
+const recentLabel = (status: string) => (status === "submitted" ? "Verifying" : "Building");
+
+/** First run: the steps that get a new factory working. */
+export function GetStartedPane({ controls, onDaemon }: { controls: ShellControls; onDaemon?: () => void }) {
+  const daemonOk = controls.daemon === "running";
+  const steps: { status: Status; title: string; caption: string; action?: ReactNode }[] = [
+    { status: "ok", title: "Factory registered", caption: "efk init" },
+    {
+      status: daemonOk ? "ok" : "pending", title: "Daemon running", caption: "efk daemon install",
+      action: daemonOk || controls.daemon === "unknown" ? undefined : <Button size="sm" variant="primary" primaryAction onClick={onDaemon}>{controls.daemon === "stopped" ? "Start daemon" : "Install daemon"}</Button>,
+    },
+    { status: "pending", title: "Add a first plan", caption: "Ask your AI session to plan something; it appears here once review passes." },
+  ];
+  return (
+    <aside aria-label="Get started" className={PANE}>
+      <h2 className="m-0 text-heading font-semibold tracking-tight text-ink">Get this factory running</h2>
+      <ol className="m-0 flex flex-col gap-3 p-0">
+        {steps.map((x) => (
+          <li key={x.title} className="flex list-none items-start gap-2">
+            <StatusIcon status={x.status} label={x.status === "ok" ? "Done" : "To do"} className="mt-0.5 shrink-0" />
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-label font-medium text-ink">{x.title}</span>
+              <span className="text-caption text-ink-2">{x.caption}</span>
+              {x.action && <div>{x.action}</div>}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </aside>
+  );
+}
+
+/** Right pane: the selected decision, else Get started on a new factory, else In flight. */
+export function InboxAside({ data, controls, decision, details, actions, onDaemon }: {
+  data: Overview;
+  controls: ShellControls;
+  decision: OverviewItem | null;
+  details: DecisionDetails;
+  actions: DecisionActions;
+  onDaemon?: () => void;
+}) {
+  if (decision) return <DecisionPane item={decision} details={details} actions={actions} />;
+  if (firstRun(data)) return <GetStartedPane controls={controls} onDaemon={onDaemon} />;
+  return <InFlightPane data={data} />;
 }
