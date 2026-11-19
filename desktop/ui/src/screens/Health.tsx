@@ -2,6 +2,8 @@ import { Button } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
 import { MetricChart } from "@/components/ds/MetricChart";
 import { Panel } from "@/components/ds/Panel";
+import type { Call } from "@/actions";
+import { LiveDiagnostics } from "./Diagnostics";
 import type { Overview, OverviewError } from "@/overview";
 import { minutesDelta, minutesPerTask, minutesSeries } from "./overviewLayout";
 
@@ -27,7 +29,7 @@ export function Metrics({ data, loading }: { data?: Overview; loading?: boolean 
 }
 
 /** Health view (pure): the metric cards that used to sit on the Overview. */
-export function HealthView({ data, error, loading, onRetry }: { data?: Overview; error?: OverviewError | null; loading?: boolean; onRetry?: () => void }) {
+export function HealthView({ data, error, loading, onRetry, call, factory }: { data?: Overview; error?: OverviewError | null; loading?: boolean; onRetry?: () => void; call?: Call; factory?: string }) {
   return (
     <>
       <header className="flex flex-col gap-0.5">
@@ -42,6 +44,7 @@ export function HealthView({ data, error, loading, onRetry }: { data?: Overview;
       ) : (
         <Metrics data={data} loading={loading && !data} />
       )}
+      {call && factory && <LiveDiagnostics call={call} factory={factory} />}
     </>
   );
 }

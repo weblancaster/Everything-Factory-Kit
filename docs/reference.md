@@ -152,7 +152,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `PLAN_INVALID` | Fix the plan file: one `## [id:] title` heading per task (or YAML {id, tasks: [{id, role, description}]}); roles must exist in the applied config. |
 | `PLAN_MISSING` | The planner must write plan.md in its artifacts dir; `efk requeue <task>` to try again. |
 | `PLAN_NOT_FOUND` | List plans with `efk board`. |
-| `PLAN_REVIEW_INVALID` | review.json is {verdict: PASS|BLOCK, findings: [{id, severity: blocker|note, text}]}; ids unique, BLOCK needs a blocker, PASS none; every blocker needs \"line\": a non-blank plan line number from the capsule (a verbatim quote of >=12 chars is still accepted without line). |
+| `PLAN_REVIEW_INVALID` | review.json is {verdict: PASS|BLOCK, findings: [{id, severity: blocker|note, text}]} (verdict/severity case, missing ids, and {blockers,notes:[{title,detail}]} are normalized); ids unique, BLOCK needs a blocker, PASS none; every blocker needs \"line\": a non-blank plan line number from the capsule (a verbatim quote of >=12 chars is still accepted without line). |
 | `PLAN_REVIEW_MISSING` | The plan reviewer must write review.json (exactly that name) in its artifacts dir; the task is retried, or `efk requeue <task>`. |
 | `REVIEW_NOT_PASSED` | A plan is approvable only when its review is PASS at the current plan text. Revise a BLOCK plan with `efk plan add <id>` (queues a fresh review; `--responses` answers blockers), or wait for a running review. |
 | `PLAN_REVIEW_STALE` | The plan was decided or changed while its review ran; the review task was cancelled. Nothing to do. |

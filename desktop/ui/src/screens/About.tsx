@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
-import { installedAgo, loadUiStatus, type UiStatus } from "@/uiStatus";
+import { installedAgo, loadUiStatus, reloadUi, type UiStatus } from "@/uiStatus";
 import { Modal } from "./NeedsYouActions";
 
 export type AboutState = { status: "loading" } | { status: "error" } | { status: "ready"; data: UiStatus };
@@ -45,5 +45,5 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
   const q = useQuery({ queryKey: ["ui_status"], queryFn: () => loadUiStatus(), retry: false, gcTime: 0 });
   const [pending, setPending] = useState(false);
   const state: AboutState = q.isError ? { status: "error" } : q.data && !pending ? { status: "ready", data: q.data } : { status: "loading" };
-  return <AboutView state={state} onRetry={() => { setPending(true); void q.refetch().finally(() => setPending(false)); }} onReload={() => window.location.reload()} onClose={onClose} />;
+  return <AboutView state={state} onRetry={() => { setPending(true); void q.refetch().finally(() => setPending(false)); }} onReload={() => { if (q.data) reloadUi(q.data); }} onClose={onClose} />;
 }
