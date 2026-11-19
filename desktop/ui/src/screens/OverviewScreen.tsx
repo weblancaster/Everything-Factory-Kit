@@ -13,7 +13,7 @@ import { FactoryControls } from "./FactoryControls";
 import { BoardView } from "./Board";
 import { FactoriesView } from "./Factories";
 import type { Overview } from "@/overview";
-import { EMPTY, FULL, PARTIAL } from "./overview.fixtures";
+import { CLEAR, EMPTY, FULL, PARTIAL } from "./overview.fixtures";
 import { previewInvoke, previewRows } from "./factories.fixtures";
 
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -29,6 +29,7 @@ export function pickFactory(rows: FactoryRow[]): FactoryRow | null {
 /** Browser preview: `#overview?state=full|empty|partial|loading|stale|error|notfactory`. */
 export function previewProps(state: string) {
   switch (state) {
+    case "clear": return { data: CLEAR };
     case "empty": return { data: EMPTY };
     case "partial": return { data: PARTIAL };
     case "loading": return { loading: true };
