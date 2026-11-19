@@ -163,12 +163,12 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
                     tabIndex={on ? 0 : -1}
                     onClick={() => select(s.id)}
                     onKeyDown={(e) => onKey(e, i)}
-                    className="flex min-w-0 flex-1 flex-col items-center gap-1 rounded-md bg-transparent focus-visible:outline-2 focus-visible:outline-focus"
+                    className="flex flex-1 flex-col items-center gap-1 rounded-md bg-transparent focus-visible:outline-2 focus-visible:outline-focus"
                   >
                     <span className={cn("flex size-10 items-center justify-center rounded-pill text-body leading-tight font-semibold tabular-nums transition-colors duration-150", TAB_TONE[meta.tone], TAB_INK[meta.tone], on ? "ring-2 ring-ink" : "hover:brightness-95", meta.tone === "running" && s.count > 0 && "pipeline-glow")}>
                       <span data-count>{fmtCount(s.count)}</span>
                     </span>
-                    <span className="max-w-full truncate text-caption tracking-tight whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
+                    <span className="text-caption tracking-tight whitespace-nowrap text-ink-2">{SHORT_LABEL[s.id]}</span>
                   </button>
                 );
               })}
