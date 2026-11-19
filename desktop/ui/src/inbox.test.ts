@@ -168,3 +168,19 @@ test("release join (AC-8, AC-9)", () => {
   expect(releaseView(FULL, undefined, now)).toBe(null);
   expect(releaseView(LEGACY, "self.t102", now)).toBe(null);
 });
+
+import { autonomyLabel, daemonState } from "./inbox";
+test("autonomy label and daemon state (AC-10, AC-11, AC-12)", () => {
+  expect(autonomyLabel(undefined)).toBe(null);
+  expect(autonomyLabel(LEGACY)).toBe(null);
+  expect(autonomyLabel({ ...FULL, autonomy: { plans: [] } })).toBe("Off");
+  expect(autonomyLabel(FULL)).toBe("1 plan auto");
+  expect(autonomyLabel({ ...FULL, autonomy: { plans: ["a", "b"] } })).toBe("2 plans auto");
+  const d = (running: boolean | null | undefined, installed = true) => ({ ...FULL, daemon: { installed, label: "x", running } });
+  expect(daemonState(undefined, "stopped")).toBe("stopped");
+  expect(daemonState(LEGACY, "stopped")).toBe("stopped");
+  expect(daemonState(d(true), "stopped")).toBe("running");
+  expect(daemonState(d(false), "running")).toBe("stopped");
+  expect(daemonState(d(null), "stopped")).toBe("unknown");
+  expect(daemonState(d(false, false), "running")).toBe("not_installed");
+});

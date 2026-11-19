@@ -170,3 +170,14 @@ export function releaseView(ov: Overview, taskId: string | null | undefined, now
   const item = releaseTask(ov, taskId);
   return item ? { item, auto: isAutonomous(ov, planOf(ov, item.id)), now } : null;
 }
+
+/** Sidebar autonomy badge text; null hides the row (older binary). */
+export const autonomyLabel = (ov?: Overview): string | null =>
+  !ov?.autonomy ? null : ov.autonomy.plans.length === 0 ? "Off" : `${ov.autonomy.plans.length} ${ov.autonomy.plans.length === 1 ? "plan" : "plans"} auto`;
+/** Payload wins when it has `running`; absent field → fall back to controls (older efk). */
+export function daemonState(ov: Overview | undefined, fallback: ShellControls["daemon"]): ShellControls["daemon"] {
+  const d = ov?.daemon;
+  if (!d || d.running === undefined) return fallback;
+  if (!d.installed) return "not_installed";
+  return d.running === null ? "unknown" : d.running ? "running" : "stopped";
+}
