@@ -1,7 +1,9 @@
 // Pure Inbox model. Every number is read from the overview payload; nothing is recounted (I-1).
 import type { BadgeTone } from "@/components/ds/Badge";
 import { actionKind } from "@/actions";
-import type { Overview, OverviewItem, OverviewRecent, StageId } from "@/overview";
+import type { Status } from "@/components/ds/status";
+import type { ShellControls } from "@/components/shell/AppShell";
+import type { Overview, OverviewActivity, OverviewEvidence, OverviewItem, StageId } from "@/overview";
 import { ago } from "@/time";
 
 export type DecisionKind = "task" | "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "improve";
@@ -70,18 +72,18 @@ const FILTER_STATUSES: Record<Exclude<ActivityFilter, "All">, string[]> = {
   Failed: ["verified_fail", "blocked", "blocked_human"],
   "In progress": ["queued", "claimed", "submitted", "verified_pass"],
 };
-export function filterActivity(rows: OverviewRecent[], f: ActivityFilter): OverviewRecent[] {
+export function filterActivity<T extends { status: string }>(rows: T[], f: ActivityFilter): T[] {
   return f === "All" ? rows : rows.filter((r) => FILTER_STATUSES[f].includes(r.status));
 }
 
 /** Local-day groups in payload order. Labels: Today, Yesterday, else e.g. "Mon 16 Nov". */
-export function groupByDay(rows: OverviewRecent[], now: Date): { label: string; rows: OverviewRecent[] }[] {
+export function groupByDay<T extends { at: string }>(rows: T[], now: Date): { label: string; rows: T[] }[] {
   const key = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   const today = key(now);
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
   const yesterday = key(y);
-  const out: { label: string; rows: OverviewRecent[] }[] = [];
+  const out: { label: string; rows: T[] }[] = [];
   for (const r of rows) {
     const d = new Date(r.at);
     const k = key(d);
@@ -101,4 +103,15 @@ export function readLastVisit(factory: string, store: Store | null): string | nu
 export function writeLastVisit(factory: string, at: string, store: Store | null): void {
   try { store?.setItem(LAST_VISIT_KEY(factory), at); } catch { /* private mode: unseen dots just won't persist */ }
 }
-export const isUnseen = (r: OverviewRecent, lastVisit: string | null): boolean => lastVisit !== null && Date.parse(r.at) > Date.parse(lastVisit);
+export const isUnseen = (r: { at: string }, lastVisit: string | null): boolean => lastVisit !== null && Date.parse(r.at) > Date.parse(lastVisit);
+
+export const FEED_FILTERS = ["All", "Tasks", "Releases", "Plans", "Effects", "Factory"] as const;
+export type FeedFilter = (typeof FEED_FILTERS)[number];
+/** A release is a successful merge effect (there is no `released` event type). */
+export const isRelease = (a: OverviewActivity): boolean => a.kind === "effect" && a.type === "effect_executed" && a.detail === "git.merge_pr";
+const FEED_KIND = { Tasks: "task", Plans: "plan", Effects: "effect", Factory: "factory" } as const;
+export function filterFeed(rows: OverviewActivity[], f: FeedFilter): OverviewActivity[] {
+  if (f === "All") return rows;
+  if (f === "Releases") return rows.filter(isRelease);
+  return rows.filter((r) => r.kind === FEED_KIND[f]);
+}
