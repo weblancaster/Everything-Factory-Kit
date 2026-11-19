@@ -25,12 +25,14 @@ type Spec struct {
 	LockDir  string
 	Log      io.Writer
 	Timeout  time.Duration // per command; 0 = 30m
+	Cache    *Cache        // nil/incomplete = no caching
 }
 
 type Result struct {
-	Failed  []string       `json:"failed,omitempty"`
-	Skipped []string       `json:"skipped,omitempty"`
-	Codes   map[string]int `json:"codes"`
+	Failed  []string          `json:"failed,omitempty"`
+	Skipped []string          `json:"skipped,omitempty"`
+	Codes   map[string]int    `json:"codes"`
+	Cached  map[string]string `json:"cached,omitempty"` // gate name → source run id
 }
 
 func (r Result) OK() bool { return len(r.Failed) == 0 }
@@ -63,6 +65,21 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		if s.Log != nil {
 			_, _ = fmt.Fprintf(s.Log, "== gate %s\n", n)
 		}
+		key := ""
+		if s.Cache.on() {
+			key = s.Cache.Key(n, s.Commands[n], s.Env)
+			if src, ok := s.Cache.Lookup(key); ok {
+				if res.Cached == nil {
+					res.Cached = map[string]string{}
+				}
+				res.Cached[n] = src
+				res.Codes[n] = 0
+				if s.Log != nil {
+					_, _ = fmt.Fprintf(s.Log, "cached (source run %s)\n", src)
+				}
+				continue
+			}
+		}
 		r, err := worker.Run(ctx, worker.Spec{Shell: s.Commands[n], Dir: s.Dir, Env: s.Env, Log: s.Log, Timeout: to,
 			OnStart: func(pg int) { _ = os.WriteFile(pgFile, worker.PgidRecord(pg), 0o600) }})
 		_ = os.Remove(pgFile)
@@ -76,6 +93,10 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		res.Codes[n] = code
 		if code != 0 {
 			res.Failed = append(res.Failed, n)
+		} else if key != "" {
+			if err := s.Cache.Store(key); err != nil && s.Log != nil {
+				_, _ = fmt.Fprintf(s.Log, "gate cache store failed: %v\n", err)
+			}
 		}
 	}
 	return res, nil

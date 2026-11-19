@@ -220,9 +220,18 @@ func Verify(reg *effect.Registry) VerbFunc {
 			d.TaskRef = ref
 			return recordVerdict(ctx, s, actor(ctx, s), t, typ, d)
 		}
+		if eff.Gates.Cache == "on" {
+			if fp := gateFingerprint(ctx, ws, eff.Gates.Fingerprint); fp != "" {
+				tree := gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
+				spec.Cache = &gate.Cache{Dir: gateCacheDir(e.dir), Tree: tree, Fingerprint: fp, RunID: t.RunID}
+			}
+		}
 		gs := ""
 		if *baseDir != "" {
 			spec.Dir = *baseDir
+			if spec.Cache != nil {
+				spec.Cache.Tree = gitOutIn(*baseDir, "rev-parse", "--verify", "HEAD^{tree}")
+			}
 			br, err := gate.Run(ctx, spec)
 			if err != nil {
 				return err
@@ -241,6 +250,9 @@ func Verify(reg *effect.Registry) VerbFunc {
 			}
 		}
 		spec.Dir = ws
+		if spec.Cache != nil && *baseDir != "" {
+			spec.Cache.Tree = gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
+		}
 		r, err := gate.Run(ctx, spec)
 		if err != nil {
 			return err
@@ -257,7 +269,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 			if gs == "" {
 				gs = "pass"
 			}
-			if err := emit("verified_pass", eventlog.RunData{TaskRef: ref, GateStatus: gs, VerifiedSHA: head}); err != nil {
+			if err := emit("verified_pass", eventlog.RunData{TaskRef: ref, GateStatus: gs, VerifiedSHA: head, GateCached: r.Cached}); err != nil {
 				return err
 			}
 		} else {
@@ -411,4 +423,20 @@ func Board(args []string, out, errw io.Writer) error {
 		return err
 	}
 	return writeJSON(out, b)
+}
+
+func gateCacheDir(dir string) string { return filepath.Join(filepath.Clean(dir), "cache", "gates") }
+
+// gateFingerprint runs the factory's gates.fingerprint command; empty (cache off) when unset or failing.
+func gateFingerprint(ctx context.Context, ws, command string) string {
+	if strings.TrimSpace(command) == "" {
+		return ""
+	}
+	c := exec.CommandContext(ctx, "sh", "-c", command)
+	c.Dir, c.Env = ws, gateEnv()
+	b, err := c.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }

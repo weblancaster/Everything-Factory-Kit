@@ -70,7 +70,9 @@
       "description": "Verification gates.",
       "properties": {
         "commands": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Gate commands by name (test, lint, build…).", "x-efk-class": "safety"},
-        "baseline_red": {"type": "string", "enum": ["block", "allow"], "default": "block", "description": "What to do when gates fail on the base before any change.", "x-efk-class": "safety"}
+        "baseline_red": {"type": "string", "enum": ["block", "allow"], "default": "block", "description": "What to do when gates fail on the base before any change.", "x-efk-class": "safety"},
+        "cache": {"type": "string", "enum": ["on", "off"], "default": "off", "description": "Skip gates whose passing result is cached for the same git tree, command, env and fingerprint. Needs gates.fingerprint.", "x-efk-class": "safety"},
+        "fingerprint": {"type": "string", "description": "Command whose output identifies the toolchain (e.g. go version). The gate cache is off without it.", "x-efk-class": "safety"}
       }
     },
     "release": {

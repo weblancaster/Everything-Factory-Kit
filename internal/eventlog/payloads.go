@@ -52,17 +52,19 @@ type PlanData struct {
 
 type RunData struct {
 	TaskRef
-	ContractSHA256  string  `json:"contract_sha256,omitempty"`
-	ArtifactsSHA256 string  `json:"artifacts_sha256,omitempty"`
-	Harness         string  `json:"harness,omitempty"`
-	Model           string  `json:"model,omitempty"`
-	GateStatus      string  `json:"gate_status,omitempty"`
-	ErrorCode       string  `json:"error_code,omitempty"`
-	Message         string  `json:"message,omitempty"`
-	DurationMS      int64   `json:"duration_ms,omitempty"`
-	InputTokens     int64   `json:"input_tokens,omitempty"`
-	OutputTokens    int64   `json:"output_tokens,omitempty"`
-	CostUSD         float64 `json:"cost_usd,omitempty"`
+	ContractSHA256  string `json:"contract_sha256,omitempty"`
+	ArtifactsSHA256 string `json:"artifacts_sha256,omitempty"`
+	Harness         string `json:"harness,omitempty"`
+	Model           string `json:"model,omitempty"`
+	GateStatus      string `json:"gate_status,omitempty"`
+	// GateCached maps gate name → source run id for gates answered from the gate cache.
+	GateCached   map[string]string `json:"gate_cached,omitempty"`
+	ErrorCode    string            `json:"error_code,omitempty"`
+	Message      string            `json:"message,omitempty"`
+	DurationMS   int64             `json:"duration_ms,omitempty"`
+	InputTokens  int64             `json:"input_tokens,omitempty"`
+	OutputTokens int64             `json:"output_tokens,omitempty"`
+	CostUSD      float64           `json:"cost_usd,omitempty"`
 	// Config record (M4): set on `claimed`. ConfigSHA256 = blob of the effective config the run
 	// used; AppliedSHA256 = the safety baseline in force; Overrides = "env:a.b=c" strings.
 	ConfigSHA256  string   `json:"config_sha256,omitempty"`
