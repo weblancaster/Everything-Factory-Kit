@@ -331,3 +331,87 @@ func TestPRCreateListFailureDoesNotCreate(t *testing.T) { // AC-8
 		t.Fatal(c)
 	}
 }
+
+func TestVerdictCheckFallbacks(t *testing.T) {
+	fb := map[string]string{"ci": "local-ci"}
+	ciFail := `{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}`
+	ciOK := `{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}`
+	lc := func(state string) string { return `{"context":"local-ci","state":"` + state + `"}` }
+	cases := []struct {
+		name      string
+		checks    string
+		fb        map[string]string
+		bad, pend string
+	}{
+		{"fallback green", ciFail + "," + lc("SUCCESS"), fb, "", ""},
+		{"fallback pending", ciFail + "," + lc("PENDING"), fb, "", "ci,local-ci"},
+		{"fallback failed", ciFail + "," + lc("FAILURE"), fb, "ci,local-ci", ""},
+		{"fallback absent", ciFail, fb, "ci", ""},
+		{"no fallbacks configured", ciFail + "," + lc("SUCCESS"), nil, "ci", ""},
+		{"primary green, red fallback still blocks", ciOK + "," + lc("FAILURE"), fb, "local-ci", ""},
+		{"primary green, fallback green", ciOK + "," + lc("SUCCESS"), fb, "", ""},
+		{"self-map ignored, dup worst wins", ciFail + "," + ciOK, map[string]string{"ci": "ci"}, "ci", ""},
+		{"chain ignored", ciFail + "," + lc("SUCCESS"), map[string]string{"ci": "local-ci", "local-ci": "x"}, "ci", ""},
+		{"red independent fallback value blocks", ciOK + `,{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}`, map[string]string{"ci": "lint"}, "lint", ""},
+		{"dup fallback worst instance", ciFail + "," + lc("FAILURE") + "," + lc("SUCCESS"), fb, "ci,local-ci", ""},
+		{"primary pending, fallback green", `{"name":"ci","status":"IN_PROGRESS"},` + lc("SUCCESS"), fb, "", ""},
+	}
+	for _, c := range cases {
+		var i PRInfo
+		if err := json.Unmarshal([]byte(`{"statusCheckRollup":[`+c.checks+`]}`), &i); err != nil {
+			t.Fatal(err)
+		}
+		bad, pend := i.Verdict(c.fb)
+		if strings.Join(bad, ",") != c.bad || strings.Join(pend, ",") != c.pend {
+			t.Errorf("%s: bad=%v pend=%v", c.name, bad, pend)
+		}
+		if got := strings.Join(i.NotGreenWith(c.fb), ","); got != strings.Join(append(append([]string{}, bad...), pend...), ",") {
+			t.Errorf("%s: NotGreenWith=%s", c.name, got)
+		}
+	}
+}
+
+func TestMergeAcceptsGreenFallbackCheck(t *testing.T) {
+	r := reg(t, nil)
+	k, _ := r.Get(MergeKind)
+	bound := json.RawMessage(`{"repo":"o/r","pr":7,"head_sha":"abc123","artifacts_sha256":"s","base":"main","check_fallbacks":{"ci":"local-ci"}}`)
+	old := view
+	defer func() { view = old }()
+	view = `{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"},{"context":"local-ci","state":"SUCCESS"}]}`
+	rec := fakeGH(t, 0, "", "")
+	if _, err := k.Execute(context.Background(), "e1", bound, r.Env); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rec + ".argv"); err != nil {
+		t.Fatal("did not merge with green fallback")
+	}
+	// Without the fallback in params the same rollup still refuses.
+	rec = fakeGH(t, 0, "", "")
+	unbound := json.RawMessage(`{"repo":"o/r","pr":7,"head_sha":"abc123","artifacts_sha256":"s","base":"main"}`)
+	if _, err := k.Execute(context.Background(), "e1", unbound, r.Env); err == nil || !strings.Contains(err.Error(), "CHECKS_NOT_GREEN") {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeSchemaRejectsEmptyFallbackNames(t *testing.T) {
+	r := reg(t, nil)
+	base := `{"repo":"o/r","pr":7,"head_sha":"abc123","artifacts_sha256":"s","check_fallbacks":`
+	for _, fb := range []string{`{"":"local-ci"}`, `{"ci":""}`} {
+		if err := r.Validate(MergeKind, json.RawMessage(base+fb+`}`)); err == nil {
+			t.Errorf("%s accepted", fb)
+		}
+	}
+	if err := r.Validate(MergeKind, json.RawMessage(base+`{"ci":"local-ci"}}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerdictEmptyLabelNeverUsesFallback(t *testing.T) {
+	var i PRInfo
+	if err := json.Unmarshal([]byte(`{"statusCheckRollup":[{"context":"","state":"FAILURE"},{"context":"local-ci","state":"SUCCESS"}]}`), &i); err != nil {
+		t.Fatal(err)
+	}
+	if bad, _ := i.Verdict(map[string]string{"": "local-ci"}); len(bad) != 1 || bad[0] != "" {
+		t.Fatalf("bad=%q", bad)
+	}
+}

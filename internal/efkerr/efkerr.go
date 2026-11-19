@@ -47,6 +47,7 @@ var remediations = map[string]string{
 	"CONFIG_CHECKER_NOT_INDEPENDENT": "Give the checker role a model from a different family than the role it checks, then `efk apply`.",
 	"CONFIG_MODEL_IN_COMMAND":        "Remove the model from roles.<id>.command and set roles.<id>.model instead.",
 	"EFFECT_SECRET_IN_WORKER_ENV":    "Remove the effect secret from roles.<id>.env_allow; only the kernel executor reads it.",
+	"CONFIG_CHECK_FALLBACK_INVALID":  "Map each check in sdlc.check_fallbacks to a different check that is not itself a key, then `efk apply`.",
 	"CONFIG_OVERRIDE_FORBIDDEN":      "Only operational keys can be overridden; change safety keys in efk.yaml and run `efk apply`.",
 	"CONFIG_BASELINE_TAMPERED":       "The applied config blob no longer matches its hash. Restore .factory/blobs from backup, or re-run `efk apply` as a human.",
 	"APPROVAL_QUOTE_REQUIRED":        "Not at a terminal: pass --quote \"<the human's exact words>\" along with --confirm <token>.",

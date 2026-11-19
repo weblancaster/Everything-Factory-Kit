@@ -121,3 +121,25 @@ func TestLoadMaxWorkersRange(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadCheckFallbacksValidation(t *testing.T) {
+	for _, tc := range []struct{ src, code, want string }{
+		{"sdlc:\n  check_fallbacks:\n    ci: ci\n", "CONFIG_CHECK_FALLBACK_INVALID", "maps to itself"},
+		{"sdlc:\n  check_fallbacks:\n    ci: local-ci\n    local-ci: x\n", "CONFIG_CHECK_FALLBACK_INVALID", "chain"},
+		{"sdlc:\n  check_fallbacks:\n    \"\": local-ci\n", "CONFIG_INVALID", ""},
+		{"sdlc:\n  check_fallbacks:\n    ci: \"\"\n", "CONFIG_INVALID", ""},
+	} {
+		_, err := Parse("efk.yaml", []byte(tc.src), Options{})
+		if err == nil {
+			t.Errorf("%q accepted", tc.src)
+			continue
+		}
+		c, msg := code(t, err)
+		if c != tc.code || !strings.Contains(msg, tc.want) {
+			t.Errorf("%q: %s %s", tc.src, c, msg)
+		}
+	}
+	if _, err := Parse("efk.yaml", []byte("sdlc:\n  check_fallbacks:\n    ci: local-ci\n"), Options{}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -588,3 +588,15 @@ func TestReleaseViaAppApprovalFlow(t *testing.T) {
 		t.Fatalf("effect not executed: %+v", b.Effects["merge-t1-a1"])
 	}
 }
+
+func TestReleaseFallbackPendingWaits(t *testing.T) {
+	releaseSetupCfg(t, "AUTO", sdlcCfg+"  check_fallbacks:\n    ci: local-ci\n")
+	rollup := `[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"},{"context":"local-ci","state":"PENDING"}]`
+	rec := fakeGHBin(t, `if [ "$2" = view ]; then echo '{"baseRefName":"main","statusCheckRollup":`+rollup+`}'; exit 0; fi`+"\nexit 0")
+	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "CHECKS_PENDING") || task(t, "t1").Status != board.StatusVerifiedPass {
+		t.Fatalf("%d %s", c, e)
+	}
+	if r, _ := os.ReadFile(rec); strings.Contains(string(r), "merge\n") {
+		t.Fatal(string(r))
+	}
+}

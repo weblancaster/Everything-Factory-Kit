@@ -66,6 +66,9 @@ type Release struct {
 type SDLC struct {
 	Repos        []string `yaml:"repos,omitempty" json:"repos,omitempty"`
 	BaseBranches []string `yaml:"base_branches,omitempty" json:"base_branches,omitempty"`
+	// CheckFallbacks maps a required check to a check that satisfies it when it is not green
+	// (e.g. ci -> local-ci when Actions cannot run). See sdlc.PRInfo.Verdict.
+	CheckFallbacks map[string]string `yaml:"check_fallbacks,omitempty" json:"check_fallbacks,omitempty"`
 }
 
 type Retries struct {
