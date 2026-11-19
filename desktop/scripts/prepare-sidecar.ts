@@ -30,7 +30,7 @@ export function copySidecarForCurrentTarget(): { from: string; to: string; tripl
   const from = join(root, "dist", `efk-${key}${ext}`);
   const to = join(root, "desktop", "src-tauri", "binaries", `efk-${mapped.triple}${ext}`);
   if (!existsSync(from)) {
-    throw new Error(`Missing sidecar binary at ${from}. Run \`bun run build:bin\` in repo root first.`);
+    throw new Error(`Missing sidecar binary at ${from}. Build it from the repo root first: \`GOOS= GOARCH= go build -o dist/efk-${key}${ext} ./cmd/efk\`.`);
   }
 
   mkdirSync(dirname(to), { recursive: true });
