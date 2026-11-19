@@ -4,7 +4,7 @@ import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
-  createReleaseFlow, createRunner, fmtStarted, normalizeError, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
+  createReleaseFlow, createRunner, fmtStarted, normalizeError, runUsageText, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
   type ActionError, type ItemRef, type PlanShow, type TaskLog, type TaskShow,
 } from "@/actions";
 import { recentStatus } from "./Overview";
@@ -99,7 +99,7 @@ export function TaskDetailView({ taskId, show, log, onSelectRun, selectedRun }: 
                   onClick={() => onSelectRun?.(r.run_id)}
                   className="cursor-pointer border-0 bg-transparent p-0 text-left text-label text-ink underline-offset-2 hover:underline"
                 >
-                  {`${r.run_id} · ${fmtStarted(r.started_at)} · ${r.outcome}`}
+                  {`${r.run_id} · ${fmtStarted(r.started_at)} · ${r.outcome} · ${runUsageText(r)}`}
                 </button>
                 <CachedGates runId={r.run_id} cached={r.gate_cached} />
               </li>
