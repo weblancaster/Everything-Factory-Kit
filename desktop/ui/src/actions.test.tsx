@@ -199,7 +199,7 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
 // ---- Board task actions ----
 import { createReleaseFlow, findReleaseEffect, taskActionsFor, taskLogArgv } from "./actions";
 import { BoardView } from "./screens/Board";
-import { TaskActions, TaskDetailView } from "./screens/TaskActions";
+import { CachedGates, TaskActions, TaskDetailView } from "./screens/TaskActions";
 
 const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
 const labels = (status: string) => (text(html(<TaskActions ctx={ctx} taskId="p.a" status={status} />)).match(/Requeue|Unblock|Release|Cancel task/g) ?? []);
@@ -250,6 +250,20 @@ test("AC-4: drawer shows status, runs, log; loading, empty and error states", ()
   expect(err).toContain("TASK_NOT_FOUND");
   expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "error", error: { code: "RUN_NOT_FOUND", message: "x" } }} />))).toContain("RUN_NOT_FOUND");
   expect(taskLogArgv("p.a", "r1")).toEqual(["task", "log", "p.a", "--run", "r1"]);
+});
+
+test("AC-2: run row shows the cached-gates badge and its gate/source lines", () => {
+  const run = { run_id: "r1", started_at: "2026-11-18T18:09:46Z", outcome: "verified_pass" };
+  const view = (gate_cached?: Record<string, string>) => text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: { id: "p.a", status: "verified_pass", attempt: 1, last_error: "", runs: [{ ...run, gate_cached }] } }} log={{ status: "loading" }} />));
+  expect(view({ test: "r0", lint: "r9" })).toContain("cached: 2 gates");
+  expect(view({ lint: "r9" })).toContain("cached: 1 gate");
+  expect(view({ lint: "r9" })).not.toContain("1 gates");
+  expect(view(undefined)).not.toContain("cached:");
+  expect(view({})).not.toContain("cached:");
+  const open = text(html(<CachedGates runId="r1" cached={{ test: "r0", lint: "r9" }} defaultOpen />));
+  expect(open.indexOf("lint · from run r9")).toBeGreaterThan(-1);
+  expect(open.indexOf("lint · from run r9")).toBeLessThan(open.indexOf("test · from run r0"));
+  expect(text(html(<CachedGates runId="r1" cached={{ lint: "r9" }} />))).not.toContain("from run");
 });
 
 test("release: APPROVAL_REQUIRED -> match own effect by exact task_id -> approve -> release again", async () => {
