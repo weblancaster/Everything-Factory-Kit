@@ -45,17 +45,27 @@ func Acquire(ctx context.Context, path string) (*Lock, error) {
 }
 
 // Held reports whether another process holds the lock at path. It never creates the file
-// (a missing file means not held) and releases its probe immediately.
+// (a missing file means not held) and releases its probe immediately. Errors count as not held.
 func Held(path string) bool {
+	h, _ := Probe(path)
+	return h
+}
+
+// Probe is Held that also reports when the state cannot be determined (e.g. unreadable file):
+// a missing file is (false, nil); any other open error is returned so callers can say "unknown".
+func Probe(path string) (bool, error) {
 	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer f.Close()
 	ol := new(windows.Overlapped)
 	if windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, ol) != nil {
-		return true
+		return true, nil
 	}
 	_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, new(windows.Overlapped))
-	return false
+	return false, nil
 }

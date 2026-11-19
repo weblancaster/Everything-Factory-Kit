@@ -36,6 +36,13 @@ const payload: Overview = {
   autonomy: { plans: [] },
 };
 
+test("isOverview accepts the daemon.running payload (true, false, null) and its absence", () => {
+  for (const running of [true, false, null]) {
+    expect(isOverview({ ...payload, daemon: { installed: true, label: "x", running } })).toBe(true);
+  }
+  expect(isOverview(payload)).toBe(true);
+});
+
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test("getOverview invokes the overview command with the factory id", async () => {
