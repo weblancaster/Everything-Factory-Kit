@@ -144,3 +144,27 @@ test("evidence lines (AC-5, AC-6, AC-7)", () => {
   expect(t({ overlaps: ["a", "b", "c", "d", "e"] })[2]).toBe("Overlaps with a, b, c +2 more");
   expect(evidenceLines(ev({ gates_passed: false }), now)[0]).toEqual({ status: "bad", text: "Gates did not pass" });
 });
+
+import { isAutonomous, planOf, releaseTask, releaseView } from "./inbox";
+import { LEGACY } from "./screens/overview.fixtures";
+test("release join (AC-8, AC-9)", () => {
+  const now = new Date("2026-11-17T23:51:26Z");
+  expect(releaseTask(FULL, "self.t102")?.id).toBe("self.t102");
+  expect(releaseTask(FULL, "self.t999")).toBe(null);
+  expect(releaseTask(FULL, null)).toBe(null);
+  expect(releaseTask(FULL, "self.t104")).toBe(null); // released stage, not passed
+  const ov = structuredClone(FULL);
+  ov.stages.find((s) => s.id === "passed")!.items[0].evidence = null;
+  expect(releaseTask(ov, "self.t102")).toBe(null);
+  expect(releaseTask(LEGACY, "self.t102")).toBe(null);
+  expect(planOf(FULL, "self.t102")).toBe("self");
+  expect(planOf(FULL, "nope")).toBe(null);
+  expect(isAutonomous(FULL, "self")).toBe(true);
+  expect(isAutonomous(FULL, "site")).toBe(false);
+  expect(isAutonomous(FULL, null)).toBe(false);
+  expect(isAutonomous(LEGACY, "self")).toBe(false);
+  expect(releaseView(FULL, "self.t102", now)).toMatchObject({ item: { id: "self.t102" }, auto: true, now });
+  expect(releaseView(FULL, "self.t105", now)?.auto).toBe(false); // not in recent
+  expect(releaseView(FULL, undefined, now)).toBe(null);
+  expect(releaseView(LEGACY, "self.t102", now)).toBe(null);
+});

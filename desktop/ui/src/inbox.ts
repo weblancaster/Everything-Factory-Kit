@@ -155,3 +155,18 @@ export function evidenceLines(ev: OverviewEvidence, now: Date): EvidenceLine[] {
   }
   return out;
 }
+
+/** Passed-stage item for a release effect, via the pending row's task_id. null when unknown or no evidence. */
+export function releaseTask(ov: Overview, taskId: string | null | undefined): OverviewItem | null {
+  if (!taskId) return null;
+  const it = ov.stages.find((s) => s.id === "passed")?.items.find((i) => i.id === taskId);
+  return it?.evidence ? it : null;
+}
+export const planOf = (ov: Overview, taskId: string): string | null => ov.recent.find((r) => r.id === taskId)?.plan_id || null;
+export const isAutonomous = (ov: Overview, planId: string | null): boolean => !!planId && (ov.autonomy?.plans.includes(planId) ?? false);
+export type ReleaseView = { item: OverviewItem; auto: boolean; now: Date };
+/** The one function InboxAside calls: releaseTask + planOf + isAutonomous. */
+export function releaseView(ov: Overview, taskId: string | null | undefined, now: Date): ReleaseView | null {
+  const item = releaseTask(ov, taskId);
+  return item ? { item, auto: isAutonomous(ov, planOf(ov, item.id)), now } : null;
+}
