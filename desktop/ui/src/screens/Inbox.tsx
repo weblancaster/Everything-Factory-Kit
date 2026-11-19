@@ -167,7 +167,7 @@ export function InboxView(p: InboxViewProps) {
   );
 }
 
-const PANE = "flex w-96 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line bg-card p-6";
+const PANE = "relative flex w-96 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line bg-card p-6";
 
 /** Nothing needs you: what is building and verifying right now, plus the queue size. */
 export function InFlightPane({ data }: { data: Overview }) {

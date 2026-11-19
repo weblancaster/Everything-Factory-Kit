@@ -32,7 +32,7 @@ export function AppShell({ factories, current, views, view, controls, children, 
   aside?: ReactNode;
 }) {
   return (
-    <div className="flex h-screen overflow-hidden bg-canvas text-ink">
+    <div className="relative flex h-screen overflow-hidden bg-canvas text-ink">
       <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-panel p-4">
         <p className="m-0 text-heading font-semibold tracking-tight text-ink">EFK</p>
         <nav aria-label="Factories" className="flex flex-col gap-1">
@@ -59,15 +59,15 @@ export function AppShell({ factories, current, views, view, controls, children, 
         </nav>
         <section aria-label="Factory status" className="mt-auto flex flex-col gap-2 rounded-lg bg-card p-3 shadow-1">
           <div className="flex items-center gap-2 text-label">
-            <Server aria-hidden="true" className="stroke-icon size-4" />Daemon<span className="ml-auto">{DAEMON[controls.daemon]}</span>
+            <Server aria-hidden="true" className="stroke-icon size-4 shrink-0" />Daemon<span className="ml-auto">{DAEMON[controls.daemon]}</span>
           </div>
           <div className="flex items-center gap-2 text-label">
-            <Power aria-hidden="true" className="stroke-icon size-4" />Killswitch
+            <Power aria-hidden="true" className="stroke-icon size-4 shrink-0" />Killswitch
             <span className="ml-auto">{controls.killswitch === null ? <Badge>Unknown</Badge> : controls.killswitch ? <Badge tone="bad" dot>On</Badge> : <Badge tone="ok" dot>Off</Badge>}</span>
           </div>
         </section>
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto p-6">{children}</main>
+      <main className="flex min-w-0 flex-1 flex-col gap-6 relative overflow-y-auto p-6 *:shrink-0">{children}</main>
       {aside}
     </div>
   );

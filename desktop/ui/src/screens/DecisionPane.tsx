@@ -82,7 +82,7 @@ export function DecisionPane({ item, details, actions }: { item: OverviewItem; d
   if (!k || !s) return null;
   const meta = KIND_META[k];
   return (
-    <aside aria-label="Decision" className="flex w-96 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line bg-card p-6">
+    <aside aria-label="Decision" className="relative flex w-96 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line bg-card p-6">
       <div className="flex min-w-0 flex-col gap-1">
         <Badge tone={meta.tone} className="self-start">{meta.label}</Badge>
         <h2 title={item.title || item.id} className="m-0 text-heading font-semibold leading-tight tracking-tight text-ink">{item.title || item.id}</h2>
