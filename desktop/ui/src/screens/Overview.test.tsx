@@ -302,7 +302,7 @@ test("recent rows are buttons; drawer snapshot and sheet markup (AC-7)", async (
 
 test("AC-3: breadcrumb link then switcher; no back button or factory-name line", () => {
   const rows = previewRows("many");
-  const nav = <FactoryNav route={{ kind: "overview", id: rows[0].id }} rows={rows} />;
+  const nav = <FactoryNav route={{ kind: "inbox", id: rows[0].id }} rows={rows} />;
   const out = html(<OverviewView data={FULL} factoryName="my-factory" nav={nav} />);
   expect(out).toContain('aria-label="Breadcrumb"');
   expect(out).toMatch(/<a href="#factories"[^>]*>All factories<\/a>/);

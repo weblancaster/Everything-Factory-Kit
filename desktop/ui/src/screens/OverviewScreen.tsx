@@ -133,9 +133,9 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
   if (parsed.kind === "gallery") return null;
 
   // Browser preview of the single-factory fixture states (`#overview?state=stale`, `#board?stage=x&state=y`).
-  if (!tauri && (parsed.kind === "overview" || parsed.kind === "board") && parsed.id === null) {
+  if (!tauri && (parsed.kind === "inbox" || parsed.kind === "board") && parsed.id === null) {
     const rows = previewRows("many");
-    const r: FactoryRoute = parsed.kind === "board" ? { kind: "board", id: rows[0].id, stage: parsed.stage } : { kind: "overview", id: rows[0].id };
+    const r: FactoryRoute = parsed.kind === "board" ? { kind: "board", id: rows[0].id, stage: parsed.stage } : { kind: "inbox", id: rows[0].id };
     const nav = <FactoryNav route={r} rows={rows} />;
     if (parsed.kind === "board") return <BoardView nav={nav} stage={parsed.stage} onBack={() => go("#overview")} data={previewData(previewState)} />;
     return <OverviewView nav={nav} onSelectStage={(s) => go(`#board?stage=${s}`)} factoryName={factoryName(rows[0])} onRetry={() => undefined} onInstallDaemon={() => undefined} {...previewProps(previewState)} />;
