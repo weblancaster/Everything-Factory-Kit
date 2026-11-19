@@ -353,7 +353,6 @@ func TestVerdictCheckFallbacks(t *testing.T) {
 		{"self-map ignored, dup worst wins", ciFail + "," + ciOK, map[string]string{"ci": "ci"}, "ci", ""},
 		{"chain ignored", ciFail + "," + lc("SUCCESS"), map[string]string{"ci": "local-ci", "local-ci": "x"}, "ci", ""},
 		{"red independent fallback value blocks", ciOK + `,{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}`, map[string]string{"ci": "lint"}, "lint", ""},
-		{"empty key never applies", `{"context":"","state":"FAILURE"},` + lc("SUCCESS"), map[string]string{"": "local-ci"}, "", ""},
 		{"dup fallback worst instance", ciFail + "," + lc("FAILURE") + "," + lc("SUCCESS"), fb, "ci,local-ci", ""},
 		{"primary pending, fallback green", `{"name":"ci","status":"IN_PROGRESS"},` + lc("SUCCESS"), fb, "", ""},
 	}
@@ -404,5 +403,15 @@ func TestMergeSchemaRejectsEmptyFallbackNames(t *testing.T) {
 	}
 	if err := r.Validate(MergeKind, json.RawMessage(base+`{"ci":"local-ci"}}`)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestVerdictEmptyLabelNeverUsesFallback(t *testing.T) {
+	var i PRInfo
+	if err := json.Unmarshal([]byte(`{"statusCheckRollup":[{"context":"","state":"FAILURE"},{"context":"local-ci","state":"SUCCESS"}]}`), &i); err != nil {
+		t.Fatal(err)
+	}
+	if bad, _ := i.Verdict(map[string]string{"": "local-ci"}); len(bad) != 1 || bad[0] != "" {
+		t.Fatalf("bad=%q", bad)
 	}
 }
