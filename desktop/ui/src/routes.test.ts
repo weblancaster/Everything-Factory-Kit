@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { boardHashFor, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, LAST_FACTORY_KEY } from "./routes";
+import { activityHash, healthHash } from "./routes";
 import type { FactoryRow } from "./factories";
 
 const row = (id: string, extra: Partial<FactoryRow> = {}): FactoryRow => ({ id, name: id, root: `/r/${id}`, valid: true, missing: false, ...extra });
@@ -75,4 +76,16 @@ test("default and legacy overview resolve to inbox", () => {
   expect(resolveRoute({ kind: "default" }, rows, null)).toEqual({ kind: "inbox", id: "x" });
   expect(resolveRoute(parseRoute("#f/x/overview") as { kind: "inbox"; id: string }, rows, null)).toEqual({ kind: "inbox", id: "x" });
   expect(resolveRoute({ kind: "inbox", id: "x" }, rows, null)).toEqual({ kind: "inbox", id: "x" });
+});
+
+test("activity and health routes (T12b, R7)", () => {
+  expect(parseRoute("#f/x/activity")).toEqual({ kind: "activity", id: "x" });
+  expect(parseRoute("#f/x/health")).toEqual({ kind: "health", id: "x" });
+  expect(parseRoute("#activity?state=full")).toEqual({ kind: "activity", id: null });
+  expect(parseRoute("#health")).toEqual({ kind: "health", id: null });
+  const rows = [{ id: "x", name: "x", root: "/x", valid: true, missing: false, running: true }];
+  expect(resolveRoute({ kind: "activity", id: "x" }, rows, null)).toEqual({ kind: "activity", id: "x" });
+  expect(resolveRoute({ kind: "health", id: null }, rows, null)).toEqual({ kind: "health", id: "x" });
+  expect(activityHash("a b")).toBe("#f/a%20b/activity");
+  expect(healthHash("x")).toBe("#f/x/health");
 });

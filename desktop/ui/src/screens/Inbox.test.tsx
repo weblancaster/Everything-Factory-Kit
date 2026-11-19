@@ -165,3 +165,31 @@ test("aside picks exactly one pane (R1)", () => {
   expect(empty).not.toContain("New plan");
   expect(aside(EMPTY, null, { daemon: "running", killswitch: false })).not.toContain("Install daemon");
 });
+
+import { ActivityView } from "./Activity";
+test("inbox caps activity at 12 rows with View all; Activity view shows every row (T12b)", () => {
+  const many = structuredClone(FULL);
+  many.recent = Array.from({ length: 20 }, (_, i) => ({ ...FULL.recent[0], id: `t${i}` }));
+  const inbox = html(<InboxView {...p} data={many} activityHref="#f/efk/activity" />);
+  expect(inbox.match(/data-activity-row/g)?.length).toBe(12);
+  expect(inbox).toContain('href="#f/efk/activity"');
+  expect(inbox).toContain(">View all<");
+  expect(html(<ActivityView data={many} lastVisit={null} now={now} />).match(/data-activity-row/g)?.length).toBe(20);
+  expect(html(<ActivityView data={FULL} lastVisit={null} now={now} />).match(/data-activity-row/g)?.length).toBe(FULL.recent.length);
+});
+
+import { previewControls, shellViews, toShellControls } from "./LiveInbox";
+test("controls mapping, preview controls and sidebar views (T12, R6, R7)", () => {
+  expect(toShellControls(undefined)).toEqual({ daemon: "unknown", killswitch: null });
+  expect(toShellControls({ daemon: { installed: true, running: true }, killswitch: false, maxWorkers: 2 }).daemon).toBe("running");
+  expect(toShellControls({ daemon: { installed: true, running: false }, killswitch: true, maxWorkers: 2 })).toEqual({ daemon: "stopped", killswitch: true });
+  expect(toShellControls({ daemon: { installed: false, running: false }, killswitch: false, maxWorkers: null }).daemon).toBe("not_installed");
+  expect(previewControls("killswitch")).toEqual({ daemon: "running", killswitch: true });
+  expect(previewControls("daemon")).toEqual({ daemon: "stopped", killswitch: false });
+  expect(previewControls("empty").daemon).toBe("not_installed");
+  expect(previewControls("error")).toEqual({ daemon: "unknown", killswitch: null });
+  const v = shellViews("efk", FULL);
+  expect(v.map((x) => x.label)).toEqual(["Inbox", "Pipeline", "Activity", "Health"]);
+  expect(v[0].count).toBe(FULL.off_path.find((b) => b.id === "needs_you")!.count);
+  expect(v.map((x) => x.href)).toEqual(["#f/efk/inbox", "#f/efk/board?stage=queued", "#f/efk/activity", "#f/efk/health"]);
+});

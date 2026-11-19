@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { approveArgv, canApprove, cancelArgv, createApproval, createRunner, loadBinding, normalizeError, type Call, type PlanShow } from "./actions";
 import { ConfigDiff, ErrorLine, ItemActions, PlanDetails } from "./screens/NeedsYouActions";
-import { OverviewView } from "./screens/Overview";
 import { FULL } from "./screens/overview.fixtures";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/\s+/g, " ");
@@ -192,11 +191,7 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
   expect(text(html(<ItemActions ctx={ctx} item={{ id: "plan:billing", kind: "plan", title: "t" }} />))).toContain("Approve");
 });
 
-test("Overview wires the actions only when given a context", () => {
-  const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
-  expect(text(html(<OverviewView data={FULL} actions={ctx} />))).toContain("Approve");
-  expect(text(html(<OverviewView data={FULL} />))).not.toMatch(/Unblock|Turn off/);
-});
+
 
 // ---- Board task actions ----
 import { createReleaseFlow, findReleaseEffect, taskActionsFor, taskLogArgv } from "./actions";

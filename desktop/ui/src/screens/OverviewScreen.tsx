@@ -1,15 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { FactorySwitcher } from "@/components/ds/FactorySwitcher";
 import { REASON_COPY } from "@/components/ds/FactoryRow";
-import { FailureStreak, useOverview, type OverviewError } from "@/overview";
+import { FailureStreak, useOverview, type OverviewError, type OverviewItem, type StageId } from "@/overview";
+import { createRunner, daemonInstallArgv } from "@/actions";
+import { AppShell, type ShellControls, type ShellFactory } from "@/components/shell/AppShell";
+import { needsYouCount } from "@/inbox";
 import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
-import { factoriesHash, overviewHash, boardHashFor, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
-import { OverviewView } from "./Overview";
-import { FactoryControls } from "./FactoryControls";
+import { activityHash, factoriesHash, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
+import { ActivityView } from "./Activity";
+import type { DecisionActions, DecisionDetails } from "./DecisionPane";
+import { HealthView } from "./Health";
+import { InboxAside, InboxView } from "./Inbox";
+import { previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, useShellControls, useShellFactories } from "./LiveInbox";
+import { ApprovalDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
 import { FactoriesView } from "./Factories";
 import type { Overview } from "@/overview";
@@ -26,7 +33,7 @@ export function pickFactory(rows: FactoryRow[]): FactoryRow | null {
   return rows.find(isUsable) ?? null;
 }
 
-/** Browser preview: `#overview?state=full|empty|partial|loading|stale|error|notfactory`. */
+/** Browser preview: `#inbox?state=full|clear|empty|partial|loading|stale|error|notfactory|killswitch|daemon`. */
 export function previewProps(state: string) {
   switch (state) {
     case "clear": return { data: CLEAR };
@@ -75,36 +82,95 @@ export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: Factory
   );
 }
 
+type ShellKind = "inbox" | "activity" | "health" | "pipeline";
+
+/** Centre + aside for one factory view; shared by the live screen and the browser preview. */
+function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, controls, inbox, details, actions, onRetry, onDaemon, onTurnOffKillswitch }: {
+  kind: Exclude<ShellKind, "pipeline">;
+  factoryId: string;
+  factoryName: string;
+  data?: Overview;
+  error?: OverviewError | null;
+  loading?: boolean;
+  controls: ShellControls;
+  inbox: { selected: string | null; select: (id: string) => void; lastVisit: string | null; item: OverviewItem | null };
+  details: DecisionDetails;
+  actions: DecisionActions;
+  onRetry?: () => void;
+  onDaemon?: () => void;
+  onTurnOffKillswitch?: () => void;
+}) {
+  const now = new Date();
+  if (kind === "health") return { main: <HealthView data={data} error={error} loading={loading} onRetry={onRetry} />, aside: null };
+  if (kind === "activity") return { main: <ActivityView data={data} lastVisit={inbox.lastVisit} now={now} />, aside: null };
+  return {
+    main: (
+      <InboxView data={data} error={error} loading={loading} factoryId={factoryId} factoryName={name} controls={controls}
+        selected={inbox.selected} onSelect={inbox.select} lastVisit={inbox.lastVisit} now={now} activityHref={activityHash(factoryId)}
+        onRetry={onRetry} onDaemon={onDaemon} onTurnOffKillswitch={onTurnOffKillswitch} />
+    ),
+    aside: data ? <InboxAside data={data} controls={controls} decision={inbox.item} details={details} actions={actions} onDaemon={onDaemon} /> : null,
+  };
+}
+
 function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: FactoryRow[]; call?: Invoke }) {
   const q = useOverview(route.id, call);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    writeLastFactory(route.id);
-    const t = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(t);
-  }, [route.id]);
+  useEffect(() => { writeLastFactory(route.id); }, [route.id]);
   const row = rows.find((r) => r.id === route.id);
-  const nav = <FactoryNav route={route} rows={rows} />;
-  const staleMinutes = q.dataUpdatedAt ? Math.max(0, Math.floor((now - q.dataUpdatedAt) / 60000)) : 0;
   const refetch = q.refetch;
-  const actions = useMemo(() => ({ call: call ?? invoke, factory: route.id, onDone: () => refetch() }), [call, route.id, refetch]);
-  if (route.kind === "board")
-    return <BoardView nav={nav} actions={actions} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} onBack={() => go(overviewHash(route.id))} />;
-  return (
-    <OverviewView
-      nav={nav}
-      actions={actions}
-      onSelectStage={(s) => go(boardHashFor(route.id, s))}
-      factoryName={row ? factoryName(row) : route.id}
-      data={q.data}
-      error={q.error as OverviewError | null}
-      loading={q.isPending}
-      stale={q.stale}
-      staleMinutes={staleMinutes}
-      onRetry={() => void q.refetch()}
-      controls={<FactoryControls ctx={actions} />}
-    />
+  const ctx = useMemo<ActionsCtx>(() => ({ call: call ?? invoke, factory: route.id, onDone: () => refetch() }), [call, route.id, refetch]);
+  const factories = useShellFactories(rows, call);
+  const sc = useShellControls(ctx);
+  const inner = useMemo<ActionsCtx>(() => ({ ...ctx, onDone: async () => { await Promise.all([refetch(), sc.refetch()]); } }), [ctx, refetch, sc.refetch]);
+  const inbox = useInboxState(route.id, q.data);
+  const { details, reload } = useDecisionDetails(inner, route.kind === "inbox" ? inbox.item : null);
+  const { actions, dialogs } = useDecisionActions(inner, route.kind === "inbox" ? inbox.item : null, details, reload);
+  const [ks, setKs] = useState(false);
+  const daemonRunner = useMemo(() => createRunner(inner.call, inner.factory, inner.onDone), [inner]);
+  // No `daemon start` verb exists; `daemon install` (re)loads the agent for both stopped and not installed.
+  const onDaemon = () => void daemonRunner.run(daemonInstallArgv());
+  const views = shellViews(route.id, q.data);
+  const shell = (view: ShellKind, main: ReactNode, aside?: ReactNode) => (
+    <AppShell factories={factories} current={route.id} views={views} view={view} controls={sc.controls} aside={aside}>{main}</AppShell>
   );
+  if (route.kind === "board") {
+    const nav = <FactoryNav route={route} rows={rows} />;
+    return shell("pipeline", <BoardView nav={nav} actions={inner} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} />);
+  }
+  const body = FactoryBody({
+    kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
+    loading: q.isPending, controls: sc.controls, inbox, details, actions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true),
+  });
+  return (
+    <>
+      {shell(route.kind, body.main, body.aside)}
+      {dialogs}
+      {ks && <ApprovalDialog ctx={inner} item={KILLSWITCH_ITEM} onClose={() => setKs(false)} />}
+    </>
+  );
+}
+
+const KILLSWITCH_ITEM = { id: "killswitch", kind: "killswitch", title: "release the killswitch" };
+
+/** Browser preview of one factory view with fixture data and controls (R6). */
+function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "health" | "board"; state: string; stage: StageId | null }) {
+  const rows = previewRows("many");
+  const id = rows[0].id;
+  const props = previewProps(state);
+  const data = "data" in props ? props.data : undefined;
+  const controls = previewControls(state);
+  const inbox = useInboxState(`preview-${id}`, data);
+  const factories: ShellFactory[] = rows.map((r) => ({ id: r.id, name: factoryName(r), needsYou: r.id === id && data ? needsYouCount(data) : null, href: inboxHash(r.id), disabled: !isUsable(r) }));
+  const views = shellViews(id, data);
+  if (kind === "board") {
+    const nav = <FactoryNav route={{ kind: "board", id, stage }} rows={rows} />;
+    return <AppShell factories={factories} current={id} views={views} view="pipeline" controls={controls}><BoardView nav={nav} stage={stage} onBack={() => go("#inbox")} data={previewData(state)} /></AppShell>;
+  }
+  const body = FactoryBody({
+    kind, factoryId: id, factoryName: factoryName(rows[0]), data, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props,
+    controls, inbox, details: { kind: "item" }, actions: { busy: false }, onRetry: () => undefined,
+  });
+  return <AppShell factories={factories} current={id} views={views} view={kind} controls={controls} aside={body.aside}>{body.main}</AppShell>;
 }
 
 /** All factories: one overview query per usable row (shared key with the Overview screen, 15 s poll). */
@@ -133,13 +199,9 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
   const parsed = parseRoute(hash);
   if (parsed.kind === "gallery") return null;
 
-  // Browser preview of the single-factory fixture states (`#overview?state=stale`, `#board?stage=x&state=y`).
-  if (!tauri && (parsed.kind === "inbox" || parsed.kind === "board") && parsed.id === null) {
-    const rows = previewRows("many");
-    const r: FactoryRoute = parsed.kind === "board" ? { kind: "board", id: rows[0].id, stage: parsed.stage } : { kind: "inbox", id: rows[0].id };
-    const nav = <FactoryNav route={r} rows={rows} />;
-    if (parsed.kind === "board") return <BoardView nav={nav} stage={parsed.stage} onBack={() => go("#overview")} data={previewData(previewState)} />;
-    return <OverviewView nav={nav} onSelectStage={(s) => go(`#board?stage=${s}`)} factoryName={factoryName(rows[0])} onRetry={() => undefined} onInstallDaemon={() => undefined} {...previewProps(previewState)} />;
+  // Browser preview of the single-factory fixture states (`#inbox?state=killswitch`, `#board?stage=x&state=y`).
+  if (!tauri && parsed.kind !== "factories" && parsed.kind !== "default" && parsed.id === null) {
+    return <PreviewFactory kind={parsed.kind} state={previewState} stage={parsed.kind === "board" ? parsed.stage : null} />;
   }
 
   if (!reg.data) return <FactoriesView loading={!reg.error} error={(reg.error as OverviewError | null) ?? null} onRetry={() => void reg.refetch()} />;

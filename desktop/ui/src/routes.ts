@@ -7,12 +7,16 @@ export type AppRoute =
   | { kind: "default" }
   | { kind: "factories" }
   | { kind: "inbox"; id: string | null }
+  | { kind: "activity"; id: string | null }
+  | { kind: "health"; id: string | null }
   | { kind: "board"; id: string | null; stage: StageId | null };
 
 /** Resolved route: ids are always a usable registry id; `notice` flags an unknown id that was redirected. */
 export type Resolved =
   | { kind: "factories"; notice: boolean }
   | { kind: "inbox"; id: string }
+  | { kind: "activity"; id: string }
+  | { kind: "health"; id: string }
   | { kind: "board"; id: string; stage: StageId | null };
 
 function stageOf(query: string): StageId | null {
@@ -36,12 +40,14 @@ export function parseRoute(hash: string): AppRoute {
   if (path === "gallery") return { kind: "gallery" };
   if (path === "factories") return { kind: "factories" };
   if (path === "overview" || path === "inbox") return { kind: "inbox", id: null };
+  if (path === "activity" || path === "health") return { kind: path, id: null };
   if (path === "board") return { kind: "board", id: null, stage: stageOf(query) };
-  const m = path.match(/^f\/([^/]+)\/(overview|board|inbox)$/);
+  const m = path.match(/^f\/([^/]+)\/(overview|board|inbox|activity|health)$/);
   if (m) {
     const id = decode(m[1]);
     if (id === null || id === "") return { kind: "factories" };
-    return m[2] === "board" ? { kind: "board", id, stage: stageOf(query) } : { kind: "inbox", id };
+    if (m[2] === "board") return { kind: "board", id, stage: stageOf(query) };
+    return { kind: m[2] === "activity" || m[2] === "health" ? m[2] : "inbox", id };
   }
   return { kind: "default" };
 }
@@ -50,6 +56,8 @@ export const factoriesHash = "#factories";
 export const inboxHash = (id: string) => `#f/${encodeURIComponent(id)}/inbox`;
 /** Legacy alias: the factory home is the inbox. */
 export const overviewHash = inboxHash;
+export const activityHash = (id: string) => `#f/${encodeURIComponent(id)}/activity`;
+export const healthHash = (id: string) => `#f/${encodeURIComponent(id)}/health`;
 export const boardHashFor = (id: string, stage: StageId) => `#f/${encodeURIComponent(id)}/board?stage=${stage}`;
 
 /** Same view, another factory (the board keeps its stage). */
@@ -72,7 +80,7 @@ export function resolveRoute(route: Exclude<AppRoute, { kind: "gallery" }>, rows
   } else if (!usable.some((r) => r.id === id)) {
     return { kind: "factories", notice: true };
   }
-  return route.kind === "board" ? { kind: "board", id, stage: route.stage } : { kind: "inbox", id };
+  return route.kind === "board" ? { kind: "board", id, stage: route.stage } : { kind: route.kind, id };
 }
 
 export const LAST_FACTORY_KEY = "efk.desktop.lastFactory";
