@@ -16,6 +16,7 @@ func main() {
 	cli.Register("verify-log", cli.VerifyLog)
 	cli.Register("effects", cli.Effects(effects))
 	cli.Register("killswitch", cli.Killswitch)
+	cli.Register("diagnostics", cli.Diagnostics(effects))
 	cli.Register("config", cli.Config(effects))
 	cli.Register("apply", cli.Apply(effects))
 	cli.Register("pending", cli.Pending(effects))

@@ -48,6 +48,7 @@ Approval channel `--via app` (on `plan approve`, `apply`, `approve effect:`, `ki
 | `effects [--list]` | Registered effect kinds. |
 | `discover [--json]` | After `interview done`: recommend official skills (skills.sh), official MCP servers (mcpservers.org) and catalogue items for `.factory/intent.yaml`, by deterministic keyword match (recommendations must match the repo toolchain, or a pack when no toolchain is detected); logs `kit_suggested`. Installs nothing; offline it falls back to the catalogue and lists skipped sources. |
 | `kit list \| suggest \| add <id> \| remove <id> \| audit-skill <dir>` | Tool catalogue; effect-gated tools never reach workers. `add skill:<owner>/<repo>/<skill>` vendors an audited official skill into `.factory/kit/skills/` (PRODUCE capsules list it). A skill with audit warnings (scripts, network or secret mentions outside code fences, 64KB-512KB size) exits `SKILL_AUDIT_WARNINGS` listing them with script sha256s until rerun with `--accept-warnings`; the install is pinned by digest and a changed or newly warned skill is dropped from capsules. `audit-skill` prints `warnings`, `scripts`, `digest`; `add mcp:<slug> --command <bin> [--arg a]...` records an official MCP server (not passed to workers); `remove` works for both. |
+| `diagnostics [--json] [--dir D]` | Read-only health report: `daemon` (running, version matches this binary), `killswitch`, `claims` (expired or orphaned), `event_log` (hash chain), `board` (snapshot matches a fresh reduce), `harnesses` (each configured harness binary on PATH and `--version` runs), `gh_auth` (`gh auth status`), `config` (efk.yaml loads), `disk` (≥ 1 GiB free under the factory dir), `hermes_env` (warns on inherited `HERMES_*` variable names). Each check is `{id, status: ok|warn|fail, detail, fix}`; `--json` prints `{checks:[...], status}` where `status` is the worst check. Exit 0 when nothing fails (warnings are exit 0), 1 on any fail (`DIAGNOSTICS_FAILED`). Appends no event and writes nothing under the factory dir; env values and tokens are never printed. |
 | `verify-log [--log F]` | Check the event log's hash chain. |
 | `import-v2 --from <v2 .factory> --to <dir> [--dry-run]` | Migrate a TypeScript-era factory. |
 
@@ -79,6 +80,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `CONFIG_OVERRIDE_FORBIDDEN` | Only operational keys can be overridden; change safety keys in efk.yaml and run `efk apply`. |
 | `DAEMON_RUNNING` | One daemon per factory: stop the other (`efk daemon uninstall` or kill it) or run `efk daemon status`. |
 | `DISK_LOW` | Free disk space (old runs/ and artifacts/ dirs, build caches) or lower limits.min_free_disk_mb. |
+| `DIAGNOSTICS_FAILED` | Run the fix line printed under each failed check (`efk diagnostics`). |
 | `EFFECT_FAILED` | The executor reported an error; read the effect_failed reasons and propose a new effect. |
 | `EFFECT_INVALID` | Fix the effect params to match the kind's schema. |
 | `EFFECT_IN_FLIGHT` | Another process is executing this effect; wait, or restart the daemon so Recover reconciles it. |

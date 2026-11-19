@@ -19,6 +19,7 @@ import (
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/diagnostics"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
@@ -75,6 +76,8 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			return efkerr.New("DAEMON_RUNNING", "another efk daemon holds "+filepath.Join(e.dir, "locks", "daemon.lock"))
 		}
 		defer func() { _ = l.Release() }()
+		// Recorded for `efk diagnostics` (daemon vs binary version); best effort.
+		_ = os.WriteFile(filepath.Join(filepath.Clean(e.dir), "locks", diagnostics.DaemonVersionFile), []byte(Version+"\n"), 0o644)
 		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
 		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
 		for {
