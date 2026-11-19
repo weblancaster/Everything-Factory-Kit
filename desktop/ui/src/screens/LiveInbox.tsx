@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
-  approveArgv, cancelArgv, createRunner, loadBinding, loadControls, normalizeError, rejectArgv, taskShowArgv, unblockArgv,
+  approveArgv, cancelArgv, createRunner, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, taskShowArgv, unblockArgv,
   type ActionError, type Binding, type Call, type FactoryControls, type TaskShow,
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
@@ -79,8 +79,14 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
     enabled: k === "task",
     retry: 0,
   });
+  const pendingTask = useQuery({
+    queryKey: ["pending-task", ctx.factory, item?.id ?? ""],
+    queryFn: () => loadPendingTaskId(ctx.call, ctx.factory, item!.id),
+    enabled: k === "effect",
+    retry: 0,
+  });
   const b: Binding = binding.data ?? (binding.error ? { status: "error", error: normalizeError(binding.error) } : { status: "loading" });
-  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : k === "task" ? { kind: "task", load: toLoad(task) } : { kind: "item" };
+  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : k === "task" ? { kind: "task", load: toLoad(task) } : k === "effect" ? { kind: "effect", taskId: toLoad(pendingTask) } : { kind: "item" };
   const reload = () => void (wantsBinding ? binding.refetch() : task.refetch());
   return { details, reload };
 }

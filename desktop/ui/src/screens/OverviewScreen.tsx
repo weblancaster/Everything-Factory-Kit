@@ -22,7 +22,7 @@ import { BoardView } from "./Board";
 import { FactoriesView } from "./Factories";
 import { LiveRoutines, RoutinesView } from "./Routines";
 import type { Overview } from "@/overview";
-import { CLEAR, EMPTY, FULL, PARTIAL } from "./overview.fixtures";
+import { CLEAR, EMPTY, FULL, PARTIAL, PREVIEW_PENDING_TASK } from "./overview.fixtures";
 import { previewInvoke, previewRows } from "./factories.fixtures";
 
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -114,7 +114,7 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
         selected={inbox.selected} onSelect={inbox.select} lastVisit={inbox.lastVisit} now={now} activityHref={activityHash(factoryId)}
         onRetry={onRetry} onDaemon={onDaemon} onTurnOffKillswitch={onTurnOffKillswitch} />
     ),
-    aside: data ? <InboxAside data={data} controls={controls} decision={inbox.item} details={details} actions={actions} onDaemon={onDaemon} /> : null,
+    aside: data ? <InboxAside data={data} now={now} controls={controls} decision={inbox.item} details={details} actions={actions} onDaemon={onDaemon} /> : null,
   };
 }
 
@@ -158,6 +158,12 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
 
 const KILLSWITCH_ITEM = { id: "killswitch", kind: "killswitch", title: "release the killswitch" };
 
+/** Preview stand-in for the live pending read: fixture effect → its task (R2-2). */
+function previewDetails(item: OverviewItem | null): DecisionDetails {
+  const taskId = item ? PREVIEW_PENDING_TASK[item.id] : undefined;
+  return taskId ? { kind: "effect", taskId: { status: "ready", data: taskId } } : { kind: "item" };
+}
+
 /** Browser preview of one factory view with fixture data and controls (R6). */
 function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "health" | "board" | "routines"; state: string; stage: StageId | null }) {
   const rows = previewRows("many");
@@ -175,7 +181,7 @@ function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "
   }
   const body = FactoryBody({
     kind, factoryId: id, factoryName: factoryName(rows[0]), data, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props,
-    controls, inbox, details: { kind: "item" }, actions: { busy: false }, onRetry: () => undefined,
+    controls, inbox, details: previewDetails(inbox.item), actions: { busy: false }, onRetry: () => undefined,
   });
   return <AppShell factories={factories} current={id} views={views} view={kind} controls={controls} aside={body.aside}>{body.main}</AppShell>;
 }

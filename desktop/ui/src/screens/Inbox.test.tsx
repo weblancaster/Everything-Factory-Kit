@@ -153,7 +153,7 @@ test("pane layout: w-96, keyboard hint", () => {
 import { InboxAside } from "./Inbox";
 import type { ShellControls } from "@/components/shell/AppShell";
 const aside = (data: typeof FULL, decision: ReturnType<typeof it> | null, controls: ShellControls = p.controls) =>
-  html(<InboxAside data={data} controls={controls} decision={decision} details={{ kind: "item" }} actions={acts} />);
+  html(<InboxAside data={data} now={now} controls={controls} decision={decision} details={{ kind: "item" }} actions={acts} />);
 test("aside picks exactly one pane (R1)", () => {
   expect(aside(FULL, it("effect", "eff-9"))).toContain('aria-label="Decision"');
   const clear = aside(CLEAR, null);
@@ -239,4 +239,35 @@ test("AC-6 (#391): pipeline strip draws no track behind counts; pipeline CSS kee
   const css = await Bun.file(new URL("../styles.css", import.meta.url)).text();
   expect(css).toMatch(/\.pipeline-node::before\s*\{[^}]*z-index: -1[^}]*background: var\(--card\)/);
   expect(css).toMatch(/\.pipeline-track\s*\{[^}]*z-index: 0/);
+});
+
+const relNow = new Date("2026-11-17T23:51:26Z");
+const effectAside = (data: typeof FULL, taskId: string | null) =>
+  html(<InboxAside data={data} now={relNow} controls={p.controls} decision={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "ready", data: taskId } }} actions={acts} />);
+const evidence = (out: string) => out.match(/aria-label="Release evidence"[\s\S]*?<\/ul>/)?.[0] ?? "";
+test("release decision shows the evidence checklist and Auto-releases (AC-5, AC-9)", () => {
+  const out = effectAside(FULL, "self.t102");
+  expect(out).toContain(">Evidence<");
+  expect(out).toContain("Recorded when gates passed · a41c9e2");
+  expect(out).toContain(">Gates passed<");
+  expect(out).toContain("Merges cleanly into main · checked 2 min ago");
+  expect(out).toContain("Overlaps with self.t105");
+  expect(out).toContain(">Auto-releases<");
+  expect(out.indexOf(">Evidence<")).toBeLessThan(out.indexOf(">Details<"));
+});
+test("merge not checked never reads clean; no Auto-releases without the plan (AC-6, AC-9)", () => {
+  const out = effectAside(FULL, "self.t105");
+  expect(evidence(out)).toContain("Merge not checked");
+  expect(evidence(out)).not.toMatch(/clean/i);
+  expect(evidence(out)).toContain("No file overlap with other passed tasks");
+  expect(out).not.toContain("Auto-releases");
+});
+test("no evidence / older binary: effect pane unchanged (AC-8)", () => {
+  const plain = html(<InboxAside data={LEGACY} now={relNow} controls={p.controls} decision={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} />);
+  expect(effectAside(LEGACY, "self.t102")).toBe(plain);
+  expect(effectAside(FULL, null)).toBe(plain);
+  expect(effectAside(FULL, "self.t999")).toBe(plain);
+  const loading = html(<InboxAside data={FULL} now={relNow} controls={p.controls} decision={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "loading" } }} actions={acts} />);
+  expect(loading).toBe(plain);
+  expect(plain).not.toContain(">Evidence<");
 });
