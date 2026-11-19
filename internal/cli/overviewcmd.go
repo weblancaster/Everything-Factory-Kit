@@ -16,6 +16,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/overview"
 )
 
@@ -90,6 +91,9 @@ func Overview(reg *effect.Registry) VerbFunc {
 		if sp, serr := serviceFor(e.dir, repoRoot(e.dir)); serr == nil {
 			_, statErr := os.Stat(sp.File)
 			dm = overview.Daemon{Installed: statErr == nil, Label: sp.Label}
+		}
+		if held, perr := lock.Probe(filepath.Join(filepath.Clean(e.dir), "locks", "daemon.lock")); perr == nil {
+			dm.Running = &held
 		}
 		ov := overview.Build(overview.Input{
 			Board: b, Events: events, Now: now, Pending: pend, Daemon: dm,
