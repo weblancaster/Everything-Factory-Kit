@@ -338,6 +338,10 @@ test("AC-6: six nodes in one tablist with a track; ring on selected; reduced-mot
   expect(out).toMatch(/data-stage="building"[\s\S]*?bg-running-fill/);
   expect(out).toMatch(/data-stage="released"[\s\S]*?bg-ok-fill/);
   const css = await Bun.file(new URL("../styles.css", import.meta.url)).text();
+  expect(out).toMatch(/class="[^"]*pipeline-node[^"]*"/);
+  expect(out).toMatch(/role="tablist"[^>]*class="[^"]*\bz-10\b/);
+  expect(css).toMatch(/\.pipeline-node::before\s*\{[^}]*z-index: -1[^}]*background: var\(--card\)/);
+  expect(css).toMatch(/\.pipeline-track\s*\{[^}]*z-index: 0/);
   expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.pipeline-track[^}]*\.pipeline-glow[^}]*animation: none/);
 });
 
