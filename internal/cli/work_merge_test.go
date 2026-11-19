@@ -122,6 +122,27 @@ func TestVerifyMergeEvidenceStubbed(t *testing.T) {
 	}
 }
 
+// A clean merge-tree but a failed diff must not report merges_clean (never "clean" on a git error).
+func TestVerifyMergeEvidenceDiffFails(t *testing.T) {
+	mergeSetup(t)
+	commitAll(t)
+	old := mergeGit
+	mergeGit = func(_ context.Context, _ string, args ...string) (string, int, error) {
+		if args[0] == "diff" {
+			return "", 128, errors.New("exit")
+		}
+		return "", 0, nil
+	}
+	t.Cleanup(func() { mergeGit = old })
+	d := verifyBranch(t)
+	if d.MergeClean != nil || d.MergeBase != "" || d.ChangedFiles != nil || task(t, "t1").Merge != nil {
+		t.Fatalf("diff failure reported evidence: %+v", d)
+	}
+	if lastData(t, "blocked_human").ErrorCode != "" {
+		t.Fatal("parked")
+	}
+}
+
 func ptr[T any](v T) *T { return &v }
 
 // A worker-opened PR: the base is the PR's live base; a prBase error leaves the fields empty.

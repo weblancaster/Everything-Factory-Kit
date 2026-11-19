@@ -511,6 +511,8 @@ func TestReleaseEvidence(t *testing.T) {
 	pass("a", &yes, "x.go", "y.go")
 	pass("b", &no, "y.go")
 	pass("c", &yes, "z.go")
+	pass("r", &yes, "x.go", "z.go") // released below: it touches a's and c's files but is not passed
+	f.release(ago(time.Hour), "r", 0)
 	f.queue(ago(time.Hour), "d", "")
 	f.claim(ago(time.Hour), "d")
 	f.submit(ago(time.Hour), "d")
