@@ -237,6 +237,10 @@ func reviewInstructions(planID, reviewPath, factoryDir string) string {
 type ReviewFile struct {
 	Verdict  string          `json:"verdict"`
 	Findings []ReviewFinding `json:"findings"`
+	// Blockers and Notes are a shape reviewers drift into ({blockers:[{id,title,detail}], notes:[...]}).
+	// normalizeReview folds them into Findings; they are never written back.
+	Blockers []ReviewFinding `json:"blockers,omitempty"`
+	Notes    []ReviewFinding `json:"notes,omitempty"`
 }
 
 // ReviewFinding is one finding in review.json.
@@ -248,6 +252,48 @@ type ReviewFinding struct {
 	Line *int `json:"line,omitempty"`
 	// Quote is the older blocker anchor: text copied verbatim from the plan. Still accepted when Line is absent.
 	Quote string `json:"quote,omitempty"`
+	// Title and Detail are the drifted spelling of Text; normalizeReview joins them into Text.
+	Title  string `json:"title,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// normalizeReview accepts the near-miss shapes reviewers produce instead of failing the review:
+// verdict in any case, findings split into blockers/notes arrays, title/detail instead of text,
+// and missing ids (assigned f1, f2, ... in order, skipping ids already used). Anchoring rules
+// (line or quote for blockers) are not relaxed.
+func normalizeReview(r *ReviewFile) {
+	r.Verdict = strings.ToUpper(strings.TrimSpace(r.Verdict))
+	for _, b := range r.Blockers {
+		b.Severity = "blocker"
+		r.Findings = append(r.Findings, b)
+	}
+	for _, n := range r.Notes {
+		n.Severity = "note"
+		r.Findings = append(r.Findings, n)
+	}
+	r.Blockers, r.Notes = nil, nil
+	used := map[string]bool{}
+	for _, f := range r.Findings {
+		if f.ID != "" {
+			used[f.ID] = true
+		}
+	}
+	next := 1
+	for i := range r.Findings {
+		f := &r.Findings[i]
+		f.Severity = strings.ToLower(strings.TrimSpace(f.Severity))
+		if strings.TrimSpace(f.Text) == "" {
+			f.Text = strings.TrimSpace(strings.TrimSpace(f.Title) + "\n" + strings.TrimSpace(f.Detail))
+		}
+		f.Title, f.Detail = "", ""
+		if f.ID == "" {
+			for used[fmt.Sprintf("f%d", next)] {
+				next++
+			}
+			f.ID = fmt.Sprintf("f%d", next)
+			used[f.ID] = true
+		}
+	}
 }
 
 // minQuoteLen is the shortest blocker quote accepted (after whitespace folding).
@@ -271,6 +317,7 @@ func parseReview(raw []byte, planText string) (ReviewFile, int, error) {
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return r, 0, fmt.Errorf("review.json: %v", err)
 	}
+	normalizeReview(&r)
 	if r.Verdict != "PASS" && r.Verdict != "BLOCK" {
 		return r, 0, fmt.Errorf("verdict %q must be PASS or BLOCK", r.Verdict)
 	}
