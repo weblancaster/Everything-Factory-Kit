@@ -43,5 +43,6 @@
 | `roles.*.stage` | string | safety |  | Stage this role works in (PLAN, PLAN_REVIEW, PRODUCE, VERIFY, RELEASE…). |
 | `roles.*.tools` | array of string | safety |  | Tools/MCPs wired into the worker. |
 | `sdlc.base_branches` | array of string | safety | ["main"] | Base branches efk release may merge into (BASE_NOT_ALLOWED otherwise). |
+| `sdlc.check_fallbacks` | object | safety | {} | Map of check name to fallback check name (e.g. {ci: local-ci}). A check that is not green counts as satisfied when its fallback is present and green, and as pending while the fallback is pending; a fallback is ignored when its primary is green. Empty: every check must be green. |
 | `sdlc.repos` | array of string | safety | [] | Repos (owner/name) efk release may merge into. Empty refuses every merge (REPO_NOT_ALLOWED). |
 | `tools.gh` | string | safety | gh | Path to the gh CLI. Safety: it runs effects with their secrets. |

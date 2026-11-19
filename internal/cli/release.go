@@ -149,7 +149,11 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			if !slices.Contains(eff.SDLC.BaseBranches, base) {
 				return efkerr.New("BASE_NOT_ALLOWED", fmt.Sprintf("%s#%d targets %s; applied sdlc.base_branches: %s", r.PR.Repo, r.PR.Number, base, strings.Join(eff.SDLC.BaseBranches, ", ")))
 			}
-			params, _ := json.Marshal(map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": t.VerifiedSHA, "artifacts_sha256": t.ArtifactsSHA256, "base": base})
+			pm := map[string]any{"repo": r.PR.Repo, "pr": r.PR.Number, "head_sha": t.VerifiedSHA, "artifacts_sha256": t.ArtifactsSHA256, "base": base}
+			if len(eff.SDLC.CheckFallbacks) > 0 {
+				pm["check_fallbacks"] = eff.SDLC.CheckFallbacks
+			}
+			params, _ := json.Marshal(pm)
 			v, err := effect.Propose(ctx, s, reg, pol, factsNow, m, policy.Proposal{EffectID: effectID, Kind: MergeKind, Params: params, Task: board.Task{TaskID: id}, Base: base})
 			if err != nil {
 				return err
@@ -162,7 +166,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		// execute nothing, record no effect_failed.
 		// A PR that cannot merge parks the task for the human first (a conflict must not hide
 		// behind pending CI); an unknown mergeability is a wait too.
-		pr, info, err := e.prState(ctx, s, reg, effectID)
+		pr, info, fallbacks, err := e.prState(ctx, s, reg, effectID)
 		if err != nil {
 			return err
 		}
@@ -181,7 +185,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			if info.Mergeable == "UNKNOWN" {
 				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: PR #%d mergeability is still being computed", effectID, pr))
 			}
-			if pend := info.Pending(); len(pend) > 0 {
+			if pend := info.PendingWith(fallbacks); len(pend) > 0 {
 				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: checks still running: %s", effectID, strings.Join(pend, ", ")))
 			}
 		}
@@ -336,31 +340,31 @@ func parkReason(i sdlc.PRInfo, pr int) (code, why string) {
 
 // prState reads the PR bound to the merge effect (read-only gh pr view). info is nil when the
 // effect is gone or already executed, so there is nothing to check.
-func (e *cfgEnv) prState(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) (int, *sdlc.PRInfo, error) {
+func (e *cfgEnv) prState(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) (int, *sdlc.PRInfo, map[string]string, error) {
 	b, err := s.Board(ctx)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	ef := b.Effects[effectID]
 	if ef == nil || ef.Status == board.EffectExecuted {
-		return 0, nil, nil
+		return 0, nil, nil, nil
 	}
 	raw, err := reg.Blobs.Get(ef.ParamsSHA256)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	var p sdlc.MergeParams
 	if err := json.Unmarshal(raw, &p); err != nil || p.Repo == "" {
-		return 0, nil, nil
+		return 0, nil, nil, nil
 	}
 	if err := sdlc.AuthCheck(ctx); err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	i, err := sdlc.View(ctx, p.Repo, p.PR)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	return p.PR, &i, nil
+	return p.PR, &i, p.CheckFallbacks, nil
 }
 
 var conventionalTitle = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\s][^()]*\))?!?: \S.*$`)

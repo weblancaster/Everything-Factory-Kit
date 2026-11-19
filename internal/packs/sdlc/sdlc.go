@@ -36,6 +36,9 @@ type MergeParams struct {
 	ArtifactsSHA256 string `json:"artifacts_sha256"`
 	// Base is the PR's base branch at proposal time, checked against the applied sdlc.base_branches.
 	Base string `json:"base,omitempty"`
+	// CheckFallbacks is the applied sdlc.check_fallbacks at proposal time (see PRInfo.Verdict).
+	// omitempty keeps effects proposed without fallbacks byte-identical.
+	CheckFallbacks map[string]string `json:"check_fallbacks,omitempty"`
 }
 
 type PRCreateParams struct {
@@ -53,7 +56,8 @@ type PRCreateParams struct {
 
 const mergeSchema = `{"type":"object","additionalProperties":false,"required":["repo","pr","head_sha","artifacts_sha256"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"pr":{"type":"integer","minimum":1},
-"head_sha":{"type":"string","pattern":"^[0-9a-f]{6,64}$"},"artifacts_sha256":{"type":"string","minLength":1},"base":{"type":"string","pattern":"^[^-]"}}}`
+"head_sha":{"type":"string","pattern":"^[0-9a-f]{6,64}$"},"artifacts_sha256":{"type":"string","minLength":1},"base":{"type":"string","pattern":"^[^-]"},
+"check_fallbacks":{"type":"object","additionalProperties":{"type":"string","minLength":1}}}}`
 
 const prCreateSchema = `{"type":"object","additionalProperties":false,"required":["repo","head","base","title"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"head":{"type":"string","pattern":"^[^-]"},
@@ -121,7 +125,7 @@ func mergeExec(exitCodes func() map[string]string) effect.Executor {
 		if p.Base != "" && info.Base != p.Base {
 			return nil, efkerr.New("BASE_NOT_ALLOWED", fmt.Sprintf("%s#%d base is %s, bound %s", p.Repo, p.PR, info.Base, p.Base))
 		}
-		if bad := info.NotGreen(); len(bad) > 0 {
+		if bad := info.NotGreenWith(p.CheckFallbacks); len(bad) > 0 {
 			return nil, efkerr.New("CHECKS_NOT_GREEN", fmt.Sprintf("%s#%d checks not green: %s", p.Repo, p.PR, strings.Join(bad, ", ")))
 		}
 		_, stderr, code, err := gh(ctx, "pr", "merge", strconv.Itoa(p.PR), "--repo", p.Repo, "--squash", "--match-head-commit", p.HeadSHA)
@@ -180,29 +184,77 @@ func (c checkRef) green() bool {
 	return c.Status == "COMPLETED" && (c.Conclusion == "SUCCESS" || c.Conclusion == "NEUTRAL" || c.Conclusion == "SKIPPED")
 }
 
-// NotGreen lists checks that are not finished successfully (neutral/skipped count as green).
-func (i PRInfo) NotGreen() []string {
-	var bad []string
+// Verdict classifies the rollup into failed (bad) and still-running (pending) checks.
+//
+// Fallback rule (fallbacks maps check X -> fallback check Y, from sdlc.check_fallbacks):
+//   - X green: satisfied; Y, when present only as X's fallback, is ignored (its failure does not block).
+//   - X not green and Y present and green: X is satisfied.
+//   - X not green and Y pending: X is pending (wait), not a failure.
+//   - X not green and Y absent or failed: X keeps its own verdict (failed -> bad, running -> pending).
+//   - A check named as a fallback value is evaluated only through its primary when the primary is
+//     present in the rollup; if the primary is absent it is evaluated normally.
+//
+// With no fallbacks every non-green check is bad or pending, as before. NotGreen(With) and
+// Pending(With) are both derived from this one function, so merge and release cannot disagree.
+func (i PRInfo) Verdict(fallbacks map[string]string) (bad, pending []string) {
+	byName := map[string]checkRef{}
 	for _, c := range i.Checks {
-		if !c.green() {
-			bad = append(bad, c.label())
+		byName[c.label()] = c
+	}
+	covered := map[string]bool{} // fallback checks whose primary is present
+	for x, y := range fallbacks {
+		if _, ok := byName[x]; ok {
+			covered[y] = true
 		}
 	}
-	return bad
+	for _, c := range i.Checks {
+		name := c.label()
+		if covered[name] {
+			if _, isPrimary := fallbacks[name]; !isPrimary {
+				continue
+			}
+		}
+		if c.green() {
+			continue
+		}
+		if y, ok := fallbacks[name]; ok {
+			if fc, ok := byName[y]; ok {
+				if fc.green() {
+					continue
+				}
+				if fc.pending() {
+					pending = append(pending, name)
+					continue
+				}
+			}
+		}
+		if c.pending() {
+			pending = append(pending, name)
+		} else {
+			bad = append(bad, name)
+		}
+	}
+	return bad, pending
+}
+
+// NotGreen lists checks that are not finished successfully (neutral/skipped count as green).
+func (i PRInfo) NotGreen() []string { return i.NotGreenWith(nil) }
+
+// NotGreenWith is NotGreen under the fallback rule of Verdict: failed, then pending checks.
+func (i PRInfo) NotGreenWith(fallbacks map[string]string) []string {
+	bad, pend := i.Verdict(fallbacks)
+	return append(bad, pend...)
 }
 
 // Pending lists checks still running; it is empty when any check has failed, because a failure
 // is final (CHECKS_NOT_GREEN) whatever else is still running.
-func (i PRInfo) Pending() []string {
-	var pend []string
-	for _, c := range i.Checks {
-		switch {
-		case c.green():
-		case c.pending():
-			pend = append(pend, c.label())
-		default:
-			return nil
-		}
+func (i PRInfo) Pending() []string { return i.PendingWith(nil) }
+
+// PendingWith is Pending under the fallback rule of Verdict.
+func (i PRInfo) PendingWith(fallbacks map[string]string) []string {
+	bad, pend := i.Verdict(fallbacks)
+	if len(bad) > 0 {
+		return nil
 	}
 	return pend
 }

@@ -89,7 +89,8 @@
       "description": "SDLC pack rules.",
       "properties": {
         "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "default": [], "description": "Repos (owner/name) efk release may merge into. Empty refuses every merge (REPO_NOT_ALLOWED).", "x-efk-class": "safety"},
-        "base_branches": {"type": "array", "items": {"type": "string"}, "default": ["main"], "description": "Base branches efk release may merge into (BASE_NOT_ALLOWED otherwise).", "x-efk-class": "safety"}
+        "base_branches": {"type": "array", "items": {"type": "string"}, "default": ["main"], "description": "Base branches efk release may merge into (BASE_NOT_ALLOWED otherwise).", "x-efk-class": "safety"},
+        "check_fallbacks": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}, "default": {}, "description": "Map of check name to fallback check name (e.g. {ci: local-ci}). A check that is not green counts as satisfied when its fallback is present and green, and as pending while the fallback is pending; a fallback is ignored when its primary is green. Empty: every check must be green.", "x-efk-class": "safety"}
       }
     },
     "retries": {
