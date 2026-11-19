@@ -19,6 +19,7 @@ import { previewControls, shellViews, useDecisionActions, useDecisionDetails, us
 import { ApprovalDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
 import { FactoriesView } from "./Factories";
+import { LiveRoutines, RoutinesView } from "./Routines";
 import type { Overview } from "@/overview";
 import { CLEAR, EMPTY, FULL, PARTIAL } from "./overview.fixtures";
 import { previewInvoke, previewRows } from "./factories.fixtures";
@@ -82,11 +83,11 @@ export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: Factory
   );
 }
 
-type ShellKind = "inbox" | "activity" | "health" | "pipeline";
+type ShellKind = "inbox" | "activity" | "health" | "pipeline" | "routines";
 
 /** Centre + aside for one factory view; shared by the live screen and the browser preview. */
 function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, controls, inbox, details, actions, onRetry, onDaemon, onTurnOffKillswitch }: {
-  kind: Exclude<ShellKind, "pipeline">;
+  kind: Exclude<ShellKind, "pipeline" | "routines">;
   factoryId: string;
   factoryName: string;
   data?: Overview;
@@ -133,6 +134,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const shell = (view: ShellKind, main: ReactNode, aside?: ReactNode) => (
     <AppShell factories={factories} current={route.id} views={views} view={view} controls={sc.controls} aside={aside}>{main}</AppShell>
   );
+  if (route.kind === "routines") return shell("routines", <LiveRoutines ctx={inner} />);
   if (route.kind === "board") {
     const nav = <FactoryNav route={route} rows={rows} />;
     return shell("pipeline", <BoardView nav={nav} actions={inner} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} />);
@@ -153,7 +155,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
 const KILLSWITCH_ITEM = { id: "killswitch", kind: "killswitch", title: "release the killswitch" };
 
 /** Browser preview of one factory view with fixture data and controls (R6). */
-function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "health" | "board"; state: string; stage: StageId | null }) {
+function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "health" | "board" | "routines"; state: string; stage: StageId | null }) {
   const rows = previewRows("many");
   const id = rows[0].id;
   const props = previewProps(state);
@@ -162,6 +164,7 @@ function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "
   const inbox = useInboxState(`preview-${id}`, data);
   const factories: ShellFactory[] = rows.map((r) => ({ id: r.id, name: factoryName(r), needsYou: r.id === id && data ? needsYouCount(data) : null, href: inboxHash(r.id), disabled: !isUsable(r) }));
   const views = shellViews(id, data);
+  if (kind === "routines") return <AppShell factories={factories} current={id} views={views} view="routines" controls={controls}><RoutinesView rows={[]} zone="UTC" /></AppShell>;
   if (kind === "board") {
     const nav = <FactoryNav route={{ kind: "board", id, stage }} rows={rows} />;
     return <AppShell factories={factories} current={id} views={views} view="pipeline" controls={controls}><BoardView nav={nav} stage={stage} onBack={() => go("#inbox")} data={previewData(state)} /></AppShell>;

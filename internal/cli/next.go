@@ -144,6 +144,10 @@ func Next(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
+		// The worker process has exited: read its usage once (usage.json / result.json).
+		us := e.store()
+		captureUsage(context.Background(), us, runDir, task.TaskID, runID, errw)
+		_ = us.Close(context.Background())
 		status := ""
 		if *settle {
 			status = settleRun(e.dir, task.TaskID, runID, tok)

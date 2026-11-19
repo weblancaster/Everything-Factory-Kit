@@ -301,6 +301,7 @@ fn build_factories(installed: &Path) -> CommandSpec {
     CommandSpec {
         argv: vec![installed.display().to_string(), "factories".to_string(), "--json".to_string()],
         cwd: None,
+        stdin: None,
     }
 }
 
@@ -308,6 +309,7 @@ fn build_daemon_status(installed: &Path, root: &str) -> CommandSpec {
     CommandSpec {
         argv: vec![installed.display().to_string(), "daemon".to_string(), "status".to_string()],
         cwd: Some(root.to_string()),
+        stdin: None,
     }
 }
 
@@ -315,6 +317,7 @@ fn build_daemon_uninstall(installed: &Path, root: &str) -> CommandSpec {
     CommandSpec {
         argv: vec![installed.display().to_string(), "daemon".to_string(), "uninstall".to_string()],
         cwd: Some(root.to_string()),
+        stdin: None,
     }
 }
 
@@ -328,6 +331,7 @@ fn build_daemon_install(installed: &Path, root: &str) -> CommandSpec {
             installed.display().to_string(),
         ],
         cwd: Some(root.to_string()),
+        stdin: None,
     }
 }
 
@@ -483,6 +487,7 @@ pub fn apply_update(
                 .to_string(),
         ],
         cwd: None,
+        stdin: None,
     };
     if let Err(err) = run_spec(runner.clone(), &install_spec, &env) {
         warnings.push(UpdateWarning {

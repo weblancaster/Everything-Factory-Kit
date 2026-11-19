@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
-import { Activity, HeartPulse, Inbox, Power, Server, Workflow } from "lucide-react";
+import { Activity, CalendarClock, HeartPulse, Inbox, Power, Server, Workflow } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { cn } from "@/lib/utils";
 
 export type ShellFactory = { id: string; name: string; needsYou: number | null; href: string; disabled?: boolean };
-export type ShellView = { id: "inbox" | "pipeline" | "activity" | "health"; label: string; href: string; count?: number };
+export type ShellView = { id: "inbox" | "pipeline" | "routines" | "activity" | "health"; label: string; href: string; count?: number };
 export type ShellControls = { daemon: "running" | "stopped" | "not_installed" | "unknown"; killswitch: boolean | null };
 
-const VIEW_ICON = { inbox: Inbox, pipeline: Workflow, activity: Activity, health: HeartPulse } as const;
+const VIEW_ICON = { inbox: Inbox, pipeline: Workflow, routines: CalendarClock, activity: Activity, health: HeartPulse } as const;
 const DAEMON = {
   running: <Badge tone="ok" dot>Running</Badge>,
   stopped: <Badge tone="warn" dot>Stopped</Badge>,

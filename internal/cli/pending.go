@@ -33,6 +33,9 @@ type pendingItem struct {
 	TaskID string `json:"task_id,omitempty"`
 	// ErrorCode is set for a blocked_human task.
 	ErrorCode string `json:"error_code,omitempty"`
+	// Tier and TaskCount describe a routine awaiting approval or resume.
+	Tier      string `json:"tier,omitempty"`
+	TaskCount int    `json:"task_count,omitempty"`
 	// Self-approved effects waiting to execute are listed for visibility (no token: nothing to approve).
 	SelfApproved  bool   `json:"self_approved,omitempty"`
 	ApprovedBy    string `json:"approved_by,omitempty"`
@@ -79,7 +82,7 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 	if applied != nil {
 		items = append(items, improveItems(b, applied)...)
 	}
-	return append(append(append(items, blockedItems(b)...), draftPlanItems(b, applied)...), effects...)
+	return append(append(append(items, blockedItems(b)...), draftPlanItems(b, applied)...), append(routineItems(b), effects...)...)
 }
 
 // blockedItems lists each blocked_human task with its error code and message: the human has to

@@ -22,6 +22,8 @@ type taskRun struct {
 	RunID     string `json:"run_id"`
 	StartedAt string `json:"started_at"`
 	Outcome   string `json:"outcome"`
+	// GateCached is copied from the run's verified_pass event: gate name -> source run id.
+	GateCached map[string]string `json:"gate_cached,omitempty"`
 }
 
 // taskRuns lists a task's runs oldest first: one per claimed event, started_at the claim time
@@ -49,8 +51,11 @@ func taskRuns(ctx context.Context, s store.Store, id string) (found bool, status
 			}
 			return nil
 		}
-		if i, ok := idx[d.RunID]; ok {
+		if i, ok := idx[d.RunID]; ok && ev.Type != "run_usage" { // usage is not a lifecycle outcome
 			runs[i].Outcome = ev.Type
+			if ev.Type == "verified_pass" && len(d.GateCached) > 0 {
+				runs[i].GateCached = d.GateCached
+			}
 		}
 		return nil
 	})

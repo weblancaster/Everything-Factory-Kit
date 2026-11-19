@@ -189,7 +189,28 @@ test("controls mapping, preview controls and sidebar views (T12, R6, R7)", () =>
   expect(previewControls("empty").daemon).toBe("not_installed");
   expect(previewControls("error")).toEqual({ daemon: "unknown", killswitch: null });
   const v = shellViews("efk", FULL);
-  expect(v.map((x) => x.label)).toEqual(["Inbox", "Pipeline", "Activity", "Health"]);
+  expect(v.map((x) => x.label)).toEqual(["Inbox", "Pipeline", "Routines", "Activity", "Health"]);
   expect(v[0].count).toBe(FULL.off_path.find((b) => b.id === "needs_you")!.count);
-  expect(v.map((x) => x.href)).toEqual(["#f/efk/inbox", "#f/efk/board?stage=queued", "#f/efk/activity", "#f/efk/health"]);
+  expect(v.map((x) => x.href)).toEqual(["#f/efk/inbox", "#f/efk/board?stage=queued", "#f/efk/routines", "#f/efk/activity", "#f/efk/health"]);
+});
+
+test("plan-blocked rows read 'Review blocked · <n> blockers'; pane note carries the count, never Approve (#388)", () => {
+  const ov = structuredClone(FULL);
+  const b = ov.off_path.find((x) => x.id === "needs_you")!;
+  b.items = [{ id: "plan:risky", kind: "plan-blocked", title: "Risky plan", status: "draft", since: null, blockers: 2 }];
+  const out = html(<InboxView {...p} data={ov} />);
+  expect(out).toContain("Review blocked · 2 blockers");
+  expect(out).not.toMatch(/>Approve</);
+  const pb = html(<DecisionPane item={{ ...it("plan-blocked"), blockers: 3 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={acts} />);
+  expect(pb).toContain("Review blocked · 3 blockers");
+  expect(primary(pb)).toBe("");
+  expect(pb).not.toMatch(/>Approve</);
+});
+test("AC-6 (#391): pipeline strip draws no track behind counts; pipeline CSS keeps node/track layering", async () => {
+  const out = html(<InboxView {...p} data={FULL} />);
+  expect(out).not.toContain("pipeline-track");
+  expect(out.match(/data-count/g)?.length).toBe(6);
+  const css = await Bun.file(new URL("../styles.css", import.meta.url)).text();
+  expect(css).toMatch(/\.pipeline-node::before\s*\{[^}]*z-index: -1[^}]*background: var\(--card\)/);
+  expect(css).toMatch(/\.pipeline-track\s*\{[^}]*z-index: 0/);
 });

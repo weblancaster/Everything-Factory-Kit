@@ -1,8 +1,8 @@
-import { expect, test } from "bun:test";
-import { coreTokens, themeTokens } from "./css";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { coreTokens, darkTokens, themeTokens } from "./css";
 
 type RGBA = [number, number, number, number];
-const vars = new Map([...coreTokens(), ...themeTokens()]);
+let vars = new Map([...coreTokens(), ...themeTokens()]);
 
 function resolve(v: string, depth = 0): string {
   if (depth > 10) throw new Error(`var cycle: ${v}`);
@@ -55,23 +55,43 @@ export function contrast(fg: string, bg: string, base = "card"): number {
 const SURFACES = ["canvas", "panel", "card"];
 const TEXT = ["ink", "ink-2", "accent-ink", "accent-2-ink", "running-ink", "ok-ink", "warn-ink", "bad-ink", "human-ink"];
 
-for (const s of SURFACES) {
-  for (const fg of TEXT) {
-    test(`text ${fg} on ${s} >= 4.5`, () => expect(contrast(fg, s)).toBeGreaterThanOrEqual(4.5));
-  }
-  for (const fg of ["line-strong", "focus"]) {
-    test(`UI ${fg} on ${s} >= 3`, () => expect(contrast(fg, s)).toBeGreaterThanOrEqual(3));
-  }
-  for (const hue of ["ok", "warn", "bad", "running", "human", "accent", "accent-2"]) {
-    test(`${hue}-ink on ${hue}-fill over ${s} >= 4.5`, () =>
-      expect(contrast(`${hue}-ink`, `${hue}-fill`, s)).toBeGreaterThanOrEqual(4.5));
-  }
-  test(`muted ink-2 on running/ok lane fills over ${s} >= 4.5`, () => {
-    expect(contrast("ink-2", "running-fill", s)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("ink-2", "ok-fill", s)).toBeGreaterThanOrEqual(4.5);
-  });
-  test(`ink on glass over ${s} >= 4.5`, () => expect(contrast("ink", "glass", s)).toBeGreaterThanOrEqual(4.5));
+function useTheme(theme: "light" | "dark") {
+  vars = new Map([...coreTokens(), ...themeTokens()]);
+  if (theme === "dark") for (const [k, v] of darkTokens()) vars.set(k, v);
 }
+
+test("AC-1: every dark override exists in light", () => {
+  const light = themeTokens();
+  const dark = darkTokens();
+  expect(dark.size).toBeGreaterThan(10);
+  expect([...dark.keys()].filter((k) => !light.has(k))).toEqual([]);
+});
+
+for (const theme of ["light", "dark"] as const) {
+  describe(theme, () => {
+    beforeEach(() => useTheme(theme));
+    for (const s of SURFACES) {
+      for (const fg of TEXT) {
+        test(`text ${fg} on ${s} >= 4.5`, () => expect(contrast(fg, s)).toBeGreaterThanOrEqual(4.5));
+      }
+      for (const fg of ["line-strong", "focus"]) {
+        test(`UI ${fg} on ${s} >= 3`, () => expect(contrast(fg, s)).toBeGreaterThanOrEqual(3));
+      }
+      for (const hue of ["ok", "warn", "bad", "running", "human", "accent", "accent-2"]) {
+        test(`${hue}-ink on ${hue}-fill over ${s} >= 4.5`, () =>
+          expect(contrast(`${hue}-ink`, `${hue}-fill`, s)).toBeGreaterThanOrEqual(4.5));
+      }
+      test(`muted ink-2 on running/ok lane fills over ${s} >= 4.5`, () => {
+        expect(contrast("ink-2", "running-fill", s)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast("ink-2", "ok-fill", s)).toBeGreaterThanOrEqual(4.5);
+      });
+      test(`ink on glass over ${s} >= 4.5`, () => expect(contrast("ink", "glass", s)).toBeGreaterThanOrEqual(4.5));
+    }
+
+  });
+}
+
+beforeEach(() => useTheme("light"));
 
 test("ink on solid amber / periwinkle fills, white on bad-ink", () => {
   expect(contrast("ink", "amber")).toBeGreaterThanOrEqual(4.5);

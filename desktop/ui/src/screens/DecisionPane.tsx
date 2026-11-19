@@ -56,7 +56,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
     }
     case "plan-blocked": {
       const b = details.kind === "plan" ? details.binding : ({ status: "loading" } as Binding);
-      return { evidence: <BindingDetails b={b} onReload={reload} />, secondary: "Reject", note: "Review blocked. Revise the plan to re-review it." };
+      return { evidence: <BindingDetails b={b} onReload={reload} />, secondary: "Reject", note: `Review blocked · ${item.blockers ?? 0} blockers. Revise the plan to re-review it.` };
     }
     case "task":
       return { evidence: details.kind === "task" ? <TaskBody load={details.load} onReload={actions.onReload} /> : <Loading />, primary: { label: "Unblock" }, secondary: "Cancel task" };

@@ -78,6 +78,24 @@ type RunData struct {
 	VerifiedSHA string `json:"verified_sha,omitempty"`
 }
 
+// UsageData is the payload of run_usage: one per run, written after the worker process exits.
+// CostUSD nil (JSON null) = unpriced; a pointer to 0 = priced at zero. Only token counts, the
+// resolved model and ids are recorded, never prompt or file text.
+type UsageData struct {
+	TaskID           string   `json:"task_id"`
+	RunID            string   `json:"run_id"`
+	Role             string   `json:"role,omitempty"`
+	Model            string   `json:"model"`
+	ModelSource      string   `json:"model_source"` // usage | claimed | unknown
+	InputTokens      int64    `json:"input_tokens,omitempty"`
+	OutputTokens     int64    `json:"output_tokens,omitempty"`
+	CacheReadTokens  int64    `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64    `json:"cache_write_tokens,omitempty"`
+	CostUSD          *float64 `json:"cost_usd"`
+	PriceTable       string   `json:"price_table,omitempty"`
+	UsageSource      string   `json:"usage_source"` // harness | result | none
+}
+
 type KitData struct {
 	ItemID string `json:"item_id,omitempty"`
 	Type   string `json:"type,omitempty"`
@@ -141,4 +159,27 @@ type IntentData struct {
 	DraftSHA256  string   `json:"draft_sha256,omitempty"`
 	Packs        []string `json:"packs,omitempty"`
 	Source       string   `json:"source,omitempty"`
+}
+
+// RoutineData is the payload of routine_added / routine_edited / routine_approved / routine_paused /
+// routine_resumed. RoutineSHA256 names the blob holding the routine file (schedule, zone, tier, tasks).
+type RoutineData struct {
+	RoutineID     string `json:"routine_id,omitempty"`
+	RoutineSHA256 string `json:"routine_sha256,omitempty"`
+	Schedule      string `json:"schedule,omitempty"`
+	Timezone      string `json:"timezone,omitempty"`
+	Tier          string `json:"tier,omitempty"`
+	TaskCount     int    `json:"task_count,omitempty"`
+	Approval
+}
+
+// ScheduleData is the payload of schedule_fired for a routine: Result is "fired" or "skipped"
+// (Reason says why); DueUnix is the cron slot (UTC unix seconds) the firing answers.
+type ScheduleData struct {
+	RoutineID string `json:"routine_id,omitempty"`
+	DueUnix   int64  `json:"due_unix,omitempty"`
+	PlanID    string `json:"plan_id,omitempty"`
+	Result    string `json:"result,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
 }

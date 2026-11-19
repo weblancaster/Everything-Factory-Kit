@@ -18,6 +18,7 @@ export const MAX_REASON = 500;
 
 /** Item kinds the Needs you list can carry; only these have actions. */
 export type ActionKind = "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "task";
+export type RoutineKind = "routine-approve" | "routine-resume";
 export type ItemRef = { id: string; kind: string; title: string };
 
 export function actionKind(it: ItemRef): ActionKind | "improve" | null {
@@ -38,7 +39,9 @@ export function normalizeError(err: unknown): ActionError {
   return { code, message, remediation: typeof e.remediation === "string" ? e.remediation : undefined };
 }
 
-export const runAction = (call: Call, factory: string, argv: string[]) => call("run_action", { id: factory, argv });
+/** `stdin` carries a routine file body for `routine add|edit --file -`; omitted otherwise. */
+export const runAction = (call: Call, factory: string, argv: string[], stdin?: string) =>
+  call("run_action", stdin === undefined ? { id: factory, argv } : { id: factory, argv, stdin });
 
 /** Argv for the approval of an item. The token is T1 from the binding; `--via app` is added in Rust. */
 export function approveArgv(it: ItemRef, token: string): string[] {
@@ -46,6 +49,8 @@ export function approveArgv(it: ItemRef, token: string): string[] {
     case "plan": return ["plan", "approve", strip(it.id, "plan:"), "--confirm", token];
     case "effect": return ["approve", it.id, "--confirm", token];
     case "config": return ["apply", "--confirm", token];
+    case "routine-approve": return ["routine", "approve", strip(it.id, "routine:"), "--confirm", token];
+    case "routine-resume": return ["routine", "resume", strip(it.id, "routine:"), "--confirm", token];
     default: return ["killswitch", "off", "--confirm", token];
   }
 }
@@ -204,7 +209,8 @@ export function createRunner(call: Call, factory: string, onSuccess: () => Promi
 
 // ---- approval binding ----
 
-export type Details = { kind: "plan"; show: PlanShow } | { kind: "config"; changes: ConfigChange[] } | { kind: "none" };
+export type RoutineDetail = { id: string; schedule: string; timezone: string; tier: string; text?: string; tasks?: PlanTask[] };
+export type Details = { kind: "plan"; show: PlanShow } | { kind: "config"; changes: ConfigChange[] } | { kind: "routine"; show: RoutineDetail } | { kind: "none" };
 export type Binding =
   | { status: "loading" }
   | { status: "ready"; token: string; details: Details }
@@ -222,6 +228,7 @@ async function readDetails(call: Call, factory: string, it: ItemRef): Promise<De
     const rows = await runAction(call, factory, ["config", "diff"]);
     return { kind: "config", changes: Array.isArray(rows) ? (rows as ConfigChange[]) : [] };
   }
+  if (it.kind === "routine-approve" || it.kind === "routine-resume") return { kind: "routine", show: (await runAction(call, factory, ["routine", "show", strip(it.id, "routine:")])) as RoutineDetail };
   return { kind: "none" };
 }
 

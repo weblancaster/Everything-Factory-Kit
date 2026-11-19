@@ -103,9 +103,10 @@ function NeedsYou({ data, selected, onSelect }: { data: Overview; selected: stri
           const k = decisionKind(it)!;
           const I = KIND_ICON[k];
           const when = ago(it.since, data.generated_at);
+          const sub = k === "plan-blocked" ? `Review blocked · ${it.blockers ?? 0} blockers` : it.id;
           return (
             <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected} className="px-2" title={it.title || it.id}
-              subtitle={when ? `${it.id} · ${when}` : it.id} media={<I aria-hidden="true" className="stroke-icon size-4 text-ink-2" />}
+              subtitle={when ? `${sub} · ${when}` : sub} media={<I aria-hidden="true" className="stroke-icon size-4 text-ink-2" />}
               trailing={<Badge tone={KIND_META[k].tone}>{KIND_META[k].label}</Badge>} onClick={() => onSelect(it.id)} />
           );
         })}
