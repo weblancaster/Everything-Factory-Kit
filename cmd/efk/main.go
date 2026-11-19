@@ -33,6 +33,7 @@ func main() {
 	cli.Register("overview", cli.Overview(effects))
 	cli.Register("import-v2", cli.ImportV2)
 	cli.Register("sweep", cli.Sweep)
+	cli.Register("diagnostics", cli.Diagnostics(effects))
 	cli.Register("gates", cli.Gates)
 	cli.Register("init", cli.Init(effects))
 	cli.Register("reset", cli.Teardown("reset"))

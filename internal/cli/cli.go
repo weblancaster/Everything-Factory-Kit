@@ -2,14 +2,21 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 )
 
 var Version = "2.0.0-dev"
+
+// exitStatus is returned by a verb that wrote its own output and only needs a non-zero exit.
+type exitStatus int
+
+func (e exitStatus) Error() string { return "exit status " + strconv.Itoa(int(e)) }
 
 type VerbFunc func(args []string, out, errw io.Writer) error
 
@@ -38,6 +45,10 @@ func Run(argv []string, out, errw io.Writer) int {
 		return efkerr.Write(errw, efkerr.New("UNKNOWN_VERB", "unknown verb "+argv[1]))
 	}
 	if err := fn(argv[2:], out, errw); err != nil {
+		var ex exitStatus
+		if errors.As(err, &ex) { // verb already printed its result; only the exit code is left
+			return int(ex)
+		}
 		return efkerr.Write(errw, err)
 	}
 	return 0
