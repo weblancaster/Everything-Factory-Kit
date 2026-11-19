@@ -36,6 +36,9 @@ type MergeParams struct {
 	ArtifactsSHA256 string `json:"artifacts_sha256"`
 	// Base is the PR's base branch at proposal time, checked against the applied sdlc.base_branches.
 	Base string `json:"base,omitempty"`
+	// CheckFallbacks is the applied sdlc.check_fallbacks at proposal time (see PRInfo.Verdict).
+	// omitempty keeps effects proposed without fallbacks byte-identical.
+	CheckFallbacks map[string]string `json:"check_fallbacks,omitempty"`
 }
 
 type PRCreateParams struct {
@@ -53,7 +56,8 @@ type PRCreateParams struct {
 
 const mergeSchema = `{"type":"object","additionalProperties":false,"required":["repo","pr","head_sha","artifacts_sha256"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"pr":{"type":"integer","minimum":1},
-"head_sha":{"type":"string","pattern":"^[0-9a-f]{6,64}$"},"artifacts_sha256":{"type":"string","minLength":1},"base":{"type":"string","pattern":"^[^-]"}}}`
+"head_sha":{"type":"string","pattern":"^[0-9a-f]{6,64}$"},"artifacts_sha256":{"type":"string","minLength":1},"base":{"type":"string","pattern":"^[^-]"},
+"check_fallbacks":{"type":"object","propertyNames":{"minLength":1},"additionalProperties":{"type":"string","minLength":1}}}}`
 
 const prCreateSchema = `{"type":"object","additionalProperties":false,"required":["repo","head","base","title"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"head":{"type":"string","pattern":"^[^-]"},
@@ -121,7 +125,7 @@ func mergeExec(exitCodes func() map[string]string) effect.Executor {
 		if p.Base != "" && info.Base != p.Base {
 			return nil, efkerr.New("BASE_NOT_ALLOWED", fmt.Sprintf("%s#%d base is %s, bound %s", p.Repo, p.PR, info.Base, p.Base))
 		}
-		if bad := info.NotGreen(); len(bad) > 0 {
+		if bad := info.NotGreenWith(p.CheckFallbacks); len(bad) > 0 {
 			return nil, efkerr.New("CHECKS_NOT_GREEN", fmt.Sprintf("%s#%d checks not green: %s", p.Repo, p.PR, strings.Join(bad, ", ")))
 		}
 		_, stderr, code, err := gh(ctx, "pr", "merge", strconv.Itoa(p.PR), "--repo", p.Repo, "--squash", "--match-head-commit", p.HeadSHA)
@@ -180,29 +184,103 @@ func (c checkRef) green() bool {
 	return c.Status == "COMPLETED" && (c.Conclusion == "SUCCESS" || c.Conclusion == "NEUTRAL" || c.Conclusion == "SKIPPED")
 }
 
-// NotGreen lists checks that are not finished successfully (neutral/skipped count as green).
-func (i PRInfo) NotGreen() []string {
-	var bad []string
+// ValidFallbacks returns the usable entries of a check_fallbacks map: entries with an empty key or
+// value, a self-map (X -> X) or a chain (a value that is also a key) are dropped, so an invalid
+// map degrades to "no fallback" rather than to a weaker gate. Config validation rejects them too.
+func ValidFallbacks(fallbacks map[string]string) map[string]string {
+	out := map[string]string{}
+	for x, y := range fallbacks {
+		if x == "" || y == "" || x == y {
+			continue
+		}
+		if _, chained := fallbacks[y]; chained {
+			continue
+		}
+		out[x] = y
+	}
+	return out
+}
+
+// Verdict classifies the rollup into failed (bad) and still-running (pending) checks.
+//
+// Fallback rule (fallbacks maps check X -> fallback check Y, from sdlc.check_fallbacks):
+//   - X not green and Y present and green: X is satisfied.
+//   - X not green and Y pending: X is pending (wait), not a failure.
+//   - X not green and Y absent or failed: X keeps its own verdict (failed -> bad, running -> pending).
+//   - Y itself is always evaluated as an ordinary check: a red Y blocks even when X is green.
+//     Mapping an independent required check (e.g. {ci: lint}) as a fallback is unsupported: it can
+//     only ever make the gate stricter for Y, never hide Y.
+//
+// Duplicate-named checks (re-runs) are judged by their worst instance: any failed instance is
+// failed, else any pending instance is pending. Invalid entries are ignored (see ValidFallbacks).
+// With no fallbacks every non-green check is bad or pending, as before. NotGreen(With) and
+// Pending(With) are both derived from this one function, so merge and release cannot disagree.
+func (i PRInfo) Verdict(fallbacks map[string]string) (bad, pending []string) {
+	fallbacks = ValidFallbacks(fallbacks)
+	const green, pend, fail = 0, 1, 2
+	state := map[string]int{}
+	var order []string
 	for _, c := range i.Checks {
-		if !c.green() {
-			bad = append(bad, c.label())
+		n := c.label()
+		s := green
+		switch {
+		case c.green():
+		case c.pending():
+			s = pend
+		default:
+			s = fail
+		}
+		old, seen := state[n]
+		if !seen {
+			order = append(order, n)
+		}
+		if !seen || s > old {
+			state[n] = s
 		}
 	}
-	return bad
+	for _, name := range order {
+		s := state[name]
+		if s == green {
+			continue
+		}
+		if y, ok := fallbacks[name]; ok {
+			if fs, ok := state[y]; ok {
+				if fs == green {
+					continue
+				}
+				if fs == pend {
+					pending = append(pending, name)
+					continue
+				}
+			}
+		}
+		if s == pend {
+			pending = append(pending, name)
+		} else {
+			bad = append(bad, name)
+		}
+	}
+	return bad, pending
+}
+
+// NotGreen lists checks that are not finished successfully (neutral/skipped count as green).
+func (i PRInfo) NotGreen() []string { return i.NotGreenWith(nil) }
+
+// NotGreenWith is NotGreen under the fallback rule of Verdict: failed, then pending checks.
+func (i PRInfo) NotGreenWith(fallbacks map[string]string) []string {
+	bad, pend := i.Verdict(fallbacks)
+	return append(bad, pend...)
 }
 
 // Pending lists checks still running; it is empty when any check has failed, because a failure
 // is final (CHECKS_NOT_GREEN) whatever else is still running.
-func (i PRInfo) Pending() []string {
-	var pend []string
-	for _, c := range i.Checks {
-		switch {
-		case c.green():
-		case c.pending():
-			pend = append(pend, c.label())
-		default:
-			return nil
-		}
+func (i PRInfo) Pending() []string { return i.PendingWith(nil) }
+
+// PendingWith is Pending under the fallback rule of Verdict.
+func (i PRInfo) PendingWith(fallbacks map[string]string) []string {
+	bad, pend := i.Verdict(fallbacks)
+	if len(bad) > 0 {
+		return nil
 	}
 	return pend
 }

@@ -44,9 +44,9 @@ func TestCheckReviewMatchesIngest(t *testing.T) { // AC-2
 	reviewerSetup(t, passJSON, "")
 	addGated(t, "g1")
 	cases := map[string]string{
-		"noid":      `{"verdict":"PASS","findings":[{"severity":"note","text":"x"}]}`,
+		"dupid":     `{"verdict":"PASS","findings":[{"id":"a","severity":"note","text":"x"},{"id":"a","severity":"note","text":"y"}]}`,
 		"badsev":    `{"verdict":"PASS","findings":[{"id":"a","severity":"nit","text":"x"}]}`,
-		"upper":     `{"verdict":"BLOCK","findings":[{"id":"a","severity":"BLOCKER","text":"x","line":3}]}`,
+		"notext":    `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":" ","line":3}]}`,
 		"noline":    `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x"}]}`,
 		"rangeline": `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x","line":999}]}`,
 	}
@@ -156,5 +156,19 @@ func TestRetrySectionEmptyMessage(t *testing.T) {
 	}
 	if s := retrySection(&board.Task{Attempt: 0, LastError: "X"}); s != "" {
 		t.Fatal(s)
+	}
+}
+
+// A real hermes reviewer (run r-20261119T170952-c7c1c7e2) wrote the absolute artifacts path
+// re-rooted under its workspace: <workspace>/.factory/artifacts/<run>/review.json. The daemon
+// deletes the throwaway plan workspace before ingest, so the review was lost (PLAN_REVIEW_MISSING).
+func TestIngestRescuesReviewWrittenUnderWorkspace(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "moved.txt")
+	_ = os.WriteFile(src, []byte(passJSON), 0o644)
+	reviewerSetup(t, "", `d="$PWD/.factory/artifacts/$(basename "$1")"; mkdir -p "$d" && cp `+src+` "$d/review.json"`)
+	addGated(t, "g1")
+	daemonTicks(t, 2)
+	if b := boardOf(t); b.Plans["g1"].Status != "approved" {
+		t.Fatalf("%+v %+v", b.Plans["g1"], b.Tasks["g1.plan-review"])
 	}
 }

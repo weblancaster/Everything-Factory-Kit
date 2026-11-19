@@ -31,6 +31,7 @@ func main() {
 	cli.Register("cancel", cli.TaskVerb("cancel"))
 	cli.Register("board", cli.Board)
 	cli.Register("overview", cli.Overview(effects))
+	cli.Register("cost", cli.Cost)
 	cli.Register("import-v2", cli.ImportV2)
 	cli.Register("sweep", cli.Sweep)
 	cli.Register("diagnostics", cli.Diagnostics(effects))
