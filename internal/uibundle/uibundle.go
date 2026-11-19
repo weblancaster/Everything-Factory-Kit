@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,7 +34,85 @@ type Manifest struct {
 	SHA256   string `json:"sha256"`
 }
 
-var versionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$`)
+const num = `(0|[1-9][0-9]*)`
+
+var (
+	shellRe   = regexp.MustCompile(`^` + num + `\.` + num + `\.` + num + `$`)
+	versionRe = regexp.MustCompile(`^` + num + `\.` + num + `\.` + num + `-ui\.([0-9]{14})$`)
+)
+
+// StateDir is the sibling ui-state/ directory of the bundle root (ui/).
+func StateDir(root string) string { return filepath.Join(filepath.Dir(root), "ui-state") }
+
+// key is a parsed version: MAJOR, MINOR, PATCH, then the 14-digit timestamp (0 for shells).
+type key [4]uint64
+
+func parseNums(m []string, ts string) (key, bool) {
+	var k key
+	for i := 0; i < 3; i++ {
+		n, err := strconv.ParseUint(m[i+1], 10, 64)
+		if err != nil {
+			return k, false
+		}
+		k[i] = n
+	}
+	if ts != "" {
+		n, err := strconv.ParseUint(ts, 10, 64)
+		if err != nil {
+			return k, false
+		}
+		k[3] = n
+	}
+	return k, true
+}
+
+func parseVersion(v string) (key, bool) {
+	m := versionRe.FindStringSubmatch(v)
+	if m == nil {
+		return key{}, false
+	}
+	return parseNums(m, m[4])
+}
+
+func parseShell(v string) (key, bool) {
+	m := shellRe.FindStringSubmatch(v)
+	if m == nil {
+		return key{}, false
+	}
+	return parseNums(m, "")
+}
+
+func cmpKey(a, b key) int {
+	for i := range a {
+		if a[i] != b[i] {
+			if a[i] < b[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// ValidVersion reports whether v is a bundle version (<semver>-ui.<yyyymmddhhmmss>).
+func ValidVersion(v string) bool { _, ok := parseVersion(v); return ok }
+
+// ValidShell reports whether v is a plain MAJOR.MINOR.PATCH shell version.
+func ValidShell(v string) bool { _, ok := parseShell(v); return ok }
+
+// CompareVersions orders bundle versions (-1, 0, 1); ok is false when either is malformed.
+func CompareVersions(a, b string) (int, bool) {
+	ka, oka := parseVersion(a)
+	kb, okb := parseVersion(b)
+	return cmpKey(ka, kb), oka && okb
+}
+
+// Compatible reports whether a bundle needing minShell runs on shell (minShell <= shell).
+func Compatible(minShell, shell string) bool {
+	m, ok1 := parseShell(minShell)
+	s, ok2 := parseShell(shell)
+	return ok1 && ok2 && cmpKey(m, s) <= 0
+}
 
 // TreeHash hashes files (slash paths) deterministically: sha256 over, for each path in sorted
 // order, "<path>\x00<hex sha256 of content>\n". desktop/scripts/build-ui-bundle.ts mirrors it.
@@ -103,8 +182,8 @@ func Read(r io.Reader) (Manifest, map[string][]byte, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return m, nil, bad(ManifestName + " invalid: " + err.Error())
 	}
-	if !versionRe.MatchString(m.Version) || m.MinShell == "" {
-		return m, nil, bad("manifest needs a safe version and min_shell")
+	if !ValidVersion(m.Version) || !ValidShell(m.MinShell) {
+		return m, nil, bad("manifest version must be <x.y.z>-ui.<yyyymmddhhmmss> and min_shell <x.y.z>")
 	}
 	if len(files) == 0 || files["index.html"] == nil {
 		return m, nil, bad("bundle has no index.html")
@@ -155,41 +234,40 @@ func Install(bundlePath, root string) (Manifest, string, error) {
 	if err := os.Rename(tmp, dst); err != nil {
 		return m, "", err
 	}
-	// Touch so "newest" means most recently installed, even when reinstalling an old version.
-	now := time.Now()
-	_ = os.Chtimes(dst, now, now)
+	st := StateDir(root)
+	if err := os.MkdirAll(st, 0o755); err != nil {
+		return m, dst, err
+	}
+	ij, _ := json.Marshal(map[string]string{"installed_at": time.Now().UTC().Format(time.RFC3339)})
+	if err := os.WriteFile(filepath.Join(st, m.Version+".install.json"), ij, 0o644); err != nil {
+		return m, dst, err
+	}
 	return m, dst, prune(root)
 }
 
+// prune keeps the Keep highest versions by semver order (never mtimes) and removes the
+// ui-state files of the versions it deletes.
 func prune(root string) error {
 	ents, err := os.ReadDir(root)
 	if err != nil {
 		return err
 	}
-	type v struct {
-		name string
-		mod  int64
-	}
-	var vs []v
+	var vs []string
 	for _, e := range ents {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
+		if e.IsDir() && ValidVersion(e.Name()) {
+			vs = append(vs, e.Name())
 		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		vs = append(vs, v{e.Name(), info.ModTime().UnixNano()})
 	}
-	sort.Slice(vs, func(i, j int) bool {
-		if vs[i].mod != vs[j].mod {
-			return vs[i].mod > vs[j].mod
-		}
-		return vs[i].name > vs[j].name
-	})
+	sort.Slice(vs, func(i, j int) bool { c, _ := CompareVersions(vs[i], vs[j]); return c > 0 })
+	st := StateDir(root)
 	for i := Keep; i < len(vs); i++ {
-		if err := os.RemoveAll(filepath.Join(root, vs[i].name)); err != nil {
+		if err := os.RemoveAll(filepath.Join(root, vs[i])); err != nil {
 			return err
+		}
+		for _, ext := range []string{".install.json", ".pending", ".bad"} {
+			if err := os.Remove(filepath.Join(st, vs[i]+ext)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
 		}
 	}
 	return nil
