@@ -2,6 +2,7 @@ package cli
 
 import (
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -23,6 +24,14 @@ func InstallSelf(args []string, out, errw io.Writer) error {
 	skillsSpec := fs.String("skills", "auto", "agent skills: auto (detected harness plus installed harnesses) | none | comma list of harness ids")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return efkerr.New("USAGE", "efk install-self [--to DIR] [--skills auto|none|ID,...] [--json]")
+	}
+	report := upgradeCheck()
+	if bad := report.blocking(); len(bad) > 0 {
+		msg := "this efk cannot take over:"
+		for _, f := range bad {
+			msg += fmt.Sprintf(" %s (%s): %s;", f.ID, f.Path, f.Detail)
+		}
+		return efkerr.New("UPGRADE_BLOCKED", msg)
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -62,6 +71,18 @@ func InstallSelf(args []string, out, errw io.Writer) error {
 		}
 	}
 	res := map[string]any{"installed": dst, "on_path": onPath}
+	var warnings []string
+	if report.RegistryError != nil {
+		warnings = append(warnings, "factory registry unreadable, factories not checked: "+report.RegistryError.Message)
+	}
+	for _, f := range report.Factories {
+		if f.Verdict == "missing" {
+			warnings = append(warnings, "factory "+f.ID+" path is missing: "+f.Path)
+		}
+	}
+	if len(warnings) > 0 {
+		res["warnings"] = warnings
+	}
 	if replaced != "" {
 		res["replaced"] = replaced // e.g. an old TypeScript-era `dist/cli.js` link
 	}

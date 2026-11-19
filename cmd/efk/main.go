@@ -42,6 +42,7 @@ func main() {
 	cli.Register("discover", cli.Discover)
 	cli.Register("install-self", cli.InstallSelf)
 	cli.Register("ui", cli.UI)
+	cli.Register("upgrade", cli.Upgrade)
 	cli.Register("factories", cli.Factories)
 	cli.Register("skills", cli.Skills)
 	cli.Register("plan", cli.Plan(effects))
