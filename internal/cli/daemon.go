@@ -402,18 +402,55 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 // reviewer did exactly that). The workspace is deleted right after the run, so without this the
 // review is lost and ingest reports PLAN_REVIEW_MISSING. A review already at the canonical path wins.
 func rescueWorkspaceReview(ws, factoryDir, runID string) {
-	dst := filepath.Join(factoryDir, "artifacts", runID, "review.json")
-	if _, err := os.Stat(dst); err == nil {
+	// runID becomes a path element on both sides: refuse anything that is not one plain name.
+	if runID == "" || runID != filepath.Base(runID) || runID == "." || runID == ".." {
 		return
 	}
-	b, err := os.ReadFile(filepath.Join(ws, ".factory", "artifacts", runID, "review.json"))
+	dst := filepath.Join(factoryDir, "artifacts", runID, "review.json")
+	if _, err := os.Lstat(dst); err == nil {
+		return
+	}
+	src := filepath.Join(ws, ".factory", "artifacts", runID, "review.json")
+	// The reviewer controls the workspace: never follow a symlink (file or any parent dir) out of it.
+	root, err := filepath.EvalSymlinks(ws)
 	if err != nil {
 		return
 	}
-	if os.MkdirAll(filepath.Dir(dst), 0o700) == nil {
-		_ = os.WriteFile(dst, b, 0o600)
+	real, err := filepath.EvalSymlinks(src)
+	if err != nil || real != filepath.Join(root, ".factory", "artifacts", runID, "review.json") {
+		return
+	}
+	fi, err := os.Lstat(src)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxRescuedReview {
+		return
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if ofi, err := f.Stat(); err != nil || !os.SameFile(fi, ofi) {
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxRescuedReview+1))
+	if err != nil || len(b) > maxRescuedReview {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(dst), 0o700) != nil {
+		return
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return
+	}
+	_, werr := out.Write(b)
+	if cerr := out.Close(); werr != nil || cerr != nil {
+		_ = os.Remove(dst)
 	}
 }
+
+// maxRescuedReview caps a rescued review.json; a real review is a few KB.
+const maxRescuedReview = 1 << 20
 
 func porcelain() (string, error) {
 	b, err := gitRun("git", "status", "--porcelain")
