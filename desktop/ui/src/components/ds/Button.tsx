@@ -29,15 +29,18 @@ export type ButtonProps = VariantProps<typeof buttonVariants> & {
   trailingIcon?: ReactNode;
   type?: "button" | "submit";
   className?: string;
+  /** Marks the pane's primary action (Enter in the Inbox focuses it). */
+  primaryAction?: boolean;
 };
 
 /** Pill button. Loading keeps the label for width, sets aria-busy/aria-disabled, and ignores clicks. */
-export function Button({ variant, size, children, onClick, disabled, loading, trailingIcon, type = "button", className }: ButtonProps) {
+export function Button({ variant, size, children, onClick, disabled, loading, trailingIcon, type = "button", className, primaryAction }: ButtonProps) {
   const inert = Boolean(loading || disabled);
   return (
     <button
       type={type}
       disabled={disabled}
+      data-primary-action={primaryAction ? "" : undefined}
       aria-busy={loading ? true : undefined}
       aria-disabled={loading ? true : undefined}
       onClick={inert ? undefined : onClick}
