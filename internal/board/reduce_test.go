@@ -547,3 +547,61 @@ func TestPRParkCodesDependencyBase(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeEvidenceReduce(t *testing.T) {
+	clean := true
+	b := boardWithTask(StatusSubmitted, 1)
+	d := eventlog.RunData{TaskRef: task("t1"), VerifiedSHA: "abc", MergeBase: "main", MergeClean: &clean,
+		ChangedFiles: []string{"a.go"}, MergeCheckedAt: "2026-11-18T00:00:00Z"}
+	b, err := Reduce(b, ev(5, "verified_pass", d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := b.Tasks["t1"].Merge
+	if m == nil || m.Base != "main" || m.Clean == nil || !*m.Clean || !reflect.DeepEqual(m.ChangedFiles, []string{"a.go"}) || m.CheckedAt == "" {
+		t.Fatalf("merge = %+v", m)
+	}
+	// reopened PR keeps the evidence (same head)
+	pd := eventlog.RunData{TaskRef: task("t1")}
+	pd.ErrorCode = "PR_CLOSED"
+	b, _ = Reduce(b, ev(6, "blocked_human", pd))
+	b, err = Reduce(b, ev(7, "unblocked", task("t1")))
+	if err != nil || b.Tasks["t1"].Status != StatusVerifiedPass || b.Tasks["t1"].Merge == nil {
+		t.Fatalf("reopened: %v %+v", err, b.Tasks["t1"])
+	}
+	// a second attempt: submitted clears, verified_pass without fields stays nil
+	b.Tasks["t1"].Status = StatusClaimed
+	b, err = Reduce(b, ev(8, "submitted", task("t1")))
+	if err != nil || b.Tasks["t1"].Merge != nil {
+		t.Fatalf("submitted kept merge: %v", err)
+	}
+	b, err = Reduce(b, ev(9, "verified_pass", eventlog.RunData{TaskRef: task("t1"), VerifiedSHA: "def"}))
+	if err != nil || b.Tasks["t1"].Merge != nil {
+		t.Fatalf("old-format verified_pass: %v %+v", err, b.Tasks["t1"].Merge)
+	}
+	// v2 import blocked -> verified_pass gives nil
+	ib := boardWithTask(StatusBlocked, 1)
+	ib.Tasks["t1"].Merge = &MergeEvidence{Base: "x"}
+	ib.ImportEndSeq = 5
+	ie := ev(5, "verified_pass", task("t1"))
+	ie.Actor = eventlog.Actor{Kind: "system", ID: ImportActorID}
+	if nb, err := Reduce(ib, ie); err != nil || nb.Tasks["t1"].Merge != nil {
+		t.Fatalf("import: %v", err)
+	}
+}
+
+// TestRunDataOldDecoderIgnoresMergeFields: an older binary's RunData decodes a new event.
+func TestRunDataOldDecoderIgnoresMergeFields(t *testing.T) {
+	clean := false
+	raw, _ := json.Marshal(eventlog.RunData{TaskRef: task("t1"), VerifiedSHA: "abc", MergeBase: "main", MergeClean: &clean, ChangedFiles: []string{"a"}})
+	var old struct {
+		TaskID      string `json:"task_id"`
+		VerifiedSHA string `json:"verified_sha"`
+	}
+	if err := json.Unmarshal(raw, &old); err != nil || old.VerifiedSHA != "abc" || old.TaskID != "t1" {
+		t.Fatal(err, old)
+	}
+	if !strings.Contains(string(raw), `"merge_clean":false`) {
+		t.Fatalf("merge_clean false must serialize: %s", raw)
+	}
+}

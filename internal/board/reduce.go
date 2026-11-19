@@ -262,9 +262,9 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		t.WorkerTokenSHA256, t.Model = d.WorkerTokenSHA256, d.Model
 		setIf(&t.Workspace, d.Workspace) // the run's worktree: verify/release act there
 	case "submitted":
-		t.ArtifactsSHA256, t.VerifiedSHA = d.ArtifactsSHA256, ""
+		t.ArtifactsSHA256, t.VerifiedSHA, t.Merge = d.ArtifactsSHA256, "", nil
 	case "verified_pass":
-		t.VerifiedSHA = d.VerifiedSHA
+		t.VerifiedSHA, t.Merge = d.VerifiedSHA, mergeOf(d)
 	case "verified_fail":
 		limit := d.MaxAttempts
 		if limit <= 0 {
@@ -530,4 +530,17 @@ func applyScheduleFired(b *Board, d eventlog.ScheduleData) {
 	case "skipped":
 		r.SkipDueUnix, r.LastSkipReason = max(r.SkipDueUnix, d.DueUnix), d.Reason
 	}
+}
+
+// mergeOf copies verified_pass merge evidence onto the task; nil when the event carries none.
+func mergeOf(d eventlog.RunData) *MergeEvidence {
+	if d.MergeBase == "" && d.MergeClean == nil && len(d.ChangedFiles) == 0 && d.MergeCheckedAt == "" {
+		return nil
+	}
+	m := &MergeEvidence{Base: d.MergeBase, ChangedFiles: slices.Clone(d.ChangedFiles), CheckedAt: d.MergeCheckedAt}
+	if d.MergeClean != nil {
+		c := *d.MergeClean
+		m.Clean = &c
+	}
+	return m
 }
