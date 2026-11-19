@@ -55,6 +55,25 @@ func apply(b *Board, e eventlog.Event) error {
 			return err
 		}
 		return applyTask(b, e, d)
+	case "run_usage":
+		var d eventlog.UsageData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		if d.TaskID == "" || d.RunID == "" {
+			return fmt.Errorf("run_usage needs task_id and run_id")
+		}
+		if b.Tasks[d.TaskID] == nil {
+			return fmt.Errorf("run_usage: unknown task %q", d.TaskID)
+		}
+		if b.UsageRuns[d.RunID] {
+			return fmt.Errorf("run_usage already recorded for run %q", d.RunID)
+		}
+		if b.UsageRuns == nil {
+			b.UsageRuns = map[string]bool{}
+		}
+		b.UsageRuns[d.RunID] = true
+		return nil
 	case "effect_proposed", "effect_denied", "effect_approved", "effect_executed", "effect_failed":
 		var d eventlog.EffectData
 		if err := decode(e, &d); err != nil {

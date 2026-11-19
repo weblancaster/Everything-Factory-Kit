@@ -96,10 +96,25 @@ func TestReadRejectsUnsafePath(t *testing.T) {
 	}
 }
 
-// Same vector as desktop/scripts/build-ui-bundle.test.ts: the two hashers must agree.
-func TestTreeHashVector(t *testing.T) {
-	got := TreeHash(map[string][]byte{"index.html": []byte("<html></html>"), "assets/app.js": []byte("x()")})
-	if got != "fd2b1210660eda7660290393f88b4b67cf6f597922805a6494c4b9a966026485" {
+// Shared fixture internal/uibundle/testdata/treehash.json: desktop/scripts/build-ui-bundle.test.ts
+// reads the same file, so the two hashers must agree.
+func TestTreeHashSharedFixture(t *testing.T) {
+	raw, err := os.ReadFile("testdata/treehash.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx struct {
+		Files  map[string]string `json:"files"`
+		SHA256 string            `json:"sha256"`
+	}
+	if err := json.Unmarshal(raw, &fx); err != nil {
+		t.Fatal(err)
+	}
+	bs := map[string][]byte{}
+	for k, v := range fx.Files {
+		bs[k] = []byte(v)
+	}
+	if got := TreeHash(bs); got != fx.SHA256 {
 		t.Fatal(got)
 	}
 }

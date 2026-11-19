@@ -187,6 +187,6 @@ function ItemSheet({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef & { 
 /** Details for any overview item: tasks open the task drawer, plans the plan sheet, the rest a summary. */
 export function ItemDrawer({ ctx, item, onClose, needsYou }: { ctx: ActionsCtx; item: ItemRef & { status: string }; onClose: () => void; needsYou?: boolean }) {
   if (item.kind === "task") return <TaskDrawer ctx={ctx} taskId={item.id} status={item.status} onClose={onClose} />;
-  if (item.kind === "plan") return <PlanDrawer ctx={ctx} item={item} onClose={onClose} withActions={needsYou} />;
+  if (item.kind === "plan" || item.kind === "plan-blocked") return <PlanDrawer ctx={ctx} item={item} onClose={onClose} withActions={needsYou} />;
   return <ItemSheet ctx={ctx} item={item} onClose={onClose} />;
 }

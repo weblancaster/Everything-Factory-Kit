@@ -283,8 +283,8 @@ func TestPendingSince(t *testing.T) {
 	f.emit(pr, "candidate_proposed", eventlog.CandidateData{CandidateID: "c1", TargetKind: "agent", TargetID: "engineer"})
 	f.emit(ev, "eval_recorded", eventlog.CandidateData{CandidateID: "c1", Metric: "ab:x", Score: 1})
 	f.emit(ago(4*time.Hour), "effect_proposed", eventlog.EffectData{EffectID: "e1", Kind: "git.merge_pr"})
-	o := f.build(Pending{"config", "apply"}, Pending{"improve:c1", "promote"}, Pending{"plan:p1", "approve"},
-		Pending{"effect:e1", "execute"}, Pending{"task:x", "skipped"}, Pending{"improve:ghost", "g"})
+	o := f.build(Pending{ID: "config", What: "apply"}, Pending{ID: "improve:c1", What: "promote"}, Pending{ID: "plan:p1", What: "approve"},
+		Pending{ID: "effect:e1", What: "execute"}, Pending{ID: "task:x", What: "skipped"}, Pending{ID: "improve:ghost", What: "g"})
 	n := stage(o, "needs_you")
 	var ids []string
 	for _, it := range n.Items {
@@ -466,5 +466,32 @@ func TestIgnoresEventsPastHead(t *testing.T) {
 	got, _ := json.Marshal(Build(Input{Board: f.b, Events: extra, Now: now, Title: func(id string) string { return id }}))
 	if string(base) != string(got) {
 		t.Errorf("past-head event leaked:\n%s\n%s", base, got)
+	}
+}
+
+// AC-1: a plan-blocked row keeps its kind and carries the review blocker count.
+func TestPlanBlockedBlockers(t *testing.T) {
+	f := newFx(t)
+	f.emit(ago(5*time.Hour), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "p1"}})
+	f.emit(ago(3*time.Hour), "plan_reviewed", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "p1"}, ReviewVerdict: "BLOCK"})
+	o := f.build(Pending{ID: "plan-blocked:p1", What: "blocked", Blockers: 2}, Pending{ID: "plan:p2", What: "approve", Blockers: 9})
+	var got []Item
+	for _, it := range stage(o, "needs_you").Items {
+		got = append(got, it)
+	}
+	for _, it := range got {
+		switch it.ID {
+		case "plan-blocked:p1":
+			if it.Kind != "plan-blocked" || it.Blockers != 2 {
+				t.Errorf("blocked item %+v", it)
+			}
+		case "plan:p2":
+			if it.Blockers != 0 {
+				t.Errorf("plan row must not carry blockers: %+v", it)
+			}
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("items %v", got)
 	}
 }
