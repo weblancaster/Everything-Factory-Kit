@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { makeManifest, tar, treeHash } from "./build-ui-bundle";
 
@@ -14,8 +15,12 @@ test("AC-3: manifest carries version, min_shell and a stable sha256", () => {
   expect(m.sha256).toBe(treeHash(new Map([...files].reverse())));
 });
 
-test("AC-3: hash matches the Go uibundle.TreeHash algorithm (fixed vector)", () => {
-  expect(treeHash(files)).toBe("fd2b1210660eda7660290393f88b4b67cf6f597922805a6494c4b9a966026485");
+test("AC-3: hash equals the Go TreeHash on the shared fixture file", () => {
+  const fx = JSON.parse(
+    readFileSync(new URL("../../internal/uibundle/testdata/treehash.json", import.meta.url), "utf8"),
+  ) as { files: Record<string, string>; sha256: string };
+  const m = new Map(Object.entries(fx.files).map(([k, v]) => [k, Buffer.from(v)] as [string, Uint8Array]));
+  expect(treeHash(m)).toBe(fx.sha256);
 });
 
 test("AC-3: tar output is 512-aligned and ends with two zero blocks", () => {
