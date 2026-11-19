@@ -24,6 +24,16 @@ type taskRun struct {
 	Outcome   string `json:"outcome"`
 	// GateCached is copied from the run's verified_pass event: gate name -> source run id.
 	GateCached map[string]string `json:"gate_cached,omitempty"`
+	// Usage fields are copied from the run's run_usage event; all absent without one.
+	Model            string   `json:"model,omitempty"`
+	ModelSource      string   `json:"model_source,omitempty"`
+	InputTokens      *int64   `json:"input_tokens,omitempty"`
+	OutputTokens     *int64   `json:"output_tokens,omitempty"`
+	CacheReadTokens  *int64   `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64   `json:"cache_write_tokens,omitempty"`
+	CostUSD          *float64 `json:"cost_usd,omitempty"`
+	PriceTable       string   `json:"price_table,omitempty"`
+	UsageSource      string   `json:"usage_source,omitempty"`
 }
 
 // taskRuns lists a task's runs oldest first: one per claimed event, started_at the claim time
@@ -51,7 +61,16 @@ func taskRuns(ctx context.Context, s store.Store, id string) (found bool, status
 			}
 			return nil
 		}
-		if i, ok := idx[d.RunID]; ok && ev.Type != "run_usage" { // usage is not a lifecycle outcome
+		if ev.Type == "run_usage" { // usage is not a lifecycle outcome: it never changes Outcome
+			var u eventlog.UsageData
+			if i, ok := idx[d.RunID]; ok && json.Unmarshal(ev.Data, &u) == nil {
+				r := &runs[i]
+				r.Model, r.ModelSource, r.UsageSource, r.PriceTable, r.CostUSD = u.Model, u.ModelSource, u.UsageSource, u.PriceTable, u.CostUSD
+				r.InputTokens, r.OutputTokens, r.CacheReadTokens, r.CacheWriteTokens = &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens
+			}
+			return nil
+		}
+		if i, ok := idx[d.RunID]; ok {
 			runs[i].Outcome = ev.Type
 			if ev.Type == "verified_pass" && len(d.GateCached) > 0 {
 				runs[i].GateCached = d.GateCached

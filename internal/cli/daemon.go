@@ -380,6 +380,9 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 		return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
 	}
 	res, err := d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
+	if runID, _ := res["run_id"].(string); runID != "" {
+		rescueWorkspaceReview(ws, filepath.Clean(d.e.dir), runID)
+	}
 	after, perr := porcelain()
 	if perr == nil && after == before {
 		return res, err
@@ -393,6 +396,61 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 	}
 	return res, efkerr.New("PLAN_TOUCHED_REPO", "the planner or plan reviewer changed the main checkout (git status --porcelain differs)")
 }
+
+// rescueWorkspaceReview copies <ws>/.factory/artifacts/<run>/review.json to the run's real
+// artifacts dir when the reviewer re-rooted the absolute path under its workspace (a hermes
+// reviewer did exactly that). The workspace is deleted right after the run, so without this the
+// review is lost and ingest reports PLAN_REVIEW_MISSING. A review already at the canonical path wins.
+func rescueWorkspaceReview(ws, factoryDir, runID string) {
+	// runID becomes a path element on both sides: refuse anything that is not one plain name.
+	if runID == "" || runID != filepath.Base(runID) || runID == "." || runID == ".." {
+		return
+	}
+	dst := filepath.Join(factoryDir, "artifacts", runID, "review.json")
+	if _, err := os.Lstat(dst); err == nil {
+		return
+	}
+	src := filepath.Join(ws, ".factory", "artifacts", runID, "review.json")
+	// The reviewer controls the workspace: never follow a symlink (file or any parent dir) out of it.
+	root, err := filepath.EvalSymlinks(ws)
+	if err != nil {
+		return
+	}
+	real, err := filepath.EvalSymlinks(src)
+	if err != nil || real != filepath.Join(root, ".factory", "artifacts", runID, "review.json") {
+		return
+	}
+	fi, err := os.Lstat(src)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxRescuedReview {
+		return
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if ofi, err := f.Stat(); err != nil || !os.SameFile(fi, ofi) {
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxRescuedReview+1))
+	if err != nil || len(b) > maxRescuedReview {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(dst), 0o700) != nil {
+		return
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return
+	}
+	_, werr := out.Write(b)
+	if cerr := out.Close(); werr != nil || cerr != nil {
+		_ = os.Remove(dst)
+	}
+}
+
+// maxRescuedReview caps a rescued review.json; a real review is a few KB.
+const maxRescuedReview = 1 << 20
 
 func porcelain() (string, error) {
 	b, err := gitRun("git", "status", "--porcelain")

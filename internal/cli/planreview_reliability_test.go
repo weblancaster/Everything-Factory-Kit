@@ -158,3 +158,17 @@ func TestRetrySectionEmptyMessage(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// A real hermes reviewer (run r-20261119T170952-c7c1c7e2) wrote the absolute artifacts path
+// re-rooted under its workspace: <workspace>/.factory/artifacts/<run>/review.json. The daemon
+// deletes the throwaway plan workspace before ingest, so the review was lost (PLAN_REVIEW_MISSING).
+func TestIngestRescuesReviewWrittenUnderWorkspace(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "moved.txt")
+	_ = os.WriteFile(src, []byte(passJSON), 0o644)
+	reviewerSetup(t, "", `d="$PWD/.factory/artifacts/$(basename "$1")"; mkdir -p "$d" && cp `+src+` "$d/review.json"`)
+	addGated(t, "g1")
+	daemonTicks(t, 2)
+	if b := boardOf(t); b.Plans["g1"].Status != "approved" {
+		t.Fatalf("%+v %+v", b.Plans["g1"], b.Tasks["g1.plan-review"])
+	}
+}

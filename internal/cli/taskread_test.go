@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
 func TestTaskShowAndLog(t *testing.T) {
@@ -130,5 +132,30 @@ func TestTaskShowGateCached(t *testing.T) {
 	}
 	if _, ok := raw[0]["gate_cached"]; ok {
 		t.Fatalf("gate_cached must be absent: %s", out)
+	}
+}
+
+func TestTaskRunsUsageFields(t *testing.T) {
+	dir := costSeed(t, []costEv{
+		queued(costNow, "p.a", "p", "engineer"),
+		claimed(costNow, "p.a", "r1"), {costNow, "submitted", ref("p.a", "r1")},
+		usageEv(costNow, "p.a", "r1", "m", "harness", f64(0), 7, 0, "T1"), // submitted -> run_usage -> verified_pass
+		{costNow, "verified_pass", ref("p.a", "r1")},
+		queued(costNow, "p.b", "p", "engineer"), claimed(costNow, "p.b", "r2"),
+	})
+	s := store.Open(dir, store.Options{})
+	defer func() { _ = s.Close(context.Background()) }()
+	_, _, _, _, runs, err := taskRuns(context.Background(), s, "p.a")
+	_, _, _, _, runs2, err2 := taskRuns(context.Background(), s, "p.b")
+	if err != nil || err2 != nil || len(runs) != 1 || len(runs2) != 1 {
+		t.Fatalf("%+v %v", runs, err)
+	}
+	r := runs[0]
+	if r.Outcome != "verified_pass" || r.Model != "m" || r.UsageSource != "harness" || r.PriceTable != "T1" || r.CostUSD == nil || *r.CostUSD != 0 || *r.InputTokens != 7 || *r.CacheWriteTokens != 2 {
+		t.Fatalf("%+v", r)
+	}
+	raw, _ := json.Marshal(runs2[0])
+	if runs2[0].Outcome != "claimed" || strings.Contains(string(raw), "cost_usd") || strings.Contains(string(raw), "tokens") {
+		t.Fatalf("%s", raw)
 	}
 }
