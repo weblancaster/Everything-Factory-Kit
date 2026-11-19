@@ -76,3 +76,72 @@ test("loading and error", () => {
   expect(err).toContain("Couldn&#x27;t read the factory. NOT_A_FACTORY");
   expect(err).toContain("Retry");
 });
+
+import { DecisionPane, type DecisionActions, type DecisionDetails } from "./DecisionPane";
+import type { Binding } from "@/actions";
+
+const it = (kind: string, id = `${kind}:x`) => ({ id, kind, title: `T ${kind}`, status: "s", since: null });
+const acts: DecisionActions = { busy: false };
+const planB = (verdict?: string): Binding => ({ status: "ready", token: "t", details: { kind: "plan", show: { title: "Plan x", plan: { id: "x", tasks: [{ id: "x.t1", role: "dev" }] }, review: verdict ? { verdict, blocker_count: 0 } : undefined } } });
+const pane = (kind: string, details: DecisionDetails) => html(<DecisionPane item={it(kind)} details={details} actions={acts} />);
+const primary = (out: string) => out.match(/<button[^>]*data-primary-action[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+
+test("plan: PASS enables Approve, BLOCK disables it, body is PlanDetails (AC-15, I-5)", () => {
+  const ok = pane("plan", { kind: "plan", binding: planB("PASS") });
+  expect(ok).toContain(">Approve plan<");
+  expect(ok).toContain("Plan x");
+  expect(ok).toContain("x.t1");
+  expect(primary(ok)).toContain("Approve");
+  expect(primary(ok)).not.toContain('disabled=""');
+  expect(ok).toContain(">Reject<");
+  expect(primary(pane("plan", { kind: "plan", binding: planB("BLOCK") }))).toContain('disabled=""');
+  expect(primary(pane("plan", { kind: "plan", binding: planB() }))).toContain('disabled=""');
+});
+test("binding states: loading, changed, error", () => {
+  expect(pane("plan", { kind: "plan", binding: { status: "loading" } })).toContain("Loading details");
+  const ch = pane("config", { kind: "config", binding: { status: "changed" } });
+  expect(ch).toContain("changed while you were reading it");
+  expect(primary(ch)).toContain('disabled=""');
+  expect(pane("plan", { kind: "plan", binding: { status: "error", error: { code: "ACTION_GONE", message: "gone" } } })).toContain("ACTION_GONE");
+});
+test("task: last error, attempt, Unblock + Cancel (AC-15)", () => {
+  const out = pane("task", { kind: "task", load: { status: "ready", data: { id: "t", status: "blocked_human", attempt: 3, last_error: "boom", runs: [{ run_id: "r1", started_at: "2026-11-17T20:00:00Z", outcome: "fail" }] } } });
+  expect(out).toContain(">Blocked<");
+  expect(out).toContain("attempt 3");
+  expect(out).toContain("Last error: boom");
+  expect(out).toContain("r1 · 2026-11-17 20:00:00 UTC · fail");
+  expect(primary(out)).toContain("Unblock");
+  expect(out).toContain("Cancel task");
+  expect(pane("task", { kind: "task", load: { status: "loading" } })).toContain("Loading details");
+});
+test("effect and killswitch primaries are danger (I-4)", () => {
+  const e = pane("effect", { kind: "item" });
+  expect(e).toContain(">Effect<");
+  expect(primary(e)).toContain("bg-bad-ink");
+  expect(primary(e)).toContain("Approve");
+  const k = pane("killswitch", { kind: "item" });
+  expect(primary(k)).toContain("bg-bad-ink");
+  expect(primary(k)).toContain("Turn off");
+});
+test("config: ConfigDiff + Apply gated on changes", () => {
+  const out = pane("config", { kind: "config", binding: { status: "ready", token: "t", details: { kind: "config", changes: [{ path: "limits.max_workers", from: 2, to: 4 }] } } });
+  expect(out).toContain("limits.max_workers");
+  expect(primary(out)).toContain("Apply");
+  expect(primary(out)).not.toContain('disabled=""');
+  expect(primary(pane("config", { kind: "config", binding: { status: "ready", token: "t", details: { kind: "config", changes: [] } } }))).toContain('disabled=""');
+});
+test("improve: copyable command, plan-blocked: Reject only", () => {
+  const out = pane("improve", { kind: "item" });
+  expect(out).toContain("efk improve promote x --confirm &lt;token&gt;");
+  expect(primary(out)).toContain("Copy command");
+  const pb = pane("plan-blocked", { kind: "plan", binding: planB("BLOCK") });
+  expect(pb).toContain(">Plan blocked<");
+  expect(primary(pb)).toBe("");
+  expect(pb).toContain(">Reject<");
+});
+test("pane layout: w-96, keyboard hint", () => {
+  const out = pane("effect", { kind: "item" });
+  expect(out).toContain('aria-label="Decision"');
+  expect(out).toContain("w-96");
+  expect(out).toContain("J / K to move · Enter to act");
+});

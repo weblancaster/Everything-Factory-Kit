@@ -315,3 +315,15 @@ test("release: dismissing the approval runs nothing; a task with no matching eff
   const hs = h.store.get();
   expect(hs.status === "error" && hs.error.code).toBe("CHECKS_PENDING");
 });
+
+import { canApproveDecision } from "./actions";
+test("canApproveDecision: plan needs review PASS; config needs changes (R9, I-5)", () => {
+  const plan = (verdict?: string) => ({ status: "ready" as const, token: "t", details: { kind: "plan" as const, show: { plan: { id: "p", tasks: [] }, review: verdict ? { verdict } : undefined } } });
+  expect(canApproveDecision(plan("PASS"))).toBe(true);
+  expect(canApproveDecision(plan("BLOCK"))).toBe(false);
+  expect(canApproveDecision(plan())).toBe(false);
+  expect(canApproveDecision({ status: "ready", token: "t", details: { kind: "config", changes: [] } })).toBe(false);
+  expect(canApproveDecision({ status: "ready", token: "t", details: { kind: "config", changes: [{ path: "a", from: 1, to: 2 }] } })).toBe(true);
+  expect(canApproveDecision({ status: "loading" })).toBe(false);
+  expect(canApproveDecision({ status: "changed" })).toBe(false);
+});
