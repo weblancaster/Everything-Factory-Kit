@@ -344,11 +344,17 @@ func TestVerdictCheckFallbacks(t *testing.T) {
 		bad, pend string
 	}{
 		{"fallback green", ciFail + "," + lc("SUCCESS"), fb, "", ""},
-		{"fallback pending", ciFail + "," + lc("PENDING"), fb, "", "ci"},
-		{"fallback failed", ciFail + "," + lc("FAILURE"), fb, "ci", ""},
+		{"fallback pending", ciFail + "," + lc("PENDING"), fb, "", "ci,local-ci"},
+		{"fallback failed", ciFail + "," + lc("FAILURE"), fb, "ci,local-ci", ""},
 		{"fallback absent", ciFail, fb, "ci", ""},
 		{"no fallbacks configured", ciFail + "," + lc("SUCCESS"), nil, "ci", ""},
-		{"primary green ignores fallback", ciOK + "," + lc("FAILURE"), fb, "", ""},
+		{"primary green, red fallback still blocks", ciOK + "," + lc("FAILURE"), fb, "local-ci", ""},
+		{"primary green, fallback green", ciOK + "," + lc("SUCCESS"), fb, "", ""},
+		{"self-map ignored, dup worst wins", ciFail + "," + ciOK, map[string]string{"ci": "ci"}, "ci", ""},
+		{"chain ignored", ciFail + "," + lc("SUCCESS"), map[string]string{"ci": "local-ci", "local-ci": "x"}, "ci", ""},
+		{"red independent fallback value blocks", ciOK + `,{"name":"lint","status":"COMPLETED","conclusion":"FAILURE"}`, map[string]string{"ci": "lint"}, "lint", ""},
+		{"empty key never applies", `{"context":"","state":"FAILURE"},` + lc("SUCCESS"), map[string]string{"": "local-ci"}, "", ""},
+		{"dup fallback worst instance", ciFail + "," + lc("FAILURE") + "," + lc("SUCCESS"), fb, "ci,local-ci", ""},
 		{"primary pending, fallback green", `{"name":"ci","status":"IN_PROGRESS"},` + lc("SUCCESS"), fb, "", ""},
 	}
 	for _, c := range cases {
@@ -384,6 +390,19 @@ func TestMergeAcceptsGreenFallbackCheck(t *testing.T) {
 	rec = fakeGH(t, 0, "", "")
 	unbound := json.RawMessage(`{"repo":"o/r","pr":7,"head_sha":"abc123","artifacts_sha256":"s","base":"main"}`)
 	if _, err := k.Execute(context.Background(), "e1", unbound, r.Env); err == nil || !strings.Contains(err.Error(), "CHECKS_NOT_GREEN") {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeSchemaRejectsEmptyFallbackNames(t *testing.T) {
+	r := reg(t, nil)
+	base := `{"repo":"o/r","pr":7,"head_sha":"abc123","artifacts_sha256":"s","check_fallbacks":`
+	for _, fb := range []string{`{"":"local-ci"}`, `{"ci":""}`} {
+		if err := r.Validate(MergeKind, json.RawMessage(base+fb+`}`)); err == nil {
+			t.Errorf("%s accepted", fb)
+		}
+	}
+	if err := r.Validate(MergeKind, json.RawMessage(base+`{"ci":"local-ci"}}`)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -73,6 +73,19 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 			}
 		}
 	}
+	fbKeys := make([]string, 0, len(c.SDLC.CheckFallbacks))
+	for k := range c.SDLC.CheckFallbacks {
+		fbKeys = append(fbKeys, k)
+	}
+	sort.Strings(fbKeys)
+	for _, k := range fbKeys {
+		v := c.SDLC.CheckFallbacks[k]
+		if k == v {
+			probs = append(probs, Problem{"CONFIG_CHECK_FALLBACK_INVALID", line("/sdlc/check_fallbacks/" + k), fmt.Sprintf("sdlc.check_fallbacks.%s maps to itself", k)})
+		} else if _, chained := c.SDLC.CheckFallbacks[v]; chained {
+			probs = append(probs, Problem{"CONFIG_CHECK_FALLBACK_INVALID", line("/sdlc/check_fallbacks/" + k), fmt.Sprintf("sdlc.check_fallbacks.%s: fallback %q is itself a key; chains are not supported", k, v)})
+		}
+	}
 	for _, id := range ids {
 		r := c.Roles[id]
 		if r.Command != "" && r.Model != "" {

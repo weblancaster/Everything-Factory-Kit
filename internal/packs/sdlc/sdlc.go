@@ -57,7 +57,7 @@ type PRCreateParams struct {
 const mergeSchema = `{"type":"object","additionalProperties":false,"required":["repo","pr","head_sha","artifacts_sha256"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"pr":{"type":"integer","minimum":1},
 "head_sha":{"type":"string","pattern":"^[0-9a-f]{6,64}$"},"artifacts_sha256":{"type":"string","minLength":1},"base":{"type":"string","pattern":"^[^-]"},
-"check_fallbacks":{"type":"object","additionalProperties":{"type":"string","minLength":1}}}}`
+"check_fallbacks":{"type":"object","propertyNames":{"minLength":1},"additionalProperties":{"type":"string","minLength":1}}}}`
 
 const prCreateSchema = `{"type":"object","additionalProperties":false,"required":["repo","head","base","title"],
 "properties":{"repo":{"type":"string","pattern":"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},"head":{"type":"string","pattern":"^[^-]"},
@@ -184,51 +184,77 @@ func (c checkRef) green() bool {
 	return c.Status == "COMPLETED" && (c.Conclusion == "SUCCESS" || c.Conclusion == "NEUTRAL" || c.Conclusion == "SKIPPED")
 }
 
+// ValidFallbacks returns the usable entries of a check_fallbacks map: entries with an empty key or
+// value, a self-map (X -> X) or a chain (a value that is also a key) are dropped, so an invalid
+// map degrades to "no fallback" rather than to a weaker gate. Config validation rejects them too.
+func ValidFallbacks(fallbacks map[string]string) map[string]string {
+	out := map[string]string{}
+	for x, y := range fallbacks {
+		if x == "" || y == "" || x == y {
+			continue
+		}
+		if _, chained := fallbacks[y]; chained {
+			continue
+		}
+		out[x] = y
+	}
+	return out
+}
+
 // Verdict classifies the rollup into failed (bad) and still-running (pending) checks.
 //
 // Fallback rule (fallbacks maps check X -> fallback check Y, from sdlc.check_fallbacks):
-//   - X green: satisfied; Y, when present only as X's fallback, is ignored (its failure does not block).
 //   - X not green and Y present and green: X is satisfied.
 //   - X not green and Y pending: X is pending (wait), not a failure.
 //   - X not green and Y absent or failed: X keeps its own verdict (failed -> bad, running -> pending).
-//   - A check named as a fallback value is evaluated only through its primary when the primary is
-//     present in the rollup; if the primary is absent it is evaluated normally.
+//   - Y itself is always evaluated as an ordinary check: a red Y blocks even when X is green.
+//     Mapping an independent required check (e.g. {ci: lint}) as a fallback is unsupported: it can
+//     only ever make the gate stricter for Y, never hide Y.
 //
+// Duplicate-named checks (re-runs) are judged by their worst instance: any failed instance is
+// failed, else any pending instance is pending. Invalid entries are ignored (see ValidFallbacks).
 // With no fallbacks every non-green check is bad or pending, as before. NotGreen(With) and
 // Pending(With) are both derived from this one function, so merge and release cannot disagree.
 func (i PRInfo) Verdict(fallbacks map[string]string) (bad, pending []string) {
-	byName := map[string]checkRef{}
+	fallbacks = ValidFallbacks(fallbacks)
+	const green, pend, fail = 0, 1, 2
+	state := map[string]int{}
+	var order []string
 	for _, c := range i.Checks {
-		byName[c.label()] = c
-	}
-	covered := map[string]bool{} // fallback checks whose primary is present
-	for x, y := range fallbacks {
-		if _, ok := byName[x]; ok {
-			covered[y] = true
+		n := c.label()
+		s := green
+		switch {
+		case c.green():
+		case c.pending():
+			s = pend
+		default:
+			s = fail
+		}
+		old, seen := state[n]
+		if !seen {
+			order = append(order, n)
+		}
+		if !seen || s > old {
+			state[n] = s
 		}
 	}
-	for _, c := range i.Checks {
-		name := c.label()
-		if covered[name] {
-			if _, isPrimary := fallbacks[name]; !isPrimary {
-				continue
-			}
-		}
-		if c.green() {
+	for _, name := range order {
+		s := state[name]
+		if s == green {
 			continue
 		}
 		if y, ok := fallbacks[name]; ok {
-			if fc, ok := byName[y]; ok {
-				if fc.green() {
+			if fs, ok := state[y]; ok {
+				if fs == green {
 					continue
 				}
-				if fc.pending() {
+				if fs == pend {
 					pending = append(pending, name)
 					continue
 				}
 			}
 		}
-		if c.pending() {
+		if s == pend {
 			pending = append(pending, name)
 		} else {
 			bad = append(bad, name)
