@@ -49,7 +49,7 @@ func taskRuns(ctx context.Context, s store.Store, id string) (found bool, status
 			}
 			return nil
 		}
-		if i, ok := idx[d.RunID]; ok {
+		if i, ok := idx[d.RunID]; ok && ev.Type != "run_usage" { // usage is not a lifecycle outcome
 			runs[i].Outcome = ev.Type
 		}
 		return nil
