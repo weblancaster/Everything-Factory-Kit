@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown, LayoutGrid } from "lucide-react";
+import { Check, ChevronDown, Info, LayoutGrid } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type SwitcherOption = { id: string; name: string; disabledReason?: string };
@@ -9,6 +9,8 @@ export type FactorySwitcherProps = {
   options: SwitcherOption[];
   onSelect: (id: string) => void;
   onAll: () => void;
+  /** Shows "About this app" before "All factories" when provided. */
+  onAbout?: () => void;
   defaultOpen?: boolean;
   className?: string;
 };
@@ -20,7 +22,7 @@ export const ALL_FACTORIES = "All factories";
  * ArrowUp/Down/Home/End move, Enter/Space picks, Escape/Tab close (Escape returns focus).
  * Hand-rolled instead of Radix DropdownMenu to keep popper/portal out of the bundle.
  */
-export function FactorySwitcher({ current, options, onSelect, onAll, defaultOpen = false, className }: FactorySwitcherProps) {
+export function FactorySwitcher({ current, options, onSelect, onAll, onAbout, defaultOpen = false, className }: FactorySwitcherProps) {
   const [open, setOpen] = useState(defaultOpen);
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
@@ -125,6 +127,14 @@ export function FactorySwitcher({ current, options, onSelect, onAll, defaultOpen
             );
           })}
           <li role="separator" className="my-1 h-px list-none bg-line" />
+          {onAbout && (
+            <li role="none">
+              <button type="button" role="menuitem" tabIndex={-1} onClick={pick(onAbout)} className={itemCls}>
+                <Info aria-hidden="true" className="stroke-icon size-3.5 shrink-0" />
+                <span>About this app</span>
+              </button>
+            </li>
+          )}
           <li role="none">
             <button type="button" role="menuitem" tabIndex={-1} onClick={pick(onAll)} className={itemCls}>
               <LayoutGrid aria-hidden="true" className="stroke-icon size-3.5 shrink-0" />
