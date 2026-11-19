@@ -54,10 +54,18 @@ export function PlanDetails({ show }: { show: PlanShow }) {
       <p className="m-0 text-label text-ink-2">
         {r?.verdict === "BLOCK" ? `Review blocked · ${r.blocker_count ?? 0} blockers` : r ? `Review: ${r.verdict ?? "none"} · ${r.blocker_count ?? 0} blockers` : "Review: none yet"}
       </p>
-      {r?.verdict === "BLOCK" && show.blockers && show.blockers.length > 0 && (
-        <ul aria-label="Review blockers" className="m-0 flex flex-col gap-2 p-0">
-          {show.blockers.map((b) => <li key={b.id} className="list-none text-label text-ink">{`${b.id}${b.line ? ` (line ${b.line})` : ""}: ${b.text}`}</li>)}
-        </ul>
+      {r?.verdict === "BLOCK" && (
+        <>
+          {show.blockers && show.blockers.length > 0 && (
+            <>
+              <h3 className="m-0 text-label font-semibold text-ink">Blockers</h3>
+              <ul aria-label="Blockers" className="m-0 flex flex-col gap-2 p-0">
+                {show.blockers.map((b) => <li key={b.id} className="list-none text-label text-ink">{b.text}</li>)}
+              </ul>
+            </>
+          )}
+          <p className="m-0 text-label text-ink-2">Revise the plan file and run efk plan add &lt;file&gt;; it comes back here after the review passes.</p>
+        </>
       )}
       <ul aria-label="Plan tasks" className="m-0 flex flex-col gap-3 p-0">
         {show.plan.tasks.map((t) => (
@@ -185,10 +193,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef }) {
   if (kind === "improve") return <code className="text-caption text-ink-2">{improveCommand(item)}</code>;
   if (kind === "plan-blocked") {
     return (
-      <>
-        <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />
-        <span className="text-caption text-ink-2">Review blocked. Revise the plan to re-review it.</span>
-      </>
+      <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />
     );
   }
   if (kind === "task") return <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv(item)} />;

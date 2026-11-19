@@ -237,7 +237,7 @@ function StagePanel({ data, stage, onSelectStage, actions }: { data: Overview; s
 }
 
 function needsYouSub(it: OverviewItem, now: string): string {
-  const kind = it.kind === "task" ? it.id : it.kind;
+  const kind = it.kind === "task" ? it.id : it.kind === "plan-blocked" ? `Review blocked · ${it.blockers ?? 0} blockers` : it.kind;
   const when = ago(it.since, now);
   return when ? `${kind} · ${when}` : kind;
 }
