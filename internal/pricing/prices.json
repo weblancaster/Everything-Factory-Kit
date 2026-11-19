@@ -1,0 +1,12 @@
+{
+  "id": "efk-prices-2026-11",
+  "currency": "USD",
+  "per": "1M tokens",
+  "models": {
+    "claude-sonnet-4-5": {"in": 3.00, "out": 15.00, "cache_read": 0.30, "cache_write": 3.75},
+    "claude-opus-4-1": {"in": 15.00, "out": 75.00, "cache_read": 1.50, "cache_write": 18.75},
+    "claude-haiku-4-5": {"in": 1.00, "out": 5.00, "cache_read": 0.10, "cache_write": 1.25},
+    "gpt-5": {"in": 1.25, "out": 10.00, "cache_read": 0.125, "cache_write": 0},
+    "gpt-5-mini": {"in": 0.25, "out": 2.00, "cache_read": 0.025, "cache_write": 0}
+  }
+}
