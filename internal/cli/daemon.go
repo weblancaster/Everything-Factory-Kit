@@ -117,13 +117,18 @@ type daemon struct {
 	// now and rstore are test seams for routine firing: an injected clock and a store wrapper.
 	now    func() time.Time
 	rstore store.Store
+	// worker runs one worker in a task's workspace; nil means the real `efk next` (test seam).
+	worker func(t *board.Task, ws string) (map[string]any, error)
 }
 
 // gitMu serializes git commands the daemon runs on the main repo (worktree add/remove/prune,
 // status): concurrent ones race on .git/index.lock and .git/worktrees. Never held across a run.
 var gitMu sync.Mutex
 
-func gitRun(name string, args ...string) ([]byte, error) {
+// gitRun is a var so tests can stub the git runner.
+var gitRun = gitRunExec
+
+func gitRunExec(name string, args ...string) ([]byte, error) {
 	gitMu.Lock()
 	defer gitMu.Unlock()
 	cmd := exec.Command(name, args...)
@@ -354,6 +359,11 @@ func (d *daemon) produce(t *board.Task) (map[string]any, error) {
 		if b, err := gitRun("git", "worktree", "add", "-q", "-B", "efk/"+t.TaskID, ws, start); err != nil {
 			return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
 		}
+	} else if err := d.syncRetryBase(t, ws); err != nil {
+		return nil, err
+	}
+	if d.worker != nil {
+		return d.worker(t, ws)
 	}
 	return d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
 }
