@@ -24,6 +24,9 @@ func InstallSelf(args []string, out, errw io.Writer) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return efkerr.New("USAGE", "efk install-self [--to DIR] [--skills auto|none|ID,...] [--json]")
 	}
+	if err := preflight(); err != nil {
+		return err
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return err

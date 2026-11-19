@@ -28,6 +28,7 @@ var remediations = map[string]string{
 	"EVENT_LOG_CORRUPT":              "Restore .factory/events.jsonl from backup; mutations are refused until it verifies.",
 	"EVENT_LOG_TAMPERED":             "The hash chain is broken. Run `efk verify-log` to find the first bad seq; restore from backup.",
 	"FORMAT_NEWER":                   "This factory was written by a newer efk. Install a newer efk (`efk install-self`); nothing was changed.",
+	"UPGRADE_REFUSED":                "A registered factory is newer than this efk or unreadable. Run `efk upgrade check` for the reasons; install a newer efk or fix the factory. Nothing was changed.",
 	"STATE_VERSION_CONFLICT":         "Re-read the board and retry.",
 	"POLICY_DENIED":                  "The effect broke a policy limit. Read the reasons; change the proposal, not the policy.",
 	"EFFECT_UNKNOWN":                 "Use an effect kind registered by an enabled pack (`efk effects`).",
