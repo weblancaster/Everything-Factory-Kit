@@ -1,13 +1,25 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runPublisher } from "./publish-local";
 
+const createdTempDirs: string[] = [];
+
 function tempDir(name: string): string {
   const dir = join(process.env.TMPDIR ?? "/tmp", `efk-publish-${name}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   mkdirSync(dir, { recursive: true });
+  createdTempDirs.push(dir);
   return dir;
 }
+
+// Remove every dir tempDir() made, whether the test passed or threw.
+const removedTempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of createdTempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+    removedTempDirs.push(dir);
+  }
+});
 
 type FakeState = {
   sha: string;
@@ -195,4 +207,9 @@ test("sidecar is the Go efk built for the host, not the removed Bun CLI", () => 
   expect(go.env).toMatchObject({ CGO_ENABLED: "0", GOOS: "", GOARCH: "" });
   const order = cmds.findIndex((c) => c.startsWith("go build")) < cmds.findIndex((c) => c.includes("tauri:build"));
   expect(order).toBe(true);
+});
+
+test("temp dirs from earlier tests are removed", () => {
+  expect(removedTempDirs.length).toBeGreaterThan(0);
+  expect(removedTempDirs.filter((d) => existsSync(d))).toEqual([]);
 });
