@@ -35,7 +35,7 @@ Checks: `bun run typecheck`, `bun test`, `bun run build` (outputs `ui/dist`).
 
 From repo root:
 
-1. `bun run build:bin`
+1. `GOOS= GOARCH= go build -o dist/efk-$(go env GOOS)-$(go env GOARCH) ./cmd/efk` (or `make desktop-check`)
 2. `cd desktop && bun install`
 3. `bun run tauri:build`
 

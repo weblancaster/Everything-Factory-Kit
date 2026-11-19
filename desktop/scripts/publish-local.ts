@@ -170,8 +170,8 @@ export function runPublisher(args: string[], injected?: Partial<Deps>): number {
 
     const key = `${process.platform}-${process.arch}`;
     const ext = process.platform === "win32" ? ".exe" : "";
-    runOrThrow(deps, "bun_install_root", ["bun", "install", "--frozen-lockfile"], cloneDir);
-    runOrThrow(deps, "build_sidecar", ["bun", "build", "src/cli.ts", "--compile", "--target", `bun-${key}`, "--outfile", `dist/efk-${key}${ext}`], cloneDir);
+    // The efk CLI is Go; tauri:build's prepare:sidecar copies dist/efk-<platform>-<arch> into the bundle.
+    runOrThrow(deps, "build_sidecar", ["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", `dist/efk-${key}${ext}`, "./cmd/efk"], cloneDir, { CGO_ENABLED: "0", GOOS: "", GOARCH: "" });
 
     const desktopDir = join(cloneDir, "desktop");
     runOrThrow(deps, "bun_install_desktop", ["bun", "install"], desktopDir);

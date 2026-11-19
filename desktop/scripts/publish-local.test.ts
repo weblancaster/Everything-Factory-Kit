@@ -177,3 +177,22 @@ test("AC-11: publisher writes only under ~/.efk and uses expected git command cw
   expect(remoteCall?.cwd).toBe(repo);
   expect(state.calls.some((c) => c.cmd.join(" ").includes(`git -C ${join(home, ".efk", "build", "src")} fetch origin`))).toBe(true);
 });
+
+test("sidecar is the Go efk built for the host, not the removed Bun CLI", () => {
+  const root = tempDir("go-sidecar");
+  const state: FakeState = { sha: "f".repeat(40), buildNum: 404, alivePids: new Set(), calls: [], writes: [] };
+  const { home, feed, injected } = makeInjected(root, state);
+  process.env.HOME = home;
+  process.env.EFK_UPDATE_FEED = feed;
+  runPublisher(["--init"], injected as any);
+  expect(runPublisher([], injected as any)).toBe(0);
+  const cmds = state.calls.map((c) => c.cmd.join(" "));
+  expect(cmds.some((c) => c.includes("src/cli.ts"))).toBe(false);
+  expect(cmds.some((c) => c.includes("install --frozen-lockfile") && !c.includes("desktop"))).toBe(false);
+  const go = state.calls.find((c) => c.cmd[0] === "go" && c.cmd[1] === "build")!;
+  expect(go.cmd).toContain("./cmd/efk");
+  expect(go.cmd.join(" ")).toContain(`dist/efk-${process.platform}-${process.arch}`);
+  expect(go.env).toMatchObject({ CGO_ENABLED: "0", GOOS: "", GOARCH: "" });
+  const order = cmds.findIndex((c) => c.startsWith("go build")) < cmds.findIndex((c) => c.includes("tauri:build"));
+  expect(order).toBe(true);
+});
