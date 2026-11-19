@@ -67,6 +67,13 @@ test("malformed payload is rejected as PARSE_FAILED", async () => {
   expect(isOverview(null)).toBe(false);
   expect(isOverview({ ...payload, autonomy: { plans: [] } })).toBe(true);
   expect(isOverview({ ...payload, autonomy: { plans: ["alpha", "zeta"] } })).toBe(true);
+  // AC-9: the payload with the new activity field still parses.
+  const withActivity: Overview = {
+    ...payload,
+    activity: [{ at: "2026-11-17T23:50:00Z", kind: "plan", type: "plan_approved", title: "p1", ref: "p1", detail: "" }],
+  };
+  expect(isOverview(withActivity)).toBe(true);
+  expect(isOverview({ ...payload, activity: [] })).toBe(true);
   const err = await getOverview("f1", async () => ({ v: 1 })).catch((e) => e);
   expect(err.code).toBe("PARSE_FAILED");
 });

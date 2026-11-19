@@ -149,6 +149,8 @@ type Board struct {
 	// ImportEndSeq is the last seq written by `efk import-v2` (from the seq-1 imported_v2 anchor);
 	// only events up to it may use the v2 legacy moves.
 	ImportEndSeq uint64 `json:"import_end_seq,omitempty"`
+	// UsageRuns holds the run ids that already have a run_usage event (a second one is refused).
+	UsageRuns map[string]bool `json:"usage_runs,omitempty"`
 }
 
 // New returns an empty board with every map non-nil.
@@ -198,6 +200,7 @@ func (b Board) Clone() Board {
 		return k
 	})
 	c.Candidates = cloneMap(b.Candidates, same[Candidate])
+	c.UsageRuns = maps.Clone(b.UsageRuns)
 	c.OpIDs = maps.Clone(b.OpIDs)
 	if c.OpIDs == nil {
 		c.OpIDs = map[string]uint64{}

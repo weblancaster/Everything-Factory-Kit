@@ -113,16 +113,17 @@ type Autonomy struct {
 }
 
 type Overview struct {
-	V           int      `json:"v"`
-	GeneratedAt string   `json:"generated_at"`
-	WindowDays  int      `json:"window_days"`
-	Stages      []Bucket `json:"stages"`
-	OffPath     []Bucket `json:"off_path"`
-	Metrics     Metrics  `json:"metrics"`
-	Recent      []Recent `json:"recent"`
-	Daemon      Daemon   `json:"daemon"`
-	Autonomy    Autonomy `json:"autonomy"`
-	Older       Older    `json:"-"`
+	V           int        `json:"v"`
+	GeneratedAt string     `json:"generated_at"`
+	WindowDays  int        `json:"window_days"`
+	Stages      []Bucket   `json:"stages"`
+	OffPath     []Bucket   `json:"off_path"`
+	Metrics     Metrics    `json:"metrics"`
+	Recent      []Recent   `json:"recent"`
+	Activity    []Activity `json:"activity"`
+	Daemon      Daemon     `json:"daemon"`
+	Autonomy    Autonomy   `json:"autonomy"`
+	Older       Older      `json:"-"`
 }
 
 func isPlanner(t *board.Task) bool { return t.Stage == stagePlanReview || t.Stage == stagePlan }
@@ -480,6 +481,7 @@ func Build(in Input) Overview {
 	}
 	ov.Metrics = metrics(f, st, released, oldestQueued, now, starts, ends, days)
 	ov.Recent = recent(b, f, in.PR, title)
+	ov.Activity = activity(b.HeadSeq, in.Events, title)
 	ov.Autonomy.Plans = []string{}
 	for id, pl := range b.Plans {
 		if pl != nil && pl.Autonomous {

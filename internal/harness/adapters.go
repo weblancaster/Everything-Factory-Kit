@@ -140,6 +140,9 @@ func (hermes) Build(i Invocation) (Spawn, error) {
 	a := []string{"hermes", "-z", prompt(i)}
 	a = opt(a, "-m", i.Model)
 	a = opt(a, "--reasoning", i.Effort)
+	if i.RunDir != "" {
+		a = append(a, "--usage-file", filepath.Join(i.RunDir, "usage.json")) // read by efk after exit
+	}
 	return Spawn{Argv: a}, nil
 }
 
