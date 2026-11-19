@@ -11,6 +11,7 @@ import { needsYouCount } from "@/inbox";
 import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
 import { activityHash, factoriesHash, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
+import { AboutDialog } from "./About";
 import { ActivityView } from "./Activity";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 import { HealthView } from "./Health";
@@ -56,6 +57,7 @@ export function previewData(state: string): Overview | undefined {
 
 /** Breadcrumb "All factories › <factory switcher>", shown above the Overview and Board titles. */
 export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: FactoryRow[] }) {
+  const [about, setAbout] = useState(false);
   const cur = rows.find((r) => r.id === route.id);
   const options = rows.map((r) => ({
     id: r.id,
@@ -76,7 +78,9 @@ export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: Factory
             options={options}
             onSelect={(id) => { writeLastFactory(id); go(switchHash(route, id)); }}
             onAll={() => go(factoriesHash)}
+            onAbout={inTauri() ? () => setAbout(true) : undefined}
           />
+          {about && <AboutDialog onClose={() => setAbout(false)} />}
         </li>
       </ol>
     </nav>
