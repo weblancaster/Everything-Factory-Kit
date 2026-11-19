@@ -29,3 +29,10 @@ export function installedAgo(at: string | null, now: Date = new Date()): string 
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.floor(s / 86400)} d ago`;
 }
+
+/** "Reload UI": reloads the webview only for an installed bundle; bundled is a no-op. */
+export function reloadUi(status: Pick<UiStatus, "source">, reload: () => void = () => window.location.reload()): boolean {
+  if (status.source !== "installed") return false;
+  reload();
+  return true;
+}
