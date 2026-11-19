@@ -4,11 +4,11 @@ import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
   createReleaseFlow, createRunner, fmtStarted, normalizeError, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
-  type ActionError, type TaskLog, type TaskShow,
+  type ActionError, type ItemRef, type PlanShow, type TaskLog, type TaskShow,
 } from "@/actions";
 import { recentStatus } from "./Overview";
 import type { DrawerSnapshot } from "./overviewLayout";
-import { ApprovalDialog, CancelTask, ErrorLine, Modal, QuickAction, useStore, type ActionsCtx } from "./NeedsYouActions";
+import { ApprovalDialog, CancelTask, ErrorLine, ItemActions, Modal, PlanDetails, QuickAction, useStore, type ActionsCtx } from "./NeedsYouActions";
 
 /** Release: step 1, then (on APPROVAL_REQUIRED) the approval modal, then release again. */
 function ReleaseTask({ ctx, taskId }: { ctx: ActionsCtx; taskId: string }) {
@@ -145,4 +145,48 @@ export function TaskRowControls({ ctx, taskId, status }: { ctx: ActionsCtx; task
       {open && <TaskDrawer ctx={ctx} taskId={taskId} status={status} onClose={() => setOpen(false)} />}
     </>
   );
+}
+
+/** `plan:<id>` and bare plan ids both resolve to the plan id `plan show` takes. */
+export const planIdOf = (id: string) => (id.startsWith("plan:") ? id.slice(5) : id);
+
+/** Read-only plan sheet (`plan show`), with the item's actions when it is waiting on the human. */
+function PlanDrawer({ ctx, item, onClose, withActions }: { ctx: ActionsCtx; item: ItemRef; onClose: () => void; withActions?: boolean }) {
+  const pid = planIdOf(item.id);
+  const show = useQuery({ queryKey: ["plan-show", ctx.factory, pid], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: ["plan", "show", pid] }) as Promise<PlanShow> });
+  return (
+    <Modal title={`Plan ${pid}`} onClose={onClose} sheet>
+      {show.isPending ? (
+        <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading plan</p>
+      ) : show.error ? (
+        <ErrorLine error={normalizeError(show.error)} />
+      ) : show.data ? (
+        <PlanDetails show={show.data} />
+      ) : null}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {withActions && <ItemActions ctx={ctx} item={item} />}
+        <Button size="sm" onClick={onClose}>Close</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Non-task, non-plan item (effect, config, killswitch, improve): what it is plus its actions. */
+function ItemSheet({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef & { since?: string | null }; onClose: () => void }) {
+  return (
+    <Modal title={item.title || item.id} onClose={onClose} sheet>
+      <p className="m-0 text-label text-ink-2">{`${item.kind} · ${item.id}`}</p>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <ItemActions ctx={ctx} item={item} />
+        <Button size="sm" onClick={onClose}>Close</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Details for any overview item: tasks open the task drawer, plans the plan sheet, the rest a summary. */
+export function ItemDrawer({ ctx, item, onClose, needsYou }: { ctx: ActionsCtx; item: ItemRef & { status: string }; onClose: () => void; needsYou?: boolean }) {
+  if (item.kind === "task") return <TaskDrawer ctx={ctx} taskId={item.id} status={item.status} onClose={onClose} />;
+  if (item.kind === "plan") return <PlanDrawer ctx={ctx} item={item} onClose={onClose} withActions={needsYou} />;
+  return <ItemSheet ctx={ctx} item={item} onClose={onClose} />;
 }

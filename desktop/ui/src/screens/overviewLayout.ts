@@ -1,8 +1,5 @@
 import type { OverviewBucket, OverviewItem, OverviewRecent, StageId } from "@/overview";
 
-/** Max items listed under a selected pipeline stage. */
-export const STAGE_ITEM_LIMIT = 5;
-
 /** First stage with items, else planning. */
 export function defaultStage(stages: OverviewBucket<StageId>[]): StageId {
   return stages.find((s) => s.count > 0)?.id ?? "planning";
@@ -25,9 +22,9 @@ export function nextTab(index: number, key: string, length = 6): number {
   }
 }
 
-/** Items shown under a stage and how many more the board holds. */
+/** Items shown under a stage (all the payload carries; the list scrolls) and how many more the board holds. */
 export function stageItems(stage: OverviewBucket<StageId>): { shown: OverviewItem[]; more: number } {
-  const shown = stage.items.slice(0, STAGE_ITEM_LIMIT);
+  const shown = stage.items;
   return { shown, more: Math.max(0, stage.count - shown.length) };
 }
 

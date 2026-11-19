@@ -14,7 +14,7 @@ import { drawerSnapshot, keepSelection, minutesDelta, minutesPerTask, minutesSer
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import { ItemActions, type ActionsCtx } from "./NeedsYouActions";
-import { TaskDrawer } from "./TaskActions";
+import { ItemDrawer, TaskDrawer } from "./TaskActions";
 import type { Overview, OverviewError, OverviewItem, StageId } from "@/overview";
 
 export const STAGE_META: Record<StageId, { label: string; sub: string; tone: StageTone }> = {
@@ -25,6 +25,22 @@ export const STAGE_META: Record<StageId, { label: string; sub: string; tone: Sta
   passed: { label: "Passed", sub: "awaiting release", tone: "default" },
   released: { label: "Released (7d)", sub: "merged in the last 7 days", tone: "ok" },
 };
+
+/** Card lists show every item the payload carries and scroll inside the card. */
+export const SCROLL_LIST = "m-0 max-h-96 overflow-y-auto overscroll-contain p-0 pr-1";
+
+/** Opened-item state shared by the clickable lists; focus returns to the row on close. */
+function useItemDrawer(prefix: string) {
+  const [open, setOpen] = useState<OverviewItem | null>(null);
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    const id = last.current;
+    if (open || !id) return;
+    last.current = null;
+    document.getElementById(`${prefix}-${id}`)?.focus();
+  }, [open, prefix]);
+  return { open, setOpen, close: () => { last.current = open?.id ?? null; setOpen(null); } };
+}
 
 const TAB_TONE: Record<StageTone, string> = { default: "bg-panel", muted: "bg-canvas", running: "bg-running-fill", ok: "bg-ok-fill" };
 const TAB_INK: Record<StageTone, string> = { default: "text-ink", muted: "text-ink", running: "text-running-ink", ok: "text-ok-ink" };
@@ -119,7 +135,7 @@ function Metrics({ data, loading }: { data?: Overview; loading?: boolean }) {
   );
 }
 
-function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview; loading?: boolean; onSelectStage?: (id: StageId) => void; selected?: StageId }) {
+function Pipeline({ data, loading, onSelectStage, selected, actions }: { data?: Overview; loading?: boolean; onSelectStage?: (id: StageId) => void; selected?: StageId; actions?: ActionsCtx }) {
   const [picked, setPicked] = useState<StageId | null>(null);
   const empty = data && data.stages.every((s) => s.count === 0) && data.off_path.every((b) => b.count === 0);
   const current = data ? keepSelection(selected ?? picked, data.stages) : null;
@@ -174,23 +190,24 @@ function Pipeline({ data, loading, onSelectStage, selected }: { data?: Overview;
               })}
             </div>
           </div>
-          <StagePanel data={data} stage={stage} onSelectStage={onSelectStage} />
+          <StagePanel data={data} stage={stage} onSelectStage={onSelectStage} actions={actions} />
         </>
       ) : null}
     </Panel>
   );
 }
 
-function StagePanel({ data, stage, onSelectStage }: { data: Overview; stage: Overview["stages"][number]; onSelectStage?: (id: StageId) => void }) {
+function StagePanel({ data, stage, onSelectStage, actions }: { data: Overview; stage: Overview["stages"][number]; onSelectStage?: (id: StageId) => void; actions?: ActionsCtx }) {
   const meta = STAGE_META[stage.id];
   const { shown, more } = stageItems(stage);
+  const d = useItemDrawer("stage-row");
   return (
     <div role="tabpanel" id="stage-panel" aria-labelledby={`stage-tab-${stage.id}`} className="flex min-w-0 flex-col gap-2">
       <p className="m-0 text-label text-ink-2">{`${meta.label} · ${items(stage.count)} · newest first`}</p>
       {shown.length === 0 ? (
         <p className="m-0 text-body text-ink-2">{`Nothing in ${meta.label}.`}</p>
       ) : (
-        <ul className="m-0 p-0">
+        <ul data-stage-items className={SCROLL_LIST}>
           {shown.map((it) => {
             const when = ago(it.since, data.generated_at);
             const id = it.kind === "task" ? it.id : it.kind;
@@ -201,6 +218,8 @@ function StagePanel({ data, stage, onSelectStage }: { data: Overview; stage: Ove
                 subtitle={id}
                 trailing={when ? <span data-when className="text-caption whitespace-nowrap text-ink-2">{when}</span> : undefined}
                 media={isRunning(it.status) ? <Spinner size="sm" decorative /> : <FileText aria-hidden="true" className="stroke-icon size-4" />}
+                id={`stage-row-${it.id}`}
+                onClick={actions ? () => d.setOpen(it) : undefined}
               />
             );
           })}
@@ -212,6 +231,7 @@ function StagePanel({ data, stage, onSelectStage }: { data: Overview; stage: Ove
           <button type="button" onClick={onSelectStage ? () => onSelectStage(stage.id) : undefined} className="rounded-sm text-caption font-medium text-ink underline focus-visible:outline-2 focus-visible:outline-focus">Open board</button>
         </p>
       )}
+      {d.open && actions && <ItemDrawer ctx={actions} item={d.open} onClose={d.close} />}
     </div>
   );
 }
@@ -224,23 +244,25 @@ function needsYouSub(it: OverviewItem, now: string): string {
 
 function NeedsYou({ data, actions }: { data: Overview; actions?: ActionsCtx }) {
   const b = data.off_path.find((x) => x.id === "needs_you");
+  const d = useItemDrawer("needs-row");
   if (!b) return null;
   return (
-    <Panel title="Needs you" subtitle={b.count ? "Waiting on a human decision" : "Nothing is waiting on you"} badge={<Badge tone={b.count ? "human" : "neutral"}>{fmtCount(b.count)}</Badge>}>
+    <Panel title="Needs you" subtitle={b.count ? (actions ? "Waiting on a human decision · click an item for details" : "Waiting on a human decision") : "Nothing is waiting on you"} badge={<Badge tone={b.count ? "human" : "neutral"}>{fmtCount(b.count)}</Badge>}>
       {b.items.length > 0 && (
-        <ul className="m-0 p-0">
+        <ul data-needs-items className={SCROLL_LIST}>
           {b.items.map((it) => (
-            <ListRow key={it.id} title={it.title || it.id} subtitle={needsYouSub(it, data.generated_at)} media={<CircleAlert aria-hidden="true" className="stroke-icon size-4 text-human-ink" />} trailing={actions && <ItemActions ctx={actions} item={it} />} />
+            <ListRow key={it.id} id={`needs-row-${it.id}`} onClick={actions ? () => d.setOpen(it) : undefined} title={it.title || it.id} subtitle={needsYouSub(it, data.generated_at)} media={<CircleAlert aria-hidden="true" className="stroke-icon size-4 text-human-ink" />} trailing={actions && <ItemActions ctx={actions} item={it} />} />
           ))}
         </ul>
       )}
+      {d.open && actions && <ItemDrawer ctx={actions} item={d.open} onClose={d.close} needsYou />}
       {b.count > b.items.length && <p className="m-0 text-caption text-ink-2">{`Showing ${b.items.length} of ${fmtCount(b.count)}`}</p>}
     </Panel>
   );
 }
 
 function Recent({ data, loading, actions }: { data?: Overview; loading?: boolean; actions?: ActionsCtx }) {
-  const recent = data?.recent.slice(0, 10) ?? [];
+  const recent = data?.recent ?? [];
   const [open, setOpen] = useState<DrawerSnapshot | null>(null);
   const closing = useRef<string | null>(null);
   const close = () => { closing.current = open?.id ?? null; setOpen(null); };
@@ -262,7 +284,7 @@ function Recent({ data, loading, actions }: { data?: Overview; loading?: boolean
       ) : recent.length === 0 ? (
         <EmptyState title="No tasks yet" description="Tasks appear here once the factory runs a plan." />
       ) : (
-        <ul className="m-0 p-0">
+        <ul data-recent-items className={SCROLL_LIST}>
           {recent.map((t) => {
             const st = recentStatus(t.status);
             const when = ago(t.at, data!.generated_at);
@@ -327,7 +349,7 @@ export function OverviewView(p: OverviewViewProps) {
               </Panel>
             )}
             {data && <NeedsYou data={data} actions={p.actions} />}
-            <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} selected={p.selected} />
+            <Pipeline data={data} loading={loading && !data} onSelectStage={p.onSelectStage} selected={p.selected} actions={p.actions} />
           </div>
         </div>
       )}

@@ -17,8 +17,8 @@ import (
 
 const (
 	WindowDays = 7
-	MaxItems   = 20
-	MaxRecent  = 10
+	MaxItems   = 500
+	MaxRecent  = 50
 	TitleRunes = 120
 
 	stagePlanReview = "PLAN_REVIEW"

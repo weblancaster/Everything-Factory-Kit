@@ -247,24 +247,25 @@ func TestRetrySemanticsAndSince(t *testing.T) {
 // AC-19 + AC-6: caps, ordering and recent.
 func TestCapsAndOrdering(t *testing.T) {
 	f := newFx(t)
-	for i := 0; i < 25; i++ {
-		f.queue(ago(time.Duration(100-i)*time.Minute), fmt.Sprintf("q%02d", i), "")
+	nq, nd := MaxItems+5, MaxRecent+2
+	for i := 0; i < nq; i++ {
+		f.queue(ago(time.Duration(2000-i)*time.Minute), fmt.Sprintf("q%03d", i), "")
 	}
-	for i := 0; i < 12; i++ {
-		f.done(ago(time.Duration(60-i)*time.Minute), fmt.Sprintf("d%02d", i))
+	for i := 0; i < nd; i++ {
+		f.done(ago(time.Duration(60-i)*time.Second), fmt.Sprintf("d%02d", i))
 	}
 	o := f.build()
 	q := stage(o, "queued")
-	if q.Count != 25 || q.TaskCount != 25 || len(q.Items) != 20 {
+	if q.Count != nq || q.TaskCount != nq || len(q.Items) != MaxItems {
 		t.Fatalf("queued %d/%d/%d", q.Count, q.TaskCount, len(q.Items))
 	}
-	if q.Items[0].ID != "q24" || q.Items[19].ID != "q05" {
-		t.Errorf("newest first: %s..%s", q.Items[0].ID, q.Items[19].ID)
+	if first, last := q.Items[0].ID, q.Items[MaxItems-1].ID; first != fmt.Sprintf("q%03d", nq-1) || last != "q005" {
+		t.Errorf("newest first: %s..%s", first, last)
 	}
-	if o.Metrics.OldestQueuedS == nil || *o.Metrics.OldestQueuedS != 100*60 {
+	if o.Metrics.OldestQueuedS == nil || *o.Metrics.OldestQueuedS != 2000*60 {
 		t.Errorf("oldest_queued_s %v", o.Metrics.OldestQueuedS)
 	}
-	if len(o.Recent) != 10 || o.Recent[0].At < o.Recent[9].At {
+	if len(o.Recent) != MaxRecent || o.Recent[0].At < o.Recent[MaxRecent-1].At {
 		t.Errorf("recent %d newest-first violated", len(o.Recent))
 	}
 	b, _ := json.Marshal(o)
