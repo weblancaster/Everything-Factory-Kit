@@ -20,18 +20,19 @@ type Activity struct {
 
 // activityData is the union of payload fields activityOf reads; unknown fields are ignored.
 type activityData struct {
-	PlanID        string `json:"plan_id"`
-	TaskID        string `json:"task_id"`
-	ErrorCode     string `json:"error_code"`
-	Message       string `json:"message"`
-	EffectID      string `json:"effect_id"`
-	Kind          string `json:"kind"`
-	Reason        string `json:"reason"`
-	ReviewVerdict string `json:"review_verdict"`
-	CandidateID   string `json:"candidate_id"`
-	TargetID      string `json:"target_id"`
-	ItemID        string `json:"item_id"`
-	Error         string `json:"error"`
+	PlanID        string   `json:"plan_id"`
+	TaskID        string   `json:"task_id"`
+	ErrorCode     string   `json:"error_code"`
+	Message       string   `json:"message"`
+	EffectID      string   `json:"effect_id"`
+	Kind          string   `json:"kind"`
+	Reason        string   `json:"reason"`
+	ReviewVerdict string   `json:"review_verdict"`
+	CandidateID   string   `json:"candidate_id"`
+	TargetID      string   `json:"target_id"`
+	ItemID        string   `json:"item_id"`
+	Error         string   `json:"error"`
+	Reasons       []string `json:"reasons"`
 }
 
 func first(s ...string) string {
@@ -44,7 +45,7 @@ func first(s ...string) string {
 }
 
 // activityOf maps one event to a feed entry; ok=false for events the feed does not show
-// (claims, checkpoints, lessons, integrity noise, requeues, imports).
+// (claims, checkpoints, lessons, evals, integrity noise, requeues, imports).
 func activityOf(e eventlog.Event, title func(string) string) (Activity, bool) {
 	var d activityData
 	_ = json.Unmarshal(e.Data, &d)
@@ -58,6 +59,9 @@ func activityOf(e eventlog.Event, title func(string) string) (Activity, bool) {
 		a.Kind, a.Ref, a.Title, a.Detail = "plan", d.PlanID, d.PlanID, first(d.ReviewVerdict, d.Reason)
 	case "effect_proposed", "effect_denied", "effect_approved", "effect_executed", "effect_failed":
 		a.Kind, a.Ref, a.Title, a.Detail = "effect", d.EffectID, d.EffectID, d.Kind
+		if len(d.Reasons) > 0 { // denied/failed carry why; proposed carries the kind
+			a.Detail = d.Reasons[0]
+		}
 	case "candidate_proposed", "candidate_promoted", "candidate_rejected", "candidate_reverted", "kit_suggested":
 		a.Kind, a.Ref = "improve", first(d.CandidateID, d.ItemID)
 		a.Title, a.Detail = a.Ref, d.TargetID
