@@ -181,6 +181,17 @@ test("rows: plan has Approve+Reject, effect Approve, config Apply, killswitch Tu
   expect(improve).not.toContain("Approve");
 });
 
+test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // AC-7
+  const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
+  const row = text(html(<ItemActions ctx={ctx} item={{ id: "plan-blocked:billing", kind: "plan-blocked", title: "t" }} />));
+  expect(row).toContain("Reject");
+  expect(row).not.toContain("Approve");
+  const d = text(html(<PlanDetails show={{ ...PLAN, review: { verdict: "BLOCK", blocker_count: 1 }, blockers: [{ id: "b1", text: "No rollback", line: 4 }] }} />));
+  expect(d).toContain("Review blocked · 1 blockers");
+  expect(d).toContain("b1 (line 4): No rollback");
+  expect(text(html(<ItemActions ctx={ctx} item={{ id: "plan:billing", kind: "plan", title: "t" }} />))).toContain("Approve");
+});
+
 test("Overview wires the actions only when given a context", () => {
   const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
   expect(text(html(<OverviewView data={FULL} actions={ctx} />))).toContain("Approve");

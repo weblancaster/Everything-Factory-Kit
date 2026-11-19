@@ -11,23 +11,25 @@ export type PlanShow = {
   plan: { id: string; tasks: PlanTask[] };
   status?: string;
   review?: { verdict?: string; blocker_count?: number; note_count?: number };
+  blockers?: { id: string; text: string; line?: number }[];
 };
 
 export const MAX_REASON = 500;
 
 /** Item kinds the Needs you list can carry; only these have actions. */
-export type ActionKind = "plan" | "effect" | "config" | "killswitch" | "task";
+export type ActionKind = "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "task";
 export type ItemRef = { id: string; kind: string; title: string };
 
 export function actionKind(it: ItemRef): ActionKind | "improve" | null {
   switch (it.kind) {
-    case "plan": case "effect": case "config": case "killswitch": case "task": return it.kind;
+    case "plan": case "plan-blocked": case "effect": case "config": case "killswitch": case "task": return it.kind;
     case "improve": return "improve";
     default: return null;
   }
 }
 
 const strip = (id: string, prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : id);
+const planId = (id: string) => strip(strip(id, "plan-blocked:"), "plan:");
 
 export function normalizeError(err: unknown): ActionError {
   const e = (err ?? {}) as Record<string, unknown>;
@@ -48,7 +50,7 @@ export function approveArgv(it: ItemRef, token: string): string[] {
   }
 }
 
-export const rejectArgv = (it: ItemRef): string[] => ["plan", "reject", strip(it.id, "plan:")];
+export const rejectArgv = (it: ItemRef): string[] => ["plan", "reject", planId(it.id)];
 export const unblockArgv = (it: ItemRef): string[] => ["unblock", it.id];
 export const improveCommand = (it: ItemRef, token = "<token>") => `efk improve promote ${strip(it.id, "improve:")} --confirm ${token}`;
 
@@ -215,7 +217,7 @@ async function readPending(call: Call, factory: string): Promise<PendingRow[]> {
 }
 
 async function readDetails(call: Call, factory: string, it: ItemRef): Promise<Details> {
-  if (it.kind === "plan") return { kind: "plan", show: (await runAction(call, factory, ["plan", "show", strip(it.id, "plan:")])) as PlanShow };
+  if (it.kind === "plan" || it.kind === "plan-blocked") return { kind: "plan", show: (await runAction(call, factory, ["plan", "show", planId(it.id)])) as PlanShow };
   if (it.kind === "config") {
     const rows = await runAction(call, factory, ["config", "diff"]);
     return { kind: "config", changes: Array.isArray(rows) ? (rows as ConfigChange[]) : [] };
