@@ -69,3 +69,38 @@ func TestDomDowRule(t *testing.T) {
 		}
 	}
 }
+
+func TestNextIn(t *testing.T) {
+	la, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, c := range []struct{ expr, after, want string }{
+		{"0 9 * * 1", "2026-11-18T12:00Z", "2026-11-23T17:00Z"},
+		{"30 2 * * *", "2026-03-08T00:00Z", "2026-03-09T09:30Z"}, // 02:30 on 8 Mar does not exist
+		{"30 1 * * *", "2026-11-01T08:00Z", "2026-11-01T08:30Z"},
+		{"30 1 * * *", "2026-11-01T08:30Z", "2026-11-02T09:30Z"},
+		{"30 1 * * *", "2026-11-01T09:30Z", "2026-11-02T09:30Z"},
+	} {
+		s, err := Parse(c.expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := s.NextIn(ts(c.after), la)
+		if !ok || !got.Equal(ts(c.want)) || got.Location() != time.UTC {
+			t.Errorf("%s after %s: got %v, want %s", c.expr, c.after, got, c.want)
+		}
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	for in, want := range map[string]string{
+		"0 9 * * 1": "Every Monday at 09:00", "0 * * * *": "Every hour",
+		"30 7 * * *": "Every day at 07:30", "0 8 15 * *": "On day 15 of every month at 08:00",
+		"*/5 * * * *": "*/5 * * * *",
+	} {
+		if got := Describe(in); got != want {
+			t.Errorf("%s: got %q want %q", in, got, want)
+		}
+	}
+}
