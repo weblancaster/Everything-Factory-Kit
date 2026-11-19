@@ -1,0 +1,90 @@
+package overview
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+)
+
+// Activity is one human-readable event in the overview feed. Kind groups it for UI filters:
+// task, plan, effect, improve or factory.
+type Activity struct {
+	At     string `json:"at"`
+	Kind   string `json:"kind"`
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Ref    string `json:"ref"`
+	Detail string `json:"detail"`
+}
+
+// activityData is the union of payload fields activityOf reads; unknown fields are ignored.
+type activityData struct {
+	PlanID        string `json:"plan_id"`
+	TaskID        string `json:"task_id"`
+	ErrorCode     string `json:"error_code"`
+	Message       string `json:"message"`
+	EffectID      string `json:"effect_id"`
+	Kind          string `json:"kind"`
+	Reason        string `json:"reason"`
+	ReviewVerdict string `json:"review_verdict"`
+	CandidateID   string `json:"candidate_id"`
+	TargetID      string `json:"target_id"`
+	ItemID        string `json:"item_id"`
+	Error         string `json:"error"`
+}
+
+func first(s ...string) string {
+	for _, v := range s {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// activityOf maps one event to a feed entry; ok=false for events the feed does not show
+// (claims, checkpoints, lessons, integrity noise, requeues, imports).
+func activityOf(e eventlog.Event, title func(string) string) (Activity, bool) {
+	var d activityData
+	_ = json.Unmarshal(e.Data, &d)
+	a := Activity{At: e.TS.UTC().Format(time.RFC3339), Type: e.Type}
+	switch e.Type {
+	case "task_queued", "task_cancelled", "submitted", "verified_pass", "verified_fail",
+		"blocked", "blocked_human", "unblocked", "claim_expired":
+		a.Kind, a.Ref, a.Detail = "task", d.TaskID, first(d.ErrorCode, d.Message)
+		a.Title = title(d.TaskID)
+	case "plan_added", "plan_revised", "plan_reviewed", "plan_approved", "plan_rejected", "plan_autonomy_revoked":
+		a.Kind, a.Ref, a.Title, a.Detail = "plan", d.PlanID, d.PlanID, first(d.ReviewVerdict, d.Reason)
+	case "effect_proposed", "effect_denied", "effect_approved", "effect_executed", "effect_failed":
+		a.Kind, a.Ref, a.Title, a.Detail = "effect", d.EffectID, d.EffectID, d.Kind
+	case "candidate_proposed", "candidate_promoted", "candidate_rejected", "candidate_reverted", "kit_suggested":
+		a.Kind, a.Ref = "improve", first(d.CandidateID, d.ItemID)
+		a.Title, a.Detail = a.Ref, d.TargetID
+	case "killswitch_engaged", "killswitch_released", "config_applied", "config_reloaded", "config_reload_failed",
+		"intent_recorded", "factory_compiled", "factory_applied", "kit_installed", "kit_removed",
+		"loop_started", "loop_stopped", "schedule_fired":
+		a.Kind, a.Ref = "factory", d.ItemID
+		a.Title, a.Detail = first(d.ItemID, e.Type), first(d.Reason, d.Error)
+	default:
+		return Activity{}, false
+	}
+	if a.Title == "" {
+		a.Title = a.Ref
+	}
+	return a, true
+}
+
+// activity returns up to MaxRecent entries at or below head, newest first.
+func activity(head uint64, evs []eventlog.Event, title func(string) string) []Activity {
+	out := []Activity{}
+	for i := len(evs) - 1; i >= 0 && len(out) < MaxRecent; i-- {
+		if evs[i].Seq > head {
+			continue
+		}
+		if a, ok := activityOf(evs[i], title); ok {
+			out = append(out, a)
+		}
+	}
+	return out
+}
