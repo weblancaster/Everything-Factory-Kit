@@ -6,7 +6,7 @@ import {
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
-import { decisionKind, decisions, isTypingTarget, keepDecision, needsYouCount, nextDecision, readLastVisit, writeLastVisit } from "@/inbox";
+import { autonomyLabel, daemonState, decisionKind, decisions, isTypingTarget, keepDecision, needsYouCount, nextDecision, readLastVisit, writeLastVisit } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
 import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash } from "@/routes";
 import { ApprovalDialog, ConfirmDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
@@ -17,6 +17,11 @@ import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 export function toShellControls(c: FactoryControls | undefined): ShellControls {
   if (!c) return { daemon: "unknown", killswitch: null };
   return { daemon: c.daemon.installed ? (c.daemon.running ? "running" : "stopped") : "not_installed", killswitch: c.killswitch };
+}
+
+/** Sidebar/banner controls: payload daemon + autonomy win over `loadControls` when present (older efk falls back). */
+export function mergeControls(ov: Overview | undefined, controls: ShellControls): ShellControls {
+  return { ...controls, daemon: daemonState(ov, controls.daemon), autonomy: autonomyLabel(ov) };
 }
 
 /** Browser preview controls per state (R6). */

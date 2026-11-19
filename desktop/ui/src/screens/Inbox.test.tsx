@@ -271,3 +271,28 @@ test("no evidence / older binary: effect pane unchanged (AC-8)", () => {
   expect(loading).toBe(plain);
   expect(plain).not.toContain(">Evidence<");
 });
+
+import { AppShell } from "@/components/shell/AppShell";
+import { mergeControls } from "./LiveInbox";
+const shell = (controls: ShellControls) => html(<AppShell factories={[]} current="efk" views={[]} view="inbox" controls={controls}><p /></AppShell>);
+const status = (out: string) => out.match(/aria-label="Factory status"[\s\S]*?<\/section>/)![0];
+test("sidebar autonomy row and payload daemon (AC-10, AC-11, AC-12)", () => {
+  const full = mergeControls(FULL, { daemon: "stopped", killswitch: false });
+  expect(full).toEqual({ daemon: "running", killswitch: false, autonomy: "1 plan auto" });
+  expect(status(shell(full))).toMatch(/Autonomy[\s\S]*?1 plan auto/);
+  expect(status(shell(mergeControls({ ...FULL, autonomy: { plans: [] } }, p.controls)))).toMatch(/Autonomy[\s\S]*?>Off</);
+  const legacy = mergeControls(LEGACY, { daemon: "stopped", killswitch: false });
+  expect(legacy.daemon).toBe("stopped");
+  expect(status(shell(legacy))).not.toContain("Autonomy");
+  const unk = mergeControls({ ...CLEAR, daemon: { ...CLEAR.daemon, running: null } }, { daemon: "running", killswitch: false });
+  expect(unk.daemon).toBe("unknown");
+  expect(status(shell(unk))).toMatch(/Daemon[\s\S]*?>Unknown</);
+  const inbox = html(<InboxView {...p} data={CLEAR} controls={unk} />);
+  expect(inbox).not.toContain("Daemon is not");
+  expect(inbox).not.toContain("Stopped");
+});
+import { previewProps } from "./OverviewScreen";
+test("preview states dunknown and legacy", () => {
+  expect((previewProps("dunknown") as { data: typeof FULL }).data.daemon.running).toBe(null);
+  expect((previewProps("legacy") as { data: typeof FULL }).data).toBe(LEGACY);
+});
