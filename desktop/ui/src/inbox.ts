@@ -1,7 +1,8 @@
 // Pure Inbox model. Every number is read from the overview payload; nothing is recounted (I-1).
 import type { BadgeTone } from "@/components/ds/Badge";
 import { actionKind } from "@/actions";
-import type { Overview, OverviewItem } from "@/overview";
+import type { Overview, OverviewItem, StageId } from "@/overview";
+import { ago } from "@/time";
 
 export type DecisionKind = "task" | "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "improve";
 
@@ -42,4 +43,19 @@ export function nextDecision(items: OverviewItem[], selected: string | null, key
 export function isTypingTarget(el: { tagName?: string; isContentEditable?: boolean } | null): boolean {
   if (!el) return false;
   return el.isContentEditable === true || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName ?? "");
+}
+
+/** Small stage-strip hint, only when the payload carries the number behind it. */
+export function stageHint(ov: Overview, id: StageId): { text: string; warn: boolean } | null {
+  const count = ov.stages.find((s) => s.id === id)?.count ?? 0;
+  if (id === "verifying") {
+    const r = ov.off_path.find((b) => b.id === "retrying")?.count ?? 0;
+    return r > 0 ? { text: `${r} retrying`, warn: true } : null;
+  }
+  if (id === "queued" && ov.metrics.oldest_queued_s != null && count > 0) {
+    const since = new Date(Date.parse(ov.generated_at) - ov.metrics.oldest_queued_s * 1000).toISOString();
+    return { text: `oldest ${ago(since, ov.generated_at)}`, warn: false };
+  }
+  if (id === "passed" && count > 0) return { text: "awaiting you", warn: false };
+  return null;
 }

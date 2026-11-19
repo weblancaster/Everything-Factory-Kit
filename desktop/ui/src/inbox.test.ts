@@ -42,3 +42,19 @@ test("typing targets", () => {
   expect(isTypingTarget({ tagName: "BUTTON" })).toBe(false);
   expect(isTypingTarget(null)).toBe(false);
 });
+
+import { stageHint } from "./inbox";
+test("stage hints only when the payload supports them (AC-6)", () => {
+  const ov = structuredClone(FULL);
+  ov.off_path.find((b) => b.id === "retrying")!.count = 1;
+  expect(stageHint(ov, "verifying")).toEqual({ text: "1 retrying", warn: true });
+  ov.off_path.find((b) => b.id === "retrying")!.count = 0;
+  expect(stageHint(ov, "verifying")).toBe(null);
+  ov.metrics.oldest_queued_s = 1320;
+  expect(stageHint(ov, "queued")!.text).toBe("oldest 22 min ago");
+  ov.metrics.oldest_queued_s = null;
+  expect(stageHint(ov, "queued")).toBe(null);
+  expect(stageHint(ov, "passed")).toEqual({ text: "awaiting you", warn: false });
+  expect(stageHint(EMPTY, "passed")).toBe(null);
+  expect(stageHint(ov, "building")).toBe(null);
+});
