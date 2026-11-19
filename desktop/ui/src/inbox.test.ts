@@ -58,3 +58,39 @@ test("stage hints only when the payload supports them (AC-6)", () => {
   expect(stageHint(EMPTY, "passed")).toBe(null);
   expect(stageHint(ov, "building")).toBe(null);
 });
+
+import { filterActivity, firstRun, groupByDay, isUnseen, readLastVisit, writeLastVisit } from "./inbox";
+import { CLEAR } from "./screens/overview.fixtures";
+test("filters by status (AC-13)", () => {
+  expect(filterActivity(FULL.recent, "All").length).toBe(FULL.recent.length);
+  expect(filterActivity(FULL.recent, "Released").every((r) => r.status === "released")).toBe(true);
+  expect(filterActivity(FULL.recent, "Failed").map((r) => r.status).sort()).toEqual(["blocked_human", "verified_fail"]);
+  expect(filterActivity(FULL.recent, "In progress").map((r) => r.status)).toEqual(["verified_pass", "submitted", "claimed", "queued"]);
+});
+test("groups by local day (AC-12)", () => {
+  const now = new Date("2026-11-18T18:00:00Z"); // 10:00 PST
+  const rows = [
+    { ...FULL.recent[0], at: "2026-11-18T17:00:00Z" },
+    { ...FULL.recent[1], at: "2026-11-18T07:30:00Z" }, // 23:30 PST 17 Nov → Yesterday
+    { ...FULL.recent[2], at: "2026-11-16T20:00:00Z" },
+  ];
+  expect(groupByDay(rows, now).map((g) => g.label)).toEqual(["Today", "Yesterday", "Mon 16 Nov"]);
+});
+test("unseen + last visit store (AC-14)", () => {
+  const m = new Map<string, string>();
+  const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  expect(readLastVisit("f", store)).toBe(null);
+  writeLastVisit("f", "2026-11-17T23:30:00Z", store);
+  const lv = readLastVisit("f", store);
+  expect(isUnseen({ ...FULL.recent[0], at: "2026-11-17T23:47:00Z" }, lv)).toBe(true);
+  expect(isUnseen({ ...FULL.recent[0], at: "2026-11-17T23:00:00Z" }, lv)).toBe(false);
+  expect(isUnseen(FULL.recent[0], null)).toBe(false);
+  const boom = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); } };
+  expect(readLastVisit("f", boom)).toBe(null);
+  expect(() => writeLastVisit("f", "x", boom)).not.toThrow();
+});
+test("first run = all stages zero and no activity (R1)", () => {
+  expect(firstRun(EMPTY)).toBe(true);
+  expect(firstRun(CLEAR)).toBe(false);
+  expect(firstRun(FULL)).toBe(false);
+});

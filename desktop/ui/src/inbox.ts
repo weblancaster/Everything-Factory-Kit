@@ -1,7 +1,7 @@
 // Pure Inbox model. Every number is read from the overview payload; nothing is recounted (I-1).
 import type { BadgeTone } from "@/components/ds/Badge";
 import { actionKind } from "@/actions";
-import type { Overview, OverviewItem, StageId } from "@/overview";
+import type { Overview, OverviewItem, OverviewRecent, StageId } from "@/overview";
 import { ago } from "@/time";
 
 export type DecisionKind = "task" | "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "improve";
@@ -59,3 +59,46 @@ export function stageHint(ov: Overview, id: StageId): { text: string; warn: bool
   if (id === "passed" && count > 0) return { text: "awaiting you", warn: false };
   return null;
 }
+
+/** New factory: nothing in any stage and no activity yet. */
+export const firstRun = (ov: Overview): boolean => ov.stages.every((s) => s.count === 0) && ov.recent.length === 0;
+
+export const ACTIVITY_FILTERS = ["All", "Released", "Failed", "In progress"] as const;
+export type ActivityFilter = (typeof ACTIVITY_FILTERS)[number];
+const FILTER_STATUSES: Record<Exclude<ActivityFilter, "All">, string[]> = {
+  Released: ["released"],
+  Failed: ["verified_fail", "blocked", "blocked_human"],
+  "In progress": ["queued", "claimed", "submitted", "verified_pass"],
+};
+export function filterActivity(rows: OverviewRecent[], f: ActivityFilter): OverviewRecent[] {
+  return f === "All" ? rows : rows.filter((r) => FILTER_STATUSES[f].includes(r.status));
+}
+
+/** Local-day groups in payload order. Labels: Today, Yesterday, else e.g. "Mon 16 Nov". */
+export function groupByDay(rows: OverviewRecent[], now: Date): { label: string; rows: OverviewRecent[] }[] {
+  const key = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  const today = key(now);
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  const yesterday = key(y);
+  const out: { label: string; rows: OverviewRecent[] }[] = [];
+  for (const r of rows) {
+    const d = new Date(r.at);
+    const k = key(d);
+    const label = k === today ? "Today" : k === yesterday ? "Yesterday" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+    const last = out[out.length - 1];
+    if (last && last.label === label) last.rows.push(r);
+    else out.push({ label, rows: [r] });
+  }
+  return out;
+}
+
+export const LAST_VISIT_KEY = (factory: string) => `efk.desktop.lastVisit.${factory}`;
+type Store = Pick<Storage, "getItem" | "setItem">;
+export function readLastVisit(factory: string, store: Store | null): string | null {
+  try { return store?.getItem(LAST_VISIT_KEY(factory)) ?? null; } catch { return null; }
+}
+export function writeLastVisit(factory: string, at: string, store: Store | null): void {
+  try { store?.setItem(LAST_VISIT_KEY(factory), at); } catch { /* private mode: unseen dots just won't persist */ }
+}
+export const isUnseen = (r: OverviewRecent, lastVisit: string | null): boolean => lastVisit !== null && Date.parse(r.at) > Date.parse(lastVisit);
