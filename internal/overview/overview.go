@@ -108,6 +108,7 @@ type Older struct {
 }
 
 // Autonomy lists approved plans that release on their own (Board.Plans[id].Autonomous), sorted.
+// Status must be approved: an imported plan_rejected after an autonomous approve keeps the flag.
 type Autonomy struct {
 	Plans []string `json:"plans"`
 }
@@ -484,7 +485,7 @@ func Build(in Input) Overview {
 	ov.Activity = activity(b.HeadSeq, in.Events, title)
 	ov.Autonomy.Plans = []string{}
 	for id, pl := range b.Plans {
-		if pl != nil && pl.Autonomous {
+		if pl != nil && pl.Autonomous && pl.Status == "approved" {
 			ov.Autonomy.Plans = append(ov.Autonomy.Plans, id)
 		}
 	}
