@@ -252,6 +252,7 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["requeue"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["cancel"], ids: 1, flags: &[("--expect-status", Val::Status, false)], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["release"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["diagnostics"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["task", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["task", "log"], ids: 1, flags: &[("--run", Val::Id, false)], approval: false, id_prefix: None, stdin: false },
     // Daemon and worker controls. `--efk-bin` (install) and `--effective` (config show) are added in Rust.
@@ -601,6 +602,26 @@ fn run_with_mapping(runner: Arc<dyn CommandRunner>, spec: &CommandSpec, env: &Ha
     Err(ApiError::new("COMMAND_FAILED", stderr_tail(&out.stderr)))
 }
 
+/// `efk diagnostics` exits 1 when a check fails but still prints its JSON: accept exit 0 or 1 when
+/// stdout is the diagnostics payload; anything else takes the usual error mapping.
+pub fn run_diagnostics(runner: Arc<dyn CommandRunner>, spec: &CommandSpec, env: &HashMap<String, String>) -> Result<Value, ApiError> {
+    let out = runner.run(spec, env).map_err(|err| ApiError::new("COMMAND_FAILED", err))?;
+    if out.status == 0 || out.status == 1 {
+        if let Ok(v) = serde_json::from_str::<Value>(&out.stdout) {
+            if v.get("checks").is_some_and(Value::is_array) {
+                return Ok(v);
+            }
+        }
+        if out.status == 0 {
+            return Err(ApiError::new("PARSE_FAILED", "Failed to parse JSON output"));
+        }
+    }
+    if let Some(err) = parse_cli_error(&out.stderr) {
+        return Err(err);
+    }
+    Err(ApiError::new("COMMAND_FAILED", stderr_tail(&out.stderr)))
+}
+
 fn parse_json_stdout(stdout: &str) -> Result<Value, ApiError> {
     serde_json::from_str::<Value>(stdout).map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse JSON output"))
 }
@@ -733,6 +754,9 @@ mod app_commands {
             let installed = check_installed_exists()?;
             let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
             let spec = build_action(&installed, &row.root, &argv, stdin.as_deref())?;
+            if argv.first().map(String::as_str) == Some("diagnostics") {
+                return run_diagnostics(runner, &spec, &env);
+            }
             let out = run_with_mapping(runner, &spec, &env)?;
             parse_action_output(&argv, &out.stdout)
         })
@@ -1533,5 +1557,35 @@ mod tests {
         assert_eq!(routine, ["list", "show", "preview", "add", "edit", "approve", "resume", "pause"]);
         let approvals: Vec<_> = ACTIONS.iter().filter(|a| a.words[0] == "routine" && a.approval).map(|a| a.words[1]).collect();
         assert_eq!(approvals, ["approve", "resume"]);
+    }
+
+    fn diag_out(status: i32, stdout: &str, stderr: &str) -> Result<CommandOutput, String> {
+        Ok(CommandOutput { status, stdout: stdout.to_string(), stderr: stderr.to_string() })
+    }
+
+    #[test]
+    fn ac6_diagnostics_is_a_read_only_action_with_no_args() {
+        let spec = build_action(Path::new("/bin/efk"), "/r", &["diagnostics".to_string()], None).expect("diagnostics");
+        assert_eq!(spec.argv, ["/bin/efk", "diagnostics", "--dir", "/r/.factory"]);
+        assert!(build_action(Path::new("/bin/efk"), "/r", &["diagnostics".to_string(), "x".to_string()], None).is_err());
+        let a = ACTIONS.iter().find(|a| a.words == ["diagnostics"]).expect("spec");
+        assert!(!a.approval);
+    }
+
+    #[test]
+    fn ac6_diagnostics_exit_codes() {
+        let spec = CommandSpec { argv: vec!["efk".into()], cwd: None, stdin: None };
+        let env = HashMap::new();
+        let good = r#"{"status":"fail","checks":[{"id":"gh","status":"fail","detail":"d","fix":"f"}]}"#;
+        let run = |out| {
+            let r = Arc::new(FakeRunner::default());
+            r.push(out);
+            run_diagnostics(r, &spec, &env)
+        };
+        assert_eq!(run(diag_out(0, good, "")).expect("exit 0")["status"], "fail");
+        assert_eq!(run(diag_out(1, good, "")).expect("exit 1")["checks"][0]["id"], "gh");
+        assert!(run(diag_out(1, "not json", "boom")).is_err());
+        assert!(run(diag_out(1, "{}", "boom")).is_err());
+        assert_eq!(run(diag_out(2, good, "boom")).expect_err("exit 2").code, "COMMAND_FAILED");
     }
 }
