@@ -27,8 +27,9 @@ const (
 
 // Pending is one `efk pending` entry (self-approved effects already excluded by the caller).
 type Pending struct {
-	ID   string // plan:<id>, effect:<id>, improve:<id>, config, killswitch, task:<id>
-	What string
+	ID       string // plan:<id>, effect:<id>, improve:<id>, config, killswitch, task:<id>
+	What     string
+	Blockers int // review blocker_count (plan-blocked only)
 }
 
 // Daemon is the installed state of the daemon service for the factory's repo.
@@ -54,6 +55,8 @@ type Item struct {
 	Title  string  `json:"title"`
 	Status string  `json:"status"`
 	Since  *string `json:"since"`
+	// Blockers is the review blocker count (plan-blocked items only).
+	Blockers int `json:"blockers,omitempty"`
 }
 
 type Bucket struct {
@@ -435,6 +438,9 @@ func Build(in Input) Overview {
 			continue // task:<id> is taken from the board; unknown ids are not ours to show
 		}
 		it := Item{ID: p.ID, Kind: kind, Title: p.What, Status: "pending"}
+		if kind == "plan-blocked" {
+			it.Blockers = p.Blockers
+		}
 		var at time.Time
 		var has bool
 		switch kind {
