@@ -131,18 +131,21 @@ export function DaemonStatusButton({ ctx, controls, loading, error, defaultOpen 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (root.current && !root.current.contains(e.target as Node)) setOpen(false); };
+    // Escape is listened for on the document: WebKit (Tauri on macOS) does not focus a button on click,
+    // so a key handler on the wrapper never sees the key.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || (e.target as HTMLElement | null)?.closest?.("dialog")) return;
+      setOpen(false);
+      btn.current?.focus();
+    };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
   }, [open]);
   return (
     <div
       ref={root}
       className="relative"
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || !open || (e.target as HTMLElement).closest("dialog")) return;
-        setOpen(false);
-        btn.current?.focus();
-      }}
     >
       <button
         ref={btn}
