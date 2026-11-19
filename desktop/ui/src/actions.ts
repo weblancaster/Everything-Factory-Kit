@@ -111,7 +111,29 @@ const TASK_ACTION_FROM: Record<TaskAction, string[]> = {
 export const taskActionsFor = (status: string): TaskAction[] =>
   (["requeue", "unblock", "release", "cancel"] as const).filter((a) => TASK_ACTION_FROM[a].includes(status));
 
-export type TaskRun = { run_id: string; started_at: string; outcome: string; gate_cached?: Record<string, string> | null };
+export type TaskRun = {
+  run_id: string;
+  started_at: string;
+  outcome: string;
+  gate_cached?: Record<string, string> | null;
+  model?: string;
+  model_source?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cost_usd?: number | null;
+  price_table?: string;
+  usage_source?: string;
+};
+
+/** Run-row usage suffix: priced, unpriceable (tokens, no cost) or no usage (none / absent). */
+export function runUsageText(r: TaskRun): string {
+  if (r.usage_source === undefined || r.usage_source === "none") return "usage unknown";
+  const tokens = `${(r.input_tokens ?? 0).toLocaleString("en-US")} in / ${(r.output_tokens ?? 0).toLocaleString("en-US")} out tokens`;
+  if (typeof r.cost_usd === "number") return `${tokens} · $${r.cost_usd.toFixed(6)} est.`;
+  return `${tokens} · cost unavailable`;
+}
 export type TaskShow = { id: string; status: string; attempt: number; last_error: string; runs: TaskRun[] };
 export type TaskLog = { run_id: string; worker_log: string; result: unknown; truncated: boolean };
 

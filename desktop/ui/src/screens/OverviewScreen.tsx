@@ -92,7 +92,7 @@ export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: Factory
 type ShellKind = "inbox" | "activity" | "health" | "pipeline" | "routines";
 
 /** Centre + aside for one factory view; shared by the live screen and the browser preview. */
-function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, controls, inbox, details, actions, onRetry, onDaemon, onTurnOffKillswitch, call }: {
+function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, stale, staleMinutes, controls, inbox, details, actions, onRetry, onDaemon, onTurnOffKillswitch, call }: {
   call?: Invoke;
   kind: Exclude<ShellKind, "pipeline" | "routines">;
   factoryId: string;
@@ -100,6 +100,8 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
   data?: Overview;
   error?: OverviewError | null;
   loading?: boolean;
+  stale?: boolean;
+  staleMinutes?: number;
   controls: ShellControls;
   inbox: { selected: string | null; select: (id: string) => void; lastVisit: string | null; item: OverviewItem | null };
   details: DecisionDetails;
@@ -109,7 +111,7 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
   onTurnOffKillswitch?: () => void;
 }) {
   const now = new Date();
-  if (kind === "health") return { main: <HealthView data={data} error={error} loading={loading} onRetry={onRetry} call={call} factory={factoryId} />, aside: null };
+  if (kind === "health") return { main: <HealthView data={data} error={error} loading={loading} stale={stale} staleMinutes={staleMinutes} onRetry={onRetry} call={call} factory={factoryId} />, aside: null };
   if (kind === "activity") return { main: <ActivityView data={data} lastVisit={inbox.lastVisit} now={now} />, aside: null };
   return {
     main: (
@@ -149,7 +151,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
-    loading: q.isPending, controls, inbox, details, actions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), call: ctx.call,
+    loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), call: ctx.call,
   });
   return (
     <>
@@ -184,7 +186,7 @@ function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "
     return <AppShell factories={factories} current={id} views={views} view="pipeline" controls={controls}><BoardView nav={nav} stage={stage} onBack={() => go("#inbox")} data={previewData(state)} /></AppShell>;
   }
   const body = FactoryBody({
-    kind, factoryId: id, factoryName: factoryName(rows[0]), data, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props,
+    kind, factoryId: id, factoryName: factoryName(rows[0]), data, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,
     controls, inbox, details: previewDetails(inbox.item), actions: { busy: false }, onRetry: () => undefined,
   });
   return <AppShell factories={factories} current={id} views={views} view={kind} controls={controls} aside={body.aside}>{body.main}</AppShell>;
