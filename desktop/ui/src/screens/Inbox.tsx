@@ -163,7 +163,7 @@ export function InboxView(p: InboxViewProps) {
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {hasDecisions ? <NeedsYou data={data} selected={p.selected} onSelect={p.onSelect} /> : first ? null : <AllClear />}
-      <ActivityList recent={data.recent} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} />
+      <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} />
     </>
   );
 }

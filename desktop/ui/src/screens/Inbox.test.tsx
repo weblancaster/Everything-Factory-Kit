@@ -2,7 +2,7 @@ process.env.TZ = "America/Los_Angeles";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { InboxView } from "./Inbox";
-import { CLEAR, EMPTY, FULL } from "./overview.fixtures";
+import { CLEAR, EMPTY, FULL, LEGACY } from "./overview.fixtures";
 
 const now = new Date("2026-11-17T23:55:00Z");
 const p = { factoryId: "efk", factoryName: "F", controls: { daemon: "running" as const, killswitch: false }, selected: null, onSelect: () => {}, lastVisit: null, now };
@@ -57,7 +57,11 @@ test("banners (AC-11)", () => {
   expect(html(<InboxView {...p} data={FULL} />)).not.toContain("Daemon is not");
 });
 test("unseen rows are labelled New (AC-14)", () => {
-  const out = html(<InboxView {...p} data={FULL} lastVisit="2026-11-17T23:35:00Z" />);
+  const feed = html(<InboxView {...p} data={FULL} lastVisit="2026-11-17T23:35:00Z" />);
+  const fn = FULL.activity!.filter((r) => r.at > "2026-11-17T23:35:00Z").length;
+  expect(feed.match(/>New</g)?.length).toBe(fn);
+  expect(feed).toContain(`${fn} new since your last visit`);
+  const out = html(<InboxView {...p} data={LEGACY} lastVisit="2026-11-17T23:35:00Z" />);
   const n = FULL.recent.filter((r) => r.at > "2026-11-17T23:35:00Z").length;
   expect(out.match(/>New</g)?.length).toBe(n);
   expect(out).toContain(`${n} new since your last visit`);
@@ -168,14 +172,36 @@ test("aside picks exactly one pane (R1)", () => {
 
 import { ActivityView } from "./Activity";
 test("inbox caps activity at 12 rows with View all; Activity view shows every row (T12b)", () => {
-  const many = structuredClone(FULL);
+  const many = structuredClone(LEGACY);
   many.recent = Array.from({ length: 20 }, (_, i) => ({ ...FULL.recent[0], id: `t${i}` }));
   const inbox = html(<InboxView {...p} data={many} activityHref="#f/efk/activity" />);
   expect(inbox.match(/data-activity-row/g)?.length).toBe(12);
   expect(inbox).toContain('href="#f/efk/activity"');
   expect(inbox).toContain(">View all<");
   expect(html(<ActivityView data={many} lastVisit={null} now={now} />).match(/data-activity-row/g)?.length).toBe(20);
-  expect(html(<ActivityView data={FULL} lastVisit={null} now={now} />).match(/data-activity-row/g)?.length).toBe(FULL.recent.length);
+  expect(html(<ActivityView data={LEGACY} lastVisit={null} now={now} />).match(/data-activity-row/g)?.length).toBe(LEGACY.recent.length);
+  expect(html(<ActivityView data={FULL} lastVisit={null} now={now} />).match(/data-activity-row/g)?.length).toBe(FULL.activity!.length);
+});
+
+const tabs = (out: string) => [...out.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1]);
+test("feed: six kind chips, labelled rows, Auto-releases on autonomous plans (AC-1, AC-3, AC-4, AC-9)", () => {
+  const out = html(<InboxView {...p} data={FULL} />);
+  expect(tabs(out)).toEqual(["All", "Tasks", "Releases", "Plans", "Effects", "Factory"]);
+  expect(out).toContain("Released · Merge PR #341");
+  expect(out).toContain("eff-8 · git.merge_pr");
+  expect(out).toContain("Plan approved · EFK self-improvement");
+  expect(out.match(/>Auto-releases</g)?.length).toBe(1);
+  expect(out).toContain(`Last ${FULL.activity!.length} events`);
+  const off = html(<InboxView {...p} data={{ ...FULL, autonomy: { plans: [] } }} />);
+  expect(off).not.toContain("Auto-releases");
+  const legacy = html(<InboxView {...p} data={LEGACY} />);
+  expect(tabs(legacy)).toEqual(["All", "Released", "Failed", "In progress"]);
+  expect(legacy).toContain(`Last ${LEGACY.recent.length} status changes`);
+  expect(legacy).not.toContain("Auto-releases");
+});
+test("activity view subtitle follows the data source", () => {
+  expect(html(<ActivityView data={FULL} lastVisit={null} now={now} />)).toContain("Everything the factory did, newest first");
+  expect(html(<ActivityView data={LEGACY} lastVisit={null} now={now} />)).toContain("Task status changes, newest first");
 });
 
 import { previewControls, shellViews, toShellControls } from "./LiveInbox";
