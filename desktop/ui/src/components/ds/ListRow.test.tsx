@@ -11,3 +11,8 @@ test("overflow: title and subtitle ellipsis + title attr", () => {
   const out = html(<ListRow title={LONG} subtitle={LONG} />);
   expect(out.match(new RegExp(`title="${LONG}" class="truncate`, "g"))?.length).toBe(2);
 });
+test("onClick: media + text in one button, trailing outside it", () => {
+  const out = html(<ListRow title="T" subtitle="S" onClick={() => {}} trailing={<b>t</b>} />);
+  expect(out).toMatch(/<button type="button" data-row-button[^>]*>[\s\S]*>T<[\s\S]*<\/button><span[^>]*><b>t<\/b>/);
+  expect(html(<ListRow title="T" />)).not.toContain("<button");
+});

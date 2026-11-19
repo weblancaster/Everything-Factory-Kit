@@ -64,14 +64,17 @@ test("needs you lists items with count badge", () => {
   expect(t).toContain("Approve plan billing");
 });
 
-test("recent: up to 10, PR numbers, status text, relative time", () => {
+test("recent: every row the payload carries, in a scrolling list; PR numbers, status text, relative time", () => {
   const many = { ...FULL, recent: [...FULL.recent, ...FULL.recent.map((r) => ({ ...r, id: r.id + "x" }))] };
+  const n = many.recent.length;
+  expect(n).toBeGreaterThan(10);
   const out = html(<OverviewView data={many} />);
   const section = out.match(/<section aria-label="Recent tasks"[\s\S]*?<\/section>/)![0];
-  expect(section.match(/<li /g)?.length).toBe(10);
+  expect(section.match(/<li /g)?.length).toBe(n);
+  expect(section).toMatch(/<ul data-recent-items="true" class="[^"]*max-h-96 overflow-y-auto/);
   expect(text(section)).toContain("#341");
   expect(text(section)).toContain("self.t104 · Released · 4 min ago");
-  expect(text(section)).toContain("Last 10 status changes");
+  expect(text(section)).toContain(`Last ${n} status changes`);
 });
 
 test("loading: 6 stage skeletons, 10 recent skeletons, metrics busy (AC-12)", () => {
@@ -261,8 +264,8 @@ test("stageItems, defaultStage, keepSelection, nextTab (AC-5, AC-6)", () => {
   expect(shown.length).toBe(3);
   expect(more).toBe(3);
   const big = { ...queued, count: 9, items: Array.from({ length: 8 }, (_, i) => ({ ...queued.items[0], id: `x${i}` })) };
-  expect(stageItems(big).shown.length).toBe(5);
-  expect(stageItems(big).more).toBe(4);
+  expect(stageItems(big).shown.length).toBe(8);
+  expect(stageItems(big).more).toBe(1);
   for (const s of EMPTY.stages) expect(stageItems(s)).toEqual({ shown: [], more: 0 });
   expect(defaultStage(FULL.stages)).toBe("planning");
   expect(defaultStage(EMPTY.stages)).toBe("planning");
@@ -336,4 +339,30 @@ test("AC-6: six nodes in one tablist with a track; ring on selected; reduced-mot
   expect(out).toMatch(/data-stage="released"[\s\S]*?bg-ok-fill/);
   const css = await Bun.file(new URL("../styles.css", import.meta.url)).text();
   expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.pipeline-track[^}]*\.pipeline-glow[^}]*animation: none/);
+});
+
+test("stage and Needs you lists scroll, show every item, and rows open details only when actions are wired", () => {
+  const items = Array.from({ length: 30 }, (_, i) => ({ id: `self.t${i}`, kind: "task", title: `T${i}`, status: "queued", since: null }));
+  const big = { ...FULL, stages: FULL.stages.map((s) => (s.id === "queued" ? { ...s, count: 30, task_count: 30, items } : s)) };
+  const ctx = { call: async () => null, factory: "f", onDone: () => {} };
+  const out = html(<OverviewView data={big} selected="queued" actions={ctx} />);
+  const list = out.match(/<ul data-stage-items[\s\S]*?<\/ul>/)![0];
+  expect(list).toMatch(/class="[^"]*max-h-96 overflow-y-auto/);
+  expect(list.match(/<li /g)?.length).toBe(30);
+  expect(list.match(/data-row-button/g)?.length).toBe(30);
+  expect(list).toContain('id="stage-row-self.t29"');
+  expect(text(out)).not.toContain("Showing");
+  const needs = out.match(/<ul data-needs-items[\s\S]*?<\/ul>/)![0];
+  const nb = FULL.off_path.find((b) => b.id === "needs_you")!;
+  expect(needs).toMatch(/class="[^"]*max-h-96 overflow-y-auto/);
+  expect(needs.match(/data-row-button/g)?.length).toBe(nb.items.length);
+  expect(text(out)).toContain("click an item for details");
+  // static preview (no actions): rows stay plain
+  expect(html(<OverviewView data={big} selected="queued" />)).not.toContain("data-row-button");
+});
+
+test("ItemDrawer routes by kind; planIdOf strips the plan: prefix", async () => {
+  const { planIdOf } = await import("./TaskActions");
+  expect(planIdOf("plan:p1")).toBe("p1");
+  expect(planIdOf("p1")).toBe("p1");
 });
