@@ -92,7 +92,8 @@ export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: Factory
 type ShellKind = "inbox" | "activity" | "health" | "pipeline" | "routines";
 
 /** Centre + aside for one factory view; shared by the live screen and the browser preview. */
-function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, controls, inbox, details, actions, onRetry, onDaemon, onTurnOffKillswitch }: {
+function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, controls, inbox, details, actions, onRetry, onDaemon, onTurnOffKillswitch, call }: {
+  call?: Invoke;
   kind: Exclude<ShellKind, "pipeline" | "routines">;
   factoryId: string;
   factoryName: string;
@@ -108,7 +109,7 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
   onTurnOffKillswitch?: () => void;
 }) {
   const now = new Date();
-  if (kind === "health") return { main: <HealthView data={data} error={error} loading={loading} onRetry={onRetry} />, aside: null };
+  if (kind === "health") return { main: <HealthView data={data} error={error} loading={loading} onRetry={onRetry} call={call} factory={factoryId} />, aside: null };
   if (kind === "activity") return { main: <ActivityView data={data} lastVisit={inbox.lastVisit} now={now} />, aside: null };
   return {
     main: (
@@ -148,7 +149,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
-    loading: q.isPending, controls, inbox, details, actions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true),
+    loading: q.isPending, controls, inbox, details, actions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), call: ctx.call,
   });
   return (
     <>
