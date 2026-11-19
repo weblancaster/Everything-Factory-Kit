@@ -16,6 +16,18 @@ export type OverviewItem = {
   status: string;
   since: string | null;
   blockers?: number; // plan-blocked only: review blocker count
+  /** Release checklist on passed-stage tasks; null elsewhere; absent from older binaries. */
+  evidence?: OverviewEvidence | null;
+};
+
+/** Merge evidence recorded at gate pass (checked against the local origin/<base>, no fetch). */
+export type OverviewEvidence = {
+  gates_passed: boolean;
+  merges_clean: boolean | null; // null = not checked
+  overlaps: string[]; // other passed tasks touching the same files
+  base: string | null;
+  head_sha: string;
+  checked_at: string | null;
 };
 
 export type OverviewBucket<Id extends string = StageId | OffPathId> = {

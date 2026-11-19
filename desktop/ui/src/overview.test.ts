@@ -71,6 +71,16 @@ test("malformed payload is rejected as PARSE_FAILED", async () => {
   };
   expect(isOverview(withActivity)).toBe(true);
   expect(isOverview({ ...payload, activity: [] })).toBe(true);
+  // AC-9 (S3): passed items with release evidence still parse.
+  const withEvidence: Overview = {
+    ...payload,
+    stages: payload.stages.map((s) => ({
+      ...s,
+      items: [{ id: "t1", kind: "task", title: "t1", status: "verified_pass", since: null,
+        evidence: { gates_passed: true, merges_clean: false, overlaps: ["t2"], base: "main", head_sha: "abc", checked_at: "2026-11-17T23:50:00Z" } }],
+    })),
+  };
+  expect(isOverview(withEvidence)).toBe(true);
   const err = await getOverview("f1", async () => ({ v: 1 })).catch((e) => e);
   expect(err.code).toBe("PARSE_FAILED");
 });

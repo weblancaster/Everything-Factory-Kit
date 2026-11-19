@@ -495,3 +495,53 @@ func TestPlanBlockedBlockers(t *testing.T) {
 		t.Fatalf("items %v", got)
 	}
 }
+
+// AC-7: passed items carry evidence from the stored merge check; overlaps are passed tasks only;
+// Build gets no git access (Input has none) and still returns the full result.
+func TestReleaseEvidence(t *testing.T) {
+	f := newFx(t)
+	yes, no := true, false
+	pass := func(id string, clean *bool, files ...string) {
+		f.queue(ago(time.Hour), id, "")
+		f.claim(ago(time.Hour), id)
+		f.submit(ago(time.Hour), id)
+		f.emit(ago(time.Hour), "verified_pass", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id}, VerifiedSHA: "sha-" + id,
+			MergeBase: "main", MergeClean: clean, ChangedFiles: files, MergeCheckedAt: "2026-11-17T11:00:00Z"})
+	}
+	pass("a", &yes, "x.go", "y.go")
+	pass("b", &no, "y.go")
+	pass("c", &yes, "z.go")
+	f.queue(ago(time.Hour), "d", "")
+	f.claim(ago(time.Hour), "d")
+	f.submit(ago(time.Hour), "d")
+	f.pass(ago(time.Hour), "d") // old-format verified_pass: no merge fields
+	f.queue(ago(time.Hour), "q", "")
+	o := f.build()
+	got := map[string]*Evidence{}
+	for _, it := range stage(o, "passed").Items {
+		got[it.ID] = it.Evidence
+	}
+	if e := got["a"]; e == nil || !e.GatesPassed || e.MergesClean == nil || !*e.MergesClean || *e.Base != "main" || e.HeadSHA != "sha-a" || *e.CheckedAt == "" || strings.Join(e.Overlaps, ",") != "b" {
+		t.Fatalf("a %+v", e)
+	}
+	if e := got["b"]; e == nil || *e.MergesClean || strings.Join(e.Overlaps, ",") != "a" {
+		t.Fatalf("b %+v", e)
+	}
+	if e := got["c"]; len(e.Overlaps) != 0 {
+		t.Fatalf("c %+v", e)
+	}
+	if e := got["d"]; e == nil || e.MergesClean != nil || e.Base != nil || e.CheckedAt != nil || e.HeadSHA != "abc" {
+		t.Fatalf("d %+v", e)
+	}
+	raw, _ := json.Marshal(o)
+	if !strings.Contains(string(raw), `"id":"d","kind":"task","title":"d","status":"verified_pass","since":"`) ||
+		!strings.Contains(string(raw), `"evidence":{"gates_passed":true,"merges_clean":null,"overlaps":[],"base":null,"head_sha":"abc","checked_at":null}`) {
+		t.Fatalf("json %s", raw)
+	}
+	if it := stage(o, "queued").Items[0]; it.Evidence != nil {
+		t.Fatalf("queued item has evidence %+v", it)
+	}
+	if b, _ := json.Marshal(stage(o, "queued").Items[0]); !strings.Contains(string(b), `"evidence":null`) {
+		t.Fatal(string(b))
+	}
+}
