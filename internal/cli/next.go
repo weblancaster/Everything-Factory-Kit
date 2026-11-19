@@ -28,6 +28,9 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
+// nextFreeMB is the free-space probe (a test seam).
+var nextFreeMB = worker.FreeMB
+
 // Next implements the minimal M4b `efk next --role R`: claim the oldest queued task of that role
 // (recording the config record + worker token sha on `claimed`), write its capsule, and run the
 // role's harness (or command) once. Submit/verify and the full work loop are M5.
@@ -80,7 +83,7 @@ func Next(reg *effect.Registry) VerbFunc {
 			}
 		}
 		if min := int64(eff.Limits.MinFreeDiskMB); min > 0 {
-			if free := worker.FreeMB(e.dir); free >= 0 && free < min {
+			if free := nextFreeMB(e.dir); free >= 0 && free < min {
 				return efkerr.New("DISK_LOW", fmt.Sprintf("%d MB free under %s, limits.min_free_disk_mb is %d", free, e.dir, min))
 			}
 		}
