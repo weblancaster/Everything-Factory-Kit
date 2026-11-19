@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/cost"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
 
@@ -178,7 +179,40 @@ type Overview struct {
 	Activity    []Activity `json:"activity"`
 	Daemon      Daemon     `json:"daemon"`
 	Autonomy    Autonomy   `json:"autonomy"`
+	Cost        Cost       `json:"cost"`
 	Older       Older      `json:"-"`
+}
+
+// CostWindow is the estimated spend of the runs whose window event falls in one window. USD is
+// null when no run in it is priced; PriceTables is then [].
+type CostWindow struct {
+	USD          *float64 `json:"usd"`
+	PricedRuns   int      `json:"priced_runs"`
+	UnpricedRuns int      `json:"unpriced_runs"`
+	UsageRuns    int      `json:"usage_runs"`
+	TotalRuns    int      `json:"total_runs"`
+	PriceTables  []string `json:"price_tables"`
+}
+
+// Cost is the spend today (since local midnight) and over the last 7×24 h.
+type Cost struct {
+	Today CostWindow `json:"today"`
+	Week  CostWindow `json:"week"`
+}
+
+func costWindow(runs []cost.Run, from time.Time) CostWindow {
+	var in []cost.Run
+	for _, r := range runs {
+		if cost.InWindow(r, &from, nil) {
+			in = append(in, r)
+		}
+	}
+	t := cost.Sum(in)
+	w := CostWindow{PricedRuns: t.PricedRuns(), UnpricedRuns: t.UnpricedRuns, UsageRuns: t.UsageRuns, TotalRuns: t.TotalRuns, PriceTables: cost.PriceTables(in)}
+	if w.PricedRuns > 0 {
+		w.USD = &t.CostUSD
+	}
+	return w
 }
 
 func isPlanner(t *board.Task) bool { return t.Stage == stagePlanReview || t.Stage == stagePlan }
@@ -538,6 +572,8 @@ func Build(in Input) Overview {
 	ov.Metrics = metrics(f, st, released, oldestQueued, now, starts, ends, days)
 	ov.Recent = recent(b, f, in.PR, title)
 	ov.Activity = activity(b.HeadSeq, in.Events, title)
+	runs := cost.Collect(b, in.Events, b.HeadSeq)
+	ov.Cost = Cost{Today: costWindow(runs, midnight), Week: costWindow(runs, now.Add(-7*24*time.Hour))}
 	ov.Autonomy.Plans = []string{}
 	for id, pl := range b.Plans {
 		if pl != nil && pl.Autonomous && pl.Status == "approved" {
