@@ -280,6 +280,9 @@ func TestReleaseOpensPRFromBranch(t *testing.T) {
 	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
 		t.Fatal(e)
 	}
+	if base, err := evidenceBaseT(t); err != nil || base != "main" { // parity with the recorded --base
+		t.Fatalf("evidenceBase %q %v", base, err)
+	}
 	rec := fakeGHBin(t, `if [ "$2" = list ]; then echo '[]'; exit 0; fi
 if [ "$2" = create ]; then echo https://github.com/o/r/pull/42; fi; exit 0`)
 	c, out, e := run(t, nil, "release", "t1")

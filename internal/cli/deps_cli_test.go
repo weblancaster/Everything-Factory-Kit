@@ -422,6 +422,9 @@ func TestReleaseDependentPRBase(t *testing.T) {
 	releaseDependentSetup(t, "[main, dev]")
 	releasedDep(t, "d0", "dev")
 	verifyDependent(t)
+	if base, err := evidenceBaseT(t); err != nil || base != "dev" { // parity with the recorded --base
+		t.Fatalf("evidenceBase %q %v", base, err)
+	}
 	rec := fakeGHBin(t, `if [ "$2" = view ]; then echo '{"baseRefName":"dev","statusCheckRollup":[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}'; exit 0; fi
 if [ "$2" = create ]; then echo https://github.com/o/r/pull/42; fi; exit 0`)
 	if c, out, e := run(t, nil, "release", "t1"); c != 0 {
@@ -455,6 +458,9 @@ func TestReleaseDependentBaseErrorsPark(t *testing.T) {
 				releasedDep(t, "d0", "")
 			}
 			verifyDependent(t)
+			if base, err := evidenceBaseT(t); err == nil { // parity: errors where openPR parks
+				t.Fatalf("evidenceBase %q, want error", base)
+			}
 			rec := fakeGHBin(t, `if [ "$2" = create ]; then echo https://github.com/o/r/pull/42; fi; exit 0`)
 			if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, tc.code) {
 				t.Fatalf("%d %s", c, e)

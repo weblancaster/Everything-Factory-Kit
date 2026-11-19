@@ -57,6 +57,58 @@ type Item struct {
 	Since  *string `json:"since"`
 	// Blockers is the review blocker count (plan-blocked items only).
 	Blockers int `json:"blockers,omitempty"`
+	// Evidence is the release checklist (passed-stage tasks only; null elsewhere).
+	Evidence *Evidence `json:"evidence"`
+}
+
+// Evidence is read from the merge check stored on the task's latest verified_pass; overview
+// never runs git. MergesClean/Base/CheckedAt are null when the check did not run or failed.
+type Evidence struct {
+	GatesPassed bool     `json:"gates_passed"`
+	MergesClean *bool    `json:"merges_clean"`
+	Overlaps    []string `json:"overlaps"`
+	Base        *string  `json:"base"`
+	HeadSHA     string   `json:"head_sha"`
+	CheckedAt   *string  `json:"checked_at"`
+}
+
+// evidence builds t's checklist; overlaps are the other passed tasks whose changed files intersect t's.
+func evidence(b board.Board, id string, t *board.Task) *Evidence {
+	ev := &Evidence{GatesPassed: true, HeadSHA: t.VerifiedSHA, Overlaps: []string{}}
+	m := t.Merge
+	if m == nil {
+		return ev
+	}
+	if m.Base != "" {
+		ev.Base = &m.Base
+	}
+	if m.CheckedAt != "" {
+		ev.CheckedAt = &m.CheckedAt
+	}
+	if m.Clean != nil {
+		c := *m.Clean
+		ev.MergesClean = &c
+	}
+	if len(m.ChangedFiles) == 0 {
+		return ev
+	}
+	mine := map[string]bool{}
+	for _, f := range m.ChangedFiles {
+		mine[f] = true
+	}
+	for oid, o := range b.Tasks {
+		if oid == id || o.Status != board.StatusVerifiedPass || o.Merge == nil || isPlanner(o) {
+			continue
+		}
+		for _, f := range o.Merge.ChangedFiles {
+			if mine[f] {
+				ev.Overlaps = append(ev.Overlaps, oid)
+				break
+			}
+		}
+	}
+	sort.Strings(ev.Overlaps)
+	return ev
 }
 
 type Bucket struct {
@@ -419,6 +471,7 @@ func Build(in Input) Overview {
 		case board.StatusSubmitted:
 			st["verifying"].add(it, at, has, true)
 		case board.StatusVerifiedPass:
+			it.Evidence = evidence(b, id, t)
 			st["passed"].add(it, at, has, true)
 		case board.StatusReleased:
 			released++

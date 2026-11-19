@@ -1,7 +1,10 @@
 // Package board is the in-memory state folded from the event log. Reduce is the only place transitions live.
 package board
 
-import "maps"
+import (
+	"maps"
+	"slices"
+)
 
 const (
 	StatusQueued       = "queued"
@@ -77,6 +80,16 @@ type Task struct {
 	// ReleasedBase is the branch the task merged into (set on effect_executed; empty for tasks
 	// released before it was recorded).
 	ReleasedBase string `json:"released_base,omitempty"`
+	// Merge is the merge evidence recorded on the latest verified_pass (nil = none recorded).
+	Merge *MergeEvidence `json:"merge,omitempty"`
+}
+
+// MergeEvidence is the result of the read-only merge check run at gate pass.
+type MergeEvidence struct {
+	Base         string   `json:"base,omitempty"`
+	Clean        *bool    `json:"clean,omitempty"`
+	ChangedFiles []string `json:"changed_files,omitempty"`
+	CheckedAt    string   `json:"checked_at,omitempty"`
 }
 
 type Effect struct {
@@ -206,6 +219,15 @@ func (b Board) Clone() Board {
 	c.Tasks = cloneMap(b.Tasks, func(t Task) Task {
 		if t.DependsOn != nil {
 			t.DependsOn = append([]string(nil), t.DependsOn...)
+		}
+		if t.Merge != nil {
+			m := *t.Merge
+			if m.Clean != nil {
+				c := *m.Clean
+				m.Clean = &c
+			}
+			m.ChangedFiles = slices.Clone(m.ChangedFiles)
+			t.Merge = &m
 		}
 		return t
 	})

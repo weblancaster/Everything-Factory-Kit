@@ -76,6 +76,12 @@ type RunData struct {
 	MaxAttempts int `json:"max_attempts,omitempty"`
 	// VerifiedSHA is the workspace commit the gates ran against (verified_pass, M5); release merges exactly this.
 	VerifiedSHA string `json:"verified_sha,omitempty"`
+	// Merge evidence (verified_pass only): computed once at gate pass against the local
+	// origin/<MergeBase>. MergeClean nil = not checked; ChangedFiles = merge-base-relative diff.
+	MergeBase      string   `json:"merge_base,omitempty"`
+	MergeClean     *bool    `json:"merge_clean,omitempty"`
+	ChangedFiles   []string `json:"changed_files,omitempty"`
+	MergeCheckedAt string   `json:"merge_checked_at,omitempty"`
 }
 
 // UsageData is the payload of run_usage: one per run, written after the worker process exits.
