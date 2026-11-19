@@ -69,3 +69,15 @@ func TestInstallSelfAcceptsJSONFlag(t *testing.T) {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
 }
+
+func TestUIInstallVerb(t *testing.T) {
+	Register("ui", UI)
+	ui := filepath.Join(t.TempDir(), "ui")
+	env := map[string]string{"EFK_UI_DIR": ui, "HOME": t.TempDir()}
+	if c, out, e := run(t, env, "ui", "install", filepath.Join(t.TempDir(), "missing.tar")); c == 0 {
+		t.Fatal(c, out, e)
+	}
+	if c, _, e := run(t, env, "ui"); c != 2 || !strings.Contains(e, "USAGE") {
+		t.Fatal(c, e)
+	}
+}
