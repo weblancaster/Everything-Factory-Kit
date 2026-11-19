@@ -73,6 +73,9 @@ export type OverviewActivity = {
 
 export type OverviewDaemon = { installed: boolean; label: string };
 
+/** Plans approved with autonomy: they release on their own. */
+export type OverviewAutonomy = { plans: string[] };
+
 export type Overview = {
   v: 1;
   generated_at: string;
@@ -84,6 +87,7 @@ export type Overview = {
   /** Newest-first feed across event kinds (efk ≥ activity slice); absent from older binaries. */
   activity?: OverviewActivity[];
   daemon: OverviewDaemon;
+  autonomy?: OverviewAutonomy;
 };
 
 /** Error from the Rust `overview` command: efkerr `error_code` (e.g. NOT_A_FACTORY) or a desktop code. */

@@ -495,3 +495,57 @@ func TestPlanBlockedBlockers(t *testing.T) {
 		t.Fatalf("items %v", got)
 	}
 }
+
+// AC-4: autonomy.plans comes from Board.Plans[id].Autonomous, sorted; empty is [].
+func TestAutonomyPlans(t *testing.T) {
+	raw, _ := json.Marshal(Build(Input{Board: board.New(), Now: now}))
+	if !strings.Contains(string(raw), `"autonomy":{"plans":[]}`) {
+		t.Fatalf("empty autonomy: %s", raw)
+	}
+	f := newFx(t)
+	for _, id := range []string{"zeta", "alpha", "manual"} {
+		f.emit(ago(3*time.Hour), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}})
+		f.emit(ago(2*time.Hour), "plan_approved", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}, Autonomous: id != "manual"})
+	}
+	if got := fmt.Sprint(f.build().Autonomy.Plans); got != "[alpha zeta]" {
+		t.Fatalf("approved: %s", got)
+	}
+	f.emit(ago(time.Hour), "plan_autonomy_revoked", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "zeta"}})
+	if got := fmt.Sprint(f.build().Autonomy.Plans); got != "[alpha]" {
+		t.Fatalf("revoked: %s", got)
+	}
+}
+
+// AC-4 edge: every reducer path that sets or clears Plans[id].Autonomous, including legacy
+// import (re-approve without autonomy, reject after approve, re-add supersedes the plan).
+func TestAutonomyPlansImportPaths(t *testing.T) {
+	f := newFx(t)
+	imp := func(seq uint64, typ, id string, auto bool) {
+		t.Helper()
+		var raw []byte
+		if typ == "imported_v2" {
+			raw, _ = json.Marshal(map[string]uint64{"v3_events": 100})
+		} else {
+			raw, _ = json.Marshal(eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}, Autonomous: auto})
+		}
+		f.seq = seq
+		e := eventlog.Event{V: 3, Seq: seq, TS: ago(time.Hour), Type: typ, Data: raw, Hash: fmt.Sprint("h", seq),
+			Actor: eventlog.Actor{Kind: "system", ID: board.ImportActorID}}
+		if err := board.Apply(&f.b, e); err != nil {
+			t.Fatalf("%s %s: %v", typ, id, err)
+		}
+	}
+	imp(1, "imported_v2", "", false)
+	n := uint64(1)
+	step := func(typ, id string, auto bool) { n++; imp(n, typ, id, auto) }
+	for _, id := range []string{"reapproved", "rejected", "readded", "kept"} {
+		step("plan_added", id, false)
+		step("plan_approved", id, true)
+	}
+	step("plan_approved", "reapproved", false) // re-approve without autonomy clears it
+	step("plan_rejected", "rejected", false)   // rejected plan never releases on its own
+	step("plan_added", "readded", false)       // re-add supersedes: fresh draft
+	if got := fmt.Sprint(f.build().Autonomy.Plans); got != "[kept]" {
+		t.Fatalf("import paths: %s", got)
+	}
+}
