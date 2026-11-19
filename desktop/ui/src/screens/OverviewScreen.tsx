@@ -7,11 +7,13 @@ import { REASON_COPY } from "@/components/ds/FactoryRow";
 import { FailureStreak, useOverview, type OverviewError } from "@/overview";
 import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
-import { factoriesHash, overviewHash, boardHashFor, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
+import { factoriesHash, overviewHash, boardHashFor, routinesHash, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
 import { OverviewView } from "./Overview";
 import { FactoryControls } from "./FactoryControls";
 import { BoardView } from "./Board";
 import { FactoriesView } from "./Factories";
+import { LiveRoutines } from "./Routines";
+import { TabStrip, type AppTab } from "@/components/ds/TabStrip";
 import type { Overview } from "@/overview";
 import { EMPTY, FULL, PARTIAL } from "./overview.fixtures";
 import { previewInvoke, previewRows } from "./factories.fixtures";
@@ -74,6 +76,8 @@ export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: Factory
   );
 }
 
+export const tabHrefs = (id: string): Record<AppTab, string> => ({ overview: overviewHash(id), board: `#f/${encodeURIComponent(id)}/board`, routines: routinesHash(id) });
+
 function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: FactoryRow[]; call?: Invoke }) {
   const q = useOverview(route.id, call);
   const [now, setNow] = useState(() => Date.now());
@@ -87,11 +91,14 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const staleMinutes = q.dataUpdatedAt ? Math.max(0, Math.floor((now - q.dataUpdatedAt) / 60000)) : 0;
   const refetch = q.refetch;
   const actions = useMemo(() => ({ call: call ?? invoke, factory: route.id, onDone: () => refetch() }), [call, route.id, refetch]);
+  const tabs = <TabStrip current={route.kind} hrefs={tabHrefs(route.id)} />;
+  if (route.kind === "routines") return <LiveRoutines ctx={actions} nav={nav} tabs={tabs} controls={<FactoryControls ctx={actions} />} />;
   if (route.kind === "board")
-    return <BoardView nav={nav} actions={actions} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} onBack={() => go(overviewHash(route.id))} />;
+    return <BoardView nav={nav} tabs={tabs} actions={actions} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} onBack={() => go(overviewHash(route.id))} />;
   return (
     <OverviewView
       nav={nav}
+      tabs={tabs}
       actions={actions}
       onSelectStage={(s) => go(boardHashFor(route.id, s))}
       factoryName={row ? factoryName(row) : route.id}

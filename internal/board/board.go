@@ -130,6 +130,27 @@ type Candidate struct {
 	FailsIncumb int `json:"fails_incumbent,omitempty"`
 }
 
+// Routine is a recurring plan template: schedule + zone + tasks (in a blob), approved once by a human.
+// Status: draft | approved | paused. Seq is the seq of its latest routine event (approval tokens bind to it).
+// CursorUnix is the scheduling cursor (approval / resume / skipped slot); LastDueUnix and LastPlanID
+// change only on a fired schedule_fired, so they survive edits.
+type Routine struct {
+	RoutineID   string `json:"routine_id"`
+	Status      string `json:"status"`
+	SHA256      string `json:"sha256,omitempty"`
+	Schedule    string `json:"schedule,omitempty"`
+	Timezone    string `json:"timezone,omitempty"`
+	Tier        string `json:"tier,omitempty"`
+	TaskCount   int    `json:"task_count,omitempty"`
+	Seq         uint64 `json:"seq"`
+	CursorUnix  int64  `json:"cursor_unix,omitempty"`
+	LastDueUnix int64  `json:"last_due_unix,omitempty"`
+	LastPlanID  string `json:"last_plan_id,omitempty"`
+	// SkipDueUnix is the latest slot answered by a skipped schedule_fired.
+	SkipDueUnix    int64  `json:"skip_due_unix,omitempty"`
+	LastSkipReason string `json:"last_skip_reason,omitempty"`
+}
+
 type Board struct {
 	StateVersion uint64             `json:"state_version"`
 	HeadSeq      uint64             `json:"head_seq"`
@@ -145,7 +166,9 @@ type Board struct {
 	ConfigSHA256 string                `json:"config_sha256,omitempty"`
 	Kit          map[string]*KitItem   `json:"kit"`
 	Candidates   map[string]*Candidate `json:"candidates"`
-	OpIDs        map[string]uint64     `json:"op_ids"`
+	// Routines is omitted when the factory has none.
+	Routines map[string]*Routine `json:"routines,omitempty"`
+	OpIDs    map[string]uint64   `json:"op_ids"`
 	// ImportEndSeq is the last seq written by `efk import-v2` (from the seq-1 imported_v2 anchor);
 	// only events up to it may use the v2 legacy moves.
 	ImportEndSeq uint64 `json:"import_end_seq,omitempty"`
@@ -200,6 +223,10 @@ func (b Board) Clone() Board {
 		return k
 	})
 	c.Candidates = cloneMap(b.Candidates, same[Candidate])
+	c.Routines = nil
+	if len(b.Routines) > 0 {
+		c.Routines = cloneMap(b.Routines, same[Routine])
+	}
 	c.UsageRuns = maps.Clone(b.UsageRuns)
 	c.OpIDs = maps.Clone(b.OpIDs)
 	if c.OpIDs == nil {

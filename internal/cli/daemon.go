@@ -35,9 +35,10 @@ import (
 //	queued (PRODUCE)  → git worktree .worktrees/<task> on branch efk/<task> → `efk next --task`
 //	submitted         → `efk verify` (EFK runs the gates, never the worker)
 //	verified_fail     → `efk requeue` while attempts remain (the reducer blocks for a human after)
+//	routine due       → plan_added, plan_approved, task_queued…, schedule_fired (one Mutate each; see routinefire.go)
 //	verified_pass     → `efk release` (push + PR + merge effects; tiers above AUTO wait for `efk approve`)
 //
-// The daemon never approves anything. One daemon per factory (locks/daemon.lock).
+// The daemon approves nothing except firings of a routine a human approved. One daemon per factory (locks/daemon.lock).
 //
 // limits.max_workers (operational, read every tick) caps how many queued steps (worker runs) run
 // at once. At 1 a queued step runs inline in the tick, exactly as before. Above 1 each queued
@@ -113,6 +114,9 @@ type daemon struct {
 	// dependency's release is never hidden).
 	waiting map[string]bool
 	wg      sync.WaitGroup
+	// now and rstore are test seams for routine firing: an injected clock and a store wrapper.
+	now    func() time.Time
+	rstore store.Store
 }
 
 // gitMu serializes git commands the daemon runs on the main repo (worktree add/remove/prune,
@@ -231,6 +235,9 @@ func (d *daemon) tick(ctx context.Context) error {
 		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
 	}
 	max := d.maxWorkers(file, applied)
+	if err := d.fireRoutines(ctx, applied); err != nil {
+		return err
+	}
 	if err := d.reconcileCascade(ctx); err != nil {
 		return err
 	}

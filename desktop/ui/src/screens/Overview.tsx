@@ -105,14 +105,17 @@ export type OverviewViewProps = {
   selected?: StageId;
   /** Header navigation: "All factories" link + factory switcher. */
   nav?: ReactNode;
+  /** Overview / Board / Routines tab strip, under the title. */
+  tabs?: ReactNode;
 };
 
-function Header({ data, stale, staleMinutes, nav, controls }: Pick<OverviewViewProps, "data" | "stale" | "staleMinutes" | "nav" | "controls">) {
+function Header({ data, stale, staleMinutes, nav, controls, tabs }: Pick<OverviewViewProps, "data" | "stale" | "staleMinutes" | "nav" | "controls" | "tabs">) {
   return (
     <header className="flex min-w-0 flex-wrap items-start justify-between gap-3">
       <div className="flex min-w-0 flex-col gap-1">
         {nav}
         <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Overview</h1>
+        {tabs}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {stale && <Badge tone="warn" dot>{staleMinutes ? `Stale · updated ${staleMinutes} min ago` : "Stale · updated just now"}</Badge>}
@@ -325,7 +328,7 @@ export function OverviewView(p: OverviewViewProps) {
   const failed = !data && !!error;
   return (
     <main className="flex min-h-screen min-w-0 flex-col gap-6 bg-canvas p-6 text-ink">
-      <Header data={data} stale={p.stale} staleMinutes={p.staleMinutes} nav={p.nav} controls={p.controls} />
+      <Header data={data} stale={p.stale} staleMinutes={p.staleMinutes} nav={p.nav} controls={p.controls} tabs={p.tabs} />
       {failed ? (
         <Panel title="Pipeline">
           <EmptyState

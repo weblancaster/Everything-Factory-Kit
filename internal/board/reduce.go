@@ -110,6 +110,18 @@ func apply(b *Board, e eventlog.Event) error {
 			return err
 		}
 		return applyCandidate(b, e.Type, d)
+	case "routine_added", "routine_edited", "routine_approved", "routine_paused", "routine_resumed":
+		var d eventlog.RoutineData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		return applyRoutine(b, e, d)
+	case "schedule_fired":
+		var d eventlog.ScheduleData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		applyScheduleFired(b, d)
 	case "killswitch_engaged":
 		b.Killswitch, b.KillswitchSeq = true, e.Seq
 	case "config_applied":
@@ -457,5 +469,65 @@ func applyCandidate(b *Board, typ string, d eventlog.CandidateData) error {
 func setIf(dst *string, v string) {
 	if v != "" {
 		*dst = v
+	}
+}
+
+func applyRoutine(b *Board, e eventlog.Event, d eventlog.RoutineData) error {
+	id := d.RoutineID
+	if id == "" {
+		return fmt.Errorf("missing routine_id")
+	}
+	r := b.Routines[id]
+	if e.Type == "routine_added" {
+		if r != nil {
+			return fmt.Errorf("routine %s exists", id)
+		}
+		if b.Routines == nil {
+			b.Routines = map[string]*Routine{}
+		}
+		b.Routines[id] = &Routine{RoutineID: id, Status: "draft", SHA256: d.RoutineSHA256, Schedule: d.Schedule,
+			Timezone: d.Timezone, Tier: d.Tier, TaskCount: d.TaskCount, Seq: e.Seq}
+		return nil
+	}
+	if r == nil {
+		return fmt.Errorf("unknown routine %s", id)
+	}
+	switch e.Type {
+	case "routine_edited":
+		r.Status, r.SHA256, r.Schedule, r.Timezone, r.Tier, r.TaskCount = "draft", d.RoutineSHA256, d.Schedule, d.Timezone, d.Tier, d.TaskCount
+	case "routine_approved":
+		if r.Status != "draft" {
+			return fmt.Errorf("routine %s is %s; approval needs draft", id, r.Status)
+		}
+		r.Status, r.CursorUnix = "approved", e.TS.Unix()
+	case "routine_paused":
+		if r.Status != "approved" {
+			return fmt.Errorf("routine %s is %s; pause needs approved", id, r.Status)
+		}
+		r.Status = "paused"
+	case "routine_resumed":
+		if r.Status != "paused" {
+			return fmt.Errorf("routine %s is %s; resume needs paused", id, r.Status)
+		}
+		r.Status, r.CursorUnix = "approved", e.TS.Unix()
+	}
+	r.Seq = e.Seq
+	return nil
+}
+
+// applyScheduleFired folds a routine firing. A fired slot moves LastDueUnix and LastPlanID; a
+// skipped slot only advances the cursor so it is not retried. Records without a known routine
+// carry no board state.
+func applyScheduleFired(b *Board, d eventlog.ScheduleData) {
+	r := b.Routines[d.RoutineID]
+	if r == nil {
+		return
+	}
+	r.CursorUnix = max(r.CursorUnix, d.DueUnix)
+	switch d.Result {
+	case "fired":
+		r.LastDueUnix, r.LastPlanID, r.LastSkipReason = d.DueUnix, d.PlanID, ""
+	case "skipped":
+		r.SkipDueUnix, r.LastSkipReason = max(r.SkipDueUnix, d.DueUnix), d.Reason
 	}
 }

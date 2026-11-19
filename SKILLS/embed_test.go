@@ -68,3 +68,18 @@ func TestReferenceDocsDependsOn(t *testing.T) {
 		}
 	}
 }
+
+// AC-11: the reference documents every routine verb and error.
+func TestReferenceDocsRoutines(t *testing.T) {
+	b, err := os.ReadFile("../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"routine add <file", "routine edit <id>", "routine approve <id>", "routine pause <id>", "routine resume <id>",
+		"routine list --json", "routine show <id> --json", "routine preview --schedule", "| `ROUTINE_INVALID`", "| `ROUTINE_EXISTS`", "| `ROUTINE_NOT_FOUND`",
+		"The daemon approves nothing except firings of a routine a human approved."} {
+		if !strings.Contains(string(b), c) {
+			t.Errorf("docs/reference.md lacks %q", c)
+		}
+	}
+}

@@ -145,7 +145,10 @@ var remediations = map[string]string{
 	"DAEMON_INSTALLED":               "Run `efk daemon uninstall` in that factory first.",
 	"PORT_IN_USE":                    "Close some local listeners and retry.",
 	"NOT_A_FACTORY":                  "Run from a factory root or pass --dir; create one with `efk init`.",
-	"SCHEDULE_INVALID":               "Use 5 UTC cron fields (minute hour day-of-month month day-of-week, Sunday = 0) with numbers, lists, ranges and steps; the schedule must fire within 5 years.",
+	"ROUTINE_INVALID":                "Fix the routine file: id, schedule, tier, and tasks whose roles are PRODUCE roles of the applied config; depends_on may name only tasks of the same routine.",
+	"ROUTINE_EXISTS":                 "Routine ids are unique; change a routine with `efk routine edit <id> <file>`, or pick another id.",
+	"ROUTINE_NOT_FOUND":              "Run `efk routine list` for the routine ids.",
+	"SCHEDULE_INVALID":               "Use 5 cron fields (minute hour day-of-month month day-of-week, Sunday = 0), evaluated in the routine's IANA timezone (UTC elsewhere), with numbers, lists, ranges and steps; the schedule must fire within 5 years. A timezone is an IANA name such as America/Los_Angeles, never Local.",
 	"UI_BUNDLE_INVALID":              "Rebuild the bundle with `make desktop-ui-bundle` and install the resulting dist/ui-<version>.tar.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 }

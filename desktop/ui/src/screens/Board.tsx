@@ -27,6 +27,8 @@ export type BoardViewProps = {
   onBack: () => void;
   /** Header navigation: "All factories" link + factory switcher. */
   nav?: ReactNode;
+  /** Overview / Board / Routines tab strip, under the title. */
+  tabs?: ReactNode;
   /** Task actions and the read-only drawer; absent in the browser preview. */
   actions?: ActionsCtx;
 };
@@ -35,7 +37,7 @@ export type BoardViewProps = {
  * Board filtered to one stage. Items come straight from the overview payload's
  * stage bucket (Go `internal/overview` classifies; nothing is re-derived here).
  */
-export function BoardView({ stage, data, error, loading, onBack, nav, actions }: BoardViewProps) {
+export function BoardView({ stage, data, error, loading, onBack, nav, tabs, actions }: BoardViewProps) {
   const bucket = stage && data ? data.stages.find((s) => s.id === stage) : undefined;
   const meta = stage ? STAGE_META[stage] : null;
   const back = (
@@ -87,7 +89,10 @@ export function BoardView({ stage, data, error, loading, onBack, nav, actions }:
     <main className="flex min-h-screen min-w-0 flex-col gap-6 bg-canvas p-6 text-ink">
       {nav}
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Board</h1>
+        <div className="flex min-w-0 flex-col gap-2">
+          <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Board</h1>
+          {tabs}
+        </div>
         {back}
       </header>
       <Panel title={meta ? meta.label : "Board"} subtitle={meta ? (bucket ? `${meta.sub} · ${fmtCount(bucket.count)} items` : meta.sub) : undefined}>

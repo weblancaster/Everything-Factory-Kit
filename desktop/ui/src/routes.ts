@@ -7,13 +7,15 @@ export type AppRoute =
   | { kind: "default" }
   | { kind: "factories" }
   | { kind: "overview"; id: string | null }
-  | { kind: "board"; id: string | null; stage: StageId | null };
+  | { kind: "board"; id: string | null; stage: StageId | null }
+  | { kind: "routines"; id: string | null };
 
 /** Resolved route: ids are always a usable registry id; `notice` flags an unknown id that was redirected. */
 export type Resolved =
   | { kind: "factories"; notice: boolean }
   | { kind: "overview"; id: string }
-  | { kind: "board"; id: string; stage: StageId | null };
+  | { kind: "board"; id: string; stage: StageId | null }
+  | { kind: "routines"; id: string };
 
 function stageOf(query: string): StageId | null {
   const id = query.match(/(?:^|&)stage=([a-z_]+)/)?.[1];
@@ -37,10 +39,12 @@ export function parseRoute(hash: string): AppRoute {
   if (path === "factories") return { kind: "factories" };
   if (path === "overview") return { kind: "overview", id: null };
   if (path === "board") return { kind: "board", id: null, stage: stageOf(query) };
-  const m = path.match(/^f\/([^/]+)\/(overview|board)$/);
+  if (path === "routines") return { kind: "routines", id: null };
+  const m = path.match(/^f\/([^/]+)\/(overview|board|routines)$/);
   if (m) {
     const id = decode(m[1]);
     if (id === null || id === "") return { kind: "factories" };
+    if (m[2] === "routines") return { kind: "routines", id };
     return m[2] === "board" ? { kind: "board", id, stage: stageOf(query) } : { kind: "overview", id };
   }
   return { kind: "default" };
@@ -48,10 +52,12 @@ export function parseRoute(hash: string): AppRoute {
 
 export const factoriesHash = "#factories";
 export const overviewHash = (id: string) => `#f/${encodeURIComponent(id)}/overview`;
+export const routinesHash = (id: string) => `#f/${encodeURIComponent(id)}/routines`;
 export const boardHashFor = (id: string, stage: StageId) => `#f/${encodeURIComponent(id)}/board?stage=${stage}`;
 
 /** Same view, another factory (the board keeps its stage). */
 export function switchHash(route: Resolved, id: string): string {
+  if (route.kind === "routines") return routinesHash(id);
   return route.kind === "board" && route.stage ? boardHashFor(id, route.stage) : overviewHash(id);
 }
 
@@ -70,6 +76,7 @@ export function resolveRoute(route: Exclude<AppRoute, { kind: "gallery" }>, rows
   } else if (!usable.some((r) => r.id === id)) {
     return { kind: "factories", notice: true };
   }
+  if (route.kind === "routines") return { kind: "routines", id };
   return route.kind === "board" ? { kind: "board", id, stage: route.stage } : { kind: "overview", id };
 }
 
