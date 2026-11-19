@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
@@ -203,7 +205,9 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
+		var pr *PRRef // the worker-opened PR, if any: its live base is the merge-evidence target
 		if r, lerr := SubmittedResult(e.blobs(), t.ArtifactsSHA256); lerr == nil {
+			pr = r.PR
 			if r.PR != nil && r.PR.HeadSHA != "" && r.PR.HeadSHA != head {
 				return efkerr.New("HEAD_MOVED", fmt.Sprintf("result.json pr.head_sha %s is not the workspace HEAD %s", r.PR.HeadSHA, head))
 			}
@@ -269,7 +273,9 @@ func Verify(reg *effect.Registry) VerbFunc {
 			if gs == "" {
 				gs = "pass"
 			}
-			if err := emit("verified_pass", eventlog.RunData{TaskRef: ref, GateStatus: gs, VerifiedSHA: head, GateCached: r.Cached}); err != nil {
+			d := eventlog.RunData{TaskRef: ref, GateStatus: gs, VerifiedSHA: head, GateCached: r.Cached}
+			e.mergeEvidence(ctx, reg, b, t, eff, pr, ws, head, &d, errw)
+			if err := emit("verified_pass", d); err != nil {
 				return err
 			}
 		} else {
@@ -439,4 +445,94 @@ func gateFingerprint(ctx context.Context, ws, command string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// mergeGit runs read-only git in dir: stdout, exit code (-1 if git did not start), error. Tests replace it.
+var mergeGit = func(ctx context.Context, dir string, args ...string) (string, int, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		code = ee.ExitCode()
+	} else if err != nil {
+		code = -1
+	}
+	return string(out), code, err
+}
+
+// prBaseFn resolves an existing PR's base; tests replace it.
+var prBaseFn = func(ctx context.Context, e *cfgEnv, reg *effect.Registry, repo string, n int) (string, error) {
+	return e.prBase(ctx, reg, repo, n)
+}
+
+// evidenceBase mirrors openPR's base choice (release.go:217,251) without its store writes.
+func evidenceBase(b board.Board, t *board.Task, eff *config.Config) (string, error) {
+	bases := eff.SDLC.BaseBranches
+	if len(eff.SDLC.Repos) == 0 || len(bases) == 0 {
+		return "", errors.New("no applied repos/base_branches")
+	}
+	if len(t.DependsOn) == 0 {
+		return bases[0], nil
+	}
+	d, err := dependencyBase(b, t, bases) // deps.go:106
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains(bases, d) {
+		return "", errors.New("dependency base " + d + " not allowed")
+	}
+	return d, nil
+}
+
+// mergeEvidence fills d's merge fields: does head merge cleanly into the local origin/<base>
+// (no fetch), and which files it changes. Best effort: any error logs one line and leaves the
+// fields empty; it never changes the gate result. Factories without sdlc repos are skipped.
+func (e *cfgEnv) mergeEvidence(ctx context.Context, reg *effect.Registry, b board.Board, t *board.Task, eff *config.Config,
+	pr *PRRef, ws, head string, d *eventlog.RunData, errw io.Writer) {
+	if len(eff.SDLC.Repos) == 0 {
+		return
+	}
+	warn := func(msg string) { fmt.Fprintf(errw, "efk: merge evidence for %s skipped: %s\n", t.TaskID, msg) }
+	var base string
+	var err error
+	if pr != nil && pr.Number > 0 {
+		repo := pr.Repo
+		if repo == "" {
+			repo = eff.SDLC.Repos[0]
+		}
+		tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		base, err = prBaseFn(tctx, e, reg, repo, pr.Number)
+		cancel()
+	} else {
+		base, err = evidenceBase(b, t, eff)
+	}
+	if err == nil && base == "" {
+		err = errors.New("empty base")
+	}
+	if err != nil {
+		warn("base: " + err.Error())
+		return
+	}
+	_, code, _ := mergeGit(ctx, ws, "merge-tree", "--write-tree", "origin/"+base, head)
+	if code != 0 && code != 1 {
+		warn(fmt.Sprintf("git merge-tree against origin/%s exited %d", base, code))
+		return
+	}
+	out, dcode, derr := mergeGit(ctx, ws, "diff", "--name-only", "origin/"+base+"..."+head)
+	if derr != nil || dcode != 0 {
+		warn(fmt.Sprintf("git diff against origin/%s exited %d", base, dcode))
+		return
+	}
+	clean := code == 0
+	files := []string{}
+	for _, f := range strings.Split(out, "\n") {
+		if f = strings.TrimSpace(f); f != "" {
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	d.MergeBase, d.MergeClean, d.ChangedFiles = base, &clean, files
+	d.MergeCheckedAt = time.Now().UTC().Format(time.RFC3339)
 }
