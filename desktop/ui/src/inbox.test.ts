@@ -107,3 +107,18 @@ test("feed chips return exact refs (AC-2, R2-4)", () => {
   expect(refs("Factory")).toEqual(["config", "killswitch"]);
   for (const f of FEED_FILTERS.filter((x) => x !== "All")) expect(refs(f)).not.toContain("cand-1");
 });
+
+import { activityRow } from "./inbox";
+test("activity row labels (AC-4)", () => {
+  const a = (type: string, detail = "", kind: "task" | "plan" | "effect" | "improve" | "factory" = "task") => activityRow({ at: "2026-11-17T23:00:00Z", kind, type, title: "t", ref: "r", detail });
+  expect(a("effect_executed", "git.merge_pr", "effect")).toEqual({ status: "ok", label: "Released", caption: "r · git.merge_pr" });
+  expect(a("effect_executed", "fs.write", "effect").label).toBe("Effect executed");
+  expect(a("verified_pass")).toEqual({ status: "ok", label: "Passed", caption: "r" });
+  expect(a("blocked_human").status).toBe("human");
+  expect(a("plan_reviewed", "FAIL", "plan").status).toBe("warn");
+  expect(a("plan_reviewed", "PASS", "plan").status).toBe("ok");
+  expect(a("candidate_promoted", "", "improve")).toEqual({ status: "pending", label: "Improvement promoted", caption: "r" });
+  expect(a("killswitch_engaged", "", "factory")).toMatchObject({ status: "bad", label: "Killswitch on" });
+  expect(a("brand_new_type")).toMatchObject({ status: "pending", label: "Brand new type" });
+  for (const r of FULL.activity!) expect(activityRow(r).label.length).toBeGreaterThan(0);
+});

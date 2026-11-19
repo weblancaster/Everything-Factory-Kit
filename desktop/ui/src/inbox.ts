@@ -115,3 +115,26 @@ export function filterFeed(rows: OverviewActivity[], f: FeedFilter): OverviewAct
   if (f === "Releases") return rows.filter(isRelease);
   return rows.filter((r) => r.kind === FEED_KIND[f]);
 }
+
+const TYPE_LABEL: Record<string, [string, Status]> = {
+  task_queued: ["Queued", "pending"], task_cancelled: ["Cancelled", "pending"], submitted: ["Verifying", "running"],
+  verified_pass: ["Passed", "ok"], verified_fail: ["Retrying", "warn"], blocked: ["Blocked", "bad"], blocked_human: ["Needs you", "human"],
+  unblocked: ["Unblocked", "ok"], claim_expired: ["Claim expired", "warn"],
+  plan_added: ["Plan added", "pending"], plan_revised: ["Plan revised", "pending"], plan_reviewed: ["Plan reviewed", "ok"],
+  plan_approved: ["Plan approved", "ok"], plan_rejected: ["Plan rejected", "bad"], plan_autonomy_revoked: ["Autonomy revoked", "warn"],
+  effect_proposed: ["Effect proposed", "human"], effect_approved: ["Effect approved", "ok"], effect_executed: ["Effect executed", "ok"],
+  effect_denied: ["Effect denied", "bad"], effect_failed: ["Effect failed", "bad"],
+  candidate_proposed: ["Improvement proposed", "pending"], candidate_promoted: ["Improvement promoted", "pending"],
+  candidate_rejected: ["Improvement rejected", "pending"], candidate_reverted: ["Improvement reverted", "pending"],
+  kit_suggested: ["Kit suggested", "pending"], killswitch_engaged: ["Killswitch on", "bad"], killswitch_released: ["Killswitch off", "ok"],
+  config_applied: ["Config applied", "ok"], config_reloaded: ["Config reloaded", "ok"], config_reload_failed: ["Config reload failed", "bad"],
+};
+const humanise = (t: string) => { const s = t.replace(/_/g, " ").trim().toLowerCase(); return s ? s[0].toUpperCase() + s.slice(1) : t; };
+
+/** Icon status, type label and caption for one feed row; unknown types are humanised. */
+export function activityRow(a: OverviewActivity): { status: Status; label: string; caption: string } {
+  let [label, status]: [string, Status] = TYPE_LABEL[a.type] ?? [humanise(a.type), "pending"];
+  if (isRelease(a)) label = "Released";
+  if (a.type === "plan_reviewed" && a.detail === "FAIL") status = "warn";
+  return { status, label, caption: a.detail ? `${a.ref} · ${a.detail}` : a.ref };
+}
