@@ -7,6 +7,11 @@ import { join, relative, resolve, sep } from "node:path";
 
 export type UiManifest = { version: string; min_shell: string; sha256: string };
 
+export function defaultVersion(shell: string, now = new Date()): string {
+  const ts = now.toISOString().replace(/\.\d+Z$/, "").replace(/[-:T]/g, "");
+  return `${shell}-ui.${ts}`;
+}
+
 export function walk(dir: string, base = dir): string[] {
   return readdirSync(dir).flatMap((n) => {
     const p = join(dir, n);
@@ -58,7 +63,7 @@ if (import.meta.main) {
   const root = resolve(import.meta.dir, "..");
   const dist = join(root, "ui", "dist");
   const conf = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8"));
-  const version = process.env.UI_VERSION ?? conf.version;
+  const version = process.env.UI_VERSION ?? defaultVersion(conf.version);
   const minShell = process.env.UI_MIN_SHELL ?? conf.version;
   const files = new Map(walk(dist).map((n) => [n, readFileSync(join(dist, n))] as [string, Uint8Array]));
   if (!files.has("index.html")) throw new Error("ui/dist/index.html missing; run `bun run build` first");

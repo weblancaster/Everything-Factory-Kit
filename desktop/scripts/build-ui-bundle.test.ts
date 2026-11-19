@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
-import { makeManifest, tar, treeHash } from "./build-ui-bundle";
+import { defaultVersion, makeManifest, tar, treeHash } from "./build-ui-bundle";
 
 const files = new Map<string, Uint8Array>([
   ["index.html", Buffer.from("<html></html>")],
@@ -27,4 +27,9 @@ test("AC-3: tar output is 512-aligned and ends with two zero blocks", () => {
   const t = tar([["index.html", Buffer.from("hi")]]);
   expect(t.length % 512).toBe(0);
   expect(t.length).toBe(512 + 512 + 1024);
+});
+
+test("AC-10: default version is <shell>-ui.<UTC yyyymmddhhmmss>", () => {
+  expect(defaultVersion("0.1.0", new Date("2026-11-19T09:15:22.123Z"))).toBe("0.1.0-ui.20261119091522");
+  expect(defaultVersion("0.1.0")).toMatch(/^0\.1\.0-ui\.\d{14}$/);
 });
