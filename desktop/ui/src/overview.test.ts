@@ -33,6 +33,7 @@ const payload: Overview = {
   },
   recent: [],
   daemon: { installed: true, label: "x" },
+  autonomy: { plans: [] },
 };
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -64,6 +65,8 @@ test("malformed payload is rejected as PARSE_FAILED", async () => {
   expect(isOverview(payload)).toBe(true);
   expect(isOverview({ v: 2, stages: [], off_path: [], metrics: {}, recent: [] })).toBe(false);
   expect(isOverview(null)).toBe(false);
+  expect(isOverview({ ...payload, autonomy: { plans: [] } })).toBe(true);
+  expect(isOverview({ ...payload, autonomy: { plans: ["alpha", "zeta"] } })).toBe(true);
   const err = await getOverview("f1", async () => ({ v: 1 })).catch((e) => e);
   expect(err.code).toBe("PARSE_FAILED");
 });

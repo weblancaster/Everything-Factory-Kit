@@ -107,6 +107,11 @@ type Older struct {
 	Cancelled int
 }
 
+// Autonomy lists approved plans that release on their own (Board.Plans[id].Autonomous), sorted.
+type Autonomy struct {
+	Plans []string `json:"plans"`
+}
+
 type Overview struct {
 	V           int      `json:"v"`
 	GeneratedAt string   `json:"generated_at"`
@@ -116,6 +121,7 @@ type Overview struct {
 	Metrics     Metrics  `json:"metrics"`
 	Recent      []Recent `json:"recent"`
 	Daemon      Daemon   `json:"daemon"`
+	Autonomy    Autonomy `json:"autonomy"`
 	Older       Older    `json:"-"`
 }
 
@@ -474,6 +480,13 @@ func Build(in Input) Overview {
 	}
 	ov.Metrics = metrics(f, st, released, oldestQueued, now, starts, ends, days)
 	ov.Recent = recent(b, f, in.PR, title)
+	ov.Autonomy.Plans = []string{}
+	for id, pl := range b.Plans {
+		if pl != nil && pl.Autonomous {
+			ov.Autonomy.Plans = append(ov.Autonomy.Plans, id)
+		}
+	}
+	sort.Strings(ov.Autonomy.Plans)
 	return ov
 }
 

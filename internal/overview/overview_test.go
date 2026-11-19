@@ -495,3 +495,23 @@ func TestPlanBlockedBlockers(t *testing.T) {
 		t.Fatalf("items %v", got)
 	}
 }
+
+// AC-4: autonomy.plans comes from Board.Plans[id].Autonomous, sorted; empty is [].
+func TestAutonomyPlans(t *testing.T) {
+	raw, _ := json.Marshal(Build(Input{Board: board.New(), Now: now}))
+	if !strings.Contains(string(raw), `"autonomy":{"plans":[]}`) {
+		t.Fatalf("empty autonomy: %s", raw)
+	}
+	f := newFx(t)
+	for _, id := range []string{"zeta", "alpha", "manual"} {
+		f.emit(ago(3*time.Hour), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}})
+		f.emit(ago(2*time.Hour), "plan_approved", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}, Autonomous: id != "manual"})
+	}
+	if got := fmt.Sprint(f.build().Autonomy.Plans); got != "[alpha zeta]" {
+		t.Fatalf("approved: %s", got)
+	}
+	f.emit(ago(time.Hour), "plan_autonomy_revoked", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "zeta"}})
+	if got := fmt.Sprint(f.build().Autonomy.Plans); got != "[alpha]" {
+		t.Fatalf("revoked: %s", got)
+	}
+}
