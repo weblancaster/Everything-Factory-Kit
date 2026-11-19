@@ -93,3 +93,9 @@ func TestAllCodesHaveRemediation(t *testing.T) {
 		t.Errorf("%s has no remediation", m)
 	}
 }
+
+func TestFormatNewerHasRemediation(t *testing.T) {
+	if remediations["FORMAT_NEWER"] == "" || remediations["UPGRADE_BLOCKED"] == "" {
+		t.Fatal("missing remediation")
+	}
+}

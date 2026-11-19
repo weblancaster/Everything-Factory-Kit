@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"sort"
 	"strings"
@@ -38,6 +39,10 @@ func Run(argv []string, out, errw io.Writer) int {
 		return efkerr.Write(errw, efkerr.New("UNKNOWN_VERB", "unknown verb "+argv[1]))
 	}
 	if err := fn(argv[2:], out, errw); err != nil {
+		var es exitStatus
+		if errors.As(err, &es) {
+			return int(es)
+		}
 		return efkerr.Write(errw, err)
 	}
 	return 0
