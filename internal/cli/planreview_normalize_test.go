@@ -44,3 +44,34 @@ func TestParseReviewNormalizesDrift(t *testing.T) {
 		t.Fatal("bad verdict accepted")
 	}
 }
+
+// Drift seen in .factory/daemon.log after the first normalizeReview pass.
+func TestParseReviewDaemonLogDrift(t *testing.T) {
+	p := plan.Plan{ID: "p1", Tier: "standard", Tasks: []plan.Task{{ID: "a", Description: "Write out.txt\nthen run the tests"}}}
+	text := reviewPlanText(p)
+	blk := `"findings":[{"id":"f1","severity":"blocker","text":"x","quote":"then run the tests"}]`
+	for _, v := range []string{"changes-requested", "changes_requested", "Changes Requested", "reject", "rejected", "fail"} {
+		if r, _, err := parseReview([]byte(`{"verdict":"`+v+`",`+blk+`}`), text); err != nil || r.Verdict != "BLOCK" {
+			t.Fatalf("verdict %q: got %q err=%v", v, r.Verdict, err)
+		}
+	}
+	for _, v := range []string{"approve", "approved", "pass", "ok"} {
+		if r, _, err := parseReview([]byte(`{"verdict":"`+v+`","findings":[]}`), text); err != nil || r.Verdict != "PASS" {
+			t.Fatalf("verdict %q: got %q err=%v", v, r.Verdict, err)
+		}
+	}
+	// "finding B1 has no text": reviewer wrote summary+detail.
+	r, _, err := parseReview([]byte(`{"verdict":"BLOCK","findings":[{"id":"B1","severity":"blocker","summary":"s","detail":"d","quote":"then run the tests"}]}`), text)
+	if err != nil || r.Findings[0].Text != "s\nd" {
+		t.Fatalf("summary/detail: %+v err=%v", r.Findings, err)
+	}
+	// BLOCK with only notes stays rejected, but the error tells the reviewer how to fix it.
+	_, _, err = parseReview([]byte(`{"verdict":"BLOCK","findings":[{"id":"n1","severity":"note","text":"a"}]}`), text)
+	if err == nil || !strings.Contains(err.Error(), `"severity":"blocker"`) {
+		t.Fatalf("notes-only BLOCK: %v", err)
+	}
+	// Out-of-range line stays rejected (anchoring is a safety rule).
+	if _, _, err := parseReview([]byte(`{"verdict":"BLOCK","findings":[{"id":"f1","severity":"blocker","text":"x","line":176}]}`), text); err == nil || !strings.Contains(err.Error(), "not a non-blank plan line") {
+		t.Fatalf("out-of-range line accepted: %v", err)
+	}
+}

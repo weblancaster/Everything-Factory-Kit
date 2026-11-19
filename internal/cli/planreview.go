@@ -255,6 +255,8 @@ type ReviewFinding struct {
 	// Title and Detail are the drifted spelling of Text; normalizeReview joins them into Text.
 	Title  string `json:"title,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// Summary is another drifted spelling of Title.
+	Summary string `json:"summary,omitempty"`
 }
 
 // normalizeReview accepts the near-miss shapes reviewers produce instead of failing the review:
@@ -263,6 +265,12 @@ type ReviewFinding struct {
 // (line or quote for blockers) are not relaxed.
 func normalizeReview(r *ReviewFile) {
 	r.Verdict = strings.ToUpper(strings.TrimSpace(r.Verdict))
+	switch strings.NewReplacer("-", "_", " ", "_").Replace(r.Verdict) {
+	case "CHANGES_REQUESTED", "REQUEST_CHANGES", "REJECT", "REJECTED", "FAIL", "FAILED":
+		r.Verdict = "BLOCK"
+	case "APPROVE", "APPROVED", "OK", "PASSED":
+		r.Verdict = "PASS"
+	}
 	for _, b := range r.Blockers {
 		b.Severity = "blocker"
 		r.Findings = append(r.Findings, b)
@@ -282,10 +290,13 @@ func normalizeReview(r *ReviewFile) {
 	for i := range r.Findings {
 		f := &r.Findings[i]
 		f.Severity = strings.ToLower(strings.TrimSpace(f.Severity))
+		if strings.TrimSpace(f.Title) == "" {
+			f.Title = f.Summary
+		}
 		if strings.TrimSpace(f.Text) == "" {
 			f.Text = strings.TrimSpace(strings.TrimSpace(f.Title) + "\n" + strings.TrimSpace(f.Detail))
 		}
-		f.Title, f.Detail = "", ""
+		f.Title, f.Detail, f.Summary = "", "", ""
 		if f.ID == "" {
 			for used[fmt.Sprintf("f%d", next)] {
 				next++
@@ -359,7 +370,7 @@ func parseReview(raw []byte, planText string) (ReviewFile, int, error) {
 		}
 	}
 	if r.Verdict == "BLOCK" && blockers == 0 {
-		return r, 0, fmt.Errorf("BLOCK needs at least one blocker finding")
+		return r, 0, fmt.Errorf("BLOCK needs at least one blocker finding: mark at least one finding \"severity\":\"blocker\" with its plan \"line\", or use verdict PASS if every finding is a note")
 	}
 	if r.Verdict == "PASS" && blockers > 0 {
 		return r, 0, fmt.Errorf("PASS cannot carry blocker findings")
