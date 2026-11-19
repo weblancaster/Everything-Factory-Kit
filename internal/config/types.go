@@ -55,6 +55,8 @@ type SelfApprove struct {
 type Gates struct {
 	Commands    map[string]string `yaml:"commands,omitempty" json:"commands,omitempty"`
 	BaselineRed string            `yaml:"baseline_red,omitempty" json:"baseline_red,omitempty"`
+	Cache       string            `yaml:"cache,omitempty" json:"cache,omitempty"`
+	Fingerprint string            `yaml:"fingerprint,omitempty" json:"fingerprint,omitempty"`
 }
 
 type Release struct {
