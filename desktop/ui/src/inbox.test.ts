@@ -19,3 +19,26 @@ test("unknown kinds are dropped", () => {
   ov.off_path.find((b) => b.id === "needs_you")!.items.push({ id: "z", kind: "mystery", title: "z", status: "x", since: null });
   expect(decisions(ov).some((i) => i.id === "z")).toBe(false);
 });
+
+import { keepDecision, nextDecision, isTypingTarget } from "./inbox";
+const items = decisions(FULL); // ids: self.t101, plan:billing, eff-9
+test("selection survives refetch, else first (AC-8)", () => {
+  expect(keepDecision(items, "plan:billing")).toBe("plan:billing");
+  expect(keepDecision(items, "gone")).toBe("self.t101");
+  expect(keepDecision(items, null)).toBe("self.t101");
+  expect(keepDecision([], "x")).toBe(null);
+});
+test("j/k clamp (AC-16)", () => {
+  expect(nextDecision(items, "self.t101", "j")).toBe("plan:billing");
+  expect(nextDecision(items, "eff-9", "j")).toBe("eff-9");
+  expect(nextDecision(items, "self.t101", "k")).toBe("self.t101");
+  expect(nextDecision(items, "plan:billing", "x")).toBe("plan:billing");
+  expect(nextDecision([], null, "j")).toBe(null);
+});
+test("typing targets", () => {
+  expect(isTypingTarget({ tagName: "TEXTAREA" })).toBe(true);
+  expect(isTypingTarget({ tagName: "INPUT" })).toBe(true);
+  expect(isTypingTarget({ tagName: "DIV", isContentEditable: true })).toBe(true);
+  expect(isTypingTarget({ tagName: "BUTTON" })).toBe(false);
+  expect(isTypingTarget(null)).toBe(false);
+});
