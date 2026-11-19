@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
-  approveArgv, cancelArgv, createRunner, loadBinding, loadControls, normalizeError, rejectArgv, taskShowArgv, unblockArgv,
+  approveArgv, cancelArgv, createRunner, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, taskShowArgv, unblockArgv,
   type ActionError, type Binding, type Call, type FactoryControls, type TaskShow,
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
-import { decisionKind, decisions, isTypingTarget, keepDecision, needsYouCount, nextDecision, readLastVisit, writeLastVisit } from "@/inbox";
+import { autonomyLabel, daemonState, decisionKind, decisions, isTypingTarget, keepDecision, needsYouCount, nextDecision, readLastVisit, writeLastVisit } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
 import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash } from "@/routes";
 import { ApprovalDialog, ConfirmDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
@@ -17,6 +17,11 @@ import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 export function toShellControls(c: FactoryControls | undefined): ShellControls {
   if (!c) return { daemon: "unknown", killswitch: null };
   return { daemon: c.daemon.installed ? (c.daemon.running ? "running" : "stopped") : "not_installed", killswitch: c.killswitch };
+}
+
+/** Sidebar/banner controls: payload daemon + autonomy win over `loadControls` when present (older efk falls back). */
+export function mergeControls(ov: Overview | undefined, controls: ShellControls): ShellControls {
+  return { ...controls, daemon: daemonState(ov, controls.daemon), autonomy: autonomyLabel(ov) };
 }
 
 /** Browser preview controls per state (R6). */
@@ -79,8 +84,14 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
     enabled: k === "task",
     retry: 0,
   });
+  const pendingTask = useQuery({
+    queryKey: ["pending-task", ctx.factory, item?.id ?? ""],
+    queryFn: () => loadPendingTaskId(ctx.call, ctx.factory, item!.id),
+    enabled: k === "effect",
+    retry: 0,
+  });
   const b: Binding = binding.data ?? (binding.error ? { status: "error", error: normalizeError(binding.error) } : { status: "loading" });
-  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : k === "task" ? { kind: "task", load: toLoad(task) } : { kind: "item" };
+  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : k === "task" ? { kind: "task", load: toLoad(task) } : k === "effect" ? { kind: "effect", taskId: toLoad(pendingTask) } : { kind: "item" };
   const reload = () => void (wantsBinding ? binding.refetch() : task.refetch());
   return { details, reload };
 }

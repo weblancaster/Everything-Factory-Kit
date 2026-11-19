@@ -94,3 +94,95 @@ test("first run = all stages zero and no activity (R1)", () => {
   expect(firstRun(CLEAR)).toBe(false);
   expect(firstRun(FULL)).toBe(false);
 });
+
+import { FEED_FILTERS, filterFeed } from "./inbox";
+test("feed chips return exact refs (AC-2, R2-4)", () => {
+  const refs = (f: (typeof FEED_FILTERS)[number]) => filterFeed(FULL.activity!, f).map((a) => a.ref);
+  expect(FEED_FILTERS).toEqual(["All", "Tasks", "Releases", "Plans", "Effects", "Factory"]);
+  expect(refs("All")).toEqual(["eff-8", "self.t102", "self", "eff-9", "self.t101", "cand-1", "config", "eff-7", "self.t105", "killswitch"]);
+  expect(refs("Tasks")).toEqual(["self.t102", "self.t101", "self.t105"]);
+  expect(refs("Releases")).toEqual(["eff-8"]);
+  expect(refs("Plans")).toEqual(["self"]);
+  expect(refs("Effects")).toEqual(["eff-8", "eff-9", "eff-7"]);
+  expect(refs("Factory")).toEqual(["config", "killswitch"]);
+  for (const f of FEED_FILTERS.filter((x) => x !== "All")) expect(refs(f)).not.toContain("cand-1");
+});
+
+import { activityRow } from "./inbox";
+test("activity row labels (AC-4)", () => {
+  const a = (type: string, detail = "", kind: "task" | "plan" | "effect" | "improve" | "factory" = "task") => activityRow({ at: "2026-11-17T23:00:00Z", kind, type, title: "t", ref: "r", detail });
+  expect(a("effect_executed", "git.merge_pr", "effect")).toEqual({ status: "ok", label: "Released", caption: "r · git.merge_pr" });
+  expect(a("effect_executed", "fs.write", "effect").label).toBe("Effect executed");
+  expect(a("verified_pass")).toEqual({ status: "ok", label: "Passed", caption: "r" });
+  expect(a("blocked_human").status).toBe("human");
+  expect(a("plan_reviewed", "FAIL", "plan").status).toBe("warn");
+  expect(a("plan_reviewed", "PASS", "plan").status).toBe("ok");
+  expect(a("candidate_promoted", "", "improve")).toEqual({ status: "pending", label: "Improvement promoted", caption: "r" });
+  expect(a("killswitch_engaged", "", "factory")).toMatchObject({ status: "bad", label: "Killswitch on" });
+  expect(a("brand_new_type")).toMatchObject({ status: "pending", label: "Brand new type" });
+  for (const r of FULL.activity!) expect(activityRow(r).label.length).toBeGreaterThan(0);
+});
+
+import { evidenceLines } from "./inbox";
+import type { OverviewEvidence } from "./overview";
+test("evidence lines (AC-5, AC-6, AC-7)", () => {
+  const now = new Date("2026-11-17T23:51:26Z");
+  const ev = (o: Partial<OverviewEvidence>): OverviewEvidence => ({ gates_passed: true, merges_clean: true, overlaps: [], base: "main", head_sha: "abc", checked_at: "2026-11-17T23:49:00Z", ...o });
+  const t = (o: Partial<OverviewEvidence>) => evidenceLines(ev(o), now).map((l) => l.text);
+  expect(evidenceLines(ev({}), now)).toEqual([
+    { status: "ok", text: "Gates passed" },
+    { status: "ok", text: "Merges cleanly into main · checked 2 min ago" },
+    { status: "ok", text: "No file overlap with other passed tasks" },
+  ]);
+  expect(evidenceLines(ev({ merges_clean: false }), now)[1]).toEqual({ status: "bad", text: "Conflicts with main · checked 2 min ago" });
+  const nul = evidenceLines(ev({ merges_clean: null, base: null, checked_at: null }), now);
+  expect(nul[1]).toEqual({ status: "pending", text: "Merge not checked" });
+  for (const l of nul) expect(l.text).not.toMatch(/clean/i);
+  expect(t({ base: null })[1]).toBe("Merges cleanly into base branch · checked 2 min ago");
+  expect(t({ checked_at: null })[1]).toBe("Merges cleanly into main");
+  expect(evidenceLines(ev({ overlaps: ["a", "b"] }), now)[2]).toEqual({ status: "warn", text: "Overlaps with a, b" });
+  expect(t({ overlaps: ["a", "b", "c", "d", "e"] })[2]).toBe("Overlaps with a, b, c +2 more");
+  expect(evidenceLines(ev({ gates_passed: false }), now)[0]).toEqual({ status: "bad", text: "Gates did not pass" });
+});
+
+import { isAutonomous, planOf, releaseTask, releaseView } from "./inbox";
+import { LEGACY } from "./screens/overview.fixtures";
+test("release join (AC-8, AC-9)", () => {
+  const now = new Date("2026-11-17T23:51:26Z");
+  expect(releaseTask(FULL, "self.t102")?.id).toBe("self.t102");
+  expect(releaseTask(FULL, "self.t999")).toBe(null);
+  expect(releaseTask(FULL, null)).toBe(null);
+  expect(releaseTask(FULL, "self.t104")).toBe(null); // released stage, not passed
+  const ov = structuredClone(FULL);
+  ov.stages.find((s) => s.id === "passed")!.items[0].evidence = null;
+  expect(releaseTask(ov, "self.t102")).toBe(null);
+  expect(releaseTask(LEGACY, "self.t102")).toBe(null);
+  expect(planOf(FULL, "self.t102")).toBe("self");
+  expect(planOf(FULL, "nope")).toBe(null);
+  expect(isAutonomous(FULL, "self")).toBe(true);
+  expect(isAutonomous(FULL, "site")).toBe(false);
+  expect(isAutonomous(FULL, null)).toBe(false);
+  expect(isAutonomous(LEGACY, "self")).toBe(false);
+  expect(releaseView(FULL, "self.t102", now)).toMatchObject({ item: { id: "self.t102" }, auto: true, now });
+  expect(releaseView(FULL, "self.t105", now)?.auto).toBe(false); // not in recent
+  expect(releaseView(FULL, undefined, now)).toBe(null);
+  expect(releaseView(LEGACY, "self.t102", now)).toBe(null);
+});
+
+import { autonomyLabel, daemonState } from "./inbox";
+test("autonomy label and daemon state (AC-10, AC-11, AC-12)", () => {
+  expect(autonomyLabel(undefined)).toBe(null);
+  expect(autonomyLabel(LEGACY)).toBe(null);
+  expect(autonomyLabel({ ...FULL, autonomy: { plans: [] } })).toBe("Off");
+  expect(autonomyLabel(FULL)).toBe("1 plan auto");
+  expect(autonomyLabel({ ...FULL, autonomy: { plans: ["a", "b"] } })).toBe("2 plans auto");
+  const d = (running: boolean | null | undefined, installed = true) => ({ ...FULL, daemon: { installed, label: "x", running } });
+  expect(daemonState(undefined, "stopped")).toBe("stopped");
+  expect(daemonState(LEGACY, "stopped")).toBe("stopped");
+  expect(daemonState(LEGACY, "running")).toBe("running");
+  expect(daemonState(LEGACY, "unknown")).toBe("unknown");
+  expect(daemonState(d(true), "stopped")).toBe("running");
+  expect(daemonState(d(false), "running")).toBe("stopped");
+  expect(daemonState(d(null), "stopped")).toBe("unknown");
+  expect(daemonState(d(false, false), "running")).toBe("not_installed");
+});

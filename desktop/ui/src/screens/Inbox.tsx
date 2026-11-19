@@ -9,7 +9,7 @@ import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { cn } from "@/lib/utils";
-import { KIND_META, decisionKind, decisions, firstRun, needsYouCount, stageHint, type DecisionKind } from "@/inbox";
+import { KIND_META, decisionKind, decisions, firstRun, needsYouCount, releaseView, stageHint, type DecisionKind } from "@/inbox";
 import { STAGE_IDS, type Overview, type OverviewError, type OverviewItem } from "@/overview";
 import { boardHashFor } from "@/routes";
 import { ago } from "@/time";
@@ -163,7 +163,7 @@ export function InboxView(p: InboxViewProps) {
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {hasDecisions ? <NeedsYou data={data} selected={p.selected} onSelect={p.onSelect} /> : first ? null : <AllClear />}
-      <ActivityList recent={data.recent} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} />
+      <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} />
     </>
   );
 }
@@ -220,15 +220,19 @@ export function GetStartedPane({ controls, onDaemon }: { controls: ShellControls
 }
 
 /** Right pane: the selected decision, else Get started on a new factory, else In flight. */
-export function InboxAside({ data, controls, decision, details, actions, onDaemon }: {
+export function InboxAside({ data, controls, decision, details, actions, onDaemon, now }: {
   data: Overview;
+  now: Date;
   controls: ShellControls;
   decision: OverviewItem | null;
   details: DecisionDetails;
   actions: DecisionActions;
   onDaemon?: () => void;
 }) {
-  if (decision) return <DecisionPane item={decision} details={details} actions={actions} />;
+  if (decision) {
+    const release = details.kind === "effect" && details.taskId.status === "ready" ? releaseView(data, details.taskId.data, now) : null;
+    return <DecisionPane item={decision} details={details} actions={actions} release={release} />;
+  }
   if (firstRun(data)) return <GetStartedPane controls={controls} onDaemon={onDaemon} />;
   return <InFlightPane data={data} />;
 }

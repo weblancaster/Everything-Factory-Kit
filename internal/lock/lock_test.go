@@ -91,3 +91,19 @@ func TestHeldProbeNeverCreatesAndSeesHolder(t *testing.T) {
 		t.Fatal("released lock reported held")
 	}
 }
+
+func TestProbeUnreadableIsUnknown(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads anything")
+	}
+	p := filepath.Join(t.TempDir(), "daemon.lock")
+	if err := os.WriteFile(p, nil, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Probe(p); err == nil {
+		t.Fatal("unreadable lock reported as known")
+	}
+	if held, err := Probe(filepath.Join(t.TempDir(), "missing")); held || err != nil {
+		t.Fatalf("missing file: got %v %v", held, err)
+	}
+}

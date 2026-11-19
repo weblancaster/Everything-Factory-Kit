@@ -3,7 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 export const iconButtonVariants = cva(
-  "relative inline-flex shrink-0 items-center justify-center rounded-pill transition-colors duration-150 ease-out outline-none disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 items-center justify-center rounded-pill transition-colors duration-150 ease-out focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:shrink-0",
   {
     variants: {
       variant: { secondary: "border border-line-strong bg-card text-ink hover:bg-panel", ghost: "bg-transparent text-ink hover:bg-panel" },

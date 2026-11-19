@@ -18,3 +18,8 @@ test("label is required by type", () => {
   const el = <IconButton icon={<b />} />;
   expect(el).toBeTruthy();
 });
+test("AC-6: focus ring classes, no outline-none", () => {
+  const out = html(<IconButton label="x" icon={<b />} />);
+  expect(out).not.toContain("outline-none");
+  for (const c of ["focus-visible:outline-solid", "focus-visible:outline-2", "focus-visible:outline-focus"]) expect(out).toContain(c);
+});

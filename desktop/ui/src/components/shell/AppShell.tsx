@@ -1,11 +1,18 @@
 import type { ReactNode } from "react";
-import { Activity, CalendarClock, HeartPulse, Inbox, Power, Server, Workflow } from "lucide-react";
+import { Activity, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Power, Server, Workflow } from "lucide-react";
+import { IconButton } from "@/components/ds/IconButton";
+import { useThemePreference, THEME_LABEL, type ThemePreference } from "@/theme";
 import { Badge } from "@/components/ds/Badge";
 import { cn } from "@/lib/utils";
 
 export type ShellFactory = { id: string; name: string; needsYou: number | null; href: string; disabled?: boolean };
 export type ShellView = { id: "inbox" | "pipeline" | "routines" | "activity" | "health"; label: string; href: string; count?: number };
-export type ShellControls = { daemon: "running" | "stopped" | "not_installed" | "unknown"; killswitch: boolean | null };
+export type ShellControls = {
+  daemon: "running" | "stopped" | "not_installed" | "unknown";
+  killswitch: boolean | null;
+  /** Sidebar autonomy badge text (`1 plan auto` / `Off`); null/absent hides the row (older efk). */
+  autonomy?: string | null;
+};
 
 const VIEW_ICON = { inbox: Inbox, pipeline: Workflow, routines: CalendarClock, activity: Activity, health: HeartPulse } as const;
 const DAEMON = {
@@ -22,6 +29,17 @@ const item = (on: boolean) =>
   );
 
 /** Sidebar (factories, views, daemon/killswitch) + scrolling main column + optional right pane. */
+const THEME_ICON: Record<ThemePreference, ReactNode> = { system: <SunMoon aria-hidden="true" />, light: <Sun aria-hidden="true" />, dark: <Moon aria-hidden="true" /> };
+
+export function ThemeToggle({ preference, onCycle }: { preference: ThemePreference; onCycle: () => void }) {
+  return (
+    <div className="flex items-center gap-2 text-label">
+      <SunMoon aria-hidden="true" className="stroke-icon size-4 shrink-0" />Theme
+      <span className="ml-auto"><IconButton size="sm" variant="ghost" label={`Theme: ${THEME_LABEL[preference]}. Click to change.`} icon={THEME_ICON[preference]} onClick={onCycle} /></span>
+    </div>
+  );
+}
+
 export function AppShell({ factories, current, views, view, controls, children, aside }: {
   factories: ShellFactory[];
   current: string;
@@ -31,6 +49,7 @@ export function AppShell({ factories, current, views, view, controls, children, 
   children: ReactNode;
   aside?: ReactNode;
 }) {
+  const [preference, cycle] = useThemePreference();
   return (
     <div className="relative flex h-screen overflow-hidden bg-canvas text-ink">
       <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-panel p-4">
@@ -65,6 +84,13 @@ export function AppShell({ factories, current, views, view, controls, children, 
             <Power aria-hidden="true" className="stroke-icon size-4 shrink-0" />Killswitch
             <span className="ml-auto">{controls.killswitch === null ? <Badge>Unknown</Badge> : controls.killswitch ? <Badge tone="bad" dot>On</Badge> : <Badge tone="ok" dot>Off</Badge>}</span>
           </div>
+          {controls.autonomy != null && (
+            <div className="flex items-center gap-2 text-label">
+              <Bot aria-hidden="true" className="stroke-icon size-4 shrink-0" />Autonomy
+              <span className="ml-auto">{controls.autonomy === "Off" ? <Badge>Off</Badge> : <Badge tone="accent">{controls.autonomy}</Badge>}</span>
+            </div>
+          )}
+          <ThemeToggle preference={preference} onCycle={cycle} />
         </section>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col gap-6 relative overflow-y-auto p-6 *:shrink-0">{children}</main>

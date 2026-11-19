@@ -83,7 +83,12 @@ export type OverviewActivity = {
   detail: string;
 };
 
-export type OverviewDaemon = { installed: boolean; label: string };
+export type OverviewDaemon = {
+  installed: boolean;
+  label: string;
+  /** Daemon lock held (efk ≥ daemon-running slice); null = could not be determined; absent from older binaries. */
+  running?: boolean | null;
+};
 
 /** Plans approved with autonomy: they release on their own. */
 export type OverviewAutonomy = { plans: string[] };

@@ -7,5 +7,5 @@ docs-check: ; go run ./cmd/efk config docs | diff -u docs/reference-config.md -
 .PHONY: e2e soak desktop-check desktop-ui-bundle
 e2e: build ; scripts/e2e-fresh.sh
 soak: build ; scripts/soak.sh $${SOAK_MIN:-5}
-desktop-check: ; GOOS= GOARCH= go build -o dist/efk-$$(go env GOOS)-$$(go env GOARCH) ./cmd/efk && cd desktop && bun install --frozen-lockfile && bun run prepare:sidecar && bun run typecheck && bun test && cd src-tauri && cargo test
+desktop-check: ; GOOS= GOARCH= go build -o dist/efk-$$(go env GOOS)-$$(go env GOARCH) ./cmd/efk && cd desktop && bun install --frozen-lockfile && bun run prepare:sidecar && bun run build && bun run typecheck && bun test && cd src-tauri && cargo test
 desktop-ui-bundle: ; cd desktop && bun install --frozen-lockfile && bun run build && bun scripts/build-ui-bundle.ts

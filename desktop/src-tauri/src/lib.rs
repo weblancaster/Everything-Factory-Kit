@@ -1,5 +1,6 @@
 mod paths;
 mod runner;
+mod uiboot;
 mod update;
 mod watch;
 
@@ -61,7 +62,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 12] = [
+pub const ALLOW_LIST: [&str; 14] = [
     "install_self",
     "guide",
     "factories",
@@ -74,6 +75,8 @@ pub const ALLOW_LIST: [&str; 12] = [
     "update_apply",
     "overview",
     "run_action",
+    "ui_ready",
+    "ui_status",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -491,6 +494,26 @@ struct WatchState {
     by_id: HashMap<String, WatchRecord>,
 }
 
+/// Hot-loaded UI state: the selected bundle (if any) and its boot guard.
+pub struct UiState {
+    root: PathBuf,
+    shell: String,
+    active: Option<Arc<uiboot::BootGuard>>,
+}
+
+impl UiState {
+    fn ready(&self) -> Value {
+        if let Some(g) = &self.active {
+            g.ready();
+        }
+        json!({ "ok": true })
+    }
+
+    fn status(&self) -> uiboot::UiStatus {
+        uiboot::status(&self.root, &self.shell, self.active.as_deref())
+    }
+}
+
 struct AppCtx {
     runner: Arc<dyn CommandRunner>,
     watchers_file: PathBuf,
@@ -650,6 +673,17 @@ fn kill_pid(pid: u32) {
 
 mod app_commands {
     use super::*;
+
+    /// No-op unless this is the selected bundle still inside its deadline; never touches `.bad`.
+    #[tauri::command]
+    pub fn ui_ready(state: tauri::State<'_, Arc<UiState>>) -> Result<Value, ApiError> {
+        Ok(state.ready())
+    }
+
+    #[tauri::command]
+    pub fn ui_status(state: tauri::State<'_, Arc<UiState>>) -> Result<Value, ApiError> {
+        serde_json::to_value(state.status()).map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))
+    }
 
     #[tauri::command]
     pub async fn install_self(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
@@ -936,6 +970,28 @@ mod app_commands {
     }
 }
 
+struct WindowNavigator {
+    app: tauri::AppHandle,
+}
+
+impl uiboot::Navigator for WindowNavigator {
+    fn to_embedded(&self) {
+        let url = match self.app.config().build.dev_url.clone() {
+            Some(dev) if cfg!(dev) => dev,
+            _ => {
+                let raw = if cfg!(windows) { "http://tauri.localhost/index.html" } else { "tauri://localhost/index.html" };
+                match tauri::Url::parse(raw) {
+                    Ok(u) => u,
+                    Err(_) => return,
+                }
+            }
+        };
+        if let Some(w) = self.app.get_webview_window("main") {
+            let _ = w.navigate(url);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut seen = HashSet::new();
@@ -947,6 +1003,18 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .register_uri_scheme_protocol("efkui", |ctx, req| {
+            let ui = ctx.app_handle().state::<Arc<UiState>>();
+            let served = match ui.active.as_ref().filter(|g| g.is_live()) {
+                Some(g) => uiboot::serve(&ui.root.join(g.version()), req.method().as_str(), req.uri().path()),
+                None => uiboot::Served { status: 404, content_type: "text/plain", body: Vec::new() },
+            };
+            tauri::http::Response::builder()
+                .status(served.status)
+                .header("Content-Type", served.content_type)
+                .body(served.body)
+                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+        })
         .setup(|app| {
             let app_data = app
                 .path()
@@ -967,7 +1035,31 @@ pub fn run() {
                 shell_path: Mutex::new(None),
                 restart_retry_running: Mutex::new(false),
             });
+            let ui_root = ctx.app_data_dir.join("ui");
             app.manage(ctx);
+
+            let shell = app.package_info().version.to_string();
+            let active = uiboot::resolve(&ui_root, &shell).and_then(|ver| {
+                // No pending marker, no bundle: a bundle is never loaded unguarded.
+                uiboot::BootGuard::begin(&uiboot::state_dir(&ui_root), &ver).ok().map(Arc::new)
+            });
+            let url = match &active {
+                Some(_) => tauri::WebviewUrl::External(
+                    tauri::Url::parse("efkui://localhost/index.html").map_err(|e| e.to_string())?,
+                ),
+                None => tauri::WebviewUrl::App("index.html".into()),
+            };
+            app.manage(Arc::new(UiState { root: ui_root, shell, active: active.clone() }));
+            tauri::WebviewWindowBuilder::new(app, "main", url)
+                .title("EFK Desktop")
+                .inner_size(1280.0, 860.0)
+                .min_inner_size(960.0, 640.0)
+                .resizable(true)
+                .build()?;
+            if let Some(guard) = active {
+                let nav = WindowNavigator { app: app.handle().clone() };
+                std::thread::spawn(move || guard.run_deadline(&uiboot::RealClock, &nav));
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -982,7 +1074,9 @@ pub fn run() {
             app_commands::update_check,
             app_commands::update_apply,
             app_commands::overview,
-            app_commands::run_action
+            app_commands::run_action,
+            app_commands::ui_ready,
+            app_commands::ui_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1017,7 +1111,7 @@ mod tests {
 
     #[test]
     fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 12);
+        assert_eq!(ALLOW_LIST.len(), 14);
         assert!(ALLOW_LIST.contains(&"overview"));
     }
 

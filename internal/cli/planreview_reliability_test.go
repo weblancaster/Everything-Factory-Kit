@@ -44,9 +44,9 @@ func TestCheckReviewMatchesIngest(t *testing.T) { // AC-2
 	reviewerSetup(t, passJSON, "")
 	addGated(t, "g1")
 	cases := map[string]string{
-		"noid":      `{"verdict":"PASS","findings":[{"severity":"note","text":"x"}]}`,
+		"dupid":     `{"verdict":"PASS","findings":[{"id":"a","severity":"note","text":"x"},{"id":"a","severity":"note","text":"y"}]}`,
 		"badsev":    `{"verdict":"PASS","findings":[{"id":"a","severity":"nit","text":"x"}]}`,
-		"upper":     `{"verdict":"BLOCK","findings":[{"id":"a","severity":"BLOCKER","text":"x","line":3}]}`,
+		"notext":    `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":" ","line":3}]}`,
 		"noline":    `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x"}]}`,
 		"rangeline": `{"verdict":"BLOCK","findings":[{"id":"a","severity":"blocker","text":"x","line":999}]}`,
 	}

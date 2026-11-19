@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
@@ -39,6 +40,33 @@ export function TaskActions({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: 
   );
 }
 
+/** "cached: N gates" badge on a run row; the disclosure lists each gate and the run that answered it. */
+export function CachedGates({ runId, cached, defaultOpen = false }: { runId: string; cached?: Record<string, string> | null; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const entries = Object.entries(cached ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if (entries.length === 0) return null;
+  const listId = `cached-gates-${runId}`;
+  return (
+    <>
+      {" "}
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => setOpen((o) => !o)}
+        className="cursor-pointer border-0 bg-transparent p-0 align-middle"
+      >
+        <Badge>{`cached: ${entries.length} ${entries.length === 1 ? "gate" : "gates"}`}</Badge>
+      </button>
+      {open && (
+        <ul id={listId} aria-label={`Cached gates for ${runId}`} className="m-0 mt-1 flex flex-col gap-0.5 pl-4 text-caption text-ink-2">
+          {entries.map(([gate, source]) => <li key={gate} className="list-none">{`${gate} · from run ${source}`}</li>)}
+        </ul>
+      )}
+    </>
+  );
+}
+
 export type Load<T> = { status: "loading" } | { status: "error"; error: ActionError } | { status: "ready"; data: T };
 
 /** Read-only task detail: status, runs and the selected run's worker log. */
@@ -73,6 +101,7 @@ export function TaskDetailView({ taskId, show, log, onSelectRun, selectedRun }: 
                 >
                   {`${r.run_id} · ${fmtStarted(r.started_at)} · ${r.outcome}`}
                 </button>
+                <CachedGates runId={r.run_id} cached={r.gate_cached} />
               </li>
             ))}
           </ul>

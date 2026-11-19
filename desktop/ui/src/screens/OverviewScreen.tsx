@@ -11,17 +11,18 @@ import { needsYouCount } from "@/inbox";
 import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
 import { activityHash, factoriesHash, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
+import { AboutDialog } from "./About";
 import { ActivityView } from "./Activity";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 import { HealthView } from "./Health";
 import { InboxAside, InboxView } from "./Inbox";
-import { previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, useShellControls, useShellFactories } from "./LiveInbox";
+import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, useShellControls, useShellFactories } from "./LiveInbox";
 import { ApprovalDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
 import { FactoriesView } from "./Factories";
 import { LiveRoutines, RoutinesView } from "./Routines";
 import type { Overview } from "@/overview";
-import { CLEAR, EMPTY, FULL, PARTIAL } from "./overview.fixtures";
+import { CLEAR, EMPTY, FULL, LEGACY, PARTIAL, PREVIEW_PENDING_TASK } from "./overview.fixtures";
 import { previewInvoke, previewRows } from "./factories.fixtures";
 
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -34,10 +35,12 @@ export function pickFactory(rows: FactoryRow[]): FactoryRow | null {
   return rows.find(isUsable) ?? null;
 }
 
-/** Browser preview: `#inbox?state=full|clear|empty|partial|loading|stale|error|notfactory|killswitch|daemon`. */
+/** Browser preview: `#inbox?state=full|clear|dunknown|legacy|empty|partial|loading|stale|error|notfactory|killswitch|daemon`. */
 export function previewProps(state: string) {
   switch (state) {
     case "clear": return { data: CLEAR };
+    case "dunknown": return { data: { ...CLEAR, daemon: { ...CLEAR.daemon, running: null } } };
+    case "legacy": return { data: LEGACY };
     case "empty": return { data: EMPTY };
     case "partial": return { data: PARTIAL };
     case "loading": return { loading: true };
@@ -56,6 +59,7 @@ export function previewData(state: string): Overview | undefined {
 
 /** Breadcrumb "All factories › <factory switcher>", shown above the Overview and Board titles. */
 export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: FactoryRow[] }) {
+  const [about, setAbout] = useState(false);
   const cur = rows.find((r) => r.id === route.id);
   const options = rows.map((r) => ({
     id: r.id,
@@ -76,7 +80,9 @@ export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: Factory
             options={options}
             onSelect={(id) => { writeLastFactory(id); go(switchHash(route, id)); }}
             onAll={() => go(factoriesHash)}
+            onAbout={inTauri() ? () => setAbout(true) : undefined}
           />
+          {about && <AboutDialog onClose={() => setAbout(false)} />}
         </li>
       </ol>
     </nav>
@@ -111,7 +117,7 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
         selected={inbox.selected} onSelect={inbox.select} lastVisit={inbox.lastVisit} now={now} activityHref={activityHash(factoryId)}
         onRetry={onRetry} onDaemon={onDaemon} onTurnOffKillswitch={onTurnOffKillswitch} />
     ),
-    aside: data ? <InboxAside data={data} controls={controls} decision={inbox.item} details={details} actions={actions} onDaemon={onDaemon} /> : null,
+    aside: data ? <InboxAside data={data} now={now} controls={controls} decision={inbox.item} details={details} actions={actions} onDaemon={onDaemon} /> : null,
   };
 }
 
@@ -123,6 +129,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const ctx = useMemo<ActionsCtx>(() => ({ call: call ?? invoke, factory: route.id, onDone: () => refetch() }), [call, route.id, refetch]);
   const factories = useShellFactories(rows, call);
   const sc = useShellControls(ctx);
+  const controls = mergeControls(q.data, sc.controls);
   const inner = useMemo<ActionsCtx>(() => ({ ...ctx, onDone: async () => { await Promise.all([refetch(), sc.refetch()]); } }), [ctx, refetch, sc.refetch]);
   const inbox = useInboxState(route.id, q.data);
   const { details, reload } = useDecisionDetails(inner, route.kind === "inbox" ? inbox.item : null);
@@ -133,7 +140,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const onDaemon = () => void daemonRunner.run(daemonInstallArgv());
   const views = shellViews(route.id, q.data);
   const shell = (view: ShellKind, main: ReactNode, aside?: ReactNode) => (
-    <AppShell factories={factories} current={route.id} views={views} view={view} controls={sc.controls} aside={aside}>{main}</AppShell>
+    <AppShell factories={factories} current={route.id} views={views} view={view} controls={controls} aside={aside}>{main}</AppShell>
   );
   if (route.kind === "routines") return shell("routines", <LiveRoutines ctx={inner} />);
   if (route.kind === "board") {
@@ -142,7 +149,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
-    loading: q.isPending, controls: sc.controls, inbox, details, actions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), call: ctx.call,
+    loading: q.isPending, controls, inbox, details, actions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), call: ctx.call,
   });
   return (
     <>
@@ -155,13 +162,19 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
 
 const KILLSWITCH_ITEM = { id: "killswitch", kind: "killswitch", title: "release the killswitch" };
 
+/** Preview stand-in for the live pending read: fixture effect → its task (R2-2). */
+function previewDetails(item: OverviewItem | null): DecisionDetails {
+  const taskId = item ? PREVIEW_PENDING_TASK[item.id] : undefined;
+  return taskId ? { kind: "effect", taskId: { status: "ready", data: taskId } } : { kind: "item" };
+}
+
 /** Browser preview of one factory view with fixture data and controls (R6). */
 function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "health" | "board" | "routines"; state: string; stage: StageId | null }) {
   const rows = previewRows("many");
   const id = rows[0].id;
   const props = previewProps(state);
   const data = "data" in props ? props.data : undefined;
-  const controls = previewControls(state);
+  const controls = mergeControls(data, previewControls(state));
   const inbox = useInboxState(`preview-${id}`, data);
   const factories: ShellFactory[] = rows.map((r) => ({ id: r.id, name: factoryName(r), needsYou: r.id === id && data ? needsYouCount(data) : null, href: inboxHash(r.id), disabled: !isUsable(r) }));
   const views = shellViews(id, data);
@@ -172,7 +185,7 @@ function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "
   }
   const body = FactoryBody({
     kind, factoryId: id, factoryName: factoryName(rows[0]), data, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props,
-    controls, inbox, details: { kind: "item" }, actions: { busy: false }, onRetry: () => undefined,
+    controls, inbox, details: previewDetails(inbox.item), actions: { busy: false }, onRetry: () => undefined,
   });
   return <AppShell factories={factories} current={id} views={views} view={kind} controls={controls} aside={body.aside}>{body.main}</AppShell>;
 }

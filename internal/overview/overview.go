@@ -36,6 +36,8 @@ type Pending struct {
 type Daemon struct {
 	Installed bool   `json:"installed"`
 	Label     string `json:"label"`
+	// Running is whether a daemon holds locks/daemon.lock; null when it cannot be determined.
+	Running *bool `json:"running"`
 }
 
 // Input is everything Build needs. Title and PR are lazy so only displayed items pay for a blob read.
