@@ -98,7 +98,8 @@ export function RoutineDetails({ show }: { show: RoutineDetail }) {
   );
 }
 
-function Details({ b, onReload }: { b: Binding; onReload: () => void }) {
+/** Binding state → copy: loading, changed (+ Reload), error (+ Retry), or the plan/config body. */
+export function BindingDetails({ b, onReload }: { b: Binding; onReload: () => void }) {
   if (b.status === "loading") return <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
   if (b.status === "changed") {
     return (
@@ -155,7 +156,7 @@ export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: 
   const pending = run.status === "pending";
   return (
     <Modal title={`Do you approve ${item.title || item.id}?`} onClose={onClose}>
-      <Details b={b} onReload={() => void a.load()} />
+      <BindingDetails b={b} onReload={() => void a.load()} />
       {run.status === "error" && <ErrorLine error={run.error} />}
       <div className="flex justify-end gap-2">
         <button type="button" data-default-focus onClick={onClose} className="inline-flex h-8 items-center rounded-pill border border-line-strong bg-card px-3 text-label font-medium text-ink outline-none hover:bg-panel">No</button>

@@ -16,3 +16,8 @@ test("onClick: media + text in one button, trailing outside it", () => {
   expect(out).toMatch(/<button type="button" data-row-button[^>]*>[\s\S]*>T<[\s\S]*<\/button><span[^>]*><b>t<\/b>/);
   expect(html(<ListRow title="T" />)).not.toContain("<button");
 });
+test("current marks the row (selected decision)", () => {
+  const on = html(<ListRow title="T" current />);
+  expect(on).toMatch(/^<li aria-current="true"[^>]*ring-1 ring-line-strong/);
+  expect(html(<ListRow title="T" />)).not.toContain("aria-current");
+});

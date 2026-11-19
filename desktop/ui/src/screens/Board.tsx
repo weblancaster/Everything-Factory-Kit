@@ -24,7 +24,8 @@ export type BoardViewProps = {
   data?: Overview;
   error?: OverviewError | null;
   loading?: boolean;
-  onBack: () => void;
+  /** "Back to overview" button; omitted inside the sidebar shell. */
+  onBack?: () => void;
   /** Header navigation: "All factories" link + factory switcher. */
   nav?: ReactNode;
   /** Overview / Board / Routines tab strip, under the title. */
@@ -40,7 +41,7 @@ export type BoardViewProps = {
 export function BoardView({ stage, data, error, loading, onBack, nav, tabs, actions }: BoardViewProps) {
   const bucket = stage && data ? data.stages.find((s) => s.id === stage) : undefined;
   const meta = stage ? STAGE_META[stage] : null;
-  const back = (
+  const back = onBack && (
     <Button size="sm" onClick={onBack}>
       <ArrowLeft aria-hidden="true" className="stroke-icon size-4" />
       Back to overview
@@ -86,7 +87,7 @@ export function BoardView({ stage, data, error, loading, onBack, nav, tabs, acti
       </>
     );
   return (
-    <main className="flex min-h-screen min-w-0 flex-col gap-6 bg-canvas p-6 text-ink">
+    <div className="flex min-w-0 flex-col gap-6 text-ink">
       {nav}
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-2">
@@ -98,6 +99,6 @@ export function BoardView({ stage, data, error, loading, onBack, nav, tabs, acti
       <Panel title={meta ? meta.label : "Board"} subtitle={meta ? (bucket ? `${meta.sub} · ${fmtCount(bucket.count)} items` : meta.sub) : undefined}>
         {body}
       </Panel>
-    </main>
+    </div>
   );
 }

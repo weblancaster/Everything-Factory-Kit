@@ -6,14 +6,18 @@ export type AppRoute =
   | { kind: "gallery" }
   | { kind: "default" }
   | { kind: "factories" }
-  | { kind: "overview"; id: string | null }
+  | { kind: "inbox"; id: string | null }
+  | { kind: "activity"; id: string | null }
+  | { kind: "health"; id: string | null }
   | { kind: "board"; id: string | null; stage: StageId | null }
   | { kind: "routines"; id: string | null };
 
 /** Resolved route: ids are always a usable registry id; `notice` flags an unknown id that was redirected. */
 export type Resolved =
   | { kind: "factories"; notice: boolean }
-  | { kind: "overview"; id: string }
+  | { kind: "inbox"; id: string }
+  | { kind: "activity"; id: string }
+  | { kind: "health"; id: string }
   | { kind: "board"; id: string; stage: StageId | null }
   | { kind: "routines"; id: string };
 
@@ -37,28 +41,34 @@ export function parseRoute(hash: string): AppRoute {
   const query = q < 0 ? "" : h.slice(q + 1);
   if (path === "gallery") return { kind: "gallery" };
   if (path === "factories") return { kind: "factories" };
-  if (path === "overview") return { kind: "overview", id: null };
+  if (path === "overview" || path === "inbox") return { kind: "inbox", id: null };
+  if (path === "activity" || path === "health") return { kind: path, id: null };
   if (path === "board") return { kind: "board", id: null, stage: stageOf(query) };
   if (path === "routines") return { kind: "routines", id: null };
-  const m = path.match(/^f\/([^/]+)\/(overview|board|routines)$/);
+  const m = path.match(/^f\/([^/]+)\/(overview|board|inbox|activity|health|routines)$/);
   if (m) {
     const id = decode(m[1]);
     if (id === null || id === "") return { kind: "factories" };
+    if (m[2] === "board") return { kind: "board", id, stage: stageOf(query) };
     if (m[2] === "routines") return { kind: "routines", id };
-    return m[2] === "board" ? { kind: "board", id, stage: stageOf(query) } : { kind: "overview", id };
+    return { kind: m[2] === "activity" || m[2] === "health" ? m[2] : "inbox", id };
   }
   return { kind: "default" };
 }
 
 export const factoriesHash = "#factories";
-export const overviewHash = (id: string) => `#f/${encodeURIComponent(id)}/overview`;
+export const inboxHash = (id: string) => `#f/${encodeURIComponent(id)}/inbox`;
+/** Legacy alias: the factory home is the inbox. */
+export const overviewHash = inboxHash;
+export const activityHash = (id: string) => `#f/${encodeURIComponent(id)}/activity`;
+export const healthHash = (id: string) => `#f/${encodeURIComponent(id)}/health`;
 export const routinesHash = (id: string) => `#f/${encodeURIComponent(id)}/routines`;
 export const boardHashFor = (id: string, stage: StageId) => `#f/${encodeURIComponent(id)}/board?stage=${stage}`;
 
 /** Same view, another factory (the board keeps its stage). */
 export function switchHash(route: Resolved, id: string): string {
   if (route.kind === "routines") return routinesHash(id);
-  return route.kind === "board" && route.stage ? boardHashFor(id, route.stage) : overviewHash(id);
+  return route.kind === "board" && route.stage ? boardHashFor(id, route.stage) : inboxHash(id);
 }
 
 /**
@@ -68,7 +78,7 @@ export function switchHash(route: Resolved, id: string): string {
 export function resolveRoute(route: Exclude<AppRoute, { kind: "gallery" }>, rows: FactoryRow[], last: string | null): Resolved {
   const usable = rows.filter(isUsable);
   if (route.kind === "factories") return { kind: "factories", notice: false };
-  if (route.kind === "default") return usable.length === 1 ? { kind: "overview", id: usable[0].id } : { kind: "factories", notice: false };
+  if (route.kind === "default") return usable.length === 1 ? { kind: "inbox", id: usable[0].id } : { kind: "factories", notice: false };
   let id = route.id;
   if (id === null) {
     id = usable.find((r) => r.id === last)?.id ?? usable[0]?.id ?? null;
@@ -76,8 +86,7 @@ export function resolveRoute(route: Exclude<AppRoute, { kind: "gallery" }>, rows
   } else if (!usable.some((r) => r.id === id)) {
     return { kind: "factories", notice: true };
   }
-  if (route.kind === "routines") return { kind: "routines", id };
-  return route.kind === "board" ? { kind: "board", id, stage: route.stage } : { kind: "overview", id };
+  return route.kind === "board" ? { kind: "board", id, stage: route.stage } : { kind: route.kind, id };
 }
 
 export const LAST_FACTORY_KEY = "efk.desktop.lastFactory";
