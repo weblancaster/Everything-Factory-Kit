@@ -111,7 +111,7 @@ const TASK_ACTION_FROM: Record<TaskAction, string[]> = {
 export const taskActionsFor = (status: string): TaskAction[] =>
   (["requeue", "unblock", "release", "cancel"] as const).filter((a) => TASK_ACTION_FROM[a].includes(status));
 
-export type TaskRun = { run_id: string; started_at: string; outcome: string };
+export type TaskRun = { run_id: string; started_at: string; outcome: string; gate_cached?: Record<string, string> | null };
 export type TaskShow = { id: string; status: string; attempt: number; last_error: string; runs: TaskRun[] };
 export type TaskLog = { run_id: string; worker_log: string; result: unknown; truncated: boolean };
 
