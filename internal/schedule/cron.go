@@ -129,11 +129,20 @@ func (s Schedule) dayMatches(d time.Time) bool {
 
 // Next returns the first slot strictly after `after` (minute precision, UTC),
 // searching at most 5 years ahead.
-func (s Schedule) Next(after time.Time) (time.Time, bool) {
+func (s Schedule) Next(after time.Time) (time.Time, bool) { return s.NextIn(after, time.UTC) }
+
+// NextIn evaluates the fields in loc and returns the first slot strictly after
+// `after` as a UTC instant. Slots inside a spring-forward gap are skipped; in a
+// fall-back repeated hour only the earlier instant is a slot.
+func (s Schedule) NextIn(after time.Time, loc *time.Location) (time.Time, bool) {
+	if loc == nil {
+		loc = time.UTC
+	}
 	t := after.UTC().Truncate(time.Minute).Add(time.Minute)
 	limit := t.AddDate(5, 0, 0)
-	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	for ; day.Before(limit); day = day.AddDate(0, 0, 1) {
+	lt := t.In(loc)
+	day := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, time.UTC)
+	for ; day.Before(limit.Add(48 * time.Hour)); day = day.AddDate(0, 0, 1) {
 		if !s.dayMatches(day) {
 			continue
 		}
@@ -145,12 +154,75 @@ func (s Schedule) Next(after time.Time) (time.Time, bool) {
 				if !has(s.minute, m) {
 					continue
 				}
-				c := day.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute)
-				if !c.Before(t) && c.Before(limit) {
-					return c, true
+				c := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, loc)
+				if c.Hour() != h || c.Minute() != m {
+					continue // spring-forward gap
+				}
+				if e := c.Add(-time.Hour); e.Hour() == h && e.Minute() == m && e.Day() == c.Day() {
+					c = e // fall-back overlap: canonical is the earlier instant
+				}
+				if u := c.UTC(); !u.Before(t) && u.Before(limit) {
+					return u, true
 				}
 			}
 		}
 	}
 	return time.Time{}, false
+}
+
+var weekdayNames = [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+
+// single returns the only value set in mask, if exactly one.
+func single(mask uint64) (int, bool) {
+	if mask == 0 || mask&(mask-1) != 0 {
+		return 0, false
+	}
+	for v := 0; v < 64; v++ {
+		if has(mask, v) {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// Describe returns plain English for common shapes; otherwise the cron text.
+func Describe(expr string) string {
+	s, err := Parse(expr)
+	if err != nil {
+		return expr
+	}
+	return s.Describe(expr)
+}
+
+// Describe returns plain English for common shapes; otherwise expr unchanged.
+func (s Schedule) Describe(expr string) string {
+	f := strings.Fields(expr)
+	if len(f) != 5 {
+		return expr
+	}
+	min, minOK := single(s.minute)
+	hr, hrOK := single(s.hour)
+	allMonths := f[3] == "*"
+	switch {
+	case f[0] == "0" && f[1] == "*" && f[2] == "*" && allMonths && f[4] == "*":
+		return "Every hour"
+	case !minOK || !hrOK || !allMonths:
+		return expr
+	}
+	at := fmt.Sprintf("at %02d:%02d", hr, min)
+	switch {
+	case f[2] == "*" && f[4] == "*":
+		return "Every day " + at
+	case f[2] == "*" && !s.dowRestricted:
+		return expr
+	case f[2] == "*":
+		if d, ok := single(s.dow); ok {
+			return "Every " + weekdayNames[d] + " " + at
+		}
+	case f[4] == "*":
+		if d, ok := single(s.dom); ok {
+			return fmt.Sprintf("On day %d of every month %s", d, at)
+		}
+	}
+	return expr
 }
