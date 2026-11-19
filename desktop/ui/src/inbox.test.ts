@@ -122,3 +122,25 @@ test("activity row labels (AC-4)", () => {
   expect(a("brand_new_type")).toMatchObject({ status: "pending", label: "Brand new type" });
   for (const r of FULL.activity!) expect(activityRow(r).label.length).toBeGreaterThan(0);
 });
+
+import { evidenceLines } from "./inbox";
+import type { OverviewEvidence } from "./overview";
+test("evidence lines (AC-5, AC-6, AC-7)", () => {
+  const now = new Date("2026-11-17T23:51:26Z");
+  const ev = (o: Partial<OverviewEvidence>): OverviewEvidence => ({ gates_passed: true, merges_clean: true, overlaps: [], base: "main", head_sha: "abc", checked_at: "2026-11-17T23:49:00Z", ...o });
+  const t = (o: Partial<OverviewEvidence>) => evidenceLines(ev(o), now).map((l) => l.text);
+  expect(evidenceLines(ev({}), now)).toEqual([
+    { status: "ok", text: "Gates passed" },
+    { status: "ok", text: "Merges cleanly into main · checked 2 min ago" },
+    { status: "ok", text: "No file overlap with other passed tasks" },
+  ]);
+  expect(evidenceLines(ev({ merges_clean: false }), now)[1]).toEqual({ status: "bad", text: "Conflicts with main · checked 2 min ago" });
+  const nul = evidenceLines(ev({ merges_clean: null, base: null, checked_at: null }), now);
+  expect(nul[1]).toEqual({ status: "pending", text: "Merge not checked" });
+  for (const l of nul) expect(l.text).not.toMatch(/clean/i);
+  expect(t({ base: null })[1]).toBe("Merges cleanly into base branch · checked 2 min ago");
+  expect(t({ checked_at: null })[1]).toBe("Merges cleanly into main");
+  expect(evidenceLines(ev({ overlaps: ["a", "b"] }), now)[2]).toEqual({ status: "warn", text: "Overlaps with a, b" });
+  expect(t({ overlaps: ["a", "b", "c", "d", "e"] })[2]).toBe("Overlaps with a, b, c +2 more");
+  expect(evidenceLines(ev({ gates_passed: false }), now)[0]).toEqual({ status: "bad", text: "Gates did not pass" });
+});

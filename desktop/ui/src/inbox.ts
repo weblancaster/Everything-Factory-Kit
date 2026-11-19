@@ -138,3 +138,20 @@ export function activityRow(a: OverviewActivity): { status: Status; label: strin
   if (a.type === "plan_reviewed" && a.detail === "FAIL") status = "warn";
   return { status, label, caption: a.detail ? `${a.ref} · ${a.detail}` : a.ref };
 }
+
+export type EvidenceLine = { status: Status; text: string };
+/** Release checklist copy; `merges_clean: null` is "not checked", never clean. */
+export function evidenceLines(ev: OverviewEvidence, now: Date): EvidenceLine[] {
+  const out: EvidenceLine[] = [ev.gates_passed ? { status: "ok", text: "Gates passed" } : { status: "bad", text: "Gates did not pass" }];
+  const base = ev.base ?? "base branch";
+  const checked = ev.checked_at ? ` · checked ${ago(ev.checked_at, now.toISOString())}` : "";
+  if (ev.merges_clean === null) out.push({ status: "pending", text: "Merge not checked" });
+  else if (ev.merges_clean) out.push({ status: "ok", text: `Merges cleanly into ${base}${checked}` });
+  else out.push({ status: "bad", text: `Conflicts with ${base}${checked}` });
+  if (ev.overlaps.length === 0) out.push({ status: "ok", text: "No file overlap with other passed tasks" });
+  else {
+    const more = ev.overlaps.length > 3 ? ` +${ev.overlaps.length - 3} more` : "";
+    out.push({ status: "warn", text: `Overlaps with ${ev.overlaps.slice(0, 3).join(", ")}${more}` });
+  }
+  return out;
+}
