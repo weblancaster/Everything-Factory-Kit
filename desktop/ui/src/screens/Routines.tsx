@@ -1,3 +1,4 @@
+import { SlideOver } from "@/components/shell/SlideOver";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -207,16 +208,20 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
   const err = (f: FieldError["field"]) => (error?.field === f ? error.message : undefined);
   const hhmm = `${String(parts.hour).padStart(2, "0")}:${String(parts.minute).padStart(2, "0")}`;
   return (
-    <dialog
-      open
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="routine-sheet-title"
-      data-sheet=""
-      className="fixed inset-y-0 right-0 z-50 m-0 flex h-dvh max-h-none w-120 max-w-full flex-col rounded-none border-0 border-l border-line bg-card p-0 text-ink"
+    <SlideOver
+      labelId="routine-sheet-title"
+      title={edit ? "Edit routine" : "New routine"}
+      onClose={() => onCancel?.()}
+      footer={
+        <>
+          <p className="m-0 text-caption text-ink-2">{edit ? ROUTINES_COPY.editNote : ROUTINES_COPY.newNote}</p>
+          <div className="flex justify-end gap-2">
+            <Button onClick={onCancel}>Cancel</Button>
+            <Button variant="primary" loading={saving} onClick={onSave}>{edit ? "Save changes" : "Create draft"}</Button>
+          </div>
+        </>
+      }
     >
-      <h2 id="routine-sheet-title" className="m-0 border-b border-line px-6 py-4 text-heading font-semibold">{edit ? "Edit routine" : "New routine"}</h2>
-      <div data-sheet-body className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain p-6">
         <Field label="Name" htmlFor="routine-id" error={err("id")}>
           <input id="routine-id" className={input} value={form.id} readOnly={edit} disabled={edit} aria-invalid={err("id") ? true : undefined} aria-describedby={err("id") ? "routine-id-error" : undefined} onChange={(e) => set({ id: e.target.value })} />
         </Field>
@@ -293,15 +298,7 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
           <div><Button size="sm" onClick={() => set({ tasks: [...form.tasks, emptyTask(roles[0] ?? "")] })}>+ Add task</Button></div>
         </fieldset>
         {err("form") && <p role="alert" className="m-0 text-caption text-bad-ink">{err("form")}</p>}
-      </div>
-      <footer className="flex flex-col gap-3 border-t border-line px-6 py-4">
-        <p className="m-0 text-caption text-ink-2">{edit ? ROUTINES_COPY.editNote : ROUTINES_COPY.newNote}</p>
-        <div className="flex justify-end gap-2">
-          <Button onClick={onCancel}>Cancel</Button>
-          <Button variant="primary" loading={saving} onClick={onSave}>{edit ? "Save changes" : "Create draft"}</Button>
-        </div>
-      </footer>
-    </dialog>
+    </SlideOver>
   );
 }
 

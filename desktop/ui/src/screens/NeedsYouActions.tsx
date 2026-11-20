@@ -1,3 +1,4 @@
+import { SlideOver } from "@/components/shell/SlideOver";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
@@ -121,6 +122,11 @@ export function BindingDetails({ b, onReload }: { b: Binding; onReload: () => vo
  * click on the backdrop both close it, which is "No". `focusNo` puts initial focus on the No button.
  */
 export function Modal({ title, onClose, children, sheet }: { title: string; onClose: () => void; children: ReactNode; sheet?: boolean }) {
+  if (sheet) return <SlideOver title={title} onClose={onClose}>{children}</SlideOver>;
+  return <CenteredModal title={title} onClose={onClose}>{children}</CenteredModal>;
+}
+
+function CenteredModal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -133,12 +139,9 @@ export function Modal({ title, onClose, children, sheet }: { title: string; onCl
       aria-labelledby="modal-title"
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
-      data-sheet={sheet ? "" : undefined}
-      className={sheet
-        ? "m-0 ml-auto h-dvh max-h-none w-[440px] max-w-full rounded-none border-0 border-l border-line bg-card p-0 text-ink backdrop:bg-ink/40"
-        : "m-auto w-full max-w-lg rounded-md border border-line bg-card p-0 text-ink backdrop:bg-ink/40"}
+      className="m-auto w-full max-w-lg rounded-md border border-line bg-card p-0 text-ink backdrop:bg-ink/40"
     >
-      <div className={sheet ? "flex h-full flex-col gap-4 overflow-auto p-6" : "flex flex-col gap-4 p-6"}>
+      <div className="flex flex-col gap-4 p-6">
         <h2 id="modal-title" className="m-0 text-body font-semibold">{title}</h2>
         {children}
       </div>
