@@ -221,7 +221,20 @@ func (d *daemon) skipped(t *board.Task) bool {
 	return inFlight || d.skip[t.TaskID] == skipKey(t.Status, t.Attempt)
 }
 
+// markSkip records a failed step so the task is not retried every tick. A step that already moved
+// the task elsewhere (e.g. release parked it blocked_human) records nothing: the task left the
+// state the step failed in, so a later return to it (unblock, retry) must be acted on again.
 func (d *daemon) markSkip(t *board.Task) {
+	if d.e == nil {
+		// no store (unit tests): key on the state the step failed in
+	} else if b, err := d.e.store().Board(context.Background()); err == nil {
+		if now, ok := b.Tasks[t.TaskID]; ok && (now.Status != t.Status || now.Attempt != t.Attempt) {
+			d.mu.Lock()
+			delete(d.skip, t.TaskID)
+			d.mu.Unlock()
+			return
+		}
+	}
 	d.mu.Lock()
 	d.skip[t.TaskID] = skipKey(t.Status, t.Attempt)
 	d.mu.Unlock()
