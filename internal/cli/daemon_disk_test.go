@@ -20,6 +20,8 @@ import (
 func diskDaemon(t *testing.T, workers int) (*daemon, *bytes.Buffer, *atomic.Int64, *time.Time) {
 	t.Helper()
 	parallelSetup(t, 1, workers, "0")
+	// A DISK_LOW refusal leaves the worktree behind, so the next claim is a retry that syncs origin/main (#410).
+	gitT(t, "push", "-q", "origin", "main")
 	var free atomic.Int64
 	free.Store(100)
 	old := nextFreeMB
