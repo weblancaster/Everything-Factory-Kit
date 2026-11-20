@@ -33,6 +33,31 @@ export function suggestedId(text: string): string {
   return s || "request-…";
 }
 
+/** Cap of `requestTitle`, including the trailing "…" (Go `plan.RequestTitleRunes`). */
+export const REQUEST_TITLE_RUNES = 60;
+
+/**
+ * Mirror of Go `plan.RequestTitle`: the first sentence (up to ". ", "? ", "! " or a newline; a
+ * trailing "." dropped), at most 60 code points, cut at a word boundary with "…". Both sides run
+ * the case table in internal/plan/testdata/request_titles.json.
+ */
+export function requestTitle(req: string): string {
+  let s = req.trim();
+  const nl = s.search(/[\r\n]/);
+  if (nl >= 0) s = s.slice(0, nl);
+  const end = s.search(/[.?!][ \t]/);
+  if (end >= 0) s = s.slice(0, end + 1);
+  s = s.trim().replace(/\.$/, "").trim();
+  const r = Array.from(s);
+  if (r.length <= REQUEST_TITLE_RUNES) return s;
+  let cut = r.slice(0, REQUEST_TITLE_RUNES - 1);
+  if (r[REQUEST_TITLE_RUNES - 1] !== " ") {
+    const sp = cut.lastIndexOf(" ");
+    if (sp > 0) cut = cut.slice(0, sp);
+  }
+  return cut.join("").replace(/ +$/, "") + "…";
+}
+
 /** Whether the applied config has a PLAN role; null while unknown (config show failed or loading). */
 export function planRoleOf(roles: Record<string, { stage?: string }> | null | undefined): boolean | null {
   if (!roles) return null;

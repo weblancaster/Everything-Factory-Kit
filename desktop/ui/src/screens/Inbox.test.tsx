@@ -228,12 +228,13 @@ test("controls mapping, preview controls and sidebar views (T12, R6, R7)", () =>
   expect(v.map((x) => x.href)).toEqual(["#f/efk/inbox", "#f/efk/board?stage=queued", "#f/efk/routines", "#f/efk/activity", "#f/efk/health", "#f/efk/settings"]);
 });
 
-test("plan-blocked rows read 'Review blocked · <n> blockers'; pane note carries the count, never Approve (#388)", () => {
+test("plan-blocked rows read '<plan id> · <n> blockers'; pane note carries the count, never Approve (#388)", () => {
   const ov = structuredClone(FULL);
   const b = ov.off_path.find((x) => x.id === "needs_you")!;
-  b.items = [{ id: "plan:risky", kind: "plan-blocked", title: "Risky plan", status: "draft", since: null, blockers: 2 }];
+  b.items = [{ id: "plan-blocked:risky", kind: "plan-blocked", title: "Risky plan", status: "draft", since: null, blockers: 2 }];
   const out = html(<InboxView {...p} data={ov} />);
-  expect(out).toContain("Review blocked · 2 blockers");
+  expect(out).toContain("risky · 2 blockers");
+  expect(out).not.toContain("plan-blocked:risky ·");
   expect(out).not.toMatch(/>Approve</);
   const pb = html(<DecisionPane item={{ ...it("plan-blocked"), blockers: 3 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={acts} onClose={() => {}} />);
   expect(pb).toContain("Review blocked · 3 blockers");
@@ -356,4 +357,18 @@ test("empty inbox: no Needs you, no panel, no chips invented", () => {
   expect(out).not.toContain('aria-label="Needs you"');
   expect(out).not.toContain("data-slideover");
   expect(out).not.toContain("data-plan-chip");
+});
+
+test("B5: plan rows show the readable title first and the plain plan id as the subtitle", () => {
+  const ov = structuredClone(FULL);
+  const b = ov.off_path.find((x) => x.id === "needs_you")!;
+  b.items = [
+    { id: "plan:after-i-send-a-new-request-to-start-a-pl", kind: "plan", title: "Readable titles for plans created from requests", status: "reviewed", since: null },
+    { id: "plan:bare", kind: "plan", title: "bare", status: "draft", since: null },
+  ];
+  const out = html(<InboxView {...p} data={ov} />);
+  expect(out).toContain("Readable titles for plans created from requests");
+  expect(out).toContain(">after-i-send-a-new-request-to-start-a-pl<");
+  expect(out).not.toContain(">plan:after-i-send");
+  expect(out.indexOf("Readable titles for plans")).toBeLessThan(out.indexOf(">after-i-send-a-new-request-to-start-a-pl<"));
 });

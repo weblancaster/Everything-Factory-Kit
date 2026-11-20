@@ -136,3 +136,23 @@ func TestPlannerRunsOutsideRepo(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// B3 + B4: the ask- plan carries the request title; ids are unchanged and re-asking is PLAN_EXISTS.
+func TestAskPlanCarriesRequestTitle(t *testing.T) {
+	plannerSetup(t, plannerScript)
+	req := "After I send a new request to start a plan the inbox shows a slug. Fix it."
+	if c, out, e := run(t, nil, "ask", req); c != 0 || !strings.Contains(out, `"ask-after-i-send-a-new-request-to-start-a-pl.plan"`) {
+		t.Fatal(out, e)
+	}
+	b := boardOf(t)
+	p, err := LoadPlan(b, (&cfgEnv{dir: ".factory"}).blobs(), "ask-after-i-send-a-new-request-to-start-a-pl")
+	if err != nil || p.Title != "After I send a new request to start a plan the inbox shows…" {
+		t.Fatalf("%q %v", p.Title, err)
+	}
+	if !strings.Contains(p.Tasks[0].Description, "# <short title>") {
+		t.Fatal(p.Tasks[0].Description)
+	}
+	if c, _, e := run(t, nil, "ask", req); c == 0 || !strings.Contains(e, "PLAN_EXISTS") {
+		t.Fatal("re-ask must be PLAN_EXISTS", e)
+	}
+}

@@ -48,7 +48,9 @@ test("AC-8 error: code + copy, text preserved, Try again", () => {
 
 test("AC-8 success: Sent note, View in Pipeline (planning), Done; daemon-stopped warning", () => {
   const out = view({ text: "x", phase: { kind: "success", planId: "hello" } });
-  expect(text(out)).toContain("The planner is working on hello.");
+  expect(text(out)).toContain("The planner is working on “x” (hello).");
+  const long = view({ text: "Add a healthz endpoint. Return 200.", phase: { kind: "success", planId: "add-a-healthz-endpoint-return-200" } });
+  expect(text(long)).toContain("The planner is working on “Add a healthz endpoint” (add-a-healthz-endpoint-return-200).");
   expect(out).toContain('href="#f/f1/board?stage=planning"');
   expect(text(out)).toContain("Done");
   expect(text(out)).not.toContain("daemon isn't running");

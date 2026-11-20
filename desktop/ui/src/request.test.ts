@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { askArgv, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "./request";
+import { readFileSync } from "node:fs";
+import { askArgv, REQUEST_TITLE_RUNES, requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "./request";
 
 test("askArgv: stdin only, optional id", () => {
   expect(askArgv()).toEqual(["ask", "--file", "-"]);
@@ -64,4 +65,13 @@ test("sendRequest: invalid input never calls; errors are normalized", async () =
   expect(n).toBe(0);
   expect(await sendRequest(call, "f1", "x", "")).toMatchObject({ ok: false, error: { code: "PLAN_EXISTS" } });
   expect(n).toBe(1);
+});
+
+test("requestTitle runs the Go case table (internal/plan/testdata/request_titles.json)", () => {
+  const cases = JSON.parse(readFileSync(new URL("../../../internal/plan/testdata/request_titles.json", import.meta.url), "utf8")) as { name: string; in: string; want: string }[];
+  expect(cases.length).toBeGreaterThan(5);
+  for (const c of cases) {
+    expect([c.name, requestTitle(c.in)]).toEqual([c.name, c.want]);
+    expect(Array.from(requestTitle(c.in)).length).toBeLessThanOrEqual(REQUEST_TITLE_RUNES);
+  }
 });
