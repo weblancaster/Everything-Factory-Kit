@@ -139,6 +139,27 @@ func priorBlockers(blobs eventlog.Blobs, r *board.PlanReview) []ReviewFinding {
 	return out
 }
 
+// planNotes is the non-blocker findings of review r (nil when NoteCount is 0 or the blob is unreadable).
+func planNotes(blobs eventlog.Blobs, r *board.PlanReview) []ReviewFinding {
+	if r == nil || r.FindingsSHA256 == "" || r.NoteCount == 0 {
+		return nil
+	}
+	raw, err := blobs.Get(r.FindingsSHA256)
+	if err != nil {
+		return nil
+	}
+	var fs, out []ReviewFinding
+	if json.Unmarshal(raw, &fs) != nil {
+		return nil
+	}
+	for _, f := range fs {
+		if f.Severity != "blocker" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // checkResponses: p answers exactly the blocker ids of prior (none when there is no prior review).
 func checkResponses(p plan.Plan, prior []ReviewFinding) error {
 	want := map[string]bool{}

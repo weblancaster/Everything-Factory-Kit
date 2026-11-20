@@ -98,7 +98,13 @@ func Overview(reg *effect.Registry) VerbFunc {
 		ov := overview.Build(overview.Input{
 			Board: b, Events: events, Now: now, Pending: pend, Daemon: dm,
 			Title: func(id string) string { return overviewTitle(b, blobs, id) },
-			PR:    func(id string) *int { return mergePR(blobs, merges[id]) },
+			PlanTitle: func(id string) string {
+				if p, perr := LoadPlan(b, blobs, id); perr == nil {
+					return p.Title
+				}
+				return ""
+			},
+			PR: func(id string) *int { return mergePR(blobs, merges[id]) },
 		})
 		return writeJSON(out, ov)
 	}
