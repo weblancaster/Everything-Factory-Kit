@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { BoardView, boardHash, stageFromHash } from "./Board";
+import { BoardView, boardHash, stageFromHash, stagesFromHash } from "./Board";
 import { STAGE_META } from "./Overview";
 import { FULL } from "./overview.fixtures";
 import { STAGE_IDS, type Overview } from "@/overview";
@@ -15,6 +15,10 @@ test("routing: #board?stage=<id> (AC-11)", () => {
   expect(stageFromHash("#board?stage=building")).toBe("building");
   expect(stageFromHash("#board?stage=nope")).toBeNull();
   expect(stageFromHash("#board")).toBeNull();
+  expect(stagesFromHash("#board?stage=building,queued")).toEqual(["queued", "building"]);
+  expect(stagesFromHash("#f/a/board?stage=nope,passed")).toEqual(["passed"]);
+  expect(stagesFromHash("#board")).toEqual([]);
+  expect(boardHash(["building", "queued"])).toBe("#board?stage=queued,building");
   for (const id of STAGE_IDS) expect(stageFromHash(boardHash(id))).toBe(id);
 });
 

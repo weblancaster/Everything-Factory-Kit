@@ -5,18 +5,21 @@ import { EmptyState } from "@/components/ds/EmptyState";
 import { ListRow } from "@/components/ds/ListRow";
 import { Panel } from "@/components/ds/Panel";
 import { StatusIcon } from "@/components/ds/StatusIcon";
-import { STAGE_IDS, type Overview, type OverviewError, type StageId } from "@/overview";
+import { type Overview, type OverviewError, type StageId } from "@/overview";
+import { stageQuery, stagesOf } from "@/routes";
 import { TaskRowControls } from "./TaskActions";
 import type { ActionsCtx } from "./NeedsYouActions";
 import { STAGE_META, ago, fmtCount, recentStatus } from "./Overview";
 
-export const boardHash = (id: StageId) => `#board?stage=${id}`;
+export const boardHash = (stages: StageId | readonly StageId[]) => `#board${stageQuery(stages)}`;
 
-/** Stage id from `#board?stage=<id>`; null when missing or unknown. */
+/** Stage ids from `#board?stage=a,b` (or legacy `stage=a`); empty means all stages. */
+export const stagesFromHash = (hash: string): StageId[] => stagesOf(hash.slice(hash.indexOf("?") + 1 || hash.length));
+
+/** The one selected stage, or null when none or several are selected. */
 export function stageFromHash(hash: string): StageId | null {
-  const m = hash.match(/[?&]stage=([a-z_]+)/);
-  const id = m?.[1];
-  return id && (STAGE_IDS as readonly string[]).includes(id) ? (id as StageId) : null;
+  const s = stagesFromHash(hash);
+  return s.length === 1 ? s[0] : null;
 }
 
 export type BoardViewProps = {

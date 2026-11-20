@@ -9,7 +9,7 @@ export type AppRoute =
   | { kind: "inbox"; id: string | null }
   | { kind: "activity"; id: string | null }
   | { kind: "health"; id: string | null }
-  | { kind: "board"; id: string | null; stage: StageId | null }
+  | { kind: "board"; id: string | null; stages: StageId[] }
   | { kind: "routines"; id: string | null }
   | { kind: "settings"; id: string | null };
 
@@ -19,13 +19,22 @@ export type Resolved =
   | { kind: "inbox"; id: string }
   | { kind: "activity"; id: string }
   | { kind: "health"; id: string }
-  | { kind: "board"; id: string; stage: StageId | null }
+  | { kind: "board"; id: string; stages: StageId[] }
   | { kind: "routines"; id: string }
   | { kind: "settings"; id: string };
 
-function stageOf(query: string): StageId | null {
-  const id = query.match(/(?:^|&)stage=([a-z_]+)/)?.[1];
-  return id && (STAGE_IDS as readonly string[]).includes(id) ? (id as StageId) : null;
+/** Stage ids from `stage=a,b` (or legacy `stage=a`): unknown dropped, deduped, STAGE_IDS order. Empty = all stages. */
+export function stagesOf(query: string): StageId[] {
+  const raw = query.match(/(?:^|[?&])stage=([^&]*)/)?.[1] ?? "";
+  const want = new Set(raw.split(","));
+  return STAGE_IDS.filter((id) => want.has(id));
+}
+
+/** `?stage=a,b` suffix (canonical order); empty string when the selection is empty. */
+export function stageQuery(stages: StageId | readonly StageId[] | null | undefined): string {
+  const want = new Set(typeof stages === "string" ? [stages] : (stages ?? []));
+  const list = STAGE_IDS.filter((id) => want.has(id));
+  return list.length ? `?stage=${list.join(",")}` : "";
 }
 
 function decode(s: string): string | null {
@@ -45,14 +54,14 @@ export function parseRoute(hash: string): AppRoute {
   if (path === "factories") return { kind: "factories" };
   if (path === "overview" || path === "inbox") return { kind: "inbox", id: null };
   if (path === "activity" || path === "health") return { kind: path, id: null };
-  if (path === "board") return { kind: "board", id: null, stage: stageOf(query) };
+  if (path === "board") return { kind: "board", id: null, stages: stagesOf(query) };
   if (path === "routines") return { kind: "routines", id: null };
   if (path === "settings") return { kind: "settings", id: null };
   const m = path.match(/^f\/([^/]+)\/(overview|board|inbox|activity|health|routines|settings)$/);
   if (m) {
     const id = decode(m[1]);
     if (id === null || id === "") return { kind: "factories" };
-    if (m[2] === "board") return { kind: "board", id, stage: stageOf(query) };
+    if (m[2] === "board") return { kind: "board", id, stages: stagesOf(query) };
     if (m[2] === "routines") return { kind: "routines", id };
     if (m[2] === "settings") return { kind: "settings", id };
     return { kind: m[2] === "activity" || m[2] === "health" ? m[2] : "inbox", id };
@@ -68,13 +77,13 @@ export const activityHash = (id: string) => `#f/${encodeURIComponent(id)}/activi
 export const healthHash = (id: string) => `#f/${encodeURIComponent(id)}/health`;
 export const settingsHash = (id: string) => `#f/${encodeURIComponent(id)}/settings`;
 export const routinesHash = (id: string) => `#f/${encodeURIComponent(id)}/routines`;
-export const boardHashFor = (id: string, stage: StageId) => `#f/${encodeURIComponent(id)}/board?stage=${stage}`;
+export const boardHashFor = (id: string, stages: StageId | readonly StageId[]) => `#f/${encodeURIComponent(id)}/board${stageQuery(stages)}`;
 
-/** Same view, another factory (the board keeps its stage). */
+/** Same view, another factory (the board keeps its stage selection). */
 export function switchHash(route: Resolved, id: string): string {
   if (route.kind === "routines") return routinesHash(id);
   if (route.kind === "settings") return settingsHash(id);
-  return route.kind === "board" && route.stage ? boardHashFor(id, route.stage) : inboxHash(id);
+  return route.kind === "board" && route.stages.length ? boardHashFor(id, route.stages) : inboxHash(id);
 }
 
 /**
@@ -92,7 +101,7 @@ export function resolveRoute(route: Exclude<AppRoute, { kind: "gallery" }>, rows
   } else if (!usable.some((r) => r.id === id)) {
     return { kind: "factories", notice: true };
   }
-  return route.kind === "board" ? { kind: "board", id, stage: route.stage } : { kind: route.kind, id };
+  return route.kind === "board" ? { kind: "board", id, stages: route.stages } : { kind: route.kind, id };
 }
 
 export const LAST_FACTORY_KEY = "efk.desktop.lastFactory";

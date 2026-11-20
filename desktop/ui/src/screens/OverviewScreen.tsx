@@ -181,7 +181,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   if (route.kind === "settings") return shell("settings", <LiveConfig ctx={inner} />);
   if (route.kind === "board") {
     const nav = <FactoryNav route={route} rows={rows} />;
-    return shell("pipeline", <BoardView nav={nav} actions={inner} stage={route.stage} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} />);
+    return shell("pipeline", <BoardView nav={nav} actions={inner} stage={route.stages.length === 1 ? route.stages[0] : null} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} />);
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
@@ -253,7 +253,7 @@ function PreviewFactory({ kind, state, stage }: { kind: "inbox" | "activity" | "
   if (kind === "settings") return <AppShell factories={factories} current={id} views={views} view="settings" controls={controls}><ConfigView factoryId={id} {...previewConfig(state)} /></AppShell>;
   if (kind === "routines") return <AppShell factories={factories} current={id} views={views} view="routines" controls={controls}><RoutinesView rows={[]} zone="UTC" /></AppShell>;
   if (kind === "board") {
-    const nav = <FactoryNav route={{ kind: "board", id, stage }} rows={rows} />;
+    const nav = <FactoryNav route={{ kind: "board", id, stages: stage ? [stage] : [] }} rows={rows} />;
     return <AppShell factories={factories} current={id} views={views} view="pipeline" controls={controls}><BoardView nav={nav} stage={stage} onBack={() => go("#inbox")} data={previewData(state)} /></AppShell>;
   }
   const nr = previewNewRequest(state);
@@ -316,7 +316,7 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
 
   // Browser preview of the single-factory fixture states (`#inbox?state=killswitch`, `#board?stage=x&state=y`).
   if (!tauri && parsed.kind !== "factories" && parsed.kind !== "default" && parsed.id === null) {
-    return <PreviewFactory kind={parsed.kind} state={previewState} stage={parsed.kind === "board" ? parsed.stage : null} />;
+    return <PreviewFactory kind={parsed.kind} state={previewState} stage={parsed.kind === "board" && parsed.stages.length === 1 ? parsed.stages[0] : null} />;
   }
 
   if (!reg.data) return <FactoriesView loading={!reg.error} error={(reg.error as OverviewError | null) ?? null} onRetry={() => void reg.refetch()} />;
