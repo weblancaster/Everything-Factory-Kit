@@ -2,7 +2,7 @@ use crate::paths::installed_efk_path_for;
 use crate::runner::{CommandOutput, CommandRunner, CommandSpec};
 use crate::{ApiError, FactoryRow};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -63,8 +63,9 @@ struct FactoriesResponse {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct DaemonStatus {
     running: bool,
+    /// Absent on efk builds before the daemon heartbeat (`.factory/locks/daemon.tick`).
     #[serde(default)]
-    last_tick_at: String,
+    last_tick_at: Option<String>,
     #[serde(default)]
     interval_sec: Option<i64>,
     #[serde(default)]
@@ -73,12 +74,26 @@ struct DaemonStatus {
     service: Option<ServiceState>,
 }
 
+/// `in_flight` is an int (runs claimed on the board) on current efk, or the legacy `{produce, verify}` object.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-struct InFlight {
-    #[serde(default)]
-    produce: i64,
-    #[serde(default)]
-    verify: i64,
+#[serde(untagged)]
+enum InFlight {
+    Count(i64),
+    Split {
+        #[serde(default)]
+        produce: i64,
+        #[serde(default)]
+        verify: i64,
+    },
+}
+
+impl InFlight {
+    fn total(&self) -> i64 {
+        match self {
+            Self::Count(n) => *n,
+            Self::Split { produce, verify } => produce + verify,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -217,13 +232,18 @@ fn installed_path(platform: &Platform, home: &str) -> PathBuf {
     PathBuf::from(installed_efk_path_for(platform.key(), home, local.as_deref()))
 }
 
-fn stale(now_ms: i64, status: &DaemonStatus) -> bool {
+/// `Some(true)` when the last tick is older than 3 intervals, `None` when efk sent no usable tick.
+fn stale(now_ms: i64, status: &DaemonStatus) -> Option<bool> {
     let interval = status.interval_sec.unwrap_or(30).max(1);
-    let last_tick_ms = Date::parse_iso(&status.last_tick_at).unwrap_or(0);
-    if last_tick_ms <= 0 {
-        return true;
-    }
-    now_ms - last_tick_ms > 3 * interval * 1000
+    let last_tick_ms = Date::parse_iso(status.last_tick_at.as_deref()?)?;
+    Some(now_ms - last_tick_ms > 3 * interval * 1000)
+}
+
+/// Restart a stopped or idle daemon, or a hung one (work in flight, stale tick). Defer only a
+/// daemon that is mid-task; an unknown tick never blocks a restart.
+fn can_restart(status: &DaemonStatus, now_ms: i64) -> bool {
+    let busy = status.in_flight.as_ref().map(InFlight::total).unwrap_or(0) > 0;
+    !status.running || !busy || stale(now_ms, status) == Some(true)
 }
 
 struct Date;
@@ -240,7 +260,7 @@ impl Date {
             return None;
         }
         let t = time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339).ok()?;
-        Some(t.unix_timestamp_nanos() as i64 / 1_000_000)
+        i64::try_from(t.unix_timestamp_nanos() / 1_000_000).ok()
     }
 }
 
@@ -370,11 +390,7 @@ pub fn retry_pending_restarts(
 
     for row in targets {
         let status = parse_daemon_status(run_json(runner.clone(), &build_daemon_status(&installed, &row.root), &env)?)?;
-        let in_flight = status.in_flight.clone().unwrap_or(InFlight { produce: 0, verify: 0 });
-        let count = in_flight.produce + in_flight.verify;
-        let is_stale = stale(Date::now_ms(), &status);
-        let can_restart = !status.running || (count == 0 && !is_stale);
-        if can_restart {
+        if can_restart(&status, Date::now_ms()) {
             run_spec(runner.clone(), &build_daemon_uninstall(&installed, &row.root), &env)?;
             run_spec(runner.clone(), &build_daemon_install(&installed, &row.root), &env)?;
             restarted.push(row.id);
@@ -400,6 +416,8 @@ pub struct DaemonRestarts {
     pub restarted: Vec<String>,
     pub deferred: Vec<String>,
     pub warnings: Vec<UpdateWarning>,
+    /// `{id, status, decision}` per factory: the `efk daemon status` JSON that drove each choice.
+    pub decisions: Vec<Value>,
 }
 
 /// Reinstalls the daemon of every registered factory whose service is installed so it runs the new
@@ -408,6 +426,7 @@ pub fn restart_factory_daemons(runner: Arc<dyn CommandRunner>, env: &HashMap<Str
     let mut restarted = Vec::new();
     let mut deferred = Vec::new();
     let mut warnings = Vec::new();
+    let mut decisions = Vec::new();
     let factories_result = run_json(runner.clone(), &build_factories(&installed), env);
     if let Ok(factories_json) = factories_result {
         if let Ok(factories) = parse_factories(factories_json) {
@@ -424,6 +443,7 @@ pub fn restart_factory_daemons(runner: Arc<dyn CommandRunner>, env: &HashMap<Str
                         continue;
                     }
                 };
+                let raw_status = status_json.clone();
                 let status = match parse_daemon_status(status_json) {
                     Ok(v) => v,
                     Err(err) => {
@@ -438,14 +458,13 @@ pub fn restart_factory_daemons(runner: Arc<dyn CommandRunner>, env: &HashMap<Str
                 };
 
                 if !status.service.as_ref().map(|s| s.installed).unwrap_or(false) {
+                    decisions.push(json!({"id": row.id, "status": raw_status, "decision": "skipped"}));
                     continue;
                 }
 
-                let inflight = status.in_flight.clone().unwrap_or(InFlight { produce: 0, verify: 0 });
-                let total = inflight.produce + inflight.verify;
-                let is_stale = stale(Date::now_ms(), &status);
-                let should_restart = !status.running || (total == 0 && !is_stale);
-                if should_restart {
+                let restart = can_restart(&status, Date::now_ms());
+                decisions.push(json!({"id": row.id, "status": raw_status, "decision": if restart { "restart" } else { "defer" }}));
+                if restart {
                     if let Err(err) = run_spec(runner.clone(), &build_daemon_uninstall(&installed, &row.root), env) {
                         warnings.push(UpdateWarning {
                             step,
@@ -472,7 +491,7 @@ pub fn restart_factory_daemons(runner: Arc<dyn CommandRunner>, env: &HashMap<Str
         }
     }
 
-    DaemonRestarts { restarted, deferred, warnings }
+    DaemonRestarts { restarted, deferred, warnings, decisions }
 }
 
 pub fn apply_update(
@@ -857,6 +876,44 @@ mod tests {
 
         assert_eq!(restarted, vec!["r2".to_string()]);
         assert_eq!(load_pending_restart_ids(&app_data), Vec::<String>::new());
+    }
+
+    fn st(v: Value) -> DaemonStatus {
+        parse_daemon_status(v).expect("status")
+    }
+
+    #[test]
+    fn can_restart_decides_from_the_shapes_efk_sends() {
+        let now = Date::parse_iso("2026-11-20T12:00:00Z").unwrap();
+        let fresh = "2026-11-20T11:59:50Z";
+        let old = "2026-11-20T11:00:00Z";
+        // old efk: no tick, no in_flight → idle, restart
+        assert!(can_restart(&st(json!({"running":true,"installed":true,"legacy":[],"service":{"installed":true}})), now));
+        // new efk, idle (int 0), no tick file yet
+        assert!(can_restart(&st(json!({"running":true,"in_flight":0,"service":{"installed":true}})), now));
+        // A2: busy with a fresh tick → defer
+        assert!(!can_restart(&st(json!({"running":true,"in_flight":2,"last_tick_at":fresh,"interval_sec":30})), now));
+        // busy without a tick → defer (cannot prove hung)
+        assert!(!can_restart(&st(json!({"running":true,"in_flight":1})), now));
+        // A3: busy with a tick older than 3 intervals → hung, restart
+        assert!(can_restart(&st(json!({"running":true,"in_flight":2,"last_tick_at":old,"interval_sec":30})), now));
+        // A4: legacy object still parses and counts
+        assert!(!can_restart(&st(json!({"running":true,"in_flight":{"produce":1,"verify":1},"last_tick_at":fresh})), now));
+        assert!(can_restart(&st(json!({"running":true,"in_flight":{"produce":0,"verify":0},"last_tick_at":fresh})), now));
+        // stopped daemon always restarts
+        assert!(can_restart(&st(json!({"running":false,"in_flight":3,"last_tick_at":fresh})), now));
+        // unparsable tick is unknown, not stale
+        assert_eq!(stale(now, &st(json!({"running":true,"last_tick_at":"nope"}))), None);
+    }
+
+    #[test]
+    fn busy_daemon_is_deferred_with_real_int_shape() {
+        let runner = Arc::new(FakeRunner::default());
+        runner.push_ok_json(json!({"factories":[{"id":"f1","root":"/tmp/f1","valid":true,"missing":false,"name":"n","watch_port":1}],"factories_path":"/tmp/f"}));
+        runner.push_ok_json(json!({"file":"/p","installed":true,"label":"l","legacy":[],"running":true,"service":{"installed":true},"in_flight":2,"last_tick_at":"2999-01-01T00:00:00Z"}));
+        let out = restart_factory_daemons(runner.clone(), &HashMap::new(), Path::new("/x/efk"), 5);
+        assert_eq!(out.restarted, Vec::<String>::new());
+        assert_eq!(out.deferred, vec!["f1".to_string()]);
     }
 
     #[test]

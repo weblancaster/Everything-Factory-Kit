@@ -676,8 +676,12 @@ fn start_efk_sync(ctx: Arc<AppCtx>) {
     std::thread::spawn(move || {
         let env = child_env(&ctx);
         let outcome = match sidecar_path() {
-            Ok(sidecar) => efksync::sync_installed_efk(ctx.runner.clone(), &env, &sidecar, &installed_path()),
-            Err(err) => efksync::SyncOutcome::Failed { code: err.code, message: err.message },
+            Ok(sidecar) => efksync::sync_installed_efk(ctx.runner.clone(), &env, &sidecar, &installed_path(), &ctx.app_data_dir),
+            Err(err) => {
+                let failed = efksync::SyncOutcome::Failed { code: err.code, message: err.message };
+                efksync::append_sync_log(&ctx.app_data_dir, &failed, vec![]);
+                failed
+            }
         };
         if let efksync::SyncOutcome::Failed { code, message } = &outcome {
             eprintln!("efk sync failed: {code}: {message}");

@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/registry"
@@ -147,5 +150,57 @@ func TestLegacyOwnsExactDir(t *testing.T) {
 	_ = os.WriteFile(f, []byte("ExecStart=\"/bin/efk\" daemon --dir "+d+"/api/.factory\n"), 0o644)
 	if !legacyOwns(f, d+"/api/.factory") || legacyOwns(f, d+"/ap/.factory") {
 		t.Fatal("systemd")
+	}
+}
+
+func TestDaemonStatusInFlightAndTick(t *testing.T) {
+	fakeServices(t, "darwin")
+	root := newRepo(t, t.TempDir(), "api")
+	dir := filepath.Join(root, ".factory")
+	status := func() map[string]any {
+		t.Helper()
+		c, out, e := run(t, nil, "daemon", "status", "--dir", dir)
+		if c != 0 {
+			t.Fatal(e)
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(out), &m); err != nil {
+			t.Fatal(out)
+		}
+		return m
+	}
+	m := status()
+	for _, k := range []string{"installed", "file", "label", "running", "service", "legacy", "in_flight"} {
+		if _, ok := m[k]; !ok {
+			t.Fatalf("missing %s in %v", k, m)
+		}
+	}
+	if m["in_flight"] != float64(0) {
+		t.Fatalf("in_flight %v", m["in_flight"])
+	}
+	if _, ok := m["last_tick_at"]; ok { // stopped daemon, no tick file: omitted, never ""
+		t.Fatalf("last_tick_at present without a tick: %v", m)
+	}
+	_ = os.MkdirAll(filepath.Join(dir, "locks"), 0o755) // the daemon creates it before its loop
+	if err := touchDaemonTick(dir, 45*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	m = status()
+	at, err := time.Parse(time.RFC3339, m["last_tick_at"].(string))
+	if err != nil || time.Since(at) > time.Minute {
+		t.Fatalf("last_tick_at %v", m["last_tick_at"])
+	}
+	if m["interval_sec"] != float64(45) {
+		t.Fatalf("interval_sec %v", m["interval_sec"])
+	}
+}
+
+func TestClaimedTaskCount(t *testing.T) {
+	b := board.Board{Tasks: map[string]*board.Task{
+		"a": {Status: board.StatusClaimed}, "b": {Status: board.StatusClaimed},
+		"c": {Status: board.StatusQueued}, "d": {Status: board.StatusSubmitted},
+	}}
+	if n := claimedTasks(b); n != 2 {
+		t.Fatal(n)
 	}
 }

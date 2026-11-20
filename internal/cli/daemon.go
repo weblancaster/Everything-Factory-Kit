@@ -79,6 +79,7 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
 		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
 		for {
+			_ = touchDaemonTick(e.dir, *interval) // heartbeat for `efk daemon status`; best effort
 			if err := d.tick(ctx); err != nil {
 				if ctx.Err() != nil { // a signal cancelled the tick mid-flight: that is a shutdown, not a failure
 					return nil
