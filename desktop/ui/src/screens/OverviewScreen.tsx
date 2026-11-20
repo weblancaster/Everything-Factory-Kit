@@ -132,7 +132,8 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
       <InboxView data={data} error={error} loading={loading} factoryId={factoryId} factoryName={name} controls={controls}
         selected={inbox.selected} onSelect={inbox.select} open={inbox.open} onOpen={inbox.openItem} onOpenPlan={inbox.openPlan}
         onRowAction={rows?.onRowAction} busyRow={rows?.busyRow} lastVisit={inbox.lastVisit} now={now} activityHref={activityHash(factoryId)}
-        onRetry={onRetry} onDaemon={onDaemon} onTurnOffKillswitch={onTurnOffKillswitch} onNewRequest={onNewRequest} />
+        onRetry={onRetry} onDaemon={onDaemon} onTurnOffKillswitch={onTurnOffKillswitch} onNewRequest={onNewRequest}
+        allClearDismissed={inbox.allClearDismissed} onDismissAllClear={inbox.dismissAllClear} />
     ),
     overlay: data ? (
       <InboxPanel data={data} now={now} stack={inbox.stack} decision={inbox.item} details={details} actions={actions} plan={plan}

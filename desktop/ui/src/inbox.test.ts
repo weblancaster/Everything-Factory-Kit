@@ -59,7 +59,7 @@ test("stage hints only when the payload supports them (AC-6)", () => {
   expect(stageHint(ov, "building")).toBe(null);
 });
 
-import { filterActivity, firstRun, groupByDay, isUnseen, readLastVisit, writeLastVisit } from "./inbox";
+import { ALL_CLEAR_DISMISSED_KEY, allClearOnPayload, clearAllClearDismissed, readAllClearDismissed, writeAllClearDismissed, filterActivity, firstRun, groupByDay, isUnseen, readLastVisit, writeLastVisit } from "./inbox";
 import { CLEAR } from "./screens/overview.fixtures";
 test("filters by status (AC-13)", () => {
   expect(filterActivity(FULL.recent, "All").length).toBe(FULL.recent.length);
@@ -253,4 +253,41 @@ test("AC-15: activity chip only with plan_id, never on improve/factory", () => {
   expect(activityPlanChip(a("task"))).toBe(null);
   expect(activityPlanChip(a("improve", "self"))).toBe(null);
   expect(activityPlanChip(a("factory", "self"))).toBe(null);
+});
+
+function flagStore() {
+  const m = new Map<string, string>();
+  return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+}
+test("all-clear dismissed: key, read/write/clear, null and throwing storage", () => {
+  expect(ALL_CLEAR_DISMISSED_KEY("f")).toBe("efk.desktop.allClearDismissed.f");
+  const s = flagStore();
+  expect(readAllClearDismissed("f", s)).toBe(false);
+  writeAllClearDismissed("f", s);
+  expect(s.m.has("efk.desktop.allClearDismissed.f")).toBe(true);
+  expect(readAllClearDismissed("f", s)).toBe(true);
+  clearAllClearDismissed("f", s);
+  expect(readAllClearDismissed("f", s)).toBe(false);
+  expect(readAllClearDismissed("f", null)).toBe(false);
+  expect(() => { writeAllClearDismissed("f", null); clearAllClearDismissed("f", null); }).not.toThrow();
+  const boom = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); }, removeItem: () => { throw new Error("x"); } };
+  expect(readAllClearDismissed("f", boom)).toBe(false);
+  expect(() => { writeAllClearDismissed("f", boom); clearAllClearDismissed("f", boom); }).not.toThrow();
+});
+test("all-clear dismissal: hydrate, reset on a decision, shows again when clear, per factory", () => {
+  const s = flagStore();
+  writeAllClearDismissed("a", s);
+  // reload: hydrated from storage, still hidden on a clear payload
+  const hydrated = readAllClearDismissed("a", s);
+  expect(hydrated).toBe(true);
+  expect(allClearOnPayload(hydrated, false, "a", s)).toBe(true);
+  // another factory is independent
+  expect(readAllClearDismissed("b", s)).toBe(false);
+  writeAllClearDismissed("b", s);
+  // a decision arrives: flag and storage cleared for a only
+  expect(allClearOnPayload(true, true, "a", s)).toBe(false);
+  expect(readAllClearDismissed("a", s)).toBe(false);
+  expect(readAllClearDismissed("b", s)).toBe(true);
+  // then it clears: banner shows again
+  expect(allClearOnPayload(false, false, "a", s)).toBe(false);
 });

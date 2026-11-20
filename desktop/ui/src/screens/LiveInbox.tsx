@@ -6,7 +6,7 @@ import {
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
-import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, detailsTarget, inboxKey, isTypingTarget, keepDecision, needsYouCount, panelAfterRefetch, readLastVisit, slideBack, slidePush, writeLastVisit, type RowAction, type SlideEntry } from "@/inbox";
+import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, detailsTarget, inboxKey, isTypingTarget, keepDecision, needsYouCount, panelAfterRefetch, allClearOnPayload, readAllClearDismissed, writeAllClearDismissed, readLastVisit, slideBack, slidePush, writeLastVisit, type RowAction, type SlideEntry } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
 import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash, settingsHash } from "@/routes";
 import { ApprovalDialog, ConfirmDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
@@ -152,6 +152,14 @@ export function useInboxState(factory: string, data: Overview | undefined) {
   const latest = useRef<string | null>(null);
   latest.current = data?.generated_at ?? latest.current;
   useEffect(() => () => { if (latest.current) writeLastVisit(factory, latest.current, window.localStorage); }, [factory]);
+  const [allClearDismissed, setAllClearDismissed] = useState(() => readAllClearDismissed(factory, window.localStorage));
+  const hasDecisions = !!data && items.length > 0;
+  useEffect(() => { setAllClearDismissed((d) => allClearOnPayload(d, hasDecisions, factory, window.localStorage)); }, [hasDecisions, factory]);
+  const dismissAllClear = useCallback(() => {
+    writeAllClearDismissed(factory, window.localStorage);
+    setAllClearDismissed(true);
+    document.getElementById("inbox-heading")?.focus();
+  }, [factory]);
   const selRef = useRef(sel);
   selRef.current = sel;
   const itemsRef = useRef(items);
@@ -182,7 +190,7 @@ export function useInboxState(factory: string, data: Overview | undefined) {
   const close = useCallback(() => setStack([]), []);
   const root = stack[0];
   return {
-    selected: sel, select, lastVisit, stack, openItem, openPlan, back, close,
+    selected: sel, select, lastVisit, allClearDismissed, dismissAllClear, stack, openItem, openPlan, back, close,
     open: root?.type === "decision" ? root.id : null,
     /** The decision whose evidence loads: the open one (top of the stack), never the highlight (AC-8). */
     item: detailsTarget(items, stack),
