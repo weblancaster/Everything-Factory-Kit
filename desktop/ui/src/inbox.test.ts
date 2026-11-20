@@ -187,3 +187,70 @@ test("autonomy label and daemon state (AC-10, AC-11, AC-12)", () => {
   expect(daemonState(d(null), "stopped")).toBe("unknown");
   expect(daemonState(d(false, false), "running")).toBe("not_installed");
 });
+
+// ---- slide-over panel (plan 2026-11-20-slide-over-panel) ----
+import { detailsTarget, inboxKey, panelAfterRefetch, planChipFor, planLabel, rowActionsFor, slideBack, slidePush, type SlideEntry } from "./inbox";
+const D = (id: string): SlideEntry => ({ type: "decision", id });
+test("AC-10: panelAfterRefetch keeps an open decision that is still there, closes one that left", () => {
+  expect(panelAfterRefetch(items, [D("plan:billing")])).toEqual([D("plan:billing")]);
+  expect(panelAfterRefetch(items, [D("gone")])).toEqual([]);
+  expect(panelAfterRefetch(items, [D("gone"), { type: "plan", id: "self" }])).toEqual([]);
+  expect(panelAfterRefetch([], [])).toEqual([]);
+  const chip: SlideEntry[] = [{ type: "plan", id: "self" }];
+  expect(panelAfterRefetch([], chip)).toBe(chip);
+});
+test("AC-9: inboxKey: j/k move the highlight only, Enter opens it, dialogs/typing are no-ops", () => {
+  const s = { items, selected: "self.t101", open: null, typing: false, dialogOpen: false };
+  expect(inboxKey(s, "j")).toEqual({ selected: "plan:billing", open: null, preventDefault: true });
+  expect(inboxKey({ ...s, selected: "plan:billing" }, "k")).toEqual({ selected: "self.t101", open: null, preventDefault: true });
+  expect(inboxKey(s, "Enter")).toEqual({ selected: "self.t101", open: "self.t101", preventDefault: true });
+  expect(inboxKey({ ...s, dialogOpen: true }, "j")).toEqual({ selected: "self.t101", open: null, preventDefault: false });
+  expect(inboxKey({ ...s, typing: true }, "Enter")).toEqual({ selected: "self.t101", open: null, preventDefault: false });
+  expect(inboxKey({ ...s, items: [], selected: null }, "Enter")).toEqual({ selected: null, open: null, preventDefault: false });
+  expect(inboxKey(s, "x")).toEqual({ selected: "self.t101", open: null, preventDefault: false });
+});
+test("AC-8: detailsTarget is null until a decision is open; plan/task entries load nothing via it", () => {
+  expect(detailsTarget(items, [])).toBe(null);
+  expect(detailsTarget(items, [D("eff-9")])?.id).toBe("eff-9");
+  expect(detailsTarget(items, [D("self.t101"), { type: "plan", id: "self" }])).toBe(null);
+  expect(detailsTarget(items, [D("gone")])).toBe(null);
+});
+test("AC-18: slide stack push/back/close", () => {
+  const a: SlideEntry[] = [{ type: "task", id: "self.t101" }];
+  const b = slidePush(a, { type: "plan", id: "self" });
+  expect(b).toEqual([{ type: "task", id: "self.t101" }, { type: "plan", id: "self" }]);
+  expect(slidePush(b, { type: "plan", id: "self" })).toBe(b);
+  expect(slideBack(b)).toEqual(a);
+  expect(slideBack(a)).toEqual([]);
+});
+test("AC-15: plan chip only for rows with a plan_id; title from plans{} else the id; plan rows get none", () => {
+  const ov = { ...FULL, plans: { self: { title: "EFK self-improvement", status: "approved" }, x: { title: "", status: "draft" } } };
+  expect(planLabel(ov, "self")).toBe("EFK self-improvement");
+  expect(planLabel(ov, "x")).toBe("x");
+  expect(planLabel(FULL, "nope")).toBe("nope");
+  const row = (kind: string, plan_id?: string) => ({ id: "r", kind, title: "", status: "", since: null, plan_id });
+  expect(planChipFor(row("task", "self"))).toBe("self");
+  expect(planChipFor(row("effect", "self"))).toBe("self");
+  expect(planChipFor(row("task"))).toBe(null);
+  expect(planChipFor(row("task", ""))).toBe(null);
+  for (const k of ["plan", "plan-blocked", "killswitch", "config", "improve"]) expect(planChipFor(row(k, "self"))).toBe(null);
+});
+test("AC-7/AC-8: inline row actions per kind; no inline Approve/Apply", () => {
+  const k = (kind: string) => rowActionsFor(kind).map((a) => a.label);
+  expect(k("task")).toEqual(["Unblock", "Cancel"]);
+  expect(k("killswitch")).toEqual(["Turn off…"]);
+  for (const x of ["plan", "plan-blocked", "config", "effect"]) expect(k(x)).toEqual(["Review…"]);
+  expect(k("improve")).toEqual(["Details"]);
+  expect(k("mystery")).toEqual([]);
+  expect(rowActionsFor("task").map((a) => a.act)).toEqual(["unblock", "cancel"]);
+});
+import { activityPlanChip } from "./inbox";
+test("AC-15: activity chip only with plan_id, never on improve/factory", () => {
+  const a = (kind: string, plan_id?: string) => ({ kind, plan_id });
+  expect(activityPlanChip(a("task", "self"))).toBe("self");
+  expect(activityPlanChip(a("plan", "self"))).toBe("self");
+  expect(activityPlanChip(a("effect", "self"))).toBe("self");
+  expect(activityPlanChip(a("task"))).toBe(null);
+  expect(activityPlanChip(a("improve", "self"))).toBe(null);
+  expect(activityPlanChip(a("factory", "self"))).toBe(null);
+});

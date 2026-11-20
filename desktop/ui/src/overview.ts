@@ -18,6 +18,8 @@ export type OverviewItem = {
   blockers?: number; // plan-blocked only: review blocker count
   /** Release checklist on passed-stage tasks; null elsewhere; absent from older binaries. */
   evidence?: OverviewEvidence | null;
+  /** Plan this row belongs to (tasks, effects via their task; efk ≥ G1); absent when none or older efk. */
+  plan_id?: string;
 };
 
 /** Merge evidence recorded at gate pass (checked against the local origin/<base>, no fetch). */
@@ -81,6 +83,8 @@ export type OverviewActivity = {
   title: string;
   ref: string;
   detail: string;
+  /** Plan of the event (efk ≥ G1); absent when none or older efk. */
+  plan_id?: string;
 };
 
 export type OverviewDaemon = {
@@ -118,7 +122,11 @@ export type Overview = {
   autonomy?: OverviewAutonomy;
   /** Estimated spend (efk ≥ cost slice); absent from older binaries. */
   cost?: OverviewCost;
+  /** Plans referenced by any row's plan_id (efk ≥ G1); title "" when the plan has no `# Title`. */
+  plans?: Record<string, OverviewPlanRef>;
 };
+
+export type OverviewPlanRef = { title: string; status: string };
 
 /** Error from the Rust `overview` command: efkerr `error_code` (e.g. NOT_A_FACTORY) or a desktop code. */
 export type OverviewError = { code: string; message: string; remediation?: string };

@@ -197,3 +197,11 @@
     animation: none;
   }
 }
+
+/* Slide-over entrance (SlideOver.tsx): tokens only; --motion-move-* is 0s under reduced motion. */
+dialog[data-slideover] {
+  transform: translateX(100%);
+  transition: transform var(--motion-move-slow) var(--ease-out), overlay var(--motion-move-slow) allow-discrete, display var(--motion-move-slow) allow-discrete;
+}
+dialog[data-slideover][open] { transform: none; }
+@starting-style { dialog[data-slideover][open] { transform: translateX(100%); } }

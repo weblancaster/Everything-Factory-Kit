@@ -2,7 +2,7 @@ process.env.TZ = "America/Los_Angeles";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { InboxView } from "./Inbox";
-import { CLEAR, EMPTY, FULL, LEGACY } from "./overview.fixtures";
+import { CLEAR, EMPTY, FULL, LEGACY, LONG_UNICODE } from "./overview.fixtures";
 
 const now = new Date("2026-11-17T23:55:00Z");
 const p = { factoryId: "efk", factoryName: "F", controls: { daemon: "running" as const, killswitch: false }, selected: null, onSelect: () => {}, lastVisit: null, now };
@@ -87,7 +87,7 @@ import type { Binding } from "@/actions";
 const it = (kind: string, id = `${kind}:x`) => ({ id, kind, title: `T ${kind}`, status: "s", since: null });
 const acts: DecisionActions = { busy: false };
 const planB = (verdict?: string): Binding => ({ status: "ready", token: "t", details: { kind: "plan", show: { title: "Plan x", plan: { id: "x", tasks: [{ id: "x.t1", role: "dev" }] }, review: verdict ? { verdict, blocker_count: 0 } : undefined } } });
-const pane = (kind: string, details: DecisionDetails) => html(<DecisionPane item={it(kind)} details={details} actions={acts} />);
+const pane = (kind: string, details: DecisionDetails) => html(<DecisionPane item={it(kind)} details={details} actions={acts} onClose={() => {}} />);
 const primary = (out: string) => out.match(/<button[^>]*data-primary-action[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
 
 test("plan: PASS enables Approve, BLOCK disables it, body is PlanDetails (AC-15, I-5)", () => {
@@ -112,11 +112,11 @@ test("task: last error, attempt, Unblock + Cancel (AC-15)", () => {
   const out = pane("task", { kind: "task", load: { status: "ready", data: { id: "t", status: "blocked_human", attempt: 3, last_error: "boom", runs: [{ run_id: "r1", started_at: "2026-11-17T20:00:00Z", outcome: "fail" }] } } });
   expect(out).toContain(">Blocked<");
   expect(out).toContain("attempt 3");
-  expect(out).toContain("Last error: boom");
+  expect(out).toContain("Last error · boom");
   expect(out).toContain("r1 · 2026-11-17 20:00:00 UTC · fail");
   expect(primary(out)).toContain("Unblock");
   expect(out).toContain("Cancel task");
-  expect(pane("task", { kind: "task", load: { status: "loading" } })).toContain("Loading details");
+  expect(pane("task", { kind: "task", load: { status: "loading" } })).toContain("Loading task");
 });
 test("effect and killswitch primaries are danger (I-4)", () => {
   const e = pane("effect", { kind: "item" });
@@ -143,29 +143,37 @@ test("improve: copyable command, plan-blocked: Reject only", () => {
   expect(primary(pb)).toBe("");
   expect(pb).toContain(">Reject<");
 });
-test("pane layout: w-96, keyboard hint", () => {
+test("AC-12: decision renders in the 480px SlideOver with Esc hint (no column)", () => {
   const out = pane("effect", { kind: "item" });
-  expect(out).toContain('aria-label="Decision"');
-  expect(out).toContain("w-96");
-  expect(out).toContain("J / K to move · Enter to act");
+  expect(out).toContain("data-slideover");
+  expect(out).toContain("w-120");
+  expect(out).not.toContain("<aside");
+  expect(out).toContain("Esc to close");
+  expect(out).not.toContain("J / K to move");
 });
 
-import { InboxAside } from "./Inbox";
+import { InboxDecision } from "./Inbox";
 import type { ShellControls } from "@/components/shell/AppShell";
-const aside = (data: typeof FULL, decision: ReturnType<typeof it> | null, controls: ShellControls = p.controls) =>
-  html(<InboxAside data={data} now={now} controls={controls} decision={decision} details={{ kind: "item" }} actions={acts} />);
-test("aside picks exactly one pane (R1)", () => {
-  expect(aside(FULL, it("effect", "eff-9"))).toContain('aria-label="Decision"');
+const aside = (data: typeof FULL, _decision: null, controls: ShellControls = p.controls) => html(<InboxView {...p} controls={controls} data={data} />);
+test("AC-11: In flight and Get started are main-column panels; no decision open = no panel (AC-2)", () => {
+  expect(html(<InboxDecision data={FULL} now={now} decision={null} details={{ kind: "item" }} actions={acts} onClose={() => {}} />)).toBe("");
+  expect(html(<InboxDecision data={FULL} now={now} decision={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} onClose={() => {}} />)).toContain("data-slideover");
+  const full = html(<InboxView {...p} data={FULL} />);
+  expect(full).not.toContain("data-slideover");
+  expect(full).not.toContain("<aside");
+  expect(full).toContain('<section aria-label="In flight"');
+  expect(full.indexOf('aria-label="Needs you"')).toBeLessThan(full.indexOf('aria-label="In flight"'));
   const clear = aside(CLEAR, null);
   expect(clear).toContain(">In flight<");
   for (const s of ["building", "verifying"]) for (const i of CLEAR.stages.find((x) => x.id === s)!.items) expect(clear).toContain(i.title);
   expect(clear).toContain(`${CLEAR.stages.find((s) => s.id === "queued")!.count} queued`);
   expect(clear).not.toContain("Factory registered");
   const empty = aside(EMPTY, null, { daemon: "not_installed", killswitch: false });
+  expect(empty).toContain('<section aria-label="Get this factory running"');
   expect(empty).toContain("Factory registered");
   expect(empty).toContain("Add a first plan");
   expect(empty).toContain("Install daemon");
-  expect(empty).not.toContain(">In flight<");
+  expect(empty).not.toContain('aria-label="In flight"');
   expect(empty).not.toContain("New plan");
   expect(aside(EMPTY, null, { daemon: "running", killswitch: false })).not.toContain("Install daemon");
 });
@@ -227,7 +235,7 @@ test("plan-blocked rows read 'Review blocked · <n> blockers'; pane note carries
   const out = html(<InboxView {...p} data={ov} />);
   expect(out).toContain("Review blocked · 2 blockers");
   expect(out).not.toMatch(/>Approve</);
-  const pb = html(<DecisionPane item={{ ...it("plan-blocked"), blockers: 3 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={acts} />);
+  const pb = html(<DecisionPane item={{ ...it("plan-blocked"), blockers: 3 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={acts} onClose={() => {}} />);
   expect(pb).toContain("Review blocked · 3 blockers");
   expect(primary(pb)).toBe("");
   expect(pb).not.toMatch(/>Approve</);
@@ -243,7 +251,7 @@ test("AC-6 (#391): pipeline strip draws no track behind counts; pipeline CSS kee
 
 const relNow = new Date("2026-11-17T23:51:26Z");
 const effectAside = (data: typeof FULL, taskId: string | null) =>
-  html(<InboxAside data={data} now={relNow} controls={p.controls} decision={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "ready", data: taskId } }} actions={acts} />);
+  html(<InboxDecision data={data} now={relNow} decision={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "ready", data: taskId } }} actions={acts} onClose={() => {}} />);
 const evidence = (out: string) => out.match(/aria-label="Release evidence"[\s\S]*?<\/ul>/)?.[0] ?? "";
 test("release decision shows the evidence checklist and Auto-releases (AC-5, AC-9)", () => {
   const out = effectAside(FULL, "self.t102");
@@ -263,11 +271,11 @@ test("merge not checked never reads clean; no Auto-releases without the plan (AC
   expect(out).not.toContain("Auto-releases");
 });
 test("no evidence / older binary: effect pane unchanged (AC-8)", () => {
-  const plain = html(<InboxAside data={LEGACY} now={relNow} controls={p.controls} decision={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} />);
+  const plain = html(<InboxDecision data={LEGACY} now={relNow} decision={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} onClose={() => {}} />);
   expect(effectAside(LEGACY, "self.t102")).toBe(plain);
   expect(effectAside(FULL, null)).toBe(plain);
   expect(effectAside(FULL, "self.t999")).toBe(plain);
-  const loading = html(<InboxAside data={FULL} now={relNow} controls={p.controls} decision={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "loading" } }} actions={acts} />);
+  const loading = html(<InboxDecision data={FULL} now={relNow} decision={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "loading" } }} actions={acts} onClose={() => {}} />);
   expect(loading).toBe(plain);
   expect(plain).not.toContain(">Evidence<");
 });
@@ -295,4 +303,57 @@ import { previewProps } from "./OverviewScreen";
 test("preview states dunknown and legacy", () => {
   expect((previewProps("dunknown") as { data: typeof FULL }).data.daemon.running).toBe(null);
   expect((previewProps("legacy") as { data: typeof FULL }).data).toBe(LEGACY);
+});
+
+const needs = (out: string) => out.match(/aria-label="Needs you"[\s\S]*?<\/section>/)![0];
+const rowOf = (out: string, id: string) => needs(out).match(new RegExp(`<li[^>]*>(?:(?!<li)[\\s\\S])*?id="decision-${id.replace(/[.:]/g, "\\$&")}"[\\s\\S]*?</li>`))![0];
+test("AC-7/AC-8: inline row actions; no inline Approve/Apply on plan/config/effect rows", () => {
+  const out = html(<InboxView {...p} data={FULL} />);
+  const task = rowOf(out, "self.t101");
+  expect(task).toMatch(/>Unblock</);
+  expect(task).toMatch(/>Cancel</);
+  for (const id of ["plan:billing", "eff-9"]) {
+    const r = rowOf(out, id);
+    expect(r).toMatch(/>Review…</);
+    expect(r).not.toMatch(/>(Approve|Apply)</);
+  }
+});
+test("AC-15: plan chips: task + effect rows with plan_id get one chip with the plans{} title; plan rows and legacy none", () => {
+  const out = html(<InboxView {...p} data={FULL} />);
+  for (const id of ["self.t101", "eff-9"]) {
+    const r = rowOf(out, id);
+    expect(r.match(/data-plan-chip/g)?.length).toBe(1);
+    expect(r).toContain("EFK self-improvement");
+  }
+  expect(rowOf(out, "plan:billing")).not.toContain("data-plan-chip");
+  const inflight = out.match(/aria-label="In flight"[\s\S]*?<\/section>/)![0];
+  expect(inflight).toContain("data-plan-chip");
+  const legacy = html(<InboxView {...p} data={LEGACY} />);
+  // old efk: no plan_id on inbox items → no row chips (recent[] already carried plan_id, so feed chips are real)
+  expect(needs(legacy)).not.toContain("data-plan-chip");
+  // no plans{} map (G1 partial): chip falls back to the id, never an invented title
+  const noMap = html(<InboxView {...p} data={{ ...FULL, plans: undefined }} />);
+  expect(rowOf(noMap, "self.t101")).toMatch(/data-plan-chip[\s\S]*>self</);
+});
+test("AC-15: activity feed rows: chips only for task/plan/effect events with plan_id", () => {
+  const out = html(<InboxView {...p} data={FULL} />);
+  const rows = [...out.matchAll(/<li[^>]*data-activity-row[\s\S]*?<\/li>/g)].map((m) => m[0]);
+  const withChip = rows.filter((r) => r.includes("data-plan-chip"));
+  expect(withChip.length).toBe(2);
+  expect(rows.find((r) => r.includes("Tighten review prompt"))).not.toContain("data-plan-chip");
+  expect(rows.find((r) => r.includes("limits.max_workers"))).not.toContain("data-plan-chip");
+});
+test("AC-9: open row keeps aria-current; long unicode titles stay one truncated line", () => {
+  const ov = structuredClone(FULL);
+  ov.off_path.find((b) => b.id === "needs_you")!.items[0].title = LONG_UNICODE;
+  const out = html(<InboxView {...p} data={ov} open="eff-9" />);
+  expect(rowOf(out, "eff-9")).toContain('aria-current="true"');
+  expect(out).toContain("日本語のタイトル");
+  expect(out).toMatch(/title="feat\(ui\): 日本語[^"]*" class="truncate/);
+});
+test("empty inbox: no Needs you, no panel, no chips invented", () => {
+  const out = html(<InboxView {...p} data={EMPTY} />);
+  expect(out).not.toContain('aria-label="Needs you"');
+  expect(out).not.toContain("data-slideover");
+  expect(out).not.toContain("data-plan-chip");
 });
