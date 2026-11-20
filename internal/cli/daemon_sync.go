@@ -66,6 +66,9 @@ func (d *daemon) syncRetryBase(t *board.Task, ws string) error {
 		d.log("base_sync_skipped", t.TaskID, nil, map[string]any{"base": base, "reason": "dirty"})
 		return nil
 	}
+	if err := d.syncTaskBranch(t, ws); err != nil {
+		return err
+	}
 	if b, err := gitRun("git", "-C", ws, "fetch", "origin", base); err != nil {
 		return efkerr.New("FETCH_FAILED", fmt.Sprintf("git fetch origin %s: %v: %s", base, err, bytes.TrimSpace(b)))
 	}
@@ -109,5 +112,49 @@ func (d *daemon) syncRetryBase(t *board.Task, ws string) error {
 		return efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("base merge failed and the worktree %s could not be restored; fix it by hand", ws))
 	}
 	d.log("base_sync_conflict", t.TaskID, nil, map[string]any{"base": base, "paths": paths, "stderr": first})
+	return nil
+}
+
+// syncTaskBranch merges commits pushed to the task's own branch on origin (efk/<task>, e.g. a
+// human's conflict fix on the PR) into the reused worktree, so a retry never releases a local
+// branch that is behind its PR. No remote branch yet is a no-op. Merge only: no reset, no force.
+// A conflict is aborted and logged; the release push then fails loudly instead of losing work.
+func (d *daemon) syncTaskBranch(t *board.Task, ws string) error {
+	branch := "efk/" + t.TaskID
+	g := func(args ...string) ([]byte, error) {
+		return gitRun("git", append([]string{"-C", ws}, args...)...)
+	}
+	if out, err := g("ls-remote", "--heads", "origin", "refs/heads/"+branch); err != nil {
+		return efkerr.New("FETCH_FAILED", fmt.Sprintf("git ls-remote origin %s: %v: %s", branch, err, bytes.TrimSpace(out)))
+	} else if len(bytes.TrimSpace(out)) == 0 {
+		return nil
+	}
+	remote := "refs/remotes/origin/" + branch
+	if b, err := g("fetch", "origin", "+refs/heads/"+branch+":"+remote); err != nil {
+		return efkerr.New("FETCH_FAILED", fmt.Sprintf("git fetch origin %s: %v: %s", branch, err, bytes.TrimSpace(b)))
+	}
+	if _, err := g("merge-base", "--is-ancestor", remote, "HEAD"); err == nil {
+		return nil
+	}
+	old, err := g("rev-parse", "HEAD")
+	if err != nil {
+		return efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git rev-parse HEAD in %s: %v", ws, err))
+	}
+	oldHead := strings.TrimSpace(string(old))
+	if mout, merr := g("merge", "--ff", "--no-edit", remote); merr != nil {
+		first, _, _ := strings.Cut(strings.TrimSpace(string(mout)), "\n")
+		if _, err := g("rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
+			_, _ = g("merge", "--abort")
+		}
+		h, herr := g("rev-parse", "HEAD")
+		st, serr := g("status", "--porcelain")
+		if herr != nil || serr != nil || strings.TrimSpace(string(h)) != oldHead || len(bytes.TrimSpace(st)) > 0 {
+			return efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("task branch merge failed and the worktree %s could not be restored; fix it by hand", ws))
+		}
+		d.log("branch_sync_conflict", t.TaskID, nil, map[string]any{"branch": branch, "stderr": first})
+		return nil
+	}
+	nh, _ := g("rev-parse", "HEAD")
+	d.log("branch_synced", t.TaskID, nil, map[string]any{"branch": branch, "old_head": short(oldHead), "new_head": short(strings.TrimSpace(string(nh)))})
 	return nil
 }

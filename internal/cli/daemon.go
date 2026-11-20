@@ -172,7 +172,7 @@ func (d *daemon) maxWorkers(file, applied *config.Config) int {
 // dispatch starts a queued step in a goroutine on the lowest free slot, or reports false when all
 // max slots are busy. Completion logs, records skip, then frees the slot under one lock, so the
 // next tick never re-dispatches a task whose non-retryable failure is not yet recorded.
-func (d *daemon) dispatch(id, status, step string, max int, fn func() (map[string]any, error)) bool {
+func (d *daemon) dispatch(id, skipAs, step string, max int, fn func() (map[string]any, error)) bool {
 	d.mu.Lock()
 	if len(d.busy) >= max {
 		d.mu.Unlock()
@@ -197,7 +197,7 @@ func (d *daemon) dispatch(id, status, step string, max int, fn func() (map[strin
 			m[k] = v
 		}
 		m["worker"] = slot
-		d.finish(step, id, status, err, m)
+		d.finish(step, id, skipAs, err, m)
 		d.mu.Lock()
 		delete(d.busy, id)
 		d.mu.Unlock()
@@ -211,11 +211,34 @@ func (d *daemon) inFlight() int {
 	return len(d.busy)
 }
 
-func (d *daemon) skipped(id, status string) bool {
+// skipKey is the state a failed step is skipped for: the status on one attempt. A retry that
+// returns the task to the same status on a new attempt is acted on again.
+func skipKey(status string, attempt int) string { return fmt.Sprintf("%s#%d", status, attempt) }
+
+func (d *daemon) skipped(t *board.Task) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_, inFlight := d.busy[id]
-	return inFlight || d.skip[id] == status
+	_, inFlight := d.busy[t.TaskID]
+	return inFlight || d.skip[t.TaskID] == skipKey(t.Status, t.Attempt)
+}
+
+// markSkip records a failed step so the task is not retried every tick. A step that already moved
+// the task elsewhere (e.g. release parked it blocked_human) records nothing: the task left the
+// state the step failed in, so a later return to it (unblock, retry) must be acted on again.
+func (d *daemon) markSkip(t *board.Task) {
+	if d.e == nil {
+		// no store (unit tests): key on the state the step failed in
+	} else if b, err := d.e.store().Board(context.Background()); err == nil {
+		if now, ok := b.Tasks[t.TaskID]; ok && (now.Status != t.Status || now.Attempt != t.Attempt) {
+			d.mu.Lock()
+			delete(d.skip, t.TaskID)
+			d.mu.Unlock()
+			return
+		}
+	}
+	d.mu.Lock()
+	d.skip[t.TaskID] = skipKey(t.Status, t.Attempt)
+	d.mu.Unlock()
 }
 
 // call runs a verb in-process with the daemon's --dir/--config and returns its JSON output.
@@ -260,7 +283,7 @@ func (d *daemon) tick(ctx context.Context) error {
 			return nil
 		}
 		t := b.Tasks[id]
-		if d.skipped(id, t.Status) {
+		if d.skipped(t) {
 			continue
 		}
 		if t.Stage == "PLAN_REVIEW" && reviewRole(applied) == "" && (t.Status == board.StatusQueued || t.Status == board.StatusVerifiedFail) {
@@ -294,7 +317,7 @@ func (d *daemon) tick(ctx context.Context) error {
 				run = func() (map[string]any, error) { return d.plan(t) }
 			}
 			if max > 1 || d.inFlight() > 0 { // a lowered limit waits for in-flight runs to drain
-				d.dispatch(id, t.Status, step, max, run)
+				d.dispatch(id, skipKey(t.Status, t.Attempt), step, max, run)
 				continue
 			}
 			res, err = run()
@@ -326,7 +349,10 @@ func (d *daemon) tick(ctx context.Context) error {
 		default:
 			continue
 		}
-		d.finish(step, id, t.Status, err, res)
+		d.finish(step, id, "", err, res)
+		if err != nil && !isChecksPending(err) && !isDiskLow(err) {
+			d.markSkip(t)
+		}
 	}
 	return nil
 }
@@ -337,7 +363,7 @@ const diskLogEvery = 10 * time.Minute
 // finish logs a step's outcome and records skip. DISK_LOW is transient: never skipped (retried
 // next tick), logged at most once per task per diskLogEvery; the first success after a refusal
 // logs one disk_ok. Callers hold no lock.
-func (d *daemon) finish(step, id, status string, err error, res map[string]any) {
+func (d *daemon) finish(step, id, skipAs string, err error, res map[string]any) {
 	if isDiskLow(err) {
 		d.mu.Lock()
 		last, seen := d.diskLogged[id]
@@ -365,8 +391,8 @@ func (d *daemon) finish(step, id, status string, err error, res map[string]any) 
 		delete(d.diskRefused, id)
 		delete(d.diskLogged, id)
 	}
-	if err != nil && !isChecksPending(err) {
-		d.skip[id] = status
+	if err != nil && !isChecksPending(err) && skipAs != "" { // "" = the caller records the skip (markSkip)
+		d.skip[id] = skipAs
 	}
 	d.mu.Unlock()
 	if recovered {

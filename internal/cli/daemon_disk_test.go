@@ -120,12 +120,14 @@ func TestDaemonNoDiskOkWithoutRefusal(t *testing.T) {
 // AC-3: other errors are still skipped until the status changes.
 func TestDaemonStillSkipsNonRetryable(t *testing.T) {
 	d, logs, _, _ := diskDaemon(t, 1)
-	d.finish("produce", "q.t01", board.StatusQueued, efkerr.New("WORKSPACE_FAILED", "x"), nil)
-	if !d.skipped("q.t01", board.StatusQueued) || d.skipped("q.t01", board.StatusSubmitted) {
+	q1 := &board.Task{TaskID: "q.t01", Status: board.StatusQueued}
+	d.finish("produce", "q.t01", skipKey(q1.Status, q1.Attempt), efkerr.New("WORKSPACE_FAILED", "x"), nil)
+	if !d.skipped(q1) || d.skipped(&board.Task{TaskID: "q.t01", Status: board.StatusSubmitted}) {
 		t.Fatal("WORKSPACE_FAILED not skipped")
 	}
-	d.finish("produce", "q.t02", board.StatusQueued, efkerr.New("DISK_LOW", "x"), nil)
-	if d.skipped("q.t02", board.StatusQueued) {
+	q2 := &board.Task{TaskID: "q.t02", Status: board.StatusQueued}
+	d.finish("produce", "q.t02", skipKey(q2.Status, q2.Attempt), efkerr.New("DISK_LOW", "x"), nil)
+	if d.skipped(q2) {
 		t.Fatal("DISK_LOW skipped")
 	}
 	_ = logs
