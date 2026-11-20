@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -112,6 +114,128 @@ func Ask(reg *effect.Registry) VerbFunc {
 	}
 }
 
+// MaxNoteChars caps `plan revise --note` (the app's reason limit).
+const MaxNoteChars = 500
+
+// reviseIDRe matches the planner plan ids `plan revise` creates: revise-<plan>-r<rev>[-<attempt>].
+var reviseIDRe = regexp.MustCompile(`^revise-(.+)-r[0-9]+(-[0-9]+)?$`)
+
+// revisePlan is `efk plan revise <id> [--note N]`: it sends a review-blocked plan back to the PLAN
+// role. One write queues an internal planner plan revise-<id>-r<rev> whose task carries the plan
+// text, every blocker, the notes and the owner's note. Its output revises <id> in place (ingestPlan
+// → reviseInTx) and the review runs again; nothing here or there approves the plan. While a
+// revision is live a second call is PLAN_EXISTS; after a failed one (blocked_human) it is
+// cancelled and a new attempt revise-<id>-r<rev>-<n> is queued.
+func (e *cfgEnv) revisePlan(id, note string, noteGiven bool, out io.Writer) error {
+	if isWorker() {
+		return efkerr.New("WORKER_FORBIDDEN", "workers cannot revise plans")
+	}
+	note = strings.TrimSpace(note)
+	if n := utf8.RuneCountInString(note); noteGiven && (n == 0 || n > MaxNoteChars) {
+		return efkerr.New("USAGE", fmt.Sprintf("--note must be 1-%d characters", MaxNoteChars))
+	}
+	ctx := context.Background()
+	_, applied, _, err := e.load(ctx)
+	if err != nil {
+		return err
+	}
+	if applied == nil {
+		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
+	}
+	role := planRole(applied)
+	if role == "" {
+		return efkerr.New("PLAN_ROLE_MISSING", "no role with stage: PLAN in the applied config")
+	}
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	b, err := s.Board(ctx)
+	if err != nil {
+		return err
+	}
+	pl := b.Plans[id]
+	if pl == nil {
+		return efkerr.New("PLAN_NOT_FOUND", "no plan "+id)
+	}
+	if (pl.Status != "draft" && pl.Status != "reviewed") || pl.Review == nil || pl.Review.Verdict != "BLOCK" {
+		return efkerr.New("PLAN_NOT_BLOCKED", "plan "+id+" is "+pl.Status+" without a BLOCK review; only a review-blocked plan can be revised")
+	}
+	cur, err := LoadPlan(b, e.blobs(), id)
+	if err != nil {
+		return err
+	}
+	rev := max(pl.Revision, 1)
+	base := fmt.Sprintf("revise-%s-r%d", id, rev)
+	target, stale := base, ""
+	for n := 2; ; n++ {
+		t := b.Tasks[target+".plan"]
+		if t == nil {
+			break
+		}
+		switch t.Status {
+		case board.StatusBlockedHuman:
+			stale = target + ".plan"
+		case board.StatusCancelled:
+		default:
+			return efkerr.New("PLAN_EXISTS", "plan "+id+" is already being revised ("+target+".plan is "+t.Status+")")
+		}
+		target = fmt.Sprintf("%s-%d", base, n)
+	}
+	desc := reviseDescription(cur, priorBlockers(e.blobs(), pl.Review), planNotes(e.blobs(), pl.Review), note)
+	title := "Revise " + id
+	if cur.Title != "" {
+		title = "Revise: " + cur.Title
+	}
+	p := plan.Plan{ID: target, Title: title, Tasks: []plan.Task{{ID: "plan", Role: role, Description: desc}}}
+	if stale != "" {
+		if err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+			t := tx.Board.Tasks[stale]
+			if t == nil || t.Status != board.StatusBlockedHuman {
+				return nil
+			}
+			_, err := tx.Emit("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: stale, RunID: t.RunID, PlanID: t.PlanID}, ErrorCode: "PLAN_REVISE_RETRIED"})
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	raw, _ := json.Marshal(p)
+	var res bytes.Buffer
+	if err := e.addPlanAs(p.ID+".yaml", raw, &res, false, true); err != nil {
+		return err
+	}
+	return writeJSON(out, map[string]any{"plan_id": id, "revise_plan": target, "revise_task": target + ".plan", "revision": rev, "note": note != ""})
+}
+
+// reviseDescription is the revise planner's capsule: the plan as the reviewer saw it, the blockers
+// to answer, the notes, the owner's note, and the rules ingest enforces.
+func reviseDescription(p plan.Plan, blockers, notes []ReviewFinding, note string) string {
+	var sb strings.Builder
+	sb.WriteString("Revise plan " + p.ID + " so its review passes. Do not change code.\n\nThe plan as the reviewer saw it (blocker lines refer to these numbers):\n")
+	sb.WriteString(numberLines(reviewPlanText(p)))
+	sb.WriteString("---\nReview blockers to answer:\n")
+	for _, f := range blockers {
+		line := ""
+		if f.Line != nil {
+			line = fmt.Sprintf(" (line %d)", *f.Line)
+		}
+		fmt.Fprintf(&sb, "- %s%s: %s\n", f.ID, line, strings.TrimSpace(f.Text))
+	}
+	if len(notes) > 0 {
+		sb.WriteString("Review notes (context; no answer needed):\n")
+		for _, f := range notes {
+			fmt.Fprintf(&sb, "- %s: %s\n", f.ID, strings.TrimSpace(f.Text))
+		}
+	}
+	if note != "" {
+		sb.WriteString("Owner note: " + note + "\n")
+	}
+	sb.WriteString("---\nWrite the whole revised plan to plan.md in your artifacts dir and list \"plan.md\" in result.json artifacts. " +
+		"Keep the first line `id: " + p.ID + "` and its `# Title` line. Before the first task add one line `- <blocker id>: FIX|CONTEST <note>` " +
+		"for every blocker above (FIX: what changed; CONTEST: why the blocker is wrong). A missing or unknown answer fails the revision. " +
+		"Then one `## <id>: <title>` heading per task with its description. A human approves the plan only after the review passes.\n")
+	return sb.String()
+}
+
 // askStdin is what `ask --file -` reads; tests swap it.
 var askStdin io.Reader = os.Stdin
 
@@ -195,7 +319,29 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	revise := reviseIDRe.MatchString(t.PlanID)
+	var revision int
+	var reviewTask string
 	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		if revise {
+			// A revise planner may only rewrite the plan it was asked to revise, still draft/reviewed.
+			if m := reviseIDRe.FindStringSubmatch(t.PlanID); m[1] != p.ID {
+				return efkerr.New("PLAN_INVALID", "the revision has id "+p.ID+"; keep `id: "+m[1]+"`")
+			}
+			pl := tx.Board.Plans[p.ID]
+			if pl == nil || (pl.Status != "draft" && pl.Status != "reviewed") {
+				return efkerr.New("PLAN_NOT_BLOCKED", "plan "+p.ID+" can no longer be revised")
+			}
+			if err := validateDeps(tx.Board, p, applied); err != nil {
+				return err
+			}
+			var err error
+			if revision, reviewTask, err = reviseInTx(tx, e, p, sha, reviewer, pl); err != nil {
+				return err
+			}
+			_, err = tx.Emit("verified_pass", eventlog.RunData{TaskRef: ref})
+			return err
+		}
 		if tx.Board.Plans[p.ID] != nil {
 			return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already exists")
 		}
@@ -219,11 +365,19 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		return err
 	})
 	var ee *efkerr.Error
-	if errors.As(err, &ee) && (ee.Code == "PLAN_EXISTS" || ee.Code == "PLAN_INVALID") {
+	if errors.As(err, &ee) && (ee.Code == "PLAN_EXISTS" || ee.Code == "PLAN_INVALID" ||
+		(revise && (ee.Code == "PLAN_RESPONSES_INCOMPLETE" || ee.Code == "PLAN_NOT_BLOCKED" || strings.HasPrefix(ee.Code, "DEPENDENCY_")))) {
 		return fail(ee.Code, ee.Message)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if revise {
+		res := map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedPass, "revised_plan": p.ID, "revision": revision, "plan_sha256": sha}
+		if reviewTask != "" {
+			res["review_task"] = reviewTask
+		}
+		return res, nil
 	}
 	return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedPass, "draft_plan": p.ID, "plan_sha256": sha,
 		"next": "efk plan show " + p.ID + "; efk pending; efk plan approve " + p.ID + " --confirm <token>"}, nil
@@ -236,13 +390,22 @@ func failPlan(e *cfgEnv, t *board.Task, code, msg string) (map[string]any, error
 	defer func() { _ = s.Close(ctx) }()
 	ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
 	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		// A failed revision is a human decision ("Revision failed"), not a silent requeue loop.
+		if reviseIDRe.MatchString(t.PlanID) {
+			_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: ref, ErrorCode: code, Message: msg})
+			return err
+		}
 		_, err := tx.Emit("verified_fail", eventlog.RunData{TaskRef: ref, ErrorCode: code, Message: msg})
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedFail, "error_code": code, "reason": msg}, nil
+	status := board.StatusVerifiedFail
+	if reviseIDRe.MatchString(t.PlanID) {
+		status = board.StatusBlockedHuman
+	}
+	return map[string]any{"task_id": t.TaskID, "status": status, "error_code": code, "reason": msg}, nil
 }
 
 // reviewPassedAtSHA: the plan's latest review is PASS and covers the plan's current text.
@@ -376,4 +539,11 @@ func reviewState(p *board.Plan) string {
 		return p.Review.Verdict
 	}
 	return "stale (reviewed an older version)"
+}
+
+// noteSet reports whether --note was passed (an empty --note is a usage error, not "no note").
+func noteSet(fs *flag.FlagSet) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "note" })
+	return set
 }

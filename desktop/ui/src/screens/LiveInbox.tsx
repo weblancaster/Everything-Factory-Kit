@@ -6,10 +6,10 @@ import {
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
-import { autonomyLabel, daemonState, decisionKind, decisions, detailsTarget, inboxKey, isTypingTarget, keepDecision, needsYouCount, panelAfterRefetch, readLastVisit, slideBack, slidePush, writeLastVisit, type RowAction, type SlideEntry } from "@/inbox";
+import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, detailsTarget, inboxKey, isTypingTarget, keepDecision, needsYouCount, panelAfterRefetch, readLastVisit, slideBack, slidePush, writeLastVisit, type RowAction, type SlideEntry } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
 import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash, settingsHash } from "@/routes";
-import { ApprovalDialog, ConfirmDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
+import { ApprovalDialog, ConfirmDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
 import { toLoad } from "./TaskActions";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 
@@ -110,7 +110,7 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
 function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details: DecisionDetails, reload: () => void) {
   const runner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const run = useStore(runner.store);
-  const [dialog, setDialog] = useState<"approve" | "cancel" | null>(null);
+  const [dialog, setDialog] = useState<"approve" | "cancel" | "revise" | null>(null);
   const cancelRunner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const cancelState = useStore(cancelRunner.store);
   useEffect(() => { runner.reset(); setDialog(null); }, [item?.id, runner]);
@@ -121,6 +121,7 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
     const k = decisionKind(item);
     const b = details.kind === "plan" || details.kind === "config" ? details.binding : null;
     if ((k === "plan" || k === "config") && b?.status === "ready") actions.onPrimary = () => void runner.run(approveArgv(ref, b.token));
+    if (k === "plan-blocked" && !isRevising(item)) actions.onRevise = () => setDialog("revise");
     if (k === "plan" || k === "plan-blocked") actions.onSecondary = () => void runner.run(rejectArgv(ref));
     if (k === "task") {
       actions.onPrimary = () => void runner.run(unblockArgv(ref));
@@ -131,6 +132,8 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   }
   const dialogs = item && dialog === "approve" ? (
     <ApprovalDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
+  ) : item && dialog === "revise" ? (
+    <ReviseDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "cancel" ? (
     <ConfirmDialog title={`Cancel ${item.id}?`} confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(item.id, item.status))} onClose={() => setDialog(null)} />
   ) : null;

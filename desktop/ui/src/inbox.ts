@@ -1,6 +1,6 @@
 // Pure Inbox model. Every number is read from the overview payload; nothing is recounted (I-1).
 import type { BadgeTone } from "@/components/ds/Badge";
-import { actionKind } from "@/actions";
+import { actionKind, isRevisionTask } from "@/actions";
 import type { Status } from "@/components/ds/status";
 import type { ShellControls } from "@/components/shell/AppShell";
 import type { Overview, OverviewActivity, OverviewEvidence, OverviewItem, StageId } from "@/overview";
@@ -17,6 +17,11 @@ export const KIND_META: Record<DecisionKind, { label: string; tone: BadgeTone }>
   killswitch: { label: "Killswitch", tone: "bad" },
   improve: { label: "Improve", tone: "accent-2" },
 };
+
+/** Row/pane badge: a failed `plan revise` planner task reads "Revision failed", else the kind's label. */
+export const decisionLabel = (it: OverviewItem, k: DecisionKind): string => (k === "task" && isRevisionTask(it.id) ? "Revision failed" : KIND_META[k].label);
+/** A plan-blocked row whose revise planner task is live (overview status "revising"). */
+export const isRevising = (it: OverviewItem) => it.kind === "plan-blocked" && it.status === "revising";
 
 /** The decision kind of a needs-you item; derived from the existing action kind. */
 export const decisionKind = (it: OverviewItem): DecisionKind | null => actionKind(it);

@@ -639,3 +639,32 @@ func TestPlanTitles(t *testing.T) {
 		}
 	}
 }
+
+// C7: a plan-blocked item reads status "revising" while its revise planner task is live; a failed
+// one (blocked_human) is a needs-you task row and the plan is plain plan-blocked again.
+func TestPlanBlockedRevising(t *testing.T) {
+	f := newFx(t)
+	f.emit(ago(3*time.Hour), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}})
+	f.emit(ago(2*time.Hour), "task_queued", eventlog.TaskRef{TaskID: "revise-x-r1.plan", PlanID: "revise-x-r1", Stage: "PLAN", Role: "planner"})
+	pend := []Pending{{ID: "plan-blocked:x", What: "w", Blockers: 2}}
+	status := func() (string, map[string]bool) {
+		o := Build(Input{Board: f.b, Events: f.evs, Now: now, Pending: pend})
+		ids := map[string]bool{}
+		st := ""
+		for _, it := range stage(o, "needs_you").Items {
+			ids[it.ID] = true
+			if it.ID == "plan-blocked:x" {
+				st = it.Status
+			}
+		}
+		return st, ids
+	}
+	if st, _ := status(); st != "revising" {
+		t.Fatal(st)
+	}
+	f.emit(ago(time.Hour), "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "revise-x-r1.plan"}, ErrorCode: "PLAN_RESPONSES_INCOMPLETE"})
+	st, ids := status()
+	if st == "revising" || !ids["revise-x-r1.plan"] {
+		t.Fatal(st, ids)
+	}
+}

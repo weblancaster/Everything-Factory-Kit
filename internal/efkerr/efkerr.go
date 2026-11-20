@@ -95,6 +95,7 @@ var remediations = map[string]string{
 	"CONFIG_APPLY_PENDING":           "Safety changes already wait for approval. Approve them (`efk apply`, then `efk apply --confirm <token>`) or revert them (git checkout .factory/efk.yaml) first; operational keys can still be set.",
 	"CONFIG_NOT_APPLIED":             "Run `efk apply` to review and apply .factory/efk.yaml first.",
 	"PLAN_INVALID":                   "Fix the plan file: one `## [id:] title` heading per task (or YAML {id, tasks: [{id, role, description}]}); roles must exist in the applied config.",
+	"PLAN_NOT_BLOCKED":               "Only a draft or reviewed plan whose review is BLOCK can be revised; check `efk plan show <id>`. Approved or rejected plans are final.",
 	"PLAN_EXISTS":                    "Plan ids are unique; a draft or reviewed plan is revised by `efk plan add` with the same id, an approved or rejected one needs another id (`id:` line or file name).",
 	"PLAN_RESPONSES_INCOMPLETE":      "Answer every blocker of the previous review, and only those, with a line before the first task: `- <blocker id>: FIX|CONTEST <note>` (YAML: responses: [{id, action, note}]). See `efk plan show <id>` prior_review.",
 	"PLAN_NOT_FOUND":                 "List plans with `efk board`.",

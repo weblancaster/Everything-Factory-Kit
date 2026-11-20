@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
-  actionKind, canApprove, cancelArgv, createApproval, createRunner, improveCommand, normalizeError, rejectArgv, unblockArgv,
+  MAX_REASON, actionKind, canApprove, cancelArgv, createApproval, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, reviseArgv, unblockArgv,
   type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanShow, type RoutineDetail, type RunState,
 } from "@/actions";
 
@@ -65,7 +65,7 @@ export function PlanDetails({ show }: { show: PlanShow }) {
               </ul>
             </>
           )}
-          <p className="m-0 text-label text-ink-2">Revise the plan file and run efk plan add &lt;file&gt;; it comes back here after the review passes.</p>
+          <p className="m-0 text-label text-ink-2">Revise it here, or edit the plan file and run efk plan add &lt;file&gt;; it comes back here after the review passes.</p>
         </>
       )}
       <ul aria-label="Plan tasks" className="m-0 flex flex-col gap-3 p-0">
@@ -182,6 +182,37 @@ export function ConfirmDialog({ title, confirmLabel, run, state, onClose }: { ti
   );
 }
 
+/** Revise…: an optional note for the planner, then `plan revise`. The review runs again; never approves. */
+export function ReviseDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef; onClose: () => void }) {
+  const [note, setNote] = useState("");
+  const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
+  const s = useStore(r.store);
+  useEffect(() => { if (s.status === "success") onClose(); }, [s.status, onClose]);
+  const invalid = noteError(note);
+  return (
+    <Modal title={`Revise ${planIdOf(item.id)}?`} onClose={onClose}>
+      <p className="m-0 text-body text-ink-2">The planner rewrites the plan to answer every blocker, then the review runs again. You still approve it here.</p>
+      <label className="flex flex-col gap-1 text-label text-ink">
+        Note for the planner (optional)
+        <textarea
+          data-default-focus
+          value={note}
+          maxLength={MAX_REASON}
+          rows={3}
+          onChange={(e) => setNote(e.target.value)}
+          className="rounded-md border border-line-strong bg-card p-2 text-body text-ink"
+        />
+      </label>
+      {invalid && <p role="alert" className="m-0 text-caption text-bad-ink">{invalid}</p>}
+      {s.status === "error" && <ErrorLine error={s.error as ActionError} />}
+      <div className="flex justify-end gap-2">
+        <Button size="sm" onClick={onClose}>No</Button>
+        <Button size="sm" variant="primary" disabled={invalid !== null} loading={s.status === "pending"} onClick={() => void r.run(reviseArgv(item, note))}>Revise</Button>
+      </div>
+    </Modal>
+  );
+}
+
 /** A one-click action (reject, unblock) with pending / error states. */
 export function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: "primary" | "secondary" }) {
   const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
@@ -209,14 +240,18 @@ export function CancelTask({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: s
 }
 
 /** Actions for one Needs you row, by kind. Improve rows are read-only and show the CLI command. */
-export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef }) {
+export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { status?: string } }) {
   const [open, setOpen] = useState(false);
   const kind = actionKind(item);
   if (kind === null) return null;
   if (kind === "improve") return <code className="text-caption text-ink-2">{improveCommand(item)}</code>;
   if (kind === "plan-blocked") {
     return (
-      <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />
+      <>
+        <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />
+        <Button size="sm" disabled={item.status === "revising"} onClick={() => setOpen(true)}>{item.status === "revising" ? "Revising…" : "Revise…"}</Button>
+        {open && <ReviseDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}
+      </>
     );
   }
   if (kind === "task") return <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv(item)} />;

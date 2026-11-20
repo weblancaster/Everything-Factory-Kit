@@ -76,6 +76,14 @@ export function approveArgv(it: ItemRef, token: string): string[] {
   }
 }
 
+/** `plan revise <id> [--note N]`: sends a review-blocked plan back to the planner. Never approves. */
+export const reviseArgv = (it: ItemRef, note = ""): string[] =>
+  note.trim() ? ["plan", "revise", planId(it.id), "--note", note.trim()] : ["plan", "revise", planId(it.id)];
+/** An optional note: blank is fine, otherwise the reason limits apply. */
+export const noteError = (n: string): string | null => (n.trim() === "" ? null : reasonError(n));
+/** The planner task `efk plan revise` queues: revise-<plan>-r<n>[-<k>].plan. */
+export const isRevisionTask = (id: string) => /^revise-.+-r\d+(-\d+)?\.plan$/.test(id);
+
 export const rejectArgv = (it: ItemRef): string[] => ["plan", "reject", planId(it.id)];
 export const unblockArgv = (it: ItemRef): string[] => ["unblock", it.id];
 export const improveCommand = (it: ItemRef, token = "<token>") => `efk improve promote ${strip(it.id, "improve:")} --confirm ${token}`;

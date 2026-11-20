@@ -24,7 +24,7 @@ import (
 // tasks propose are still gated by policy and approvals. Task ids are <plan>.<task>.
 func Plan(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk plan add <file.md|file.yaml> | show <plan_id> | check-review <review.json> [--plan <plan_id>] | approve <plan_id> --confirm <token> [--quote Q | --via app] | reject <plan_id> [--quote Q]  [--dir D]")
+		usage := efkerr.New("USAGE", "efk plan add <file.md|file.yaml> | show <plan_id> | check-review <review.json> [--plan <plan_id>] | approve <plan_id> --confirm <token> [--quote Q | --via app] | reject <plan_id> [--quote Q] | revise <plan_id> [--note N]  [--dir D]")
 		if len(args) < 2 {
 			return usage
 		}
@@ -35,6 +35,7 @@ func Plan(reg *effect.Registry) VerbFunc {
 		confirm, quote := approvalFlags(fs)
 		via := viaFlag(fs)
 		planFlag := fs.String("plan", "", "plan id the review is of (check-review; default: the run's plan)")
+		note := fs.String("note", "", "revise: the owner's note for the planner (1-500 characters)")
 		if err := fs.Parse(args[2:]); err != nil || fs.NArg() > 0 {
 			return usage
 		}
@@ -49,11 +50,44 @@ func Plan(reg *effect.Registry) VerbFunc {
 			return e.addPlan(args[1], b, out, true)
 		case "show":
 			return e.showPlan(args[1], out)
+		case "revise":
+			return e.revisePlan(args[1], *note, noteSet(fs), out)
 		case "check-review":
 			return e.checkReview(args[1], *planFlag, out)
 		}
 		return usage
 	}
+}
+
+// reviseInTx revises draft/reviewed plan p in place: p must answer every blocker of the plan's last
+// review (or, for a draft not yet re-reviewed, of its prior review), then plan_revised, the stale
+// review cancelled and the review queued again. Used by `plan add` and the revise planner's ingest.
+func reviseInTx(tx *store.Tx, e *cfgEnv, p plan.Plan, sha, reviewer string, pl *board.Plan) (int, string, error) {
+	ref := eventlog.TaskRef{PlanID: p.ID, Tier: p.Tier}
+	last := pl.Review
+	if last == nil {
+		last = pl.PriorReview
+	}
+	if err := checkResponses(p, priorBlockers(e.blobs(), last)); err != nil {
+		return 0, "", err
+	}
+	if _, err := tx.Emit("plan_revised", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha}); err != nil {
+		return 0, "", err
+	}
+	revision := tx.Board.Plans[p.ID].Revision
+	rid := reviewTaskID(p.ID)
+	if rt := tx.Board.Tasks[rid]; rt != nil && rt.Status != board.StatusCancelled {
+		if _, err := tx.Emit("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: rid, RunID: rt.RunID, PlanID: p.ID}, ErrorCode: "PLAN_REVIEW_STALE"}); err != nil {
+			return 0, "", err
+		}
+	}
+	if reviewer == "" {
+		return revision, "", nil
+	}
+	if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: p.ID, TaskID: rid, Role: reviewer, Tier: p.Tier, Stage: "PLAN_REVIEW"}); err != nil {
+		return 0, "", err
+	}
+	return revision, rid, nil
 }
 
 // TaskAdd implements `efk task add <id> "<description>" [--role R]`: a one-task plan.
@@ -166,31 +200,9 @@ func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, inte
 			if internal || (pl.Status != "draft" && pl.Status != "reviewed") {
 				return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already added ("+pl.Status+"); give the new plan another id")
 			}
-			// A draft revision not yet reviewed still answers the review before it (prior_review).
-			last := pl.Review
-			if last == nil {
-				last = pl.PriorReview
-			}
-			if err := checkResponses(p, priorBlockers(e.blobs(), last)); err != nil {
-				return err
-			}
-			if _, err := tx.Emit("plan_revised", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha}); err != nil {
-				return err
-			}
-			revision = tx.Board.Plans[p.ID].Revision
-			rid := reviewTaskID(p.ID)
-			if rt := tx.Board.Tasks[rid]; rt != nil && rt.Status != board.StatusCancelled {
-				if _, err := tx.Emit("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: rid, RunID: rt.RunID, PlanID: p.ID}, ErrorCode: "PLAN_REVIEW_STALE"}); err != nil {
-					return err
-				}
-			}
-			if reviewer != "" {
-				if _, err := tx.Emit("task_queued", eventlog.TaskRef{PlanID: p.ID, TaskID: rid, Role: reviewer, Tier: p.Tier, Stage: "PLAN_REVIEW"}); err != nil {
-					return err
-				}
-				reviewTask = rid
-			}
-			return nil
+			var rerr error
+			revision, reviewTask, rerr = reviseInTx(tx, e, p, sha, reviewer, pl)
+			return rerr
 		}
 		if err := checkResponses(p, nil); err != nil {
 			return err

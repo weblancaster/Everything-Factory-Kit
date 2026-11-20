@@ -227,6 +227,21 @@ func costWindow(runs []cost.Run, from time.Time) CostWindow {
 	return w
 }
 
+// revising: a `efk plan revise` planner task for planID (revise-<id>-r<n>[-<k>].plan) is live.
+func revising(b board.Board, planID string) bool {
+	pre := "revise-" + planID + "-r"
+	for id, t := range b.Tasks {
+		if t.Stage != stagePlan || !strings.HasPrefix(id, pre) || !strings.HasSuffix(id, ".plan") {
+			continue
+		}
+		switch t.Status {
+		case board.StatusQueued, board.StatusClaimed, board.StatusSubmitted, board.StatusVerifiedFail:
+			return true
+		}
+	}
+	return false
+}
+
 func isPlanner(t *board.Task) bool { return t.Stage == stagePlanReview || t.Stage == stagePlan }
 
 func inFlightStatus(s string) bool {
@@ -573,6 +588,9 @@ func Build(in Input) Overview {
 			it.Title = planTitle(pid)
 			if pl := b.Plans[pid]; pl != nil {
 				it.Status = pl.Status
+			}
+			if kind == "plan-blocked" && revising(b, pid) {
+				it.Status = "revising"
 			}
 			at, has = lookup(f.planReviewed, pid)
 		case "improve":

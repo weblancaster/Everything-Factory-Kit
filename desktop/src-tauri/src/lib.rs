@@ -255,6 +255,8 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["plan", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["plan", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
     ActionSpec { words: &["plan", "reject"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    // Sends a review-blocked plan back to the planner; never approves (the review runs again).
+    ActionSpec { words: &["plan", "revise"], ids: 1, flags: &[("--note", Val::Reason, false)], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["config", "diff"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["apply"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
     ActionSpec { words: &["approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: Some("effect:"), stdin: false },
@@ -1603,7 +1605,7 @@ mod tests {
         // `config set` needs --expect-sha and `--` pairs (see config_editor_actions_*).
         assert!(act(&["config", "set"]).is_err());
         // The full action surface, pinned: adding a verb must update this count deliberately.
-        assert_eq!(ACTIONS.len(), 34);
+        assert_eq!(ACTIONS.len(), 35);
         assert!(ACTIONS.iter().filter(|a| a.words[0] == "config" && a.words.get(1) == Some(&"set")).all(|a| !a.approval));
     }
 
@@ -1888,6 +1890,32 @@ mod tests {
         assert_eq!(act_in(&["ask", "--file", "-"], Some(&"a".repeat(MAX_ROUTINE_BYTES + 1))).expect_err("big").code, "ACTION_REJECTED");
         let spec = ACTIONS.iter().find(|a| a.words == ["ask"]).expect("spec");
         assert!(!spec.approval);
+    }
+
+    #[test]
+    fn plan_revise_is_one_bare_verb_with_an_optional_note() {
+        let dir = "/tmp/r/.factory";
+        assert_eq!(argv_of(&["plan", "revise", "p1"]), ["/bin/efk", "plan", "revise", "p1", "--dir", dir]);
+        assert_eq!(
+            argv_of(&["plan", "revise", "p1", "--note", "  answer b2  "]),
+            ["/bin/efk", "plan", "revise", "p1", "--note", "answer b2", "--dir", dir]
+        );
+        for bad in [
+            vec!["plan", "revise"],
+            vec!["plan", "revise", "p1", "--note", ""],
+            vec!["plan", "revise", "p1", "--note", "  "],
+            vec!["plan", "revise", "p1", "--confirm", "ab12cd34"],
+            vec!["plan", "revise", "p1", "--via", "app"],
+            vec!["plan", "revise", "p1", "--quote", "y"],
+            vec!["plan", "revise", "p1", "--dir", "/x"],
+        ] {
+            assert!(act(&bad).is_err(), "{bad:?}");
+        }
+        let long = "x".repeat(501);
+        assert!(act(&["plan", "revise", "p1", "--note", &long]).is_err());
+        let plan: Vec<_> = ACTIONS.iter().filter(|a| a.words[0] == "plan").map(|a| a.words[1]).collect();
+        assert_eq!(plan, ["show", "approve", "reject", "revise"]);
+        assert!(!ACTIONS.iter().find(|a| a.words == ["plan", "revise"]).unwrap().approval);
     }
 
     #[test]
