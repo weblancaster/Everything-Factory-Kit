@@ -1,4 +1,5 @@
 // All-factories fixtures for tests and the browser preview (`#factories?state=<name>`).
+import { EFK_UPDATE_COPY } from "@/efkUpdate";
 import type { FactoryRow } from "@/factories";
 import { FULL, PARTIAL, LONG_UNICODE } from "./overview.fixtures";
 
@@ -28,7 +29,7 @@ export function previewInvoke(state: string) {
   return async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
     if (cmd === "factories") {
       if (state === "loading") return never();
-      if (state === "error") throw { code: "NOT_INSTALLED", message: "efk not found", remediation: "Install the efk CLI (`efk install`), then retry." };
+      if (state === "error") throw { code: "NOT_INSTALLED", message: "efk not found", remediation: EFK_UPDATE_COPY.notInstalled };
       return { factories: previewRows(state), factories_path: "/Users/me/.config/efk/factories.json" };
     }
     if (cmd === "overview") {

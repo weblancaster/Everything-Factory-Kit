@@ -7,6 +7,7 @@ import type { ShellControls } from "@/components/shell/AppShell";
 import { MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
 import { boardHashFor, healthHash } from "@/routes";
 import { cn } from "@/lib/utils";
+import { UpdateEfkButton } from "@/efkUpdate";
 import type { ActionsCtx } from "./NeedsYouActions";
 
 export type NewRequestPhase =
@@ -29,6 +30,8 @@ export type NewRequestViewProps = {
   onPlanId?: (v: string) => void;
   onSend?: () => void;
   onClose?: () => void;
+  /** Tauri invoke for the Update efk button. */
+  call?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 };
 
 const input = "w-full min-w-0 rounded-md border border-line-strong bg-card px-3 text-body text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus disabled:bg-panel disabled:text-ink-2";
@@ -93,6 +96,7 @@ export function NewRequestView(p: NewRequestViewProps) {
       {phase.kind === "error" && (
         <Note tone="bad" title={`Couldn't send. ${phase.error.code}`}>
           <span>{requestErrorCopy(phase.error)}</span>
+          {phase.error.code === "USAGE" && <div><UpdateEfkButton call={p.call} /></div>}
         </Note>
       )}
       <div className="flex min-w-0 flex-col gap-1">
@@ -142,7 +146,7 @@ export function NewRequestSheet({ ctx, daemon, onClose }: { ctx: ActionsCtx; dae
     } else setPhase({ kind: "error", error: r.error });
   }
   return (
-    <NewRequestView factoryId={ctx.factory} text={text} planId={planId} phase={phase} hasPlanRole={hasPlanRole} daemon={daemon} touched={touched}
+    <NewRequestView factoryId={ctx.factory} call={ctx.call} text={text} planId={planId} phase={phase} hasPlanRole={hasPlanRole} daemon={daemon} touched={touched}
       onText={(v) => { setText(v); setTouched(true); if (phase.kind === "error") setPhase({ kind: "editing" }); }}
       onPlanId={(v) => { setPlanId(v); if (phase.kind === "error") setPhase({ kind: "editing" }); }}
       onSend={() => void send()} onClose={() => { if (phase.kind !== "sending") onClose(); }} />

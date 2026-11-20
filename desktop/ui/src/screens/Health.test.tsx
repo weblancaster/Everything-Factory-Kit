@@ -30,7 +30,7 @@ test("loading: metrics busy (AC-12)", () => {
 test("error: remediation and Retry; metrics hidden (AC-9, AC-12)", () => {
   const a = text(html(<HealthView error={{ code: "NOT_INSTALLED", message: "efk not found" }} onRetry={() => {}} />));
   expect(a).toContain("Couldn't read the factory. NOT_INSTALLED");
-  expect(a).toContain("Install the efk CLI");
+  expect(a).toContain("Update efk");
   expect(a).toContain("Retry");
   expect(a).not.toContain("Pass rate");
   expect(text(html(<HealthView error={{ code: "WEIRD", message: "raw message" }} />))).toContain("raw message");

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Lock } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
+import { EFK_UPDATE_COPY, UpdateEfkButton } from "@/efkUpdate";
 import { Panel } from "@/components/ds/Panel";
 import { SlideOver } from "@/components/shell/SlideOver";
 import { normalizeError, runAction, type ActionError, type ConfigChange } from "@/actions";
@@ -43,6 +44,8 @@ export type ConfigViewProps = {
   onCloseReview?: () => void;
   onDiscard?: () => void;
   onReload?: () => void;
+  /** Tauri invoke for the Update efk button (defaults to the real one). */
+  call?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
   onApprove?: () => void;
 };
 
@@ -137,7 +140,8 @@ export function ConfigView(p: ConfigViewProps) {
         {header}
         <div role="status" className="flex flex-col gap-1 rounded-lg bg-warn-fill p-4 text-warn-ink">
           <p className="m-0 text-label font-semibold">Read-only: this efk can&apos;t edit config</p>
-          <p className="m-0 text-label">Update efk (`efk install`) to edit settings here. Values below are the effective config.</p>
+          <p className="m-0 text-label">{EFK_UPDATE_COPY.config}</p>
+          <div><UpdateEfkButton call={p.call} onDone={p.onReload} /></div>
         </div>
         <Panel title="Effective config">
           <ul className="m-0 flex list-none flex-col p-0">
@@ -267,7 +271,7 @@ export function LiveConfig({ ctx }: { ctx: ActionsCtx }) {
   };
   return (
     <>
-      <ConfigView factoryId={ctx.factory} load={load} edits={edits} phase={phase} pendingDiff={pendingDiff} preexisting={preexisting} tab={tab} raw={raw}
+      <ConfigView factoryId={ctx.factory} call={ctx.call} load={load} edits={edits} phase={phase} pendingDiff={pendingDiff} preexisting={preexisting} tab={tab} raw={raw}
         onEdit={(k, v) => setEdits((e) => ({ ...e, [k]: v }))} onTab={(t) => void onTab(t)} onRaw={setRaw} onReview={() => void onReview()} onSave={() => void onSave()}
         onCloseReview={() => setPhase({ kind: "editing" })} onDiscard={() => { setEdits({}); setPhase({ kind: "editing" }); }} onReload={() => void reload()} onApprove={() => setApprove(true)} />
       {approve && <ApprovalDialog ctx={{ ...ctx, onDone: async () => { await reload(); await ctx.onDone(); } }} item={{ id: "config", kind: "config", title: "apply safety config changes" }} onClose={() => setApprove(false)} />}

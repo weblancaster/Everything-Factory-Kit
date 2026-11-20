@@ -3,6 +3,7 @@ import { detectRuntime, type Runtime } from "./runtime";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Gallery } from "./gallery/Gallery";
 import { OverviewScreen } from "./screens/OverviewScreen";
+import { EfkSyncNotice } from "./efkUpdate";
 
 export type Route = "gallery" | "board" | "factories" | "home";
 
@@ -51,6 +52,7 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <OverviewScreen hash={hash} previewState={previewStateFor(hash)} />
+      <EfkSyncNotice />
     </QueryClientProvider>
   );
 }

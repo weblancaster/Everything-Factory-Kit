@@ -14,10 +14,11 @@ import {
   presetCron, producerRoles, routineAddArgv, routineEditArgv, routineFormToFile, routinePauseArgv, routinePreviewArgv, routineShowArgv,
   sendRoutineFile, toFieldError, zoneLongName, type ConfigRoles, type FieldError, type Preset, type RoutineForm, type RoutinePreview, type RoutineRow, type RoutineShow,
 } from "@/routines";
+import { EFK_UPDATE_COPY } from "@/efkUpdate";
 import { ApprovalDialog, ErrorLine, QuickAction, remediationFor, type ActionsCtx } from "./NeedsYouActions";
 
 const REMEDIATION: Record<string, string> = {
-  NOT_INSTALLED: "Install the efk CLI (`efk install`), then retry.",
+  NOT_INSTALLED: EFK_UPDATE_COPY.notInstalled,
   NOT_A_FACTORY: "Run `efk init` in this folder.",
 };
 

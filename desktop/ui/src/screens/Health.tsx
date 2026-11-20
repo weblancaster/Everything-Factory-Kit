@@ -3,13 +3,14 @@ import { Button } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
 import { MetricChart } from "@/components/ds/MetricChart";
 import { Panel } from "@/components/ds/Panel";
+import { EFK_UPDATE_COPY, UpdateEfkButton } from "@/efkUpdate";
 import type { Call } from "@/actions";
 import { LiveDiagnostics } from "./Diagnostics";
 import type { Overview, OverviewCostWindow, OverviewError } from "@/overview";
 import { minutesDelta, minutesPerTask, minutesSeries } from "./overviewLayout";
 
 export const REMEDIATION: Record<string, string> = {
-  NOT_INSTALLED: "Install the efk CLI (`efk install`), then retry.",
+  NOT_INSTALLED: EFK_UPDATE_COPY.notInstalled,
   NOT_A_FACTORY: "Run `efk init` in the project folder, or pick another factory.",
   FACTORY_UNKNOWN: "Pick a factory from the list, or register one with `efk factories add`.",
   FACTORY_INVALID: "The factory folder is missing or invalid. Re-register it.",
@@ -81,7 +82,7 @@ export function HealthView({ data, error, loading, stale, staleMinutes, onRetry,
       {!data && error ? (
         <Panel title="Health">
           <EmptyState tone="error" title={`Couldn't read the factory. ${error.code}`} description={error.remediation ?? REMEDIATION[error.code] ?? error.message}
-            action={onRetry && <Button size="sm" onClick={onRetry}>Retry</Button>} />
+            action={<div className="flex gap-2">{error.code === "NOT_INSTALLED" && <UpdateEfkButton call={call} onDone={onRetry} />}{onRetry && <Button size="sm" onClick={onRetry}>Retry</Button>}</div>} />
         </Panel>
       ) : (
         <Metrics data={data} loading={loading && !data} />
