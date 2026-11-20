@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
-import { Activity, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Power, Server, Workflow } from "lucide-react";
+import { Activity, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Power, Server, Settings, Workflow } from "lucide-react";
 import { IconButton } from "@/components/ds/IconButton";
 import { useThemePreference, THEME_LABEL, type ThemePreference } from "@/theme";
 import { Badge } from "@/components/ds/Badge";
 import { cn } from "@/lib/utils";
 
 export type ShellFactory = { id: string; name: string; needsYou: number | null; href: string; disabled?: boolean };
-export type ShellView = { id: "inbox" | "pipeline" | "routines" | "activity" | "health"; label: string; href: string; count?: number };
+export type ShellView = { id: "inbox" | "pipeline" | "routines" | "activity" | "health" | "settings"; label: string; href: string; count?: number };
 export type ShellControls = {
   daemon: "running" | "stopped" | "not_installed" | "unknown";
   killswitch: boolean | null;
@@ -14,7 +14,7 @@ export type ShellControls = {
   autonomy?: string | null;
 };
 
-const VIEW_ICON = { inbox: Inbox, pipeline: Workflow, routines: CalendarClock, activity: Activity, health: HeartPulse } as const;
+const VIEW_ICON = { inbox: Inbox, pipeline: Workflow, routines: CalendarClock, activity: Activity, health: HeartPulse, settings: Settings } as const;
 const DAEMON = {
   running: <Badge tone="ok" dot>Running</Badge>,
   stopped: <Badge tone="warn" dot>Stopped</Badge>,

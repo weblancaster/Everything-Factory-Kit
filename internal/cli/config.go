@@ -111,12 +111,22 @@ func writeJSON(out io.Writer, v any) error {
 // Config implements `efk config check|show|diff|docs|at`.
 func Config(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk config check | show [--effective] [--sources] | diff | docs | at <run_id>")
+		usage := efkerr.New("USAGE", "efk config check | show [--effective] [--sources] | diff | docs | at <run_id> | schema --json | set [--expect-sha S] [--dry-run] (<key> <value>... | --yaml -)")
 		if len(args) == 0 {
 			return usage
 		}
 		sub := args[0]
 		e := &cfgEnv{reg: reg}
+		if isSetOrSchema(sub) {
+			e.dir = ".factory"
+			if v := os.Getenv("EFK_DIR"); v != "" {
+				e.dir = v
+			}
+			if sub == "set" {
+				return configSet(e, args[1:], out, errw)
+			}
+			return configSchema(e, args[1:], out, errw)
+		}
 		fs := flag.NewFlagSet("config "+sub, flag.ContinueOnError)
 		fs.SetOutput(errw)
 		e.flags(fs)
