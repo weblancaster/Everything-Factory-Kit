@@ -8,7 +8,7 @@ import { AppShell, type ShellControls, type ShellFactory, type ShellView } from 
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
 import { autonomyLabel, daemonState, decisionKind, decisions, detailsTarget, inboxKey, isTypingTarget, keepDecision, needsYouCount, panelAfterRefetch, readLastVisit, slideBack, slidePush, writeLastVisit, type RowAction, type SlideEntry } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
-import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash } from "@/routes";
+import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash, settingsHash } from "@/routes";
 import { ApprovalDialog, ConfirmDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
 import { toLoad } from "./TaskActions";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
@@ -43,6 +43,7 @@ export function shellViews(id: string, data?: Overview): ShellView[] {
     { id: "routines", label: "Routines", href: routinesHash(id) },
     { id: "activity", label: "Activity", href: activityHash(id) },
     { id: "health", label: "Health", href: healthHash(id) },
+    { id: "settings", label: "Settings", href: settingsHash(id) },
   ];
 }
 

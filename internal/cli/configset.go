@@ -78,7 +78,7 @@ func configSchema(e *cfgEnv, args []string, out, errw io.Writer) error {
 	for _, k := range config.SchemaKeys(c) {
 		keys = append(keys, schemaKeyOut{SchemaKey: k, Value: flat[k.Key]})
 	}
-	res := map[string]any{"file": e.file(), "file_sha256": sha256Hex(b), "valid": valid, "keys": keys}
+	res := map[string]any{"file": e.file(), "file_sha256": sha256Hex(b), "yaml": string(b), "valid": valid, "keys": keys}
 	if perr != nil {
 		res["error"] = perr.Error()
 	}

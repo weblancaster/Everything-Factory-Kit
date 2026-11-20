@@ -10,7 +10,8 @@ export type AppRoute =
   | { kind: "activity"; id: string | null }
   | { kind: "health"; id: string | null }
   | { kind: "board"; id: string | null; stage: StageId | null }
-  | { kind: "routines"; id: string | null };
+  | { kind: "routines"; id: string | null }
+  | { kind: "settings"; id: string | null };
 
 /** Resolved route: ids are always a usable registry id; `notice` flags an unknown id that was redirected. */
 export type Resolved =
@@ -19,7 +20,8 @@ export type Resolved =
   | { kind: "activity"; id: string }
   | { kind: "health"; id: string }
   | { kind: "board"; id: string; stage: StageId | null }
-  | { kind: "routines"; id: string };
+  | { kind: "routines"; id: string }
+  | { kind: "settings"; id: string };
 
 function stageOf(query: string): StageId | null {
   const id = query.match(/(?:^|&)stage=([a-z_]+)/)?.[1];
@@ -45,12 +47,14 @@ export function parseRoute(hash: string): AppRoute {
   if (path === "activity" || path === "health") return { kind: path, id: null };
   if (path === "board") return { kind: "board", id: null, stage: stageOf(query) };
   if (path === "routines") return { kind: "routines", id: null };
-  const m = path.match(/^f\/([^/]+)\/(overview|board|inbox|activity|health|routines)$/);
+  if (path === "settings") return { kind: "settings", id: null };
+  const m = path.match(/^f\/([^/]+)\/(overview|board|inbox|activity|health|routines|settings)$/);
   if (m) {
     const id = decode(m[1]);
     if (id === null || id === "") return { kind: "factories" };
     if (m[2] === "board") return { kind: "board", id, stage: stageOf(query) };
     if (m[2] === "routines") return { kind: "routines", id };
+    if (m[2] === "settings") return { kind: "settings", id };
     return { kind: m[2] === "activity" || m[2] === "health" ? m[2] : "inbox", id };
   }
   return { kind: "default" };
@@ -62,12 +66,14 @@ export const inboxHash = (id: string) => `#f/${encodeURIComponent(id)}/inbox`;
 export const overviewHash = inboxHash;
 export const activityHash = (id: string) => `#f/${encodeURIComponent(id)}/activity`;
 export const healthHash = (id: string) => `#f/${encodeURIComponent(id)}/health`;
+export const settingsHash = (id: string) => `#f/${encodeURIComponent(id)}/settings`;
 export const routinesHash = (id: string) => `#f/${encodeURIComponent(id)}/routines`;
 export const boardHashFor = (id: string, stage: StageId) => `#f/${encodeURIComponent(id)}/board?stage=${stage}`;
 
 /** Same view, another factory (the board keeps its stage). */
 export function switchHash(route: Resolved, id: string): string {
   if (route.kind === "routines") return routinesHash(id);
+  if (route.kind === "settings") return settingsHash(id);
   return route.kind === "board" && route.stage ? boardHashFor(id, route.stage) : inboxHash(id);
 }
 

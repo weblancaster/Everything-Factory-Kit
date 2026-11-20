@@ -91,6 +91,7 @@ func TestConfigSchemaJSON(t *testing.T) {
 	}
 	var s struct {
 		SHA   string `json:"file_sha256"`
+		YAML  string `json:"yaml"`
 		Valid bool   `json:"valid"`
 		Keys  []struct {
 			Key, Class string
@@ -101,7 +102,7 @@ func TestConfigSchemaJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.SHA != shaOf(readCfg(t)) || !s.Valid {
+	if s.SHA != shaOf(readCfg(t)) || s.YAML != string(readCfg(t)) || !s.Valid {
 		t.Fatalf("sha %s valid %v", s.SHA, s.Valid)
 	}
 	got := map[string]string{}
