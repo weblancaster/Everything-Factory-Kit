@@ -53,6 +53,7 @@ export function AppShell({ factories, current, views, view, controls, children, 
   return (
     <div className="relative flex h-screen overflow-hidden bg-canvas text-ink">
       <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-panel p-4">
+        <div data-tauri-drag-region aria-hidden="true" className="hidden mac:block h-10 shrink-0 -mx-4 -mt-4" />
         <p className="m-0 text-heading font-semibold tracking-tight text-ink">EFK</p>
         <nav aria-label="Factories" className="flex flex-col gap-1">
           <p className="m-0 px-2 text-caption text-ink-2">Factories</p>
@@ -93,7 +94,10 @@ export function AppShell({ factories, current, views, view, controls, children, 
           <ThemeToggle preference={preference} onCycle={cycle} />
         </section>
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col gap-6 relative overflow-y-auto p-6 *:shrink-0">{children}</main>
+      <main className="flex min-w-0 flex-1 flex-col gap-6 relative overflow-y-auto p-6 *:shrink-0">
+        <div data-tauri-drag-region aria-hidden="true" className="hidden mac:block h-10 shrink-0 sticky top-0 z-10 -mx-6 -mt-6 bg-canvas" />
+        {children}
+      </main>
       {aside}
     </div>
   );

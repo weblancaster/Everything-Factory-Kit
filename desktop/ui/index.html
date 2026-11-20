@@ -17,6 +17,8 @@
           try { t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; } catch (e) { t = "light"; }
         }
         document.documentElement.setAttribute("data-theme", t);
+        // macOS overlay title bar: AppShell insets its drag strips only here (mac: variant).
+        if (/Mac/.test(navigator.userAgent)) document.documentElement.dataset.platform = "mac";
       })();
     </script>
   </head>
