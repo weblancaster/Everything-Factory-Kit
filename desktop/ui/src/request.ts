@@ -47,7 +47,7 @@ const COPY: Record<string, string> = {
   WORKER_FORBIDDEN: "Workers can't send requests.",
   BOARD_LOCKED: "The factory is busy. Try again in a moment.",
   ACTION_REJECTED: "The app refused this request. Check the plan id and length.",
-  USAGE: "The CLI refused the request. Check the plan id (letters, digits, - and _).",
+  USAGE: "The CLI refused the request. Check the plan id (letters, digits, - and _). If the installed efk is older than this app, update efk, then try again.",
 };
 
 export const requestErrorCopy = (e: ActionError): string => COPY[e.code] ?? e.remediation ?? e.message;

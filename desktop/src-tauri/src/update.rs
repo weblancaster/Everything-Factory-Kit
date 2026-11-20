@@ -169,7 +169,7 @@ pub fn save_pending_restart_ids(app_data_dir: &Path, ids: &[String]) {
     let _ = fs::write(path, payload);
 }
 
-fn sha256_file(path: &Path) -> Result<String, ApiError> {
+pub(crate) fn sha256_file(path: &Path) -> Result<String, ApiError> {
     let mut file = fs::File::open(path).map_err(|err| ApiError::new("UPDATE_CORRUPT", err.to_string()))?;
     let mut hasher = Sha256::new();
     let mut buf = [0_u8; 8192];
@@ -394,6 +394,87 @@ pub fn retry_pending_restarts(
     Ok(restarted)
 }
 
+/// Daemons restarted, deferred (busy or failed) and per-factory warnings after the efk binary changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DaemonRestarts {
+    pub restarted: Vec<String>,
+    pub deferred: Vec<String>,
+    pub warnings: Vec<UpdateWarning>,
+}
+
+/// Reinstalls the daemon of every registered factory whose service is installed so it runs the new
+/// `installed` efk. Busy daemons (work in flight, fresh tick) are deferred, never interrupted.
+pub fn restart_factory_daemons(runner: Arc<dyn CommandRunner>, env: &HashMap<String, String>, installed: &Path, step: u8) -> DaemonRestarts {
+    let mut restarted = Vec::new();
+    let mut deferred = Vec::new();
+    let mut warnings = Vec::new();
+    let factories_result = run_json(runner.clone(), &build_factories(&installed), env);
+    if let Ok(factories_json) = factories_result {
+        if let Ok(factories) = parse_factories(factories_json) {
+            for row in factories {
+                let status_json = match run_json(runner.clone(), &build_daemon_status(&installed, &row.root), env) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        warnings.push(UpdateWarning {
+                            step,
+                            code: err.code,
+                            message: format!("{}: {}", row.id, err.message),
+                        });
+                        deferred.push(row.id);
+                        continue;
+                    }
+                };
+                let status = match parse_daemon_status(status_json) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        warnings.push(UpdateWarning {
+                            step,
+                            code: err.code,
+                            message: format!("{}: {}", row.id, err.message),
+                        });
+                        deferred.push(row.id);
+                        continue;
+                    }
+                };
+
+                if !status.service.as_ref().map(|s| s.installed).unwrap_or(false) {
+                    continue;
+                }
+
+                let inflight = status.in_flight.clone().unwrap_or(InFlight { produce: 0, verify: 0 });
+                let total = inflight.produce + inflight.verify;
+                let is_stale = stale(Date::now_ms(), &status);
+                let should_restart = !status.running || (total == 0 && !is_stale);
+                if should_restart {
+                    if let Err(err) = run_spec(runner.clone(), &build_daemon_uninstall(&installed, &row.root), env) {
+                        warnings.push(UpdateWarning {
+                            step,
+                            code: err.code,
+                            message: format!("{}: {}", row.id, err.message),
+                        });
+                        deferred.push(row.id);
+                        continue;
+                    }
+                    if let Err(err) = run_spec(runner.clone(), &build_daemon_install(&installed, &row.root), env) {
+                        warnings.push(UpdateWarning {
+                            step,
+                            code: err.code,
+                            message: format!("{}: {}", row.id, err.message),
+                        });
+                        deferred.push(row.id);
+                        continue;
+                    }
+                    restarted.push(row.id);
+                } else {
+                    deferred.push(row.id);
+                }
+            }
+        }
+    }
+
+    DaemonRestarts { restarted, deferred, warnings }
+}
+
 pub fn apply_update(
     runner: Arc<dyn CommandRunner>,
     env: HashMap<String, String>,
@@ -498,69 +579,10 @@ pub fn apply_update(
     }
 
     let installed = installed_path(&platform, home);
-    let factories_result = run_json(runner.clone(), &build_factories(&installed), &env);
-    if let Ok(factories_json) = factories_result {
-        if let Ok(factories) = parse_factories(factories_json) {
-            for row in factories {
-                let status_json = match run_json(runner.clone(), &build_daemon_status(&installed, &row.root), &env) {
-                    Ok(v) => v,
-                    Err(err) => {
-                        warnings.push(UpdateWarning {
-                            step: 5,
-                            code: err.code,
-                            message: format!("{}: {}", row.id, err.message),
-                        });
-                        deferred.push(row.id);
-                        continue;
-                    }
-                };
-                let status = match parse_daemon_status(status_json) {
-                    Ok(v) => v,
-                    Err(err) => {
-                        warnings.push(UpdateWarning {
-                            step: 5,
-                            code: err.code,
-                            message: format!("{}: {}", row.id, err.message),
-                        });
-                        deferred.push(row.id);
-                        continue;
-                    }
-                };
-
-                if !status.service.as_ref().map(|s| s.installed).unwrap_or(false) {
-                    continue;
-                }
-
-                let inflight = status.in_flight.clone().unwrap_or(InFlight { produce: 0, verify: 0 });
-                let total = inflight.produce + inflight.verify;
-                let is_stale = stale(Date::now_ms(), &status);
-                let should_restart = !status.running || (total == 0 && !is_stale);
-                if should_restart {
-                    if let Err(err) = run_spec(runner.clone(), &build_daemon_uninstall(&installed, &row.root), &env) {
-                        warnings.push(UpdateWarning {
-                            step: 5,
-                            code: err.code,
-                            message: format!("{}: {}", row.id, err.message),
-                        });
-                        deferred.push(row.id);
-                        continue;
-                    }
-                    if let Err(err) = run_spec(runner.clone(), &build_daemon_install(&installed, &row.root), &env) {
-                        warnings.push(UpdateWarning {
-                            step: 5,
-                            code: err.code,
-                            message: format!("{}: {}", row.id, err.message),
-                        });
-                        deferred.push(row.id);
-                        continue;
-                    }
-                    restarted.push(row.id);
-                } else {
-                    deferred.push(row.id);
-                }
-            }
-        }
-    }
+    let restarts = restart_factory_daemons(runner.clone(), &env, &installed, 5);
+    restarted.extend(restarts.restarted);
+    deferred.extend(restarts.deferred);
+    warnings.extend(restarts.warnings);
 
     deferred = normalize_unique(deferred);
     save_pending_restart_ids(app_data_dir, &deferred);

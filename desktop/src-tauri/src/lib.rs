@@ -1,3 +1,4 @@
+mod efksync;
 mod paths;
 mod runner;
 mod uiboot;
@@ -12,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::Manager;
 use update::{apply_value, check_value, current_build, retry_pending_restarts, Platform};
@@ -62,8 +63,9 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 14] = [
+pub const ALLOW_LIST: [&str; 15] = [
     "install_self",
+    "efk_sync_status",
     "guide",
     "factories",
     "daemon_status",
@@ -601,6 +603,8 @@ struct AppCtx {
     watches: Mutex<WatchState>,
     shell_path: Mutex<Option<String>>,
     restart_retry_running: Mutex<bool>,
+    /// Startup efk sync; efk commands wait (bounded) until it leaves `Pending`.
+    efk_sync: Arc<(Mutex<efksync::SyncOutcome>, Condvar)>,
 }
 
 impl AppCtx {
@@ -656,6 +660,35 @@ fn sidecar_path() -> Result<PathBuf, ApiError> {
 }
 
 fn base_env(ctx: &AppCtx) -> HashMap<String, String> {
+    wait_for_efk_sync(ctx, Duration::from_secs(60));
+    child_env(ctx)
+}
+
+/// Waits until the startup sync has finished (or `limit` passes), so no efk call races the install.
+fn wait_for_efk_sync(ctx: &AppCtx, limit: Duration) {
+    let (lock, cv) = &*ctx.efk_sync;
+    let guard = lock.lock().expect("efk sync lock poisoned");
+    let _ = cv.wait_timeout_while(guard, limit, |s| *s == efksync::SyncOutcome::Pending);
+}
+
+/// Background startup sync of the installed efk with the shipped one; never blocks the window.
+fn start_efk_sync(ctx: Arc<AppCtx>) {
+    std::thread::spawn(move || {
+        let env = child_env(&ctx);
+        let outcome = match sidecar_path() {
+            Ok(sidecar) => efksync::sync_installed_efk(ctx.runner.clone(), &env, &sidecar, &installed_path()),
+            Err(err) => efksync::SyncOutcome::Failed { code: err.code, message: err.message },
+        };
+        if let efksync::SyncOutcome::Failed { code, message } = &outcome {
+            eprintln!("efk sync failed: {code}: {message}");
+        }
+        let (lock, cv) = &*ctx.efk_sync;
+        *lock.lock().expect("efk sync lock poisoned") = outcome;
+        cv.notify_all();
+    });
+}
+
+fn child_env(ctx: &AppCtx) -> HashMap<String, String> {
     let mut env = HashMap::new();
     let process_path = std::env::var("PATH").unwrap_or_default();
     let home = std::env::var("HOME").unwrap_or_default();
@@ -773,6 +806,19 @@ mod app_commands {
             let sidecar = sidecar_path()?;
             let out = run_with_mapping(runner, &build_install_self(&sidecar, &installed_path()), &env)?;
             parse_json_stdout(&out.stdout)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    /// Startup efk sync outcome; waits for it to finish so the UI can show a notice.
+    #[tauri::command]
+    pub async fn efk_sync_status(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            wait_for_efk_sync(&ctx, Duration::from_secs(60));
+            let outcome = ctx.efk_sync.0.lock().expect("efk sync lock poisoned").clone();
+            serde_json::to_value(outcome).map_err(|err| ApiError::new("PARSE_FAILED", err.to_string()))
         })
         .await
         .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
@@ -1113,7 +1159,9 @@ pub fn run() {
                 watches: Mutex::new(WatchState::default()),
                 shell_path: Mutex::new(None),
                 restart_retry_running: Mutex::new(false),
+                efk_sync: Arc::new((Mutex::new(efksync::SyncOutcome::Pending), Condvar::new())),
             });
+            start_efk_sync(ctx.clone());
             let ui_root = ctx.app_data_dir.join("ui");
             app.manage(ctx);
 
@@ -1149,6 +1197,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_commands::install_self,
+            app_commands::efk_sync_status,
             app_commands::guide,
             app_commands::factories,
             app_commands::daemon_status,
@@ -1196,7 +1245,7 @@ mod tests {
 
     #[test]
     fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 14);
+        assert_eq!(ALLOW_LIST.len(), 15);
         assert!(ALLOW_LIST.contains(&"overview"));
     }
 
@@ -1232,6 +1281,7 @@ mod tests {
                 watches: Mutex::new(WatchState::default()),
                 shell_path: Mutex::new(None),
                 restart_retry_running: Mutex::new(false),
+                efk_sync: Arc::new((Mutex::new(efksync::SyncOutcome::InSync), Condvar::new())),
             },
             runner.clone(),
             &installed,
@@ -1391,6 +1441,7 @@ mod tests {
             }),
             shell_path: Mutex::new(None),
             restart_retry_running: Mutex::new(false),
+            efk_sync: Arc::new((Mutex::new(efksync::SyncOutcome::InSync), Condvar::new())),
         };
         ctx.persist_watchers();
 
