@@ -214,6 +214,13 @@ enum Val {
     Cron,
     /// An IANA zone name: 1..=64 chars of `[A-Za-z0-9_/+-]`, not starting with `-`.
     Zone,
+    /// A sha256 hex digest (64 lowercase hex chars).
+    Sha,
+    /// A boolean flag: takes no value.
+    Bool,
+    /// A `config set` value: <= 4096 chars, no control characters, never starting with `-`
+    /// (so it can never be read as a flag; Rust also puts `--` before the key/value pairs).
+    Value,
 }
 
 struct ActionSpec {
@@ -262,7 +269,14 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["daemon", "status"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["daemon", "uninstall"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "show", "--sources"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["config", "show"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    // Config editor. `schema` gets `--json` from Rust; `set` writes only <root>/.factory/efk.yaml
+    // (Rust adds `--dir`; `--config`/`--set` are never accepted). Key/value pairs follow `--`.
+    ActionSpec { words: &["config", "schema"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "check"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "set", "--yaml", "-"], ids: 0, flags: &[("--expect-sha", Val::Sha, true), ("--dry-run", Val::Bool, false)], approval: false, id_prefix: None, stdin: true },
+    ActionSpec { words: &["config", "set"], ids: 0, flags: &[("--expect-sha", Val::Sha, true), ("--dry-run", Val::Bool, false)], approval: false, id_prefix: None, stdin: false },
     // Routines. Files go via stdin (`--file -` becomes the positional `-`); approval verbs get `--via app`.
     ActionSpec { words: &["routine", "list"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
     ActionSpec { words: &["routine", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
@@ -283,6 +297,21 @@ pub const MAX_REASON_CHARS: usize = 500;
 
 fn action_err(msg: impl Into<String>) -> ApiError {
     ApiError::new("ACTION_REJECTED", msg)
+}
+
+/// A config key for `config set`: dotted segments of `[A-Za-z0-9_-]`, starting with a letter.
+pub fn valid_config_key(k: &str) -> bool {
+    !k.is_empty()
+        && k.len() <= 200
+        && k.split('.').all(|seg| {
+            seg.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && seg.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        })
+}
+
+/// A config value: <= 4096 chars, no control characters, not starting with `-`.
+pub fn valid_config_value(v: &str) -> bool {
+    v.chars().count() <= 4096 && !v.starts_with('-') && !v.chars().any(char::is_control)
 }
 
 pub fn valid_action_id(id: &str) -> bool {
@@ -308,6 +337,9 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
             let n = value.len();
             (1..=64).contains(&n) && !value.starts_with('-') && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '+' | '-'))
         }
+        Val::Sha => value.len() == 64 && value.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+        Val::Bool => true,
+        Val::Value => valid_config_value(value),
     };
     if ok {
         Ok(())
@@ -329,6 +361,23 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Op
         return Err(action_err("Missing id"));
     }
     let (ids, flags) = rest.split_at(spec.ids);
+    // `config set k v ...`: flags, then `--`, then key/value pairs.
+    let is_set_pairs = spec.words == ["config", "set"];
+    let (flags, pairs): (&[String], &[String]) = match flags.iter().position(|f| f == "--") {
+        Some(i) if is_set_pairs => (&flags[..i], &flags[i + 1..]),
+        _ => (flags, &[]),
+    };
+    if is_set_pairs {
+        if pairs.is_empty() || pairs.len() % 2 != 0 {
+            return Err(action_err("config set needs key/value pairs after --"));
+        }
+        for kv in pairs.chunks(2) {
+            if !valid_config_key(&kv[0]) {
+                return Err(action_err("Invalid config key"));
+            }
+            check_val(Val::Value, "value", &kv[1])?;
+        }
+    }
     for (i, id) in ids.iter().enumerate() {
         if !valid_action_id(id) || (i == 0 && spec.id_prefix.is_some_and(|p| !id.starts_with(p))) {
             return Err(action_err("Invalid id"));
@@ -347,6 +396,10 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Op
             return Err(action_err(format!("Repeated flag: {flag}")));
         }
         seen.push(name);
+        if matches!(kind, Val::Bool) {
+            out_flags.push(name.to_string());
+            continue;
+        }
         let value = it.next().ok_or_else(|| action_err(format!("Missing value for {flag}")))?;
         check_val(*kind, name, value)?;
         out_flags.push(name.to_string());
@@ -380,8 +433,11 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Op
         args.push("--efk-bin".to_string());
         args.push(installed_efk.display().to_string());
     }
-    if spec.words == ["config", "show"] {
+    if spec.words == ["config", "show"] || spec.words == ["config", "show", "--sources"] {
         args.push("--effective".to_string());
+    }
+    if spec.words == ["config", "schema"] {
+        args.push("--json".to_string());
     }
     if spec.approval {
         args.push("--via".to_string());
@@ -389,11 +445,18 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Op
     }
     args.push("--dir".to_string());
     args.push(Path::new(root).join(".factory").display().to_string());
+    if is_set_pairs {
+        args.push("--".to_string());
+        args.extend(pairs.iter().cloned());
+    }
     Ok(CommandSpec { argv: args, cwd: Some(root.to_string()), stdin: stdin.map(str::to_string) })
 }
 
 /// Read-only verbs print one JSON object per line (empty stdout = nothing); the rest print one object.
 pub fn parse_action_output(argv: &[String], stdout: &str) -> Result<Value, ApiError> {
+    if argv.get(..3) == Some(&["config".to_string(), "show".to_string(), "--sources".to_string()][..]) {
+        return Ok(parse_sources(stdout));
+    }
     if argv.get(..2) == Some(&["config".to_string(), "show".to_string()][..]) {
         let mut v = parse_effective_limits(stdout)?;
         v["roles"] = parse_effective_roles(stdout);
@@ -408,6 +471,20 @@ pub fn parse_action_output(argv: &[String], stdout: &str) -> Result<Value, ApiEr
         rows.push(parse_json_stdout(line)?);
     }
     Ok(Value::Array(rows))
+}
+
+/// `config show --effective --sources` prints `key<TAB>value<TAB>source` lines:
+/// `[{"key","value","source"}]` (value is the CLI's display text).
+pub fn parse_sources(stdout: &str) -> Value {
+    let rows: Vec<Value> = stdout
+        .lines()
+        .filter_map(|l| {
+            let mut p = l.splitn(3, '\t');
+            let (k, v, s) = (p.next()?, p.next()?, p.next()?);
+            Some(json!({ "key": k, "value": v, "source": s }))
+        })
+        .collect();
+    Value::Array(rows)
 }
 
 /// Role names and stages from the effective config: `{"<role>": {"stage": "PRODUCE"}}` (stage is
@@ -1468,7 +1545,81 @@ mod tests {
         assert!(act(&["daemon", "uninstall", "x"]).is_err());
         assert!(act(&["daemon"]).is_err());
         assert!(act(&["daemon", "--once"]).is_err());
+        // `config set` needs --expect-sha and `--` pairs (see config_editor_actions_*).
         assert!(act(&["config", "set"]).is_err());
+        // The full action surface, pinned: adding a verb must update this count deliberately.
+        assert_eq!(ACTIONS.len(), 34);
+        assert!(ACTIONS.iter().filter(|a| a.words[0] == "config" && a.words.get(1) == Some(&"set")).all(|a| !a.approval));
+    }
+
+    #[test]
+    fn config_editor_actions_build_exactly_the_expected_argv() {
+        let dir = "/tmp/r/.factory";
+        let sha = "a".repeat(64);
+        assert_eq!(argv_of(&["config", "schema"]), ["/bin/efk", "config", "schema", "--json", "--dir", dir]);
+        assert_eq!(argv_of(&["config", "check"]), ["/bin/efk", "config", "check", "--dir", dir]);
+        assert_eq!(
+            argv_of(&["config", "show", "--sources"]),
+            ["/bin/efk", "config", "show", "--sources", "--effective", "--dir", dir]
+        );
+        assert_eq!(
+            argv_of(&["config", "set", "--expect-sha", &sha, "--dry-run", "--", "limits.max_workers", "4", "name", "Fábrica ✓"]),
+            ["/bin/efk", "config", "set", "--expect-sha", &sha, "--dry-run", "--dir", dir, "--", "limits.max_workers", "4", "name", "Fábrica ✓"]
+        );
+        let raw = act_in(&["config", "set", "--yaml", "-", "--expect-sha", &sha], Some("name: x\n")).expect("raw");
+        assert_eq!(raw.argv, ["/bin/efk", "config", "set", "--yaml", "-", "--expect-sha", &sha, "--dir", dir]);
+        assert_eq!(raw.stdin.as_deref(), Some("name: x\n"));
+        // set never approves: no --via app.
+        assert!(!argv_of(&["config", "set", "--expect-sha", &sha, "--", "name", "x"]).contains(&"--via".to_string()));
+        assert!(act(&["config", "set", "--", "name", "x"]).is_err(), "expect-sha is required");
+        assert!(act(&["config", "set", "--expect-sha", "nothex", "--", "name", "x"]).is_err());
+        assert!(act(&["config", "set", "--expect-sha", &sha, "--", "name"]).is_err(), "odd pairs");
+        assert!(act(&["config", "set", "--expect-sha", &sha, "--", "bad key", "x"]).is_err());
+        assert!(act(&["config", "set", "--expect-sha", &sha, "--", "name", "line\nbreak"]).is_err());
+        assert!(act(&["config", "set", "--expect-sha", &sha, "name", "x"]).is_err(), "pairs need --");
+        assert!(act(&["config", "set", "--yaml", "-", "--expect-sha", &sha]).is_err(), "raw needs stdin");
+        assert!(act_in(&["config", "set", "--expect-sha", &sha, "--", "name", "x"], Some("y")).is_err());
+        assert!(act(&["config", "schema", "--dir", "/x"]).is_err());
+        assert!(act(&["config", "diff", "--sources"]).is_err());
+    }
+
+    #[test]
+    fn config_set_rejects_config_and_set_flags() {
+        let sha = "a".repeat(64);
+        for bad in [
+            vec!["config", "set", "--config", "/etc/x", "--expect-sha", &sha, "--", "name", "x"],
+            vec!["config", "set", "--set", "name=x", "--expect-sha", &sha, "--", "name", "x"],
+            vec!["config", "set", "--expect-sha", &sha, "--via", "app", "--", "name", "x"],
+            vec!["config", "set", "--expect-sha", &sha, "--dir", "/x", "--", "name", "x"],
+            vec!["config", "set", "--yaml", "-", "--config", "/etc/x", "--expect-sha", &sha],
+        ] {
+            assert!(act_in(&bad, if bad.contains(&"--yaml") { Some("x") } else { None }).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn config_set_value_rejects_leading_dash() {
+        let sha = "a".repeat(64);
+        for v in ["-1", "--config", "--set=x"] {
+            assert!(act(&["config", "set", "--expect-sha", &sha, "--", "limits.max_workers", v]).is_err(), "{v}");
+        }
+        assert!(act(&["config", "set", "--expect-sha", &sha, "--", "--config", "x"]).is_err());
+        assert!(valid_config_value(""));
+        assert!(valid_config_value("a-b, c"));
+    }
+
+    #[test]
+    fn config_check_rejects_config_and_set_flags() {
+        assert!(act(&["config", "check", "--config", "/etc/x"]).is_err());
+        assert!(act(&["config", "check", "--set", "limits.max_workers=9"]).is_err());
+        assert!(act(&["config", "schema", "--config", "/etc/x"]).is_err());
+    }
+
+    #[test]
+    fn config_sources_parse_to_rows() {
+        let argv: Vec<String> = ["config", "show", "--sources"].iter().map(|s| s.to_string()).collect();
+        let v = parse_action_output(&argv, "limits.max_workers\t2\tfile\nname\tdemo\tdefault\n").expect("rows");
+        assert_eq!(v, json!([{"key": "limits.max_workers", "value": "2", "source": "file"}, {"key": "name", "value": "demo", "source": "default"}]));
     }
 
     #[test]
