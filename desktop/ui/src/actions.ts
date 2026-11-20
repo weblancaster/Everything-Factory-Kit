@@ -6,12 +6,31 @@ export type ActionError = { code: string; message: string; remediation?: string 
 export type PendingRow = { id: string; what: string; token?: string; task_id?: string };
 export type ConfigChange = { path: string; from: unknown; to: unknown };
 export type PlanTask = { id: string; role?: string; description?: string; depends_on?: string[] };
+export type PlanReview = { verdict?: string; blocker_count?: number; note_count?: number; reviewer_model?: string };
+export type PlanFinding = { id: string; text: string; line?: number; severity?: string };
 export type PlanShow = {
   title?: string;
-  plan: { id: string; tasks: PlanTask[] };
+  plan: { id: string; tasks: PlanTask[]; tier?: string; context?: string };
   status?: string;
-  review?: { verdict?: string; blocker_count?: number; note_count?: number };
-  blockers?: { id: string; text: string; line?: number }[];
+  /** Live board status per plan-local task id (absent before the task is queued). */
+  tasks?: Record<string, string>;
+  review?: PlanReview;
+  blockers?: PlanFinding[];
+  /** Non-blocker review findings (efk ≥ G3); absent otherwise. */
+  notes?: PlanFinding[];
+  /** Plan revision (efk ≥ G3; only when revised). */
+  revision?: number;
+};
+/** `task show` `plan` object (efk ≥ G2): the task's stored plan; absent when none or older efk. */
+export type TaskPlan = {
+  id: string;
+  title?: string;
+  status?: string;
+  tier?: string;
+  context?: string;
+  review?: PlanReview;
+  tasks?: Record<string, string>;
+  task_list?: PlanTask[];
 };
 
 export const MAX_REASON = 500;
@@ -134,7 +153,7 @@ export function runUsageText(r: TaskRun): string {
   if (typeof r.cost_usd === "number") return `${tokens} · $${r.cost_usd.toFixed(6)} est.`;
   return `${tokens} · cost unavailable`;
 }
-export type TaskShow = { id: string; status: string; attempt: number; last_error: string; runs: TaskRun[] };
+export type TaskShow = { id: string; status: string; attempt: number; last_error: string; runs: TaskRun[]; plan?: TaskPlan };
 export type TaskLog = { run_id: string; worker_log: string; result: unknown; truncated: boolean };
 
 /** "2026-11-18T18:09:46Z" -> "2026-11-18 18:09:46 UTC" (RFC 3339 UTC in, stable text out). */
