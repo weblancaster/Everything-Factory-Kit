@@ -36,9 +36,12 @@ test("controls render text, never colour only (AC-4)", () => {
   expect(html(<AppShell {...base} controls={{ daemon: "stopped", killswitch: true }}><p /></AppShell>)).toMatch(/Stopped[\s\S]*On</);
   expect(html(<AppShell {...base} controls={{ daemon: "not_installed", killswitch: null }}><p /></AppShell>)).toMatch(/Not installed[\s\S]*Unknown/);
 });
-test("aside renders after main; only main scrolls the page body", () => {
-  const out = html(<AppShell {...base} aside={<aside aria-label="Decision" />}><p /></AppShell>);
-  expect(out.indexOf("<main")).toBeLessThan(out.indexOf('aria-label="Decision"'));
+test("AC-1: no right column: the only <aside> is the sidebar and main is flex-1", () => {
+  const out = html(<AppShell {...base}><p /></AppShell>);
+  expect(out.match(/<aside/g)?.length).toBe(1);
+  expect(out).toContain('<aside aria-label="Sidebar"');
+  expect(out).toMatch(/<main class="[^"]*flex-1/);
+  expect(out.slice(out.indexOf("</main>") + 7)).toBe("</div>");
   expect(out).toContain("h-screen overflow-hidden");
 });
 test("mac title bar: empty drag strips in sidebar and main, hidden unless data-platform=mac", () => {

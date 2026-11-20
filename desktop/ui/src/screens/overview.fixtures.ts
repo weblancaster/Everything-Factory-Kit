@@ -1,8 +1,13 @@
 // Overview fixtures for tests and the browser preview (`#overview?state=<name>`).
+import type { PlanShow, TaskShow } from "@/actions";
 import { OFF_PATH_IDS, STAGE_IDS, type Overview, type OverviewActivity, type OverviewItem, type OverviewRecent } from "@/overview";
 
 const DAYS = ["2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17"];
-const item = (id: string, title: string, status: string, kind = "task", since: string | null = "2026-11-17T20:00:00Z"): OverviewItem => ({ id, kind, title, status, since });
+const item = (id: string, title: string, status: string, kind = "task", since: string | null = "2026-11-17T20:00:00Z"): OverviewItem => {
+  // efk ≥ G1 tags task rows with their plan (`self.*` belong to plan self); effects carry their task's plan.
+  const plan_id = kind === "task" && id.startsWith("self.") ? "self" : kind === "effect" && id === "eff-9" ? "self" : undefined;
+  return plan_id ? { id, kind, title, status, since, plan_id } : { id, kind, title, status, since };
+};
 
 export const LONG_UNICODE = "feat(ui): 日本語のタイトル — émoji 🚀 très long titre qui déborde sûrement de la carte, ünïcödé ✓ and more words to overflow";
 
@@ -24,11 +29,11 @@ const act = (at: string, kind: OverviewActivity["kind"], type: string, ref: stri
 /** Newest first, every kind (R2-4). */
 const ACTIVITY: OverviewActivity[] = [
   act("2026-11-17T23:47:00Z", "effect", "effect_executed", "eff-8", "Merge PR #341", "git.merge_pr"),
-  act("2026-11-17T23:45:00Z", "task", "verified_pass", "self.t102", "fix(review): plan-review response parsing"),
-  act("2026-11-17T23:40:00Z", "plan", "plan_approved", "self", "EFK self-improvement"),
+  { ...act("2026-11-17T23:45:00Z", "task", "verified_pass", "self.t102", "fix(review): plan-review response parsing"), plan_id: "self" },
+  { ...act("2026-11-17T23:40:00Z", "plan", "plan_approved", "self", "EFK self-improvement"), plan_id: "self" },
   act("2026-11-17T23:35:00Z", "effect", "effect_proposed", "eff-9", "Merge PR #339", "git.merge_pr"),
   act("2026-11-17T23:10:00Z", "task", "blocked_human", "self.t101", "feat(cli): factories --json for desktop"),
-  act("2026-11-17T23:00:00Z", "improve", "candidate_proposed", "cand-1", "Tighten review prompt"),
+  { ...act("2026-11-17T23:00:00Z", "improve", "candidate_proposed", "cand-1", "Tighten review prompt"), plan_id: "self" },
   act("2026-11-17T22:50:00Z", "factory", "config_applied", "config", "limits.max_workers 2 → 4"),
   act("2026-11-17T22:40:00Z", "effect", "effect_executed", "eff-7", "Write release notes", "fs.write"),
   act("2026-11-17T22:30:00Z", "task", "submitted", "self.t105", "feat(desktop): activity feed chips"),
@@ -76,6 +81,34 @@ export const FULL: Overview = {
   activity: ACTIVITY,
   daemon: { installed: true, label: "dev.efk.daemon", running: true },
   autonomy: { plans: ["self"] },
+  plans: { self: { title: "EFK self-improvement", status: "approved" } },
+};
+
+/** Preview `task show` for self.t101 (efk ≥ G2 `plan` object). */
+export const PREVIEW_TASK_SHOW: TaskShow = {
+  id: "self.t101", status: "blocked_human", attempt: 2, last_error: "PR_CONFLICT",
+  runs: [
+    { run_id: "r-a1", started_at: "2026-11-17T22:41:00Z", outcome: "verified_fail" },
+    { run_id: "r-a2", started_at: "2026-11-17T23:02:00Z", outcome: "blocked_human" },
+  ],
+  plan: {
+    id: "self", title: "EFK self-improvement", status: "approved", tier: "REVIEWED", context: "Improve efk itself; the desktop reads JSON only.",
+    review: { verdict: "PASS", blocker_count: 0, note_count: 2 },
+    tasks: { t100: "submitted", t101: "blocked_human", t102: "verified_pass" },
+    task_list: [
+      { id: "t100", role: "builder", description: "feat(cli): guide --harness output" },
+      { id: "t101", role: "builder", description: "feat(cli): factories --json for desktop", depends_on: ["self.t100"] },
+      { id: "t102", role: "builder", description: "fix(review): plan-review response parsing" },
+    ],
+  },
+};
+
+/** Preview `plan show` for plan self (efk ≥ G3 notes + revision). */
+export const PREVIEW_PLAN_SHOW: PlanShow = {
+  title: "EFK self-improvement", status: "approved", revision: 2,
+  plan: { id: "self", tier: "REVIEWED", context: "Improve efk itself; the desktop reads JSON only.", tasks: PREVIEW_TASK_SHOW.plan!.task_list! },
+  tasks: PREVIEW_TASK_SHOW.plan!.tasks, review: { verdict: "PASS", blocker_count: 0, note_count: 2 },
+  notes: [{ id: "N1", text: "Name the JSON schema version." }, { id: "N2", text: "Add a golden test for the empty registry." }],
 };
 
 /** Fixture stand-in for pending rows: overview item id → pending task_id (live ids are "effect:<id>"). */
@@ -83,10 +116,11 @@ export const PREVIEW_PENDING_TASK: Record<string, string> = { "eff-9": "self.t10
 
 /** Older efk binary: no activity, autonomy, daemon.running or evidence. */
 export const LEGACY: Overview = (() => {
-  const { activity: _a, autonomy: _b, ...rest } = FULL;
+  const { activity: _a, autonomy: _b, plans: _p, ...rest } = FULL;
   return {
     ...rest,
-    stages: FULL.stages.map((s) => ({ ...s, items: s.items.map(({ evidence: _e, ...i }) => i) })),
+    stages: FULL.stages.map((s) => ({ ...s, items: s.items.map(({ evidence: _e, plan_id: _q, ...i }) => i) })),
+    off_path: FULL.off_path.map((b) => ({ ...b, items: b.items.map(({ plan_id: _q, ...i }) => i) })),
     daemon: { installed: true, label: "dev.efk.daemon" },
   };
 })();

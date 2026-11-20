@@ -9,12 +9,13 @@ import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { cn } from "@/lib/utils";
-import { KIND_META, decisionKind, decisions, firstRun, needsYouCount, releaseView, stageHint, type DecisionKind } from "@/inbox";
+import { KIND_META, decisionKind, decisions, firstRun, needsYouCount, planChipFor, planLabel, releaseView, rowActionsFor, stageHint, type DecisionKind, type RowAction } from "@/inbox";
 import { STAGE_IDS, type Overview, type OverviewError, type OverviewItem } from "@/overview";
 import { boardHashFor } from "@/routes";
 import { ago } from "@/time";
 import { ActivityList } from "./ActivityList";
 import { DecisionPane, type DecisionActions, type DecisionDetails } from "./DecisionPane";
+import { PlanChip } from "./PlanChip";
 import { STAGE_META, fmtCount } from "./Overview";
 
 export type InboxViewProps = {
@@ -24,8 +25,19 @@ export type InboxViewProps = {
   factoryId: string;
   factoryName: string;
   controls: ShellControls;
+  /** Highlighted row (j/k); never opens anything by itself. */
   selected: string | null;
   onSelect: (id: string) => void;
+  /** Row open (click / Enter / Review…): opens the slide-over. */
+  onOpen?: (id: string) => void;
+  /** Open row: keeps aria-current while its panel is up. */
+  open?: string | null;
+  /** Plan chip click. */
+  onOpenPlan?: (planId: string) => void;
+  /** Inline no-input row actions (Unblock, Cancel, Turn off…). */
+  onRowAction?: (item: OverviewItem, act: RowAction["act"]) => void;
+  /** Busy row id while an inline action runs. */
+  busyRow?: string | null;
   lastVisit: string | null;
   now: Date;
   /** Link to the full Activity view. */
@@ -93,7 +105,20 @@ function PipelineStrip({ data, factoryId }: { data: Overview; factoryId: string 
   );
 }
 
-function NeedsYou({ data, selected, onSelect }: { data: Overview; selected: string | null; onSelect: (id: string) => void }) {
+function RowButtons({ item, kind, busy, onOpen, onRowAction }: { item: OverviewItem; kind: DecisionKind; busy: boolean; onOpen?: (id: string) => void; onRowAction?: InboxViewProps["onRowAction"] }) {
+  return (
+    <>
+      {rowActionsFor(kind).map((a) => (
+        <Button key={a.act} size="sm" variant={a.act === "unblock" ? "secondary" : "ghost"} disabled={busy}
+          onClick={() => (a.act === "open" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
+          {a.label}
+        </Button>
+      ))}
+    </>
+  );
+}
+
+function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAction, busyRow }: Pick<InboxViewProps, "selected" | "open" | "onSelect" | "onOpen" | "onOpenPlan" | "onRowAction" | "busyRow"> & { data: Overview }) {
   const items = decisions(data);
   const total = needsYouCount(data);
   return (
@@ -104,10 +129,18 @@ function NeedsYou({ data, selected, onSelect }: { data: Overview; selected: stri
           const I = KIND_ICON[k];
           const when = ago(it.since, data.generated_at);
           const sub = k === "plan-blocked" ? `Review blocked · ${it.blockers ?? 0} blockers` : it.id;
+          const pid = planChipFor(it);
           return (
-            <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected} className="px-2" title={it.title || it.id}
+            <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected || it.id === open} className="px-2" title={it.title || it.id}
               subtitle={when ? `${sub} · ${when}` : sub} media={<I aria-hidden="true" className="stroke-icon size-4 text-ink-2" />}
-              trailing={<Badge tone={KIND_META[k].tone}>{KIND_META[k].label}</Badge>} onClick={() => onSelect(it.id)} />
+              trailing={
+                <>
+                  {pid && <PlanChip planId={pid} label={planLabel(data, pid)} onOpen={(id) => onOpenPlan?.(id)} />}
+                  <Badge tone={KIND_META[k].tone}>{KIND_META[k].label}</Badge>
+                  <RowButtons item={it} kind={k} busy={busyRow === it.id} onOpen={onOpen} onRowAction={onRowAction} />
+                </>
+              }
+              onClick={() => { onSelect(it.id); onOpen?.(it.id); }} />
           );
         })}
       </ul>
@@ -162,28 +195,32 @@ export function InboxView(p: InboxViewProps) {
       {header}
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
       <PipelineStrip data={data} factoryId={p.factoryId} />
-      {hasDecisions ? <NeedsYou data={data} selected={p.selected} onSelect={p.onSelect} /> : first ? null : <AllClear />}
-      <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} />
+      {first && <GetStartedPane controls={p.controls} onDaemon={p.onDaemon} />}
+      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} /> : first ? null : <AllClear />}
+      {!first && <InFlightPane data={data} onOpenPlan={p.onOpenPlan} />}
+      <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} onOpenPlan={p.onOpenPlan} />
     </>
   );
 }
 
-const PANE = "relative flex w-96 shrink-0 flex-col gap-4 overflow-y-auto border-l border-line bg-card p-6";
-
 /** Nothing needs you: what is building and verifying right now, plus the queue size. */
-export function InFlightPane({ data }: { data: Overview }) {
+export function InFlightPane({ data, onOpenPlan }: { data: Overview; onOpenPlan?: (planId: string) => void }) {
   const items = data.stages.filter((s) => s.id === "building" || s.id === "verifying").flatMap((s) => s.items);
   const queued = data.stages.find((s) => s.id === "queued")?.count ?? 0;
   return (
-    <aside aria-label="In flight" className={PANE}>
-      <h2 className="m-0 text-heading font-semibold tracking-tight text-ink">In flight</h2>
+    <Panel title="In flight" subtitle={`${fmtCount(queued)} queued`}>
       {items.length === 0 ? <p className="m-0 text-label text-ink-2">Nothing is building or verifying.</p> : (
         <ul className="m-0 flex flex-col p-0">
-          {items.map((it) => <ListRow key={it.id} title={it.title || it.id} subtitle={it.id} media={<StatusIcon status="running" label={recentLabel(it.status)} />} />)}
+          {items.map((it) => {
+            const pid = planChipFor(it);
+            return (
+              <ListRow key={it.id} title={it.title || it.id} subtitle={it.id} media={<StatusIcon status="running" label={recentLabel(it.status)} />}
+                trailing={pid ? <PlanChip planId={pid} label={planLabel(data, pid)} onOpen={(id) => onOpenPlan?.(id)} /> : undefined} />
+            );
+          })}
         </ul>
       )}
-      <p className="m-0 text-caption text-ink-2">{`${fmtCount(queued)} queued`}</p>
-    </aside>
+    </Panel>
   );
 }
 
@@ -201,8 +238,7 @@ export function GetStartedPane({ controls, onDaemon }: { controls: ShellControls
     { status: "pending", title: "Add a first plan", caption: "Ask your AI session to plan something; it appears here once review passes." },
   ];
   return (
-    <aside aria-label="Get started" className={PANE}>
-      <h2 className="m-0 text-heading font-semibold tracking-tight text-ink">Get this factory running</h2>
+    <Panel title="Get this factory running">
       <ol className="m-0 flex flex-col gap-3 p-0">
         {steps.map((x) => (
           <li key={x.title} className="flex list-none items-start gap-2">
@@ -215,24 +251,21 @@ export function GetStartedPane({ controls, onDaemon }: { controls: ShellControls
           </li>
         ))}
       </ol>
-    </aside>
+    </Panel>
   );
 }
 
-/** Right pane: the selected decision, else Get started on a new factory, else In flight. */
-export function InboxAside({ data, controls, decision, details, actions, onDaemon, now }: {
+/** The open decision's slide-over, or nothing (no permanent right column). */
+export function InboxDecision({ data, decision, details, actions, now, onClose, onOpenPlan }: {
   data: Overview;
   now: Date;
-  controls: ShellControls;
   decision: OverviewItem | null;
   details: DecisionDetails;
   actions: DecisionActions;
-  onDaemon?: () => void;
+  onClose: () => void;
+  onOpenPlan?: (planId: string) => void;
 }) {
-  if (decision) {
-    const release = details.kind === "effect" && details.taskId.status === "ready" ? releaseView(data, details.taskId.data, now) : null;
-    return <DecisionPane item={decision} details={details} actions={actions} release={release} />;
-  }
-  if (firstRun(data)) return <GetStartedPane controls={controls} onDaemon={onDaemon} />;
-  return <InFlightPane data={data} />;
+  if (!decision) return null;
+  const release = details.kind === "effect" && details.taskId.status === "ready" ? releaseView(data, details.taskId.data, now) : null;
+  return <DecisionPane item={decision} details={details} actions={actions} release={release} plans={data.plans} onOpenPlan={onOpenPlan} onClose={onClose} />;
 }

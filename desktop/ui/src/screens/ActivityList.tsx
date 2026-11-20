@@ -4,9 +4,10 @@ import { Badge } from "@/components/ds/Badge";
 import { Panel } from "@/components/ds/Panel";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import { cn } from "@/lib/utils";
-import { ACTIVITY_FILTERS, FEED_FILTERS, activityRow, filterActivity, filterFeed, groupByDay, isAutonomous, isUnseen, type ActivityFilter, type FeedFilter } from "@/inbox";
+import { activityPlanChip, planLabel, ACTIVITY_FILTERS, FEED_FILTERS, activityRow, filterActivity, filterFeed, groupByDay, isAutonomous, isUnseen, type ActivityFilter, type FeedFilter } from "@/inbox";
 import type { Overview, OverviewActivity, OverviewRecent } from "@/overview";
 import { recentStatus } from "@/time";
+import { PlanChip } from "./PlanChip";
 
 const hhmm = (at: string) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
@@ -26,6 +27,9 @@ function Chips<F extends string>({ filters, value, onChange }: { filters: readon
   );
 }
 
+const chip = (data: Overview, pid: string | null, onOpen?: (id: string) => void) =>
+  pid ? <span className="shrink-0"><PlanChip planId={pid} label={planLabel(data, pid)} onOpen={(id) => onOpen?.(id)} /></span> : null;
+
 function Fresh() {
   return (
     <>
@@ -35,10 +39,10 @@ function Fresh() {
   );
 }
 
-type ListProps = { data: Overview; lastVisit: string | null; now: Date; limit?: number; viewAllHref?: string; grow?: boolean };
+type ListProps = { data: Overview; lastVisit: string | null; now: Date; limit?: number; viewAllHref?: string; grow?: boolean; onOpenPlan?: (planId: string) => void };
 
 /** `activity[]` feed (efk ≥ activity slice): every event kind, kind chips, Auto-releases on autonomous plans. */
-function FeedList({ data, feed, lastVisit, now, limit, viewAllHref, grow }: ListProps & { feed: OverviewActivity[] }) {
+function FeedList({ data, feed, lastVisit, now, limit, viewAllHref, grow, onOpenPlan }: ListProps & { feed: OverviewActivity[] }) {
   const [filter, setFilter] = useState<FeedFilter>("All");
   const unseen = feed.filter((r) => isUnseen(r, lastVisit)).length;
   const subtitle = unseen ? `${unseen} new since your last visit` : feed.length ? `Last ${feed.length} events` : undefined;
@@ -65,6 +69,7 @@ function FeedList({ data, feed, lastVisit, now, limit, viewAllHref, grow }: List
                     <span className="truncate font-mono text-caption text-ink-2">{row.caption}</span>
                   </span>
                   {a.kind === "plan" && isAutonomous(data, a.ref) && <Badge tone="accent" className="shrink-0">Auto-releases</Badge>}
+                  {chip(data, activityPlanChip(a), onOpenPlan)}
                   {fresh && <Fresh />}
                 </li>
               );
@@ -94,7 +99,7 @@ export function ActivityList(p: ListProps) {
  * Task status changes from `recent[]`, in payload order, grouped by local day, with status filters.
  * `limit` caps the rows shown (the Inbox panel); `viewAllHref` adds the link to the full list.
  */
-function RecentList({ recent, lastVisit, now, limit, viewAllHref, grow }: ListProps & { recent: OverviewRecent[] }) {
+function RecentList({ data, recent, lastVisit, now, limit, viewAllHref, grow, onOpenPlan }: ListProps & { recent: OverviewRecent[] }) {
   const [filter, setFilter] = useState<ActivityFilter>("All");
   const unseen = recent.filter((r) => isUnseen(r, lastVisit)).length;
   const subtitle = unseen ? `${unseen} new since your last visit` : recent.length ? `Last ${recent.length} status changes` : undefined;
@@ -119,6 +124,7 @@ function RecentList({ recent, lastVisit, now, limit, viewAllHref, grow }: ListPr
                         <span title={r.title || r.id} className={cn("truncate text-label text-ink", fresh && "font-semibold")}>{r.title || r.id}</span>
                         <span className="truncate font-mono text-caption text-ink-2">{r.pr !== null ? `${r.id} · PR #${r.pr}` : r.id}</span>
                       </span>
+                      {chip(data, r.plan_id || null, onOpenPlan)}
                       {fresh && <Fresh />}
                     </li>
                   );

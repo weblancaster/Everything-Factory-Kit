@@ -40,14 +40,13 @@ export function ThemeToggle({ preference, onCycle }: { preference: ThemePreferen
   );
 }
 
-export function AppShell({ factories, current, views, view, controls, children, aside }: {
+export function AppShell({ factories, current, views, view, controls, children }: {
   factories: ShellFactory[];
   current: string;
   views: ShellView[];
   view: ShellView["id"];
   controls: ShellControls;
   children: ReactNode;
-  aside?: ReactNode;
 }) {
   const [preference, cycle] = useThemePreference();
   return (
@@ -98,7 +97,6 @@ export function AppShell({ factories, current, views, view, controls, children, 
         <div data-tauri-drag-region aria-hidden="true" className="hidden mac:block h-10 shrink-0 sticky -top-6 z-10 -mx-6 -mt-6 bg-canvas" />
         {children}
       </main>
-      {aside}
     </div>
   );
 }
