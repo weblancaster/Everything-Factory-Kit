@@ -15,16 +15,19 @@ describe("parseRoute", () => {
     expect(parseRoute("#")).toEqual({ kind: "default" });
     expect(parseRoute("#overview")).toEqual({ kind: "inbox", id: null });
     expect(parseRoute("#overview?state=empty")).toEqual({ kind: "inbox", id: null });
-    expect(parseRoute("#board?stage=queued")).toEqual({ kind: "board", id: null, stage: "queued" });
-    expect(parseRoute("#board?stage=nope")).toEqual({ kind: "board", id: null, stage: null });
+    expect(parseRoute("#board?stage=queued")).toEqual({ kind: "board", id: null, stages: ["queued"] });
+    expect(parseRoute("#board?stage=released,queued,nope")).toEqual({ kind: "board", id: null, stages: ["queued", "released"] });
+    expect(boardHashFor("a", ["queued", "building"])).toBe("#f/a/board?stage=queued,building");
+    expect(boardHashFor("a", [])).toBe("#f/a/board");
+    expect(parseRoute("#board?stage=nope")).toEqual({ kind: "board", id: null, stages: [] });
     expect(parseRoute("#f/a/overview")).toEqual({ kind: "inbox", id: "a" });
-    expect(parseRoute("#f/a/board?stage=building")).toEqual({ kind: "board", id: "a", stage: "building" });
+    expect(parseRoute("#f/a/board?stage=building")).toEqual({ kind: "board", id: "a", stages: ["building"] });
     expect(parseRoute("#f/%E0%A4%A/overview")).toEqual({ kind: "factories" });
   });
   test("unicode / reserved ids round-trip through the hash builders", () => {
     for (const id of ["日本語-factory", "a b?c&d/e", "émoji🚀"]) {
       expect(parseRoute(overviewHash(id))).toEqual({ kind: "inbox", id });
-      expect(parseRoute(boardHashFor(id, "passed"))).toEqual({ kind: "board", id, stage: "passed" });
+      expect(parseRoute(boardHashFor(id, "passed"))).toEqual({ kind: "board", id, stages: ["passed"] });
     }
   });
 });
@@ -38,15 +41,15 @@ describe("resolveRoute", () => {
   test("legacy routes use last-selected when usable, else first usable", () => {
     expect(resolveRoute({ kind: "inbox", id: null }, [A, B], "b")).toEqual({ kind: "inbox", id: "b" });
     expect(resolveRoute({ kind: "inbox", id: null }, [BAD, A, B], "bad")).toEqual({ kind: "inbox", id: "a" });
-    expect(resolveRoute({ kind: "board", id: null, stage: "queued" }, [A, B], null)).toEqual({ kind: "board", id: "a", stage: "queued" });
+    expect(resolveRoute({ kind: "board", id: null, stages: ["queued"] }, [A, B], null)).toEqual({ kind: "board", id: "a", stages: ["queued"] });
     expect(resolveRoute({ kind: "inbox", id: null }, [BAD], null)).toEqual({ kind: "factories", notice: false });
   });
   test("unknown or unusable id redirects to factories with a notice", () => {
     expect(resolveRoute({ kind: "inbox", id: "zzz" }, [A], null)).toEqual({ kind: "factories", notice: true });
-    expect(resolveRoute({ kind: "board", id: "bad", stage: null }, [A, BAD], null)).toEqual({ kind: "factories", notice: true });
+    expect(resolveRoute({ kind: "board", id: "bad", stages: [] }, [A, BAD], null)).toEqual({ kind: "factories", notice: true });
   });
   test("switching keeps the board stage", () => {
-    expect(switchHash({ kind: "board", id: "a", stage: "queued" }, "b")).toBe("#f/b/board?stage=queued");
+    expect(switchHash({ kind: "board", id: "a", stages: ["queued"] }, "b")).toBe("#f/b/board?stage=queued");
     expect(switchHash({ kind: "inbox", id: "a" }, "b")).toBe("#f/b/inbox");
   });
 });
