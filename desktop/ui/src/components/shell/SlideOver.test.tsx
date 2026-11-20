@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { SlideOver, slideOverHandlers } from "./SlideOver";
+import { restoreFocus, SlideOver, slideOverHandlers } from "./SlideOver";
 
 const out = html(<SlideOver title="Task x" subtitle={<span>sub</span>} footer={<button type="button">Go</button>} onClose={() => {}}><p>body</p></SlideOver>);
 test("AC-12: SlideOver SSR markup: one dialog, 480px, labelled, Close, own scroll", () => {
@@ -54,4 +54,16 @@ test("AC-3/AC-13: only SlideOver declares data-sheet; no arbitrary Tailwind or i
     expect(src).not.toMatch(/\b[a-z-:]+-\[[^\]]+\]/);
     expect(src).not.toContain("style=");
   }
+});
+
+test("M3: focus returns to the opener only after the modal dialog is closed (inert page drops focus())", () => {
+  const order: string[] = [];
+  const dialog = { open: true, close() { order.push("close"); this.open = false; } };
+  const opener = { isConnected: true, focus() { order.push(dialog.open ? "focus-while-modal" : "focus"); } };
+  restoreFocus(dialog, opener);
+  expect(order).toEqual(["close", "focus"]);
+  const gone = { isConnected: false, focus() { order.push("bad"); } };
+  restoreFocus({ open: false, close() {} }, gone);
+  restoreFocus(null, null);
+  expect(order).toEqual(["close", "focus"]);
 });

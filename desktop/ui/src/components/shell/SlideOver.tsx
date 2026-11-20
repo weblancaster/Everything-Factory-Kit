@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { IconButton } from "@/components/ds/IconButton";
 
@@ -8,6 +8,12 @@ export function slideOverHandlers(onClose: () => void, dialog: () => unknown) {
     onCancel(e: { preventDefault: () => void }) { e.preventDefault(); onClose(); },
     onClick(e: { target: unknown }) { if (e.target === dialog()) onClose(); },
   };
+}
+
+/** Close the modal first: while it is open the page is inert and opener.focus() is silently dropped. */
+export function restoreFocus(dialog: { open: boolean; close(): void } | null, opener: { isConnected: boolean; focus(): void } | null) {
+  if (dialog?.open) dialog.close();
+  if (opener?.isConnected) opener.focus();
 }
 
 /**
@@ -26,13 +32,14 @@ export function SlideOver({ title, subtitle, footer, onClose, children, labelId 
   const ref = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  // Captured at first render, before the dialog exists: a StrictMode effect re-run would otherwise see Close as the opener.
+  const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
     const d = ref.current;
     if (d && !d.open) d.showModal();
     (d?.querySelector<HTMLElement>("[data-default-focus]") ?? d?.querySelector<HTMLElement>('header button[aria-label="Close"]'))?.focus();
-    return () => { if (opener?.isConnected) opener.focus(); };
-  }, []);
+    return () => restoreFocus(d, opener);
+  }, [opener]);
   const h = slideOverHandlers(() => close.current(), () => ref.current);
   return (
     <dialog
