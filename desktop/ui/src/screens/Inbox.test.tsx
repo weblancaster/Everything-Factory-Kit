@@ -134,14 +134,16 @@ test("config: ConfigDiff + Apply gated on changes", () => {
   expect(primary(out)).not.toContain('disabled=""');
   expect(primary(pane("config", { kind: "config", binding: { status: "ready", token: "t", details: { kind: "config", changes: [] } } }))).toContain('disabled=""');
 });
-test("improve: copyable command, plan-blocked: Reject only", () => {
+test("improve: copyable command, plan-blocked: Revise… + Reject, never Approve", () => {
   const out = pane("improve", { kind: "item" });
   expect(out).toContain("efk improve promote x --confirm &lt;token&gt;");
   expect(primary(out)).toContain("Copy command");
   const pb = pane("plan-blocked", { kind: "plan", binding: planB("BLOCK") });
   expect(pb).toContain(">Plan blocked<");
-  expect(primary(pb)).toBe("");
+  expect(primary(pb)).toContain("Revise…");
+  expect(primary(pb)).toContain('disabled=""');
   expect(pb).toContain(">Reject<");
+  expect(pb).not.toMatch(/>Approve</);
 });
 test("AC-12: decision renders in the 480px SlideOver with Esc hint (no column)", () => {
   const out = pane("effect", { kind: "item" });
@@ -238,8 +240,38 @@ test("plan-blocked rows read '<plan id> · <n> blockers'; pane note carries the 
   expect(out).not.toMatch(/>Approve</);
   const pb = html(<DecisionPane item={{ ...it("plan-blocked"), blockers: 3 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={acts} onClose={() => {}} />);
   expect(pb).toContain("Review blocked · 3 blockers");
-  expect(primary(pb)).toBe("");
+  expect(primary(pb)).toContain("Revise…");
   expect(pb).not.toMatch(/>Approve</);
+});
+
+test("C: Revise… is enabled with onRevise; a revising plan reads 'revising' and its button is disabled", () => {
+  const a = { busy: false, onRevise: () => {} };
+  const pb = html(<DecisionPane item={{ ...it("plan-blocked"), blockers: 2 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={a} onClose={() => {}} />);
+  expect(primary(pb)).toContain("Revise…");
+  expect(primary(pb)).not.toContain('disabled=""');
+  const rv = html(<DecisionPane item={{ ...it("plan-blocked"), status: "revising", blockers: 2 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={a} onClose={() => {}} />);
+  expect(primary(rv)).toContain("Revising…");
+  expect(primary(rv)).toContain('disabled=""');
+  expect(rv).toContain("The planner is revising it");
+  expect(rv).toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Reject</);
+  expect(pb).not.toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Reject</);
+  expect(pb).toContain(">x</span>");
+  expect(pb).not.toContain(">plan-blocked:x</span>");
+  const ov = structuredClone(FULL);
+  ov.off_path.find((x) => x.id === "needs_you")!.items = [{ id: "plan-blocked:risky", kind: "plan-blocked", title: "Risky plan", status: "revising", since: null, blockers: 2 }];
+  expect(html(<InboxView {...p} data={ov} />)).toContain("risky · revising");
+});
+
+test("C: a failed revision is a 'Revision failed' decision with Unblock / Cancel task", () => {
+  const ov = structuredClone(FULL);
+  ov.off_path.find((x) => x.id === "needs_you")!.items = [{ id: "revise-risky-r1.plan", kind: "task", title: "Revise: Risky plan", status: "blocked_human", since: null }];
+  const out = html(<InboxView {...p} data={ov} />);
+  expect(out).toContain(">Revision failed<");
+  expect(out).not.toContain(">Blocked<");
+  const pane = html(<DecisionPane item={it("task", "revise-risky-r1.plan")} details={{ kind: "task", load: { status: "loading" } }} actions={acts} onClose={() => {}} />);
+  expect(pane).toContain(">Revision failed<");
+  expect(primary(pane)).toContain("Unblock");
+  expect(html(<DecisionPane item={it("task", "self.t1")} details={{ kind: "task", load: { status: "loading" } }} actions={acts} onClose={() => {}} />)).toContain(">Blocked<");
 });
 test("AC-6 (#391): pipeline strip draws no track behind counts; pipeline CSS keeps node/track layering", async () => {
   const out = html(<InboxView {...p} data={FULL} />);
@@ -371,4 +403,11 @@ test("B5: plan rows show the readable title first and the plain plan id as the s
   expect(out).toContain(">after-i-send-a-new-request-to-start-a-pl<");
   expect(out).not.toContain(">plan:after-i-send");
   expect(out.indexOf("Readable titles for plans")).toBeLessThan(out.indexOf(">after-i-send-a-new-request-to-start-a-pl<"));
+});
+
+test("C: preview states revise / reviseinbox / revising", () => {
+  const n = (s: string) => previewProps(s).data!.off_path.find((x) => x.id === "needs_you")!.items;
+  expect(n("revise").map((i) => i.id)).toEqual(["plan-blocked:billing"]);
+  expect(n("revising")[0].status).toBe("revising");
+  expect(n("reviseinbox").map((i) => i.id)).toEqual(["revise-billing-r1.plan", "plan-blocked:billing"]);
 });

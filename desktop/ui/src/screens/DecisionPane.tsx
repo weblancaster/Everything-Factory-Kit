@@ -3,8 +3,8 @@ import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Panel } from "@/components/ds/Panel";
 import { Spinner } from "@/components/ds/Spinner";
-import { canApproveDecision, improveCommand, type ActionError, type Binding, type TaskLog, type TaskShow } from "@/actions";
-import { KIND_META, decisionKind, evidenceLines, planChipFor, planLabel, type ReleaseView } from "@/inbox";
+import { canApproveDecision, improveCommand, type ActionError, type Binding, type TaskLog, type TaskShow, planIdOf } from "@/actions";
+import { KIND_META, decisionKind, decisionLabel, isRevising, evidenceLines, planChipFor, planLabel, type ReleaseView } from "@/inbox";
 import type { Overview, OverviewItem } from "@/overview";
 import { SlideOver } from "@/components/shell/SlideOver";
 import { TaskFull } from "./Detail";
@@ -23,6 +23,8 @@ export type DecisionDetails =
 
 export type DecisionActions = {
   onPrimary?: () => void;
+  /** plan-blocked: opens the Revise… dialog (optional note). */
+  onRevise?: () => void;
   onSecondary?: () => void;
   onReload?: () => void;
   onCopy?: (text: string) => void;
@@ -32,7 +34,7 @@ export type DecisionActions = {
 
 const Loading = () => <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
 
-type Spec = { evidence: ReactNode; primary?: { label: string; danger?: boolean; disabled?: boolean }; secondary?: string; note?: string };
+type Spec = { evidence: ReactNode; primary?: { label: string; danger?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string };
 
 function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionActions, onOpenPlan: (id: string) => void): Spec | null {
   const reload = actions.onReload ?? (() => undefined);
@@ -43,7 +45,16 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
     }
     case "plan-blocked": {
       const b = details.kind === "plan" ? details.binding : ({ status: "loading" } as Binding);
-      return { evidence: <BindingDetails b={b} onReload={reload} />, secondary: "Reject", note: `Review blocked · ${item.blockers ?? 0} blockers. Revise the plan to re-review it.` };
+      const revising = isRevising(item);
+      return {
+        evidence: <BindingDetails b={b} onReload={reload} />,
+        primary: { label: revising ? "Revising…" : "Revise…", disabled: revising || !actions.onRevise },
+        secondary: "Reject",
+        secondaryDisabled: revising,
+        note: revising
+          ? `Review blocked · ${item.blockers ?? 0} blockers. The planner is revising it; the review runs again after.`
+          : `Review blocked · ${item.blockers ?? 0} blockers. Revise sends it back to the planner; the review runs again after.`,
+      };
     }
     case "task":
       return {
@@ -106,10 +117,10 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
   const pid = planChipFor(item);
   const subtitle = (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
-      <Badge tone={meta.tone}>{meta.label}</Badge>
+      <Badge tone={meta.tone}>{decisionLabel(item, k)}</Badge>
       {release?.auto && <Badge tone="accent">Auto-releases</Badge>}
       {pid && <PlanChip planId={pid} label={planLabel({ plans }, pid)} onOpen={onOpenPlan} />}
-      <span className="min-w-0 truncate text-label text-ink-2">{item.id}</span>
+      <span className="min-w-0 truncate text-label text-ink-2">{k === "plan" || k === "plan-blocked" ? planIdOf(item.id) : item.id}</span>
     </div>
   );
   const body = (
@@ -124,11 +135,11 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
     <>
       <div className="flex gap-2">
         {s.primary && (
-          <Button primaryAction variant={s.primary.danger ? "danger" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy} onClick={actions.onPrimary}>
+          <Button primaryAction variant={s.primary.danger ? "danger" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
             {s.primary.label}
           </Button>
         )}
-        {s.secondary && <Button disabled={actions.busy} onClick={actions.onSecondary}>{s.secondary}</Button>}
+        {s.secondary && <Button disabled={actions.busy || s.secondaryDisabled} onClick={actions.onSecondary}>{s.secondary}</Button>}
         {k === "improve" && (
           <Button primaryAction variant="primary" className="flex-1" onClick={() => actions.onCopy?.(improveCommand(item))}>Copy command</Button>
         )}

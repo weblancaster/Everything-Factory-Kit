@@ -184,12 +184,22 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
   const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
   const row = text(html(<ItemActions ctx={ctx} item={{ id: "plan-blocked:billing", kind: "plan-blocked", title: "t" }} />));
   expect(row).toContain("Reject");
+  expect(row).toContain("Revise…");
   expect(row).not.toContain("Approve");
+  const revising = text(html(<ItemActions ctx={ctx} item={{ id: "plan-blocked:billing", kind: "plan-blocked", title: "t", status: "revising" }} />));
+  expect(revising).toContain("Revising…");
+  expect(revising).not.toContain("Reject");
   const d = text(html(<PlanDetails show={{ ...PLAN, review: { verdict: "BLOCK", blocker_count: 1 }, blockers: [{ id: "b1", text: "No rollback", line: 4 }] }} />));
   expect(d).toContain("Review blocked · 1 blockers");
   expect(d).toContain("No rollback");
-  expect(d).not.toContain("b1");
-  expect(d).toContain("Revise the plan file and run efk plan add <file>; it comes back here after the review passes.");
+  expect(d).toContain("b1");
+  expect(d).toContain("line 4");
+  const withNotes = text(html(<PlanDetails show={{ ...PLAN, review: { verdict: "BLOCK", blocker_count: 1 }, blockers: [{ id: "b1", text: "No rollback" }], notes: [{ id: "n1", text: "Consider dry-run" }] }} />));
+  expect(withNotes).toContain("Notes");
+  expect(withNotes).toContain("n1");
+  expect(withNotes).toContain("Consider dry-run");
+  expect(withNotes).not.toContain("line ");
+  expect(d).toContain("Revise it here, or edit the plan file and run efk plan add <file>; it comes back here after the review passes.");
   expect(d).toContain("Blockers");
   expect(text(html(<ItemActions ctx={ctx} item={{ id: "plan:billing", kind: "plan", title: "t" }} />))).toContain("Approve");
 });
@@ -197,7 +207,7 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
 
 
 // ---- Board task actions ----
-import { createReleaseFlow, findReleaseEffect, taskActionsFor, taskLogArgv } from "./actions";
+import { createReleaseFlow, findReleaseEffect, isRevisionTask, noteError, reviseArgv, taskActionsFor, taskLogArgv } from "./actions";
 import { BoardView } from "./screens/Board";
 import { CachedGates, TaskActions, TaskDetailView } from "./screens/TaskActions";
 
@@ -338,4 +348,17 @@ test("canApproveDecision: plan needs review PASS; config needs changes (R9, I-5)
   expect(canApproveDecision({ status: "ready", token: "t", details: { kind: "config", changes: [{ path: "a", from: 1, to: 2 }] } })).toBe(true);
   expect(canApproveDecision({ status: "loading" })).toBe(false);
   expect(canApproveDecision({ status: "changed" })).toBe(false);
+});
+
+test("C: reviseArgv: bare, with a trimmed note; noteError allows blank; revision task ids", () => {
+  const it = { id: "plan-blocked:billing", kind: "plan-blocked", title: "t" };
+  expect(reviseArgv(it)).toEqual(["plan", "revise", "billing"]);
+  expect(reviseArgv(it, "   ")).toEqual(["plan", "revise", "billing"]);
+  expect(reviseArgv(it, "  answer b2 ")).toEqual(["plan", "revise", "billing", "--note", "answer b2"]);
+  expect(reviseArgv(it, "x")).not.toContain("--confirm");
+  expect(noteError("")).toBe(null);
+  expect(noteError("ok")).toBe(null);
+  expect(noteError("x".repeat(501))).not.toBe(null);
+  for (const ok of ["revise-billing-r1.plan", "revise-a-b-r3-2.plan"]) expect(isRevisionTask(ok)).toBe(true);
+  for (const no of ["ask-x.plan", "revise-billing-r1.t1", "billing.t1"]) expect(isRevisionTask(no)).toBe(false);
 });
