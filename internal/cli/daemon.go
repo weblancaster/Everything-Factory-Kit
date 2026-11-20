@@ -78,6 +78,19 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		defer func() { _ = l.Release() }()
 		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
 		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
+		// Heartbeat for `efk daemon status`, best effort. It runs beside the loop so a long synchronous
+		// worker run (max_workers 1) still looks alive: the app must never restart a busy daemon.
+		_ = touchDaemonTick(e.dir, *interval)
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(*interval):
+					_ = touchDaemonTick(e.dir, *interval)
+				}
+			}
+		}()
 		for {
 			if err := d.tick(ctx); err != nil {
 				if ctx.Err() != nil { // a signal cancelled the tick mid-flight: that is a shutdown, not a failure

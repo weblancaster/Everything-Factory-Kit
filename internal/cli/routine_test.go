@@ -303,7 +303,7 @@ func mustLatest(t *testing.T, r *board.Routine, now time.Time) time.Time {
 	t.Helper()
 	// Monday 09:00 America/Los_Angeles latest before now and after cursor.
 	loc, _ := time.LoadLocation(r.Timezone)
-	for d := now.In(loc).Truncate(24 * time.Hour); ; d = d.AddDate(0, 0, -1) {
+	for d := now.In(loc); ; d = d.AddDate(0, 0, -1) { // local calendar day; Truncate(24h) is UTC-based
 		c := time.Date(d.Year(), d.Month(), d.Day(), 9, 0, 0, 0, loc)
 		if c.Weekday() == time.Monday && c.Before(now) {
 			return c.UTC()

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"flag"
 	"fmt"
@@ -12,13 +13,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/registry"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
 // serviceRunner runs launchctl/systemctl; tests swap it (never touch the real service manager).
@@ -104,8 +109,17 @@ func daemonService(args []string, out, errw io.Writer) error {
 	case "status":
 		_, err := os.Stat(sp.File)
 		running := lock.Held(filepath.Join(sp.Dir, "locks", "daemon.lock"))
-		return writeJSON(out, map[string]any{"installed": err == nil, "file": sp.File, "label": sp.Label,
-			"running": running, "service": map[string]any{"installed": err == nil}, "legacy": sp.Legacy})
+		res := map[string]any{"installed": err == nil, "file": sp.File, "label": sp.Label,
+			"running": running, "service": map[string]any{"installed": err == nil}, "legacy": sp.Legacy,
+			"in_flight": 0}
+		if b, berr := store.Open(sp.Dir, store.Options{}).Board(context.Background()); berr == nil {
+			res["in_flight"] = claimedTasks(b)
+		}
+		if at, interval, ok := readDaemonTick(sp.Dir); ok { // omitted when the daemon never ticked
+			res["last_tick_at"] = at.UTC().Format(time.RFC3339)
+			res["interval_sec"] = interval
+		}
+		return writeJSON(out, res)
 	case "uninstall":
 		if err := stopService(sp); err != nil {
 			return err
@@ -284,4 +298,40 @@ func (sp serviceSpec) installedFile() string {
 		return sp.Legacy[0].File
 	}
 	return ""
+}
+
+// daemonTickFile is the daemon heartbeat: its mtime is the last loop, its body the interval in seconds.
+func daemonTickFile(dir string) string {
+	return filepath.Join(filepath.Clean(dir), "locks", "daemon.tick")
+}
+
+// touchDaemonTick records one daemon loop. `efk daemon status` reports it as last_tick_at so the
+// app can tell a hung daemon (work in flight, stale tick) from a busy one.
+func touchDaemonTick(dir string, interval time.Duration) error {
+	return os.WriteFile(daemonTickFile(dir), []byte(strconv.Itoa(int(interval/time.Second))), 0o644)
+}
+
+func readDaemonTick(dir string) (time.Time, int, bool) {
+	st, err := os.Stat(daemonTickFile(dir))
+	if err != nil {
+		return time.Time{}, 0, false
+	}
+	body, _ := os.ReadFile(daemonTickFile(dir))
+	n, err := strconv.Atoi(strings.TrimSpace(string(body)))
+	if err != nil || n < 1 {
+		n = 30
+	}
+	return st.ModTime(), n, true
+}
+
+// claimedTasks counts task runs in progress (board status claimed). It includes runs the daemon
+// executes synchronously, which its in-process busy map does not track.
+func claimedTasks(b board.Board) int {
+	n := 0
+	for _, t := range b.Tasks {
+		if t.Status == board.StatusClaimed {
+			n++
+		}
+	}
+	return n
 }
