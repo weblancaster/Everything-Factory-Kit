@@ -1050,12 +1050,18 @@ pub fn run() {
                 None => tauri::WebviewUrl::App("index.html".into()),
             };
             app.manage(Arc::new(UiState { root: ui_root, shell, active: active.clone() }));
-            tauri::WebviewWindowBuilder::new(app, "main", url)
+            let builder = tauri::WebviewWindowBuilder::new(app, "main", url)
                 .title("EFK Desktop")
                 .inner_size(1280.0, 860.0)
                 .min_inner_size(960.0, 640.0)
-                .resizable(true)
-                .build()?;
+                .resizable(true);
+            // macOS: transparent overlay title bar; AppShell draws a 40px drag strip under it.
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 20.0));
+            builder.build()?;
             if let Some(guard) = active {
                 let nav = WindowNavigator { app: app.handle().clone() };
                 std::thread::spawn(move || guard.run_deadline(&uiboot::RealClock, &nav));

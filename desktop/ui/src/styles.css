@@ -4,6 +4,8 @@
 @import "./ds/theme.css";
 
 @custom-variant dark (&:is(.dark *));
+/* macOS overlay title bar: set on <html> in index.html from the user agent. */
+@custom-variant mac (&:where([data-platform=mac] *));
 
 /* Map EFK tokens onto Tailwind namespaces. The default colour palette is reset;
    default type/radius/shadow/font names are redefined with EFK values so stock

@@ -41,3 +41,14 @@ test("aside renders after main; only main scrolls the page body", () => {
   expect(out.indexOf("<main")).toBeLessThan(out.indexOf('aria-label="Decision"'));
   expect(out).toContain("h-screen overflow-hidden");
 });
+test("mac title bar: empty drag strips in sidebar and main, hidden unless data-platform=mac", () => {
+  const out = html(<AppShell {...base}><p>x</p></AppShell>);
+  const strips = [...out.matchAll(/<div data-tauri-drag-region="true"[^>]*><\/div>/g)].map((m) => m[0]);
+  expect(strips.length).toBe(2);
+  for (const s of strips) {
+    expect(s).toContain('aria-hidden="true"');
+    expect(s).toMatch(/class="[^"]*\bhidden mac:block h-10\b/);
+  }
+  expect(out.match(/<aside[^>]*>([\s\S]*?)<p/)![1]).toContain("data-tauri-drag-region");
+  expect(out.match(/<main[^>]*>(<div[^>]*>)/)![1]).toMatch(/data-tauri-drag-region[^>]*sticky -top-6[^>]*bg-canvas/);
+});
