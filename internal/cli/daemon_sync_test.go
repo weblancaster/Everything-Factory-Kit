@@ -298,3 +298,96 @@ func TestFirstAttemptNoBaseSync(t *testing.T) { // AC-6
 		t.Fatal(e.logs.String())
 	}
 }
+
+// A commit pushed to the task's PR branch (e.g. a human conflict fix) is merged into the reused
+// worktree before the base sync, so the retry builds on it instead of the stale local branch.
+func TestRetrySyncPullsPushedTaskBranch(t *testing.T) {
+	e := syncSetup(t)
+	e.commitOwn(t, "own.txt")
+	gitIn(t, e.ws, "push", "-q", "origin", "efk/r.a")
+	pushed := e.advance(t, "efk/r.a", "fix.txt")
+	if err := e.produce(t); err != nil {
+		t.Fatal(err)
+	}
+	if !e.isAncestor(t, pushed) || e.ran != 1 || e.count("branch_synced") != 1 {
+		t.Fatalf("ancestor=%v ran=%d logs=%s", e.isAncestor(t, pushed), e.ran, e.logs)
+	}
+}
+
+// No remote task branch (first PR not yet pushed): nothing to pull, no error, no log.
+func TestRetrySyncNoRemoteTaskBranch(t *testing.T) {
+	e := syncSetup(t)
+	before := e.head(t)
+	if err := e.produce(t); err != nil {
+		t.Fatal(err)
+	}
+	if e.head(t) != before || e.count("branch_synced") != 0 || e.ran != 1 {
+		t.Fatalf("head moved or logged: %s", e.logs)
+	}
+}
+
+// A pushed task-branch commit that conflicts with local work: merge aborted, HEAD and tree
+// restored, branch_sync_conflict logged, worker still runs.
+func TestRetrySyncTaskBranchConflict(t *testing.T) {
+	e := syncSetup(t)
+	gitIn(t, e.ws, "push", "-q", "origin", "efk/r.a")
+	e.advance(t, "efk/r.a", "c.txt")
+	e.commitOwn(t, "c.txt")
+	before := e.head(t)
+	if err := e.produce(t); err != nil {
+		t.Fatal(err)
+	}
+	if e.head(t) != before || gitIn(t, e.ws, "status", "--porcelain") != "" || e.count("branch_sync_conflict") != 1 ||
+		e.count("branch_synced") != 0 || e.ran != 1 {
+		t.Fatalf("logs=%s", e.logs)
+	}
+}
+
+// Conflict whose abort cannot restore the worktree fails the run with WORKSPACE_FAILED.
+func TestRetrySyncTaskBranchAbortFailure(t *testing.T) {
+	e := syncSetup(t)
+	gitIn(t, e.ws, "push", "-q", "origin", "efk/r.a")
+	e.advance(t, "efk/r.a", "c.txt")
+	e.commitOwn(t, "c.txt")
+	orig := gitRun
+	defer func() { gitRun = orig }()
+	gitRun = func(name string, args ...string) ([]byte, error) {
+		for _, a := range args {
+			if a == "--abort" {
+				return []byte("boom"), errors.New("abort failed")
+			}
+		}
+		return orig(name, args...)
+	}
+	wantCode(t, e.produce(t), "WORKSPACE_FAILED")
+	if e.ran != 0 {
+		t.Fatal("worker ran")
+	}
+}
+
+// Remote task branch equal to or behind local HEAD: no merge, no log.
+func TestRetrySyncTaskBranchEqualOrBehind(t *testing.T) {
+	e := syncSetup(t)
+	gitIn(t, e.ws, "push", "-q", "origin", "efk/r.a")
+	if err := e.produce(t); err != nil {
+		t.Fatal(err)
+	}
+	e.commitOwn(t, "own.txt")
+	before := e.head(t)
+	if err := e.produce(t); err != nil {
+		t.Fatal(err)
+	}
+	if e.head(t) != before || strings.Contains(e.logs.String(), "branch_sync") || e.ran != 2 {
+		t.Fatalf("logs=%s", e.logs)
+	}
+}
+
+// Unreachable origin: FETCH_FAILED, worker does not run.
+func TestRetrySyncTaskBranchFetchFailure(t *testing.T) {
+	e := syncSetup(t)
+	gitIn(t, e.ws, "remote", "set-url", "origin", "/nonexistent/path")
+	wantCode(t, e.produce(t), "FETCH_FAILED")
+	if e.ran != 0 {
+		t.Fatal("worker ran")
+	}
+}
