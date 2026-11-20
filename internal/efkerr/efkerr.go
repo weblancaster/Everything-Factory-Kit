@@ -125,6 +125,7 @@ var remediations = map[string]string{
 	"INTERVIEW_ANSWER_INVALID":       "Ask the human again; required questions need an answer and choices must match.",
 	"INTERVIEW_INCOMPLETE":           "Keep asking: `efk interview next --json`, then `efk interview answer <id> \"<words>\"`.",
 	"INTERVIEW_CLARIFY_INVALID":      "The ambiguity pass may only return {\"questions\":[{\"text\":\"...?\",\"why\":\"...\"}]}; re-run the planner with `efk interview clarify --prompt`.",
+	"ASK_INVALID":                    "The request is read with --file <path|->: at most 64 KB of UTF-8 text. Shorten it or fix the encoding, then `efk ask --file <path>`.",
 	"PLAN_ROLE_MISSING":              "Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`.",
 	"PLAN_MISSING":                   "The planner must write plan.md in its artifacts dir; `efk requeue <task>` to try again.",
 	"PLAN_REVIEW_MISSING":            "The plan reviewer must write review.json (exactly that name) in its artifacts dir (the absolute path is in the capsule; runs/<run>/artifacts/ and runs/<run>/ are also checked); the message lists any other files it wrote. The task is retried, or `efk requeue <task>`.",
