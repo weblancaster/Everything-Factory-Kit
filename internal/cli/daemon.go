@@ -114,6 +114,10 @@ type daemon struct {
 	// dependency's release is never hidden).
 	waiting map[string]bool
 	wg      sync.WaitGroup
+	// diskLogged is when each task's last DISK_LOW line was written (one per task per
+	// diskLogEvery); diskRefused marks tasks refused for low disk, so a later claim logs disk_ok once.
+	diskLogged  map[string]time.Time
+	diskRefused map[string]bool
 	// now and rstore are test seams for routine firing: an injected clock and a store wrapper.
 	now    func() time.Time
 	rstore store.Store
@@ -193,11 +197,8 @@ func (d *daemon) dispatch(id, skipAs, step string, max int, fn func() (map[strin
 			m[k] = v
 		}
 		m["worker"] = slot
-		d.log(step, id, err, m)
+		d.finish(step, id, skipAs, err, m)
 		d.mu.Lock()
-		if err != nil && !isChecksPending(err) {
-			d.skip[id] = skipAs
-		}
 		delete(d.busy, id)
 		d.mu.Unlock()
 	}()
@@ -348,12 +349,60 @@ func (d *daemon) tick(ctx context.Context) error {
 		default:
 			continue
 		}
-		d.log(step, id, err, res)
-		if err != nil && !isChecksPending(err) {
+		d.finish(step, id, "", err, res)
+		if err != nil && !isChecksPending(err) && !isDiskLow(err) {
 			d.markSkip(t)
 		}
 	}
 	return nil
+}
+
+// diskLogEvery bounds DISK_LOW log lines per task while the disk stays low.
+const diskLogEvery = 10 * time.Minute
+
+// finish logs a step's outcome and records skip. DISK_LOW is transient: never skipped (retried
+// next tick), logged at most once per task per diskLogEvery; the first success after a refusal
+// logs one disk_ok. Callers hold no lock.
+func (d *daemon) finish(step, id, skipAs string, err error, res map[string]any) {
+	if isDiskLow(err) {
+		d.mu.Lock()
+		last, seen := d.diskLogged[id]
+		quiet := seen && d.clock().Sub(last) < diskLogEvery
+		if !quiet {
+			if d.diskLogged == nil {
+				d.diskLogged, d.diskRefused = map[string]time.Time{}, map[string]bool{}
+			}
+			d.diskLogged[id] = d.clock()
+		}
+		if d.diskRefused == nil {
+			d.diskRefused = map[string]bool{}
+		}
+		d.diskRefused[id] = true
+		d.mu.Unlock()
+		if !quiet {
+			d.log(step, id, err, res)
+		}
+		return
+	}
+	d.log(step, id, err, res)
+	d.mu.Lock()
+	recovered := err == nil && d.diskRefused[id]
+	if recovered {
+		delete(d.diskRefused, id)
+		delete(d.diskLogged, id)
+	}
+	if err != nil && !isChecksPending(err) && skipAs != "" { // "" = the caller records the skip (markSkip)
+		d.skip[id] = skipAs
+	}
+	d.mu.Unlock()
+	if recovered {
+		d.log("disk_ok", id, nil, nil)
+	}
+}
+
+func isDiskLow(err error) bool {
+	var e *efkerr.Error
+	return errors.As(err, &e) && e.Code == "DISK_LOW"
 }
 
 // produce gives the task its own worktree on branch efk/<task> (reused across attempts) and runs
