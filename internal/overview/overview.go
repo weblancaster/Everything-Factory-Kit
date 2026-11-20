@@ -43,13 +43,15 @@ type Daemon struct {
 
 // Input is everything Build needs. Title and PR are lazy so only displayed items pay for a blob read.
 type Input struct {
-	Board   board.Board
-	Events  []eventlog.Event
-	Title   func(taskID string) string // raw task text ("" = unknown)
-	PR      func(taskID string) *int   // nil = none
-	Pending []Pending
-	Daemon  Daemon
-	Now     time.Time
+	Board  board.Board
+	Events []eventlog.Event
+	Title  func(taskID string) string // raw task text ("" = unknown)
+	// PlanTitle is the stored plan's `# Title` ("" = none or unknown); nil = all "".
+	PlanTitle func(planID string) string
+	PR        func(taskID string) *int // nil = none
+	Pending   []Pending
+	Daemon    Daemon
+	Now       time.Time
 }
 
 type Item struct {
@@ -58,6 +60,8 @@ type Item struct {
 	Title  string  `json:"title"`
 	Status string  `json:"status"`
 	Since  *string `json:"since"`
+	// PlanID is the plan the item belongs to (tasks, and effects via their task); omitted when none.
+	PlanID string `json:"plan_id,omitempty"`
 	// Blockers is the review blocker count (plan-blocked items only).
 	Blockers int `json:"blockers,omitempty"`
 	// Evidence is the release checklist (passed-stage tasks only; null elsewhere).
@@ -180,7 +184,15 @@ type Overview struct {
 	Daemon      Daemon     `json:"daemon"`
 	Autonomy    Autonomy   `json:"autonomy"`
 	Cost        Cost       `json:"cost"`
-	Older       Older      `json:"-"`
+	// Plans holds the plans referenced by a plan_id on any returned item or activity entry.
+	Plans map[string]PlanRef `json:"plans,omitempty"`
+	Older Older              `json:"-"`
+}
+
+// PlanRef is the title ("" when the plan has no `# Title`) and board status of a referenced plan.
+type PlanRef struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
 }
 
 // CostWindow is the estimated spend of the runs whose window event falls in one window. USD is
@@ -484,7 +496,7 @@ func Build(in Input) Overview {
 	var released int
 	for id, t := range b.Tasks {
 		at, has := lookup(f.changed, id)
-		it := Item{ID: id, Kind: "task", Status: t.Status}
+		it := Item{ID: id, Kind: "task", Status: t.Status, PlanID: t.PlanID}
 		if t.Status == board.StatusBlockedHuman {
 			st["needs_you"].add(it, at, has, true)
 			continue
@@ -554,7 +566,13 @@ func Build(in Input) Overview {
 				at, has = lookup(f.candProposed, cid)
 			}
 		case "effect":
-			at, has = lookup(f.effProposed, strings.TrimPrefix(p.ID, "effect:"))
+			eid := strings.TrimPrefix(p.ID, "effect:")
+			at, has = lookup(f.effProposed, eid)
+			if ef := b.Effects[eid]; ef != nil {
+				if t := b.Tasks[ef.TaskID]; t != nil {
+					it.PlanID = t.PlanID
+				}
+			}
 		}
 		st["needs_you"].add(it, at, has, false)
 	}
@@ -571,7 +589,8 @@ func Build(in Input) Overview {
 	}
 	ov.Metrics = metrics(f, st, released, oldestQueued, now, starts, ends, days)
 	ov.Recent = recent(b, f, in.PR, title)
-	ov.Activity = activity(b.HeadSeq, in.Events, title)
+	ov.Activity = activity(b, in.Events, title)
+	ov.Plans = planRefs(b, ov, in.PlanTitle)
 	runs := cost.Collect(b, in.Events, b.HeadSeq)
 	ov.Cost = Cost{Today: costWindow(runs, midnight), Week: costWindow(runs, now.Add(-7*24*time.Hour))}
 	ov.Autonomy.Plans = []string{}
@@ -582,6 +601,42 @@ func Build(in Input) Overview {
 	}
 	sort.Strings(ov.Autonomy.Plans)
 	return ov
+}
+
+// planRefs collects every plan_id on a returned item or activity entry; nil when there is none.
+func planRefs(b board.Board, ov Overview, planTitle func(string) string) map[string]PlanRef {
+	var out map[string]PlanRef
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := out[id]; ok {
+			return
+		}
+		if out == nil {
+			out = map[string]PlanRef{}
+		}
+		r := PlanRef{}
+		if pl := b.Plans[id]; pl != nil {
+			r.Status = pl.Status
+		}
+		if planTitle != nil {
+			r.Title = planTitle(id)
+		}
+		out[id] = r
+	}
+	for _, bk := range append(append([]Bucket{}, ov.Stages...), ov.OffPath...) {
+		for _, it := range bk.Items {
+			add(it.PlanID)
+		}
+	}
+	for _, a := range ov.Activity {
+		add(a.PlanID)
+	}
+	for _, r := range ov.Recent {
+		add(r.PlanID)
+	}
+	return out
 }
 
 func metrics(f facts, st map[string]*acc, released int, oldestQueued *time.Time, now time.Time, starts, ends [WindowDays]time.Time, days []string) Metrics {

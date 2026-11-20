@@ -322,6 +322,42 @@ func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 		if bl := priorBlockers(e.blobs(), r); len(bl) > 0 {
 			res["blockers"] = bl
 		}
+		if ns := planNotes(e.blobs(), r); len(ns) > 0 {
+			res["notes"] = ns
+		}
+	}
+	if rev := b.Plans[id].Revision; rev > 0 {
+		res["revision"] = rev
 	}
 	return writeJSON(out, res)
+}
+
+// taskPlan is the `plan` object of `efk task show`: the task's stored plan in the shape the
+// desktop panel reads. nil when the task has no plan or the plan is not stored.
+func taskPlan(b board.Board, blobs eventlog.Blobs, t *board.Task) map[string]any {
+	if t == nil || t.PlanID == "" || b.Plans[t.PlanID] == nil {
+		return nil
+	}
+	p, err := LoadPlan(b, blobs, t.PlanID)
+	if err != nil {
+		return nil
+	}
+	status := map[string]string{}
+	list := []map[string]any{}
+	for _, pt := range p.Tasks {
+		if bt := b.Tasks[t.PlanID+"."+pt.ID]; bt != nil {
+			status[pt.ID] = bt.Status
+		}
+		row := map[string]any{"id": pt.ID, "role": pt.Role, "description": pt.Description, "depends_on": p.FullDeps(pt)}
+		if row["depends_on"] == nil {
+			row["depends_on"] = []string{}
+		}
+		list = append(list, row)
+	}
+	pl := b.Plans[t.PlanID]
+	res := map[string]any{"id": t.PlanID, "title": p.Title, "status": pl.Status, "tier": p.Tier, "context": p.Context, "tasks": status, "task_list": list}
+	if pl.Review != nil {
+		res["review"] = pl.Review
+	}
+	return res
 }

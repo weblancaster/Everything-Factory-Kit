@@ -48,7 +48,7 @@ func TestActivityKinds(t *testing.T) {
 // AC-2: noisy events produce no entry.
 func TestActivitySkips(t *testing.T) {
 	for _, typ := range []string{"claimed", "checkpoint_passed", "lesson_recorded", "tamper_detected", "result_invalid", "requeued", "eval_recorded", "conflict_rejected", "imported_v2", "brand_new_type"} {
-		if _, ok := activityOf(ev(1, now, typ, eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t"}}), func(s string) string { return s }); ok {
+		if _, ok := activityOf(board.New(), ev(1, now, typ, eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t"}}), func(s string) string { return s }); ok {
 			t.Errorf("%s produced an entry", typ)
 		}
 	}
@@ -78,7 +78,7 @@ func TestActivityCap(t *testing.T) {
 
 // effect_denied/effect_failed show their reason, not an empty kind.
 func TestActivityEffectReason(t *testing.T) {
-	a, ok := activityOf(ev(1, now, "effect_failed", eventlog.EffectData{EffectID: "e1", Reasons: []string{"EXEC_ERROR"}}), func(s string) string { return s })
+	a, ok := activityOf(board.New(), ev(1, now, "effect_failed", eventlog.EffectData{EffectID: "e1", Reasons: []string{"EXEC_ERROR"}}), func(s string) string { return s })
 	if !ok || a.Detail != "EXEC_ERROR" || a.Title != "e1" {
 		t.Errorf("%+v", a)
 	}
@@ -86,7 +86,7 @@ func TestActivityEffectReason(t *testing.T) {
 
 // A task missing from the board, with a unicode title, still renders.
 func TestActivityUnicodeTitle(t *testing.T) {
-	a, ok := activityOf(ev(1, now, "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "gone"}, ErrorCode: "X"}), func(string) string { return "日本語 ✓" })
+	a, ok := activityOf(board.New(), ev(1, now, "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "gone"}, ErrorCode: "X"}), func(string) string { return "日本語 ✓" })
 	if !ok || a.Title != "日本語 ✓" || a.Ref != "gone" || a.Detail != "X" {
 		t.Errorf("%+v", a)
 	}

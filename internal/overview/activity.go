@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
 
@@ -16,6 +17,8 @@ type Activity struct {
 	Title  string `json:"title"`
 	Ref    string `json:"ref"`
 	Detail string `json:"detail"`
+	// PlanID is the event's plan, else its task's, else its effect's task's; omitted when none.
+	PlanID string `json:"plan_id,omitempty"`
 }
 
 // activityData is the union of payload fields activityOf reads; unknown fields are ignored.
@@ -35,6 +38,23 @@ type activityData struct {
 	Reasons       []string `json:"reasons"`
 }
 
+// planOf is d's plan id, else its task's board plan, else its effect's task's board plan.
+func planOf(b board.Board, d activityData) string {
+	if d.PlanID != "" {
+		return d.PlanID
+	}
+	tid := d.TaskID
+	if tid == "" {
+		if ef := b.Effects[d.EffectID]; ef != nil {
+			tid = ef.TaskID
+		}
+	}
+	if t := b.Tasks[tid]; t != nil {
+		return t.PlanID
+	}
+	return ""
+}
+
 func first(s ...string) string {
 	for _, v := range s {
 		if v != "" {
@@ -46,7 +66,7 @@ func first(s ...string) string {
 
 // activityOf maps one event to a feed entry; ok=false for events the feed does not show
 // (claims, checkpoints, lessons, evals, integrity noise, requeues, imports).
-func activityOf(e eventlog.Event, title func(string) string) (Activity, bool) {
+func activityOf(b board.Board, e eventlog.Event, title func(string) string) (Activity, bool) {
 	var d activityData
 	_ = json.Unmarshal(e.Data, &d)
 	a := Activity{At: e.TS.UTC().Format(time.RFC3339), Type: e.Type}
@@ -76,17 +96,20 @@ func activityOf(e eventlog.Event, title func(string) string) (Activity, bool) {
 	if a.Title == "" {
 		a.Title = a.Ref
 	}
+	if a.Kind == "task" || a.Kind == "plan" || a.Kind == "effect" {
+		a.PlanID = planOf(b, d)
+	}
 	return a, true
 }
 
 // activity returns up to MaxRecent entries at or below head, newest first.
-func activity(head uint64, evs []eventlog.Event, title func(string) string) []Activity {
+func activity(b board.Board, evs []eventlog.Event, title func(string) string) []Activity {
 	out := []Activity{}
 	for i := len(evs) - 1; i >= 0 && len(out) < MaxRecent; i-- {
-		if evs[i].Seq > head {
+		if evs[i].Seq > b.HeadSeq {
 			continue
 		}
-		if a, ok := activityOf(evs[i], title); ok {
+		if a, ok := activityOf(b, evs[i], title); ok {
 			out = append(out, a)
 		}
 	}

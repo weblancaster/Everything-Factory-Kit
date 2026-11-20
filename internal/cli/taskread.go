@@ -106,7 +106,14 @@ func taskShow(args []string, out, errw io.Writer) error {
 	if !found {
 		return taskNotFound(id)
 	}
-	return writeJSON(out, map[string]any{"id": id, "status": status, "attempt": attempt, "last_error": lastErr, "runs": runs})
+	res := map[string]any{"id": id, "status": status, "attempt": attempt, "last_error": lastErr, "runs": runs}
+	if b, berr := s.Board(ctx); berr == nil {
+		blobs := eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}
+		if pl := taskPlan(b, blobs, b.Tasks[id]); pl != nil {
+			res["plan"] = pl
+		}
+	}
+	return writeJSON(out, res)
 }
 
 // taskLog implements `efk task log <task> [--run R] [--dir D]` (read-only): the last 256 KB of
