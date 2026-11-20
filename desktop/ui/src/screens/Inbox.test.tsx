@@ -253,6 +253,10 @@ test("C: Revise… is enabled with onRevise; a revising plan reads 'revising' an
   expect(primary(rv)).toContain("Revising…");
   expect(primary(rv)).toContain('disabled=""');
   expect(rv).toContain("The planner is revising it");
+  expect(rv).toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Reject</);
+  expect(pb).not.toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Reject</);
+  expect(pb).toContain(">x</span>");
+  expect(pb).not.toContain(">plan-blocked:x</span>");
   const ov = structuredClone(FULL);
   ov.off_path.find((x) => x.id === "needs_you")!.items = [{ id: "plan-blocked:risky", kind: "plan-blocked", title: "Risky plan", status: "revising", since: null, blockers: 2 }];
   expect(html(<InboxView {...p} data={ov} />)).toContain("risky · revising");
@@ -399,4 +403,11 @@ test("B5: plan rows show the readable title first and the plain plan id as the s
   expect(out).toContain(">after-i-send-a-new-request-to-start-a-pl<");
   expect(out).not.toContain(">plan:after-i-send");
   expect(out.indexOf("Readable titles for plans")).toBeLessThan(out.indexOf(">after-i-send-a-new-request-to-start-a-pl<"));
+});
+
+test("C: preview states revise / reviseinbox / revising", () => {
+  const n = (s: string) => previewProps(s).data!.off_path.find((x) => x.id === "needs_you")!.items;
+  expect(n("revise").map((i) => i.id)).toEqual(["plan-blocked:billing"]);
+  expect(n("revising")[0].status).toBe("revising");
+  expect(n("reviseinbox").map((i) => i.id)).toEqual(["revise-billing-r1.plan", "plan-blocked:billing"]);
 });

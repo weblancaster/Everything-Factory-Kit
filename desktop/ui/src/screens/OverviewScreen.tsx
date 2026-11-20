@@ -42,7 +42,7 @@ export function pickFactory(rows: FactoryRow[]): FactoryRow | null {
   return rows.find(isUsable) ?? null;
 }
 
-/** Browser preview: `#inbox?state=full|clear|dunknown|legacy|empty|partial|loading|stale|error|notfactory|killswitch|daemon`. */
+/** Browser preview: `#inbox?state=revise|reviseinbox|revising|full|clear|dunknown|legacy|empty|partial|loading|stale|error|notfactory|killswitch|daemon`. */
 export function previewProps(state: string) {
   switch (state) {
     case "clear": return { data: CLEAR };
@@ -56,6 +56,7 @@ export function previewProps(state: string) {
     case "notfactory": return { error: { code: "NOT_A_FACTORY", message: "not a factory", remediation: "Run `efk init` in this folder." } };
     case "slideclosed": case "slidetask": case "slidedecision": case "slideplan": return { data: FULL };
     case "nrempty": return { data: EMPTY };
+    case "revise": case "reviseinbox": case "revising": return { data: reviseFixture(state) };
     default: return { data: FULL };
   }
 }
@@ -203,10 +204,29 @@ const KILLSWITCH_ITEM = { id: "killswitch", kind: "killswitch", title: "release 
 /** Preview stand-in for the live pending read: fixture effect → its task (R2-2). */
 function previewDetails(item: OverviewItem | null): DecisionDetails {
   if (item?.kind === "task") return { kind: "task", load: { status: "ready", data: PREVIEW_TASK_SHOW }, log: { status: "ready", data: { run_id: "r2", worker_log: "preview log", result: null, truncated: false } } };
+  if (item?.kind === "plan-blocked") return { kind: "plan", binding: { status: "ready", token: "preview", details: { kind: "plan", show: PREVIEW_BLOCKED_SHOW } } };
   if (item?.kind === "plan") return { kind: "plan", binding: { status: "ready", token: "preview", details: { kind: "plan", show: PREVIEW_PLAN_SHOW } } };
   const taskId = item ? PREVIEW_PENDING_TASK[item.id] : undefined;
   return taskId ? { kind: "effect", taskId: { status: "ready", data: taskId } } : { kind: "item" };
 }
+
+/** Slice C fixtures: a plan-blocked row (revise: pane open; revising: planner live) and a failed revision. */
+function reviseFixture(state: string): Overview {
+  const ov = structuredClone(FULL);
+  const b = ov.off_path.find((x) => x.id === "needs_you")!;
+  const blocked: OverviewItem = { id: "plan-blocked:billing", kind: "plan-blocked", title: "Billing export", status: state === "revising" ? "revising" : "draft", since: null, blockers: 2 };
+  const failed: OverviewItem = { id: "revise-billing-r1.plan", kind: "task", title: "Revise: Billing export", status: "blocked_human", since: null };
+  b.items = state === "reviseinbox" ? [failed, blocked] : [blocked];
+  b.count = b.items.length;
+  return ov;
+}
+
+const PREVIEW_BLOCKED_SHOW: PlanShow = {
+  ...PREVIEW_PLAN_SHOW,
+  review: { verdict: "BLOCK", blocker_count: 2 },
+  blockers: [{ id: "b1", text: "No rollback step for the export job", line: 4 }, { id: "b2", text: "Nothing says who can download the file" }],
+  notes: [{ id: "n1", text: "Consider a dry-run flag" }],
+};
 
 /** Panel the preview opens on load (`slidetask` / `slidedecision` / `slideplan`); `slideclosed` opens none. */
 function usePreviewOpen(state: string, inbox: ReturnType<typeof useInboxState>) {
@@ -214,6 +234,7 @@ function usePreviewOpen(state: string, inbox: ReturnType<typeof useInboxState>) 
   useEffect(() => {
     if (state === "slidetask") openItem("self.t101");
     if (state === "slidedecision") openItem("plan:billing");
+    if (state === "revise" || state === "revising") openItem("plan-blocked:billing");
     if (state === "slideplan") { openItem("self.t101"); openPlan("self"); }
   }, [state, openItem, openPlan]);
 }

@@ -188,10 +188,17 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
   expect(row).not.toContain("Approve");
   const revising = text(html(<ItemActions ctx={ctx} item={{ id: "plan-blocked:billing", kind: "plan-blocked", title: "t", status: "revising" }} />));
   expect(revising).toContain("Revising…");
+  expect(revising).not.toContain("Reject");
   const d = text(html(<PlanDetails show={{ ...PLAN, review: { verdict: "BLOCK", blocker_count: 1 }, blockers: [{ id: "b1", text: "No rollback", line: 4 }] }} />));
   expect(d).toContain("Review blocked · 1 blockers");
   expect(d).toContain("No rollback");
-  expect(d).not.toContain("b1");
+  expect(d).toContain("b1");
+  expect(d).toContain("line 4");
+  const withNotes = text(html(<PlanDetails show={{ ...PLAN, review: { verdict: "BLOCK", blocker_count: 1 }, blockers: [{ id: "b1", text: "No rollback" }], notes: [{ id: "n1", text: "Consider dry-run" }] }} />));
+  expect(withNotes).toContain("Notes");
+  expect(withNotes).toContain("n1");
+  expect(withNotes).toContain("Consider dry-run");
+  expect(withNotes).not.toContain("line ");
   expect(d).toContain("Revise it here, or edit the plan file and run efk plan add <file>; it comes back here after the review passes.");
   expect(d).toContain("Blockers");
   expect(text(html(<ItemActions ctx={ctx} item={{ id: "plan:billing", kind: "plan", title: "t" }} />))).toContain("Approve");

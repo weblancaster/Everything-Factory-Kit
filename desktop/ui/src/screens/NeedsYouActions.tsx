@@ -1,10 +1,11 @@
 import { SlideOver } from "@/components/shell/SlideOver";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
   MAX_REASON, actionKind, canApprove, cancelArgv, createApproval, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, reviseArgv, unblockArgv,
-  type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanShow, type RoutineDetail, type RunState,
+  type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanFinding, type PlanShow, type RoutineDetail, type RunState,
 } from "@/actions";
 
 export type ActionsCtx = { call: Call; factory: string; onDone: () => Promise<unknown> | void };
@@ -47,6 +48,16 @@ export function ConfigDiff({ changes }: { changes: ConfigChange[] }) {
   );
 }
 
+/** One review finding: its id (what a revision answers), the text, and the plan line it points at. */
+function Finding({ f }: { f: PlanFinding }) {
+  return (
+    <li className="flex list-none items-start gap-2 text-label text-ink">
+      <Badge tone="neutral">{f.id}</Badge>
+      <span className="min-w-0 break-words">{f.text}{f.line !== undefined && <span className="text-ink-2">{` · line ${f.line}`}</span>}</span>
+    </li>
+  );
+}
+
 export function PlanDetails({ show }: { show: PlanShow }) {
   const r = show.review;
   return (
@@ -61,7 +72,15 @@ export function PlanDetails({ show }: { show: PlanShow }) {
             <>
               <h3 className="m-0 text-label font-semibold text-ink">Blockers</h3>
               <ul aria-label="Blockers" className="m-0 flex flex-col gap-2 p-0">
-                {show.blockers.map((b) => <li key={b.id} className="list-none text-label text-ink">{b.text}</li>)}
+                {show.blockers.map((b) => <Finding key={b.id} f={b} />)}
+              </ul>
+            </>
+          )}
+          {show.notes && show.notes.length > 0 && (
+            <>
+              <h3 className="m-0 text-label font-semibold text-ink">Notes</h3>
+              <ul aria-label="Review notes" className="m-0 flex flex-col gap-2 p-0">
+                {show.notes.map((n) => <Finding key={n.id} f={n} />)}
               </ul>
             </>
           )}
@@ -248,7 +267,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
   if (kind === "plan-blocked") {
     return (
       <>
-        <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />
+        {item.status !== "revising" && <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />}
         <Button size="sm" disabled={item.status === "revising"} onClick={() => setOpen(true)}>{item.status === "revising" ? "Revising…" : "Revise…"}</Button>
         {open && <ReviseDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}
       </>
