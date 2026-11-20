@@ -112,6 +112,24 @@ export function readLastVisit(factory: string, store: Store | null): string | nu
 export function writeLastVisit(factory: string, at: string, store: Store | null): void {
   try { store?.setItem(LAST_VISIT_KEY(factory), at); } catch { /* private mode: unseen dots just won't persist */ }
 }
+
+export const ALL_CLEAR_DISMISSED_KEY = (factory: string) => `efk.desktop.allClearDismissed.${factory}`;
+type FlagStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export function readAllClearDismissed(factory: string, store: FlagStore | null): boolean {
+  try { return store?.getItem(ALL_CLEAR_DISMISSED_KEY(factory)) === "1"; } catch { return false; }
+}
+export function writeAllClearDismissed(factory: string, store: FlagStore | null): void {
+  try { store?.setItem(ALL_CLEAR_DISMISSED_KEY(factory), "1"); } catch { /* private mode: the banner just returns on reload */ }
+}
+export function clearAllClearDismissed(factory: string, store: FlagStore | null): void {
+  try { store?.removeItem(ALL_CLEAR_DISMISSED_KEY(factory)); } catch { /* private mode: nothing persisted to clear */ }
+}
+/** Pure transition on a new payload: any decision resets the dismissal (and its stored flag) so the next clear shows the banner. */
+export function allClearOnPayload(dismissed: boolean, hasDecisions: boolean, factory: string, store: FlagStore | null): boolean {
+  if (!hasDecisions) return dismissed;
+  if (dismissed || readAllClearDismissed(factory, store)) clearAllClearDismissed(factory, store);
+  return false;
+}
 export const isUnseen = (r: { at: string }, lastVisit: string | null): boolean => lastVisit !== null && Date.parse(r.at) > Date.parse(lastVisit);
 
 export const FEED_FILTERS = ["All", "Tasks", "Releases", "Plans", "Effects", "Improve", "Factory"] as const;

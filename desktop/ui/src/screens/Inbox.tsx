@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { CheckCircle2, CircleAlert, FileText, Plus, Power, Server, Settings2, Sparkles, Zap } from "lucide-react";
+import { CheckCircle2, X, CircleAlert, FileText, Plus, Power, Server, Settings2, Sparkles, Zap } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
+import { IconButton } from "@/components/ds/IconButton";
 import { EmptyState } from "@/components/ds/EmptyState";
 import { ListRow } from "@/components/ds/ListRow";
 import { Panel } from "@/components/ds/Panel";
@@ -48,6 +49,10 @@ export type InboxViewProps = {
   onRetry?: () => void;
   /** Opens the New request composer; no button without it. */
   onNewRequest?: () => void;
+  /** The all-clear banner was closed; the slot renders nothing. */
+  allClearDismissed?: boolean;
+  /** Shows the banner's close control; without it the banner is unchanged. */
+  onDismissAllClear?: () => void;
 };
 
 /** Rows the Inbox activity panel shows before "View all". */
@@ -166,7 +171,7 @@ function NothingToDecide({ onNewRequest }: { onNewRequest: () => void }) {
   );
 }
 
-function AllClear() {
+function AllClear({ onDismiss }: { onDismiss?: () => void }) {
   return (
     <div role="status" className="flex items-center gap-4 rounded-lg bg-ok-fill p-5 text-ok-ink">
       <CheckCircle2 aria-hidden="true" className="stroke-icon size-8 shrink-0" />
@@ -174,6 +179,7 @@ function AllClear() {
         <span className="text-heading font-semibold tracking-tight">You&apos;re all caught up</span>
         <span className="text-label">Nothing needs a decision.</span>
       </div>
+      {onDismiss && <IconButton label="Dismiss" variant="ghost" size="sm" className="ml-auto" onClick={onDismiss} icon={<X className="stroke-icon" />} />}
     </div>
   );
 }
@@ -184,7 +190,7 @@ export function InboxView(p: InboxViewProps) {
   const header = (
     <header className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <h1 className="m-0 text-title font-semibold leading-tight tracking-tight text-ink">Inbox</h1>
+        <h1 id="inbox-heading" tabIndex={-1} className="m-0 outline-none text-title font-semibold leading-tight tracking-tight text-ink">Inbox</h1>
         <p className="m-0 truncate text-label text-ink-2">{data ? `${p.factoryName} · updated ${ago(data.generated_at, now.toISOString())}` : p.factoryName}</p>
       </div>
       {p.onNewRequest && <NewRequestButton onClick={p.onNewRequest} />}
@@ -216,7 +222,7 @@ export function InboxView(p: InboxViewProps) {
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {first && <GetStartedPane controls={p.controls} onDaemon={p.onDaemon} />}
-      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} /> : null) : <AllClear />}
+      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} /> : null) : p.allClearDismissed ? null : <AllClear onDismiss={p.onDismissAllClear} />}
       {!first && <InFlightPane data={data} onOpenPlan={p.onOpenPlan} />}
       <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} onOpenPlan={p.onOpenPlan} />
     </>

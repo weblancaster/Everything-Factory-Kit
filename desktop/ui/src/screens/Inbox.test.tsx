@@ -411,3 +411,15 @@ test("C: preview states revise / reviseinbox / revising", () => {
   expect(n("revising")[0].status).toBe("revising");
   expect(n("reviseinbox").map((i) => i.id)).toEqual(["revise-billing-r1.plan", "plan-blocked:billing"]);
 });
+
+test("all-clear: Dismiss button only with onDismissAllClear; hidden when dismissed, rest still renders", () => {
+  const plain = html(<InboxView {...p} data={CLEAR} />);
+  expect(plain).toContain("You&#x27;re all caught up");
+  expect(plain).not.toContain('aria-label="Dismiss"');
+  expect(html(<InboxView {...p} data={CLEAR} onDismissAllClear={() => {}} />)).toContain('aria-label="Dismiss"');
+  const hidden = html(<InboxView {...p} data={CLEAR} allClearDismissed onDismissAllClear={() => {}} />);
+  expect(hidden).not.toContain("all caught up");
+  expect(hidden).toContain("data-stage=");
+  expect(hidden).toContain("In flight");
+  expect(hidden).toContain("Latest activity");
+});
