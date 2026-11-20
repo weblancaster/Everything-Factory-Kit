@@ -37,6 +37,9 @@ type node struct {
 	Properties  map[string]*node `json:"properties"`
 	Additional  json.RawMessage  `json:"additionalProperties"`
 	Items       *node            `json:"items"`
+	Minimum     *int64           `json:"minimum"`
+	Maximum     *int64           `json:"maximum"`
+	Pattern     string           `json:"pattern"`
 }
 
 // sub returns the child schema for key k (named property, else additionalProperties schema).
