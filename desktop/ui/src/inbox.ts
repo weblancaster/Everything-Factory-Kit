@@ -181,3 +181,65 @@ export function daemonState(ov: Overview | undefined, fallback: ShellControls["d
   if (!d.installed) return "not_installed";
   return d.running === null ? "unknown" : d.running ? "running" : "stopped";
 }
+
+// ---- slide-over panel: highlight vs open, the panel stack, plan chips, inline row actions ----
+
+/** One slide-over page: a Needs-you decision, a task's full detail, or a plan's full detail. */
+export type SlideEntry = { type: "decision" | "task" | "plan"; id: string };
+
+/** Open a page on top; opening the page already on top is a no-op. */
+export function slidePush(stack: SlideEntry[], e: SlideEntry): SlideEntry[] {
+  const top = stack[stack.length - 1];
+  return top && top.type === e.type && top.id === e.id ? stack : [...stack, e];
+}
+/** "Back to task": drop the top page; an empty stack means the panel is closed. */
+export const slideBack = (stack: SlideEntry[]): SlideEntry[] => stack.slice(0, -1);
+
+/** After a refetch: a panel opened on a decision closes when that decision is gone; others stay. */
+export function panelAfterRefetch(items: OverviewItem[], stack: SlideEntry[]): SlideEntry[] {
+  const root = stack[0];
+  if (root?.type === "decision" && !items.some((i) => i.id === root.id)) return [];
+  return stack;
+}
+
+/** The decision whose evidence (binding / task show / pending) should load: the open one, never the highlight. */
+export function detailsTarget(items: OverviewItem[], stack: SlideEntry[]): OverviewItem | null {
+  const top = stack[stack.length - 1];
+  return top?.type === "decision" ? items.find((i) => i.id === top.id) ?? null : null;
+}
+
+/** Inbox keys: j/k move the highlight, Enter opens it; nothing while typing or a dialog is open. */
+export function inboxKey(
+  s: { items: OverviewItem[]; selected: string | null; open: string | null; typing: boolean; dialogOpen: boolean },
+  key: string,
+): { selected: string | null; open: string | null; preventDefault: boolean } {
+  const none = { selected: s.selected, open: s.open, preventDefault: false };
+  if (s.typing || s.dialogOpen) return none;
+  if (key === "j" || key === "k") {
+    const id = nextDecision(s.items, s.selected, key);
+    return id === null ? none : { selected: id, open: s.open, preventDefault: true };
+  }
+  if (key === "Enter" && s.selected && s.items.some((i) => i.id === s.selected)) return { selected: s.selected, open: s.selected, preventDefault: true };
+  return none;
+}
+
+const NO_CHIP = new Set(["plan", "plan-blocked", "killswitch", "config", "improve"]);
+/** The plan a row's chip opens: its `plan_id` (efk ≥ G1). Plan rows are the plan; factory-wide kinds have none. */
+export const planChipFor = (row: { kind: string; plan_id?: string }): string | null => (!row.plan_id || NO_CHIP.has(row.kind) ? null : row.plan_id);
+/** Chip text: the plan's `# Title` from `overview.plans`, else its id. */
+export const planLabel = (ov: Pick<Overview, "plans">, id: string): string => ov.plans?.[id]?.title || id;
+
+export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "open"; label: string };
+/** Row buttons: no-input actions run inline; anything needing review opens the panel. */
+export function rowActionsFor(kind: string): RowAction[] {
+  switch (kind) {
+    case "task": return [{ act: "unblock", label: "Unblock" }, { act: "cancel", label: "Cancel" }];
+    case "killswitch": return [{ act: "killswitch", label: "Turn off…" }];
+    case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…" }];
+    case "improve": return [{ act: "open", label: "Details" }];
+    default: return [];
+  }
+}
+
+/** Activity chip: the event's plan_id (efk ≥ G1), except improve candidates and factory events. */
+export const activityPlanChip = (a: { kind: string; plan_id?: string }): string | null => (!a.plan_id || a.kind === "improve" || a.kind === "factory" ? null : a.plan_id);
