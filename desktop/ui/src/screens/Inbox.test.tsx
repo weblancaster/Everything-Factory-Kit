@@ -184,9 +184,9 @@ test("inbox caps activity at 12 rows with View all; Activity view shows every ro
 });
 
 const tabs = (out: string) => [...out.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1]);
-test("feed: six kind chips, labelled rows, Auto-releases on autonomous plans (AC-1, AC-3, AC-4, AC-9)", () => {
+test("feed: seven kind chips, labelled rows, Auto-releases on autonomous plans (AC-1, AC-3, AC-4, AC-9)", () => {
   const out = html(<InboxView {...p} data={FULL} />);
-  expect(tabs(out)).toEqual(["All", "Tasks", "Releases", "Plans", "Effects", "Factory"]);
+  expect(tabs(out)).toEqual(["All", "Tasks", "Releases", "Plans", "Effects", "Improve", "Factory"]);
   expect(out).toContain("Released · Merge PR #341");
   expect(out).toContain("eff-8 · git.merge_pr");
   expect(out).toContain("Plan approved · EFK self-improvement");

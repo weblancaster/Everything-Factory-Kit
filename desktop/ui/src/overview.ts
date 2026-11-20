@@ -93,6 +93,17 @@ export type OverviewDaemon = {
 /** Plans approved with autonomy: they release on their own. */
 export type OverviewAutonomy = { plans: string[] };
 
+export type OverviewCostWindow = {
+  usd: number | null;
+  priced_runs: number;
+  unpriced_runs: number;
+  usage_runs: number;
+  total_runs: number;
+  price_tables: string[];
+};
+
+export type OverviewCost = { today: OverviewCostWindow; week: OverviewCostWindow };
+
 export type Overview = {
   v: 1;
   generated_at: string;
@@ -105,6 +116,8 @@ export type Overview = {
   activity?: OverviewActivity[];
   daemon: OverviewDaemon;
   autonomy?: OverviewAutonomy;
+  /** Estimated spend (efk ≥ cost slice); absent from older binaries. */
+  cost?: OverviewCost;
 };
 
 /** Error from the Rust `overview` command: efkerr `error_code` (e.g. NOT_A_FACTORY) or a desktop code. */

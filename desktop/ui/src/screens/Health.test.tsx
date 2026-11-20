@@ -20,7 +20,7 @@ test("numbers match the payload: metric values (AC-13)", () => {
 });
 
 test("each metric chart is its own card", () => {
-  expect(html(<HealthView data={FULL} />).match(/data-metric-chart=/g)?.length).toBe(4);
+  expect(html(<HealthView data={FULL} />).match(/data-metric-chart=/g)?.length).toBe(5);
 });
 
 test("loading: metrics busy (AC-12)", () => {
@@ -44,10 +44,10 @@ test("partial: null metrics and huge counts (AC-12)", () => {
   expect(pass).not.toContain("data-delta");
 });
 
-test("owner feedback: metric cards 2-up below lg, one row of 4 from lg (1024px)", () => {
+test("owner feedback: metric cards 2-up below lg, one row of 5 from lg (1024px)", () => {
   const out = html(<HealthView data={FULL} />);
   const grid = out.match(/<div class="([^"]*)"><div data-metric-chart/)?.[1] ?? "";
-  expect(grid.split(" ")).toEqual(expect.arrayContaining(["grid-cols-2", "lg:grid-cols-4"]));
+  expect(grid.split(" ")).toEqual(expect.arrayContaining(["grid-cols-2", "lg:grid-cols-5"]));
   expect(grid).not.toContain("xl:grid-cols-4");
 });
 
