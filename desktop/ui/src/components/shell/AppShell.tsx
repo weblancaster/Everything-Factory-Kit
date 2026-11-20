@@ -95,7 +95,7 @@ export function AppShell({ factories, current, views, view, controls, children, 
         </section>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col gap-6 relative overflow-y-auto p-6 *:shrink-0">
-        <div data-tauri-drag-region aria-hidden="true" className="hidden mac:block h-10 shrink-0 sticky top-0 z-10 -mx-6 -mt-6 bg-canvas" />
+        <div data-tauri-drag-region aria-hidden="true" className="hidden mac:block h-10 shrink-0 sticky -top-6 z-10 -mx-6 -mt-6 bg-canvas" />
         {children}
       </main>
       {aside}

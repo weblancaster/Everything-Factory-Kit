@@ -50,5 +50,5 @@ test("mac title bar: empty drag strips in sidebar and main, hidden unless data-p
     expect(s).toMatch(/class="[^"]*\bhidden mac:block h-10\b/);
   }
   expect(out.match(/<aside[^>]*>([\s\S]*?)<p/)![1]).toContain("data-tauri-drag-region");
-  expect(out.match(/<main[^>]*>(<div[^>]*>)/)![1]).toMatch(/data-tauri-drag-region[^>]*sticky top-0[^>]*bg-canvas/);
+  expect(out.match(/<main[^>]*>(<div[^>]*>)/)![1]).toMatch(/data-tauri-drag-region[^>]*sticky -top-6[^>]*bg-canvas/);
 });
