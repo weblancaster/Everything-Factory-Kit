@@ -49,6 +49,9 @@ type Plan struct {
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+// ValidID reports whether id is a valid plan or task id.
+func ValidID(id string) bool { return idRe.MatchString(id) }
+
 func bad(m string) error {
 	return efkerr.New("PLAN_INVALID", m)
 }

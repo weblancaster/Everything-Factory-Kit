@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/approve"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -46,16 +50,36 @@ func planRole(c *config.Config) string {
 // approves with `efk plan approve <id> --confirm <token>` before any task is queued.
 func Ask(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk ask \"<request>\" [--id ID] [--dir D]")
-		if len(args) == 0 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" {
-			return usage
+		usage := efkerr.New("USAGE", "efk ask \"<request>\" | --file <path|-> [--id ID] [--dir D]")
+		var pos string
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			pos, args = args[0], args[1:]
 		}
 		e := &cfgEnv{reg: reg}
 		fs := flag.NewFlagSet("ask", flag.ContinueOnError)
 		fs.SetOutput(errw)
 		e.flags(fs)
 		id := fs.String("id", "", "id of the plan to produce (default: slug of the request)")
-		if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+		file := fs.String("file", "", "read the request from a file, or - for stdin (max 64 KB)")
+		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+			return usage
+		}
+		if (pos == "") == (*file == "") {
+			return usage
+		}
+		if *id != "" && !plan.ValidID(*id) {
+			return efkerr.New("USAGE", "invalid --id "+strconv.Quote(*id)+": use letters, digits, '_' and '-'")
+		}
+		req := pos
+		if *file != "" {
+			b, err := readAskFile(*file)
+			if err != nil {
+				return err
+			}
+			req = string(b)
+		}
+		req = strings.TrimSpace(req)
+		if req == "" {
 			return usage
 		}
 		if isWorker() {
@@ -75,9 +99,9 @@ func Ask(reg *effect.Registry) VerbFunc {
 		}
 		target := *id
 		if target == "" {
-			target = plan.Slug(args[0])
+			target = askTarget(req)
 		}
-		desc := "Plan this request: " + strings.TrimSpace(args[0]) + "\n\n" +
+		desc := "Plan this request: " + req + "\n\n" +
 			"Do not change code. Write the plan to plan.md in your artifacts dir (one `## <id>: <title>` heading per task, " +
 			"its description below; first line `id: " + target + "`), and list \"plan.md\" in result.json artifacts. " +
 			"A human approves the plan before any of its tasks run."
@@ -85,6 +109,46 @@ func Ask(reg *effect.Registry) VerbFunc {
 		b, _ := json.Marshal(p)
 		return e.addPlanAs(p.ID+".yaml", b, out, false, true)
 	}
+}
+
+// askStdin is what `ask --file -` reads; tests swap it.
+var askStdin io.Reader = os.Stdin
+
+// MaxAskBytes caps a request read with --file (the app sends the same limit).
+const MaxAskBytes = 64 << 10
+
+// readAskFile reads a request from path (or stdin for "-"): at most MaxAskBytes of UTF-8.
+func readAskFile(arg string) ([]byte, error) {
+	var r io.Reader = askStdin
+	if arg != "-" {
+		f, err := os.Open(arg)
+		if err != nil {
+			return nil, efkerr.New("ASK_INVALID", err.Error())
+		}
+		defer f.Close()
+		r = f
+	}
+	b, err := io.ReadAll(io.LimitReader(r, MaxAskBytes+1))
+	if err != nil {
+		return nil, efkerr.New("ASK_INVALID", err.Error())
+	}
+	if len(b) > MaxAskBytes {
+		return nil, efkerr.New("ASK_INVALID", "request is larger than 64 KB")
+	}
+	if !utf8.Valid(b) {
+		return nil, efkerr.New("ASK_INVALID", "request is not valid UTF-8")
+	}
+	return b, nil
+}
+
+// askTarget is the plan id for a request: its slug, or request-<first 8 hex of sha256> when the
+// request has no [a-z0-9] (deterministic, so re-asking the same text hits PLAN_EXISTS).
+func askTarget(req string) string {
+	if s := plan.Slug(req); s != "" {
+		return s
+	}
+	sum := sha256.Sum256([]byte(req))
+	return "request-" + hex.EncodeToString(sum[:])[:8]
 }
 
 // ingestPlan closes a submitted PLAN-stage task: it reads the plan the worker wrote, validates it

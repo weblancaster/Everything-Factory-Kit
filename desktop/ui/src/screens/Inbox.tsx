@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CheckCircle2, CircleAlert, FileText, Power, Server, Settings2, Sparkles, Zap } from "lucide-react";
+import { CheckCircle2, CircleAlert, FileText, Plus, Power, Server, Settings2, Sparkles, Zap } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
@@ -45,6 +45,8 @@ export type InboxViewProps = {
   onTurnOffKillswitch?: () => void;
   onDaemon?: () => void;
   onRetry?: () => void;
+  /** Opens the New request composer; no button without it. */
+  onNewRequest?: () => void;
 };
 
 /** Rows the Inbox activity panel shows before "View all". */
@@ -149,6 +151,20 @@ function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAct
   );
 }
 
+function NewRequestButton({ onClick, size = "md" }: { onClick: () => void; size?: "sm" | "md" }) {
+  return <Button variant="primary" size={size} onClick={onClick}><Plus aria-hidden="true" className="stroke-icon" />New request</Button>;
+}
+
+/** Empty Inbox: nothing to decide yet, start with a request. */
+function NothingToDecide({ onNewRequest }: { onNewRequest: () => void }) {
+  return (
+    <Panel title="Needs you">
+      <EmptyState title="Nothing to decide yet" description="Send a request; the planner drafts a plan and it lands here for your approval."
+        action={<NewRequestButton size="sm" onClick={onNewRequest} />} />
+    </Panel>
+  );
+}
+
 function AllClear() {
   return (
     <div role="status" className="flex items-center gap-4 rounded-lg bg-ok-fill p-5 text-ok-ink">
@@ -165,9 +181,12 @@ function AllClear() {
 export function InboxView(p: InboxViewProps) {
   const { data, error, loading, now } = p;
   const header = (
-    <header className="flex flex-col gap-0.5">
-      <h1 className="m-0 text-title font-semibold leading-tight tracking-tight text-ink">Inbox</h1>
-      <p className="m-0 truncate text-label text-ink-2">{data ? `${p.factoryName} · updated ${ago(data.generated_at, now.toISOString())}` : p.factoryName}</p>
+    <header className="flex items-start justify-between gap-3">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h1 className="m-0 text-title font-semibold leading-tight tracking-tight text-ink">Inbox</h1>
+        <p className="m-0 truncate text-label text-ink-2">{data ? `${p.factoryName} · updated ${ago(data.generated_at, now.toISOString())}` : p.factoryName}</p>
+      </div>
+      {p.onNewRequest && <NewRequestButton onClick={p.onNewRequest} />}
     </header>
   );
   if (!data) {
@@ -196,7 +215,7 @@ export function InboxView(p: InboxViewProps) {
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {first && <GetStartedPane controls={p.controls} onDaemon={p.onDaemon} />}
-      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} /> : first ? null : <AllClear />}
+      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} /> : null) : <AllClear />}
       {!first && <InFlightPane data={data} onOpenPlan={p.onOpenPlan} />}
       <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} onOpenPlan={p.onOpenPlan} />
     </>
@@ -235,7 +254,7 @@ export function GetStartedPane({ controls, onDaemon }: { controls: ShellControls
       status: daemonOk ? "ok" : "pending", title: "Daemon running", caption: "efk daemon install",
       action: daemonOk || controls.daemon === "unknown" ? undefined : <Button size="sm" variant="primary" primaryAction onClick={onDaemon}>{controls.daemon === "stopped" ? "Start daemon" : "Install daemon"}</Button>,
     },
-    { status: "pending", title: "Add a first plan", caption: "Ask your AI session to plan something; it appears here once review passes." },
+    { status: "pending", title: "Add a first plan", caption: "Use New request to describe what to build; the draft plan appears here for your approval." },
   ];
   return (
     <Panel title="Get this factory running">

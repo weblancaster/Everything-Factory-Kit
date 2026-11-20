@@ -42,6 +42,10 @@ export function nextDecision(items: OverviewItem[], selected: string | null, key
   return selected;
 }
 
+/** `n` opens New request: no modifier, not typing, and no dialog (slide-over or confirm) is open. */
+export const newRequestKey = (key: string, s: { typing: boolean; dialogOpen: boolean; mod: boolean }): boolean =>
+  key === "n" && !s.typing && !s.dialogOpen && !s.mod;
+
 export function isTypingTarget(el: { tagName?: string; isContentEditable?: boolean } | null): boolean {
   if (!el) return false;
   return el.isContentEditable === true || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName ?? "");

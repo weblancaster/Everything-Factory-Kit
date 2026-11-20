@@ -226,7 +226,7 @@ struct ActionSpec {
     approval: bool,
     /// Prefix the first id must carry (`effect:`), if any.
     id_prefix: Option<&'static str>,
-    /// Routine file verbs: the body arrives as `stdin` (<= 64 KB), never as a path.
+    /// Routine file verbs and `ask`: the body arrives as `stdin` (<= 64 KB), never as a path.
     stdin: bool,
 }
 
@@ -272,6 +272,8 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["routine", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
     ActionSpec { words: &["routine", "resume"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
     ActionSpec { words: &["routine", "pause"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    // New request: the request text arrives as stdin (`ask --file -`); it only queues a planning task, never approves.
+    ActionSpec { words: &["ask"], ids: 0, flags: &[("--file", Val::Dash, true), ("--id", Val::Id, false)], approval: false, id_prefix: None, stdin: true },
 ];
 
 /// Largest routine file the app sends (the Go side enforces the same cap).
@@ -356,16 +358,16 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Op
         }
     }
     match (spec.stdin, stdin) {
-        (true, None) => return Err(action_err("Missing routine file")),
-        (true, Some(b)) if b.len() > MAX_ROUTINE_BYTES => return Err(action_err("Routine file is larger than 64 KB")),
+        (true, None) => return Err(action_err("Missing input")),
+        (true, Some(b)) if b.len() > MAX_ROUTINE_BYTES => return Err(action_err("Input is larger than 64 KB")),
         (false, Some(_)) => return Err(action_err("This action takes no input")),
         _ => {}
     }
     let mut args: Vec<String> = vec![installed_efk.display().to_string()];
     args.extend(spec.words.iter().map(|w| w.to_string()));
     args.extend(ids.iter().cloned());
-    if spec.stdin {
-        // `--file -` is the positional `-` on the CLI; it must precede any flag.
+    if spec.stdin && spec.words.first() == Some(&"routine") {
+        // `routine add|edit`: `--file -` is the positional `-` on the CLI; it must precede any flag.
         out_flags.drain(..);
         args.push("-".to_string());
     }
@@ -1649,6 +1651,37 @@ mod tests {
         assert!(act(&["routine", "show", "-x"]).is_err());
         assert!(act(&["routine", "delete", "n"]).is_err());
         assert!(act(&["routine"]).is_err());
+    }
+
+    #[test]
+    fn ac6_ask_takes_its_request_on_stdin_only() {
+        let dir = "/tmp/r/.factory";
+        let a = act_in(&["ask", "--file", "-"], Some("build x")).expect("ask");
+        assert_eq!(a.argv, ["/bin/efk", "ask", "--file", "-", "--dir", dir]);
+        assert_eq!(a.stdin.as_deref(), Some("build x"));
+        let a = act_in(&["ask", "--file", "-", "--id", "my-plan"], Some("build x")).expect("ask id");
+        assert_eq!(a.argv, ["/bin/efk", "ask", "--file", "-", "--id", "my-plan", "--dir", dir]);
+        // `a:b` passes Rust's id check; Go rejects it with USAGE.
+        assert!(act_in(&["ask", "--file", "-", "--id", "a:b"], Some("x")).is_ok());
+        for bad in [
+            &["ask", "--file", "-", "--id", "-x"][..],
+            &["ask", "--file", "-", "--id", "a b"],
+            &["ask", "--file", "-", "--quote", "y"],
+            &["ask", "--file", "-", "--via", "app"],
+            &["ask", "--file", "-", "--dir", "/tmp"],
+            &["ask", "free text"],
+            &["ask", "--file", "/etc/passwd"],
+            &["ask"],
+            &["ask", "--file", "-", "--file", "-"],
+        ] {
+            let e = act_in(bad, Some("x")).expect_err("rejected");
+            assert_eq!(e.code, "ACTION_REJECTED", "{bad:?}");
+        }
+        assert_eq!(act_in(&["ask", "--file", "-"], None).expect_err("no stdin").code, "ACTION_REJECTED");
+        assert!(act_in(&["ask", "--file", "-"], Some(&"a".repeat(MAX_ROUTINE_BYTES))).is_ok());
+        assert_eq!(act_in(&["ask", "--file", "-"], Some(&"a".repeat(MAX_ROUTINE_BYTES + 1))).expect_err("big").code, "ACTION_REJECTED");
+        let spec = ACTIONS.iter().find(|a| a.words == ["ask"]).expect("spec");
+        assert!(!spec.approval);
     }
 
     #[test]
