@@ -298,3 +298,30 @@ func TestFirstAttemptNoBaseSync(t *testing.T) { // AC-6
 		t.Fatal(e.logs.String())
 	}
 }
+
+// A commit pushed to the task's PR branch (e.g. a human conflict fix) is merged into the reused
+// worktree before the base sync, so the retry builds on it instead of the stale local branch.
+func TestRetrySyncPullsPushedTaskBranch(t *testing.T) {
+	e := syncSetup(t)
+	e.commitOwn(t, "own.txt")
+	gitIn(t, e.ws, "push", "-q", "origin", "efk/r.a")
+	pushed := e.advance(t, "efk/r.a", "fix.txt")
+	if err := e.produce(t); err != nil {
+		t.Fatal(err)
+	}
+	if !e.isAncestor(t, pushed) || e.ran != 1 || e.count("branch_synced") != 1 {
+		t.Fatalf("ancestor=%v ran=%d logs=%s", e.isAncestor(t, pushed), e.ran, e.logs)
+	}
+}
+
+// No remote task branch (first PR not yet pushed): nothing to pull, no error, no log.
+func TestRetrySyncNoRemoteTaskBranch(t *testing.T) {
+	e := syncSetup(t)
+	before := e.head(t)
+	if err := e.produce(t); err != nil {
+		t.Fatal(err)
+	}
+	if e.head(t) != before || e.count("branch_synced") != 0 || e.ran != 1 {
+		t.Fatalf("head moved or logged: %s", e.logs)
+	}
+}
