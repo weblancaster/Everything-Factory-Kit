@@ -9,6 +9,7 @@ import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { cn } from "@/lib/utils";
+import { planIdOf } from "@/actions";
 import { KIND_META, decisionKind, decisions, firstRun, needsYouCount, planChipFor, planLabel, releaseView, rowActionsFor, stageHint, type DecisionKind, type RowAction } from "@/inbox";
 import { STAGE_IDS, type Overview, type OverviewError, type OverviewItem } from "@/overview";
 import { boardHashFor } from "@/routes";
@@ -130,7 +131,7 @@ function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAct
           const k = decisionKind(it)!;
           const I = KIND_ICON[k];
           const when = ago(it.since, data.generated_at);
-          const sub = k === "plan-blocked" ? `Review blocked · ${it.blockers ?? 0} blockers` : it.id;
+          const sub = k === "plan-blocked" ? `${planIdOf(it.id)} · ${it.blockers ?? 0} blockers` : k === "plan" ? planIdOf(it.id) : it.id;
           const pid = planChipFor(it);
           return (
             <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected || it.id === open} className="px-2" title={it.title || it.id}

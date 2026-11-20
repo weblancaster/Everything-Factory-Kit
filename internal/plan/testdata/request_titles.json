@@ -1,0 +1,57 @@
+[
+ {
+  "name": "short sentence",
+  "in": "Add a dark mode toggle. It should persist.",
+  "want": "Add a dark mode toggle"
+ },
+ {
+  "name": "question",
+  "in": "Can we cache the board? It is slow",
+  "want": "Can we cache the board?"
+ },
+ {
+  "name": "exclamation",
+  "in": "Fix the crash! Now",
+  "want": "Fix the crash!"
+ },
+ {
+  "name": "newline",
+  "in": "  Readable titles for plans\nmore detail here",
+  "want": "Readable titles for plans"
+ },
+ {
+  "name": "no punctuation",
+  "in": "make the inbox show readable titles",
+  "want": "make the inbox show readable titles"
+ },
+ {
+  "name": "long cut at word",
+  "in": "After I send a new request to start a plan the inbox shows a slug instead of a readable title. Fix it.",
+  "want": "After I send a new request to start a plan the inbox shows…"
+ },
+ {
+  "name": "no word boundary",
+  "in": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "want": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+ },
+ {
+  "name": "cjk",
+  "in": "読みやすいタイトルを表示する。詳細",
+  "want": "読みやすいタイトルを表示する。詳細"
+ },
+ {
+  "name": "emoji kept",
+  "in": "Ship it 🚀. Then rest",
+  "want": "Ship it 🚀"
+ },
+ {
+  "name": "version dot kept",
+  "in": "Upgrade to v1.2 now",
+  "want": "Upgrade to v1.2 now"
+ },
+ {
+  "name": "empty",
+  "in": "   \n ",
+  "want": ""
+ }
+]

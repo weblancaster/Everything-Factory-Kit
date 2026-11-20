@@ -4,7 +4,7 @@ import { Button } from "@/components/ds/Button";
 import { SlideOver } from "@/components/shell/SlideOver";
 import { runAction, type ActionError } from "@/actions";
 import type { ShellControls } from "@/components/shell/AppShell";
-import { MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
+import { requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
 import { boardHashFor, healthHash } from "@/routes";
 import { cn } from "@/lib/utils";
 import { UpdateEfkButton } from "@/efkUpdate";
@@ -85,7 +85,7 @@ export function NewRequestView(p: NewRequestViewProps) {
       )}
       {done && (
         <Note tone="ok" title="Sent">
-          <span>{`The planner is working on ${phase.planId}. Its draft plan appears in your Inbox for approval.`}</span>
+          <span>{`The planner is working on “${requestTitle(p.text) || phase.planId}” (${phase.planId}). Its draft plan appears in your Inbox for approval.`}</span>
         </Note>
       )}
       {done && daemonDown && (

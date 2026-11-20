@@ -103,9 +103,10 @@ func Ask(reg *effect.Registry) VerbFunc {
 		}
 		desc := "Plan this request: " + req + "\n\n" +
 			"Do not change code. Write the plan to plan.md in your artifacts dir (one `## <id>: <title>` heading per task, " +
-			"its description below; first line `id: " + target + "`), and list \"plan.md\" in result.json artifacts. " +
+			"its description below; first line `id: " + target + "`, then a line `# <short title>` naming the plan in a few words), " +
+			"and list \"plan.md\" in result.json artifacts. " +
 			"A human approves the plan before any of its tasks run."
-		p := plan.Plan{ID: "ask-" + target, Tasks: []plan.Task{{ID: "plan", Role: role, Description: desc}}}
+		p := plan.Plan{ID: "ask-" + target, Title: plan.RequestTitle(req), Tasks: []plan.Task{{ID: "plan", Role: role, Description: desc}}}
 		b, _ := json.Marshal(p)
 		return e.addPlanAs(p.ID+".yaml", b, out, false, true)
 	}

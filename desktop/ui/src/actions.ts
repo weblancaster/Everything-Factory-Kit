@@ -49,7 +49,9 @@ export function actionKind(it: ItemRef): ActionKind | "improve" | null {
 }
 
 const strip = (id: string, prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : id);
-const planId = (id: string) => strip(strip(id, "plan-blocked:"), "plan:");
+/** Plan id of a `plan:` / `plan-blocked:` decision id (other ids unchanged). */
+export const planIdOf = (id: string) => strip(strip(id, "plan-blocked:"), "plan:");
+const planId = planIdOf;
 
 export function normalizeError(err: unknown): ActionError {
   const e = (err ?? {}) as Record<string, unknown>;

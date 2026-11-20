@@ -465,7 +465,22 @@ func Build(in Input) Overview {
 
 	b := in.Board
 	f := replay(b.HeadSeq, in.Events, ends)
+	planTitle := func(id string) string { // the plan's `# Title`, else id
+		if in.PlanTitle != nil {
+			if t := strings.TrimSpace(in.PlanTitle(id)); t != "" {
+				return trimTitle(t, id)
+			}
+		}
+		return id
+	}
 	title := func(id string) string {
+		// A planning task (e.g. ask-<x>.plan) shows its plan's title (the request title), not
+		// "Plan this request: …".
+		if t := b.Tasks[id]; t != nil && t.Stage == stagePlan && t.PlanID != "" {
+			if pt := planTitle(t.PlanID); pt != t.PlanID {
+				return pt
+			}
+		}
 		if in.Title == nil {
 			return id
 		}
@@ -485,10 +500,10 @@ func Build(in Input) Overview {
 		at, has := lookup(f.planAdded, id)
 		switch p.Status {
 		case "draft", "reviewed":
-			st["planning"].add(Item{ID: id, Kind: "plan", Title: id, Status: p.Status}, at, has, false)
+			st["planning"].add(Item{ID: id, Kind: "plan", Title: planTitle(id), Status: p.Status}, at, has, false)
 		case "rejected":
 			if rt, ok := lookup(f.planRejected, id); ok && inWindow(rt) {
-				st["cancelled"].add(Item{ID: id, Kind: "plan", Title: id, Status: p.Status}, rt, true, false)
+				st["cancelled"].add(Item{ID: id, Kind: "plan", Title: planTitle(id), Status: p.Status}, rt, true, false)
 			}
 		}
 	}
@@ -555,7 +570,7 @@ func Build(in Input) Overview {
 		switch kind {
 		case "plan", "plan-blocked":
 			pid := strings.TrimPrefix(strings.TrimPrefix(p.ID, "plan-blocked:"), "plan:")
-			it.Title = pid
+			it.Title = planTitle(pid)
 			if pl := b.Plans[pid]; pl != nil {
 				it.Status = pl.Status
 			}

@@ -274,6 +274,40 @@ func Slug(s string) string {
 	return s
 }
 
+// RequestTitleRunes caps RequestTitle, including the trailing "…".
+const RequestTitleRunes = 60
+
+// RequestTitle is a short readable title for a request: its first sentence (up to the first
+// ". ", "? ", "! " or newline; a trailing "." is dropped), at most RequestTitleRunes runes, cut at
+// a word boundary with "…" when longer. Blank input gives "". desktop/ui/src/request.ts mirrors it.
+func RequestTitle(req string) string {
+	s := strings.TrimSpace(req)
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		s = s[:i]
+	}
+	for i := 0; i+1 < len(s); i++ {
+		if (s[i] == '.' || s[i] == '?' || s[i] == '!') && (s[i+1] == ' ' || s[i+1] == '\t') {
+			s = s[:i+1]
+			break
+		}
+	}
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "."))
+	r := []rune(s)
+	if len(r) <= RequestTitleRunes {
+		return s
+	}
+	cut := r[:RequestTitleRunes-1]
+	if r[RequestTitleRunes-1] != ' ' {
+		for i := len(cut) - 1; i > 0; i-- {
+			if cut[i] == ' ' {
+				cut = cut[:i]
+				break
+			}
+		}
+	}
+	return strings.TrimRight(string(cut), " ") + "…"
+}
+
 // Find returns task id of p.
 func (p Plan) Find(id string) (Task, bool) {
 	for _, t := range p.Tasks {

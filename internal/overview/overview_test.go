@@ -601,3 +601,41 @@ func TestAutonomyPlansImportPaths(t *testing.T) {
 		t.Fatalf("import paths: %s", got)
 	}
 }
+
+// B2 + B3: plan rows and planning tasks show the plan's `# Title`; without one they show the id.
+func TestPlanTitles(t *testing.T) {
+	f := newFx(t)
+	f.emit(ago(5*time.Hour), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}})
+	f.emit(ago(4*time.Hour), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "bare"}})
+	f.emit(ago(3*time.Hour), "plan_reviewed", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}, ReviewVerdict: "BLOCK"})
+	f.emit(ago(2*time.Hour), "task_queued", eventlog.TaskRef{TaskID: "ask-x.plan", PlanID: "ask-x", Stage: "PLAN", Role: "planner"})
+	f.emit(ago(time.Hour), "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "ask-x.plan"}})
+	titles := map[string]string{"x": "Readable titles…", "ask-x": "Make plan titles readable"}
+	o := Build(Input{Board: f.b, Events: f.evs, Now: now,
+		Pending:   []Pending{{ID: "plan-blocked:x", What: "w", Blockers: 1}, {ID: "plan:x", What: "w"}, {ID: "plan:bare", What: "w"}},
+		Title:     func(id string) string { return "Plan this request: make plan titles readable" },
+		PlanTitle: func(id string) string { return titles[id] }, PR: func(string) *int { return nil }})
+	got := map[string]string{}
+	for _, b := range append(append([]Bucket{}, o.Stages...), o.OffPath...) {
+		for _, it := range b.Items {
+			got[b.ID+"/"+it.ID] = it.Title
+		}
+	}
+	want := map[string]string{
+		"planning/x": "Readable titles…", "planning/bare": "bare",
+		"needs_you/plan-blocked:x": "Readable titles…", "needs_you/plan:x": "Readable titles…", "needs_you/plan:bare": "bare",
+		"needs_you/ask-x.plan": "Make plan titles readable",
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: %q want %q (all %v)", k, got[k], w, got)
+		}
+	}
+	// nil PlanTitle (old callers) keeps ids
+	o = Build(Input{Board: f.b, Events: f.evs, Now: now, Pending: []Pending{{ID: "plan:x", What: "w"}}})
+	for _, it := range stage(o, "planning").Items {
+		if it.Title != it.ID {
+			t.Errorf("nil PlanTitle: %+v", it)
+		}
+	}
+}
