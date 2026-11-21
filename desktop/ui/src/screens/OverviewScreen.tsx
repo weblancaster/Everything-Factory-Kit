@@ -23,6 +23,7 @@ import type { PlanShow, TaskShow } from "@/actions";
 import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, usePlanShow, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
 import { ApprovalDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
+import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
 import { FactoriesView } from "./Factories";
 import { LiveRoutines, RoutinesView } from "./Routines";
 import { ConfigView, LiveConfig } from "./Config";
@@ -153,6 +154,9 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const sc = useShellControls(ctx);
   const controls = mergeControls(q.data, sc.controls);
   const inner = useMemo<ActionsCtx>(() => ({ ...ctx, onDone: async () => { await Promise.all([refetch(), sc.refetch()]); } }), [ctx, refetch, sc.refetch]);
+  const awaitingPostAsk = useAwaitingPostAsk(route.id);
+  // The first successful fetch after an ask consumes the flag, whatever it contains.
+  useEffect(() => { if (awaitingPostAsk && q.data) postAskFlags.clear(route.id); }, [awaitingPostAsk, q.data, route.id]);
   const inbox = useInboxState(route.id, q.data);
   const { details, reload } = useDecisionDetails(inner, route.kind === "inbox" ? inbox.item : null);
   const { actions, dialogs } = useDecisionActions(inner, route.kind === "inbox" ? inbox.item : null, details, reload);
@@ -183,7 +187,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   if (route.kind === "settings") return shell("settings", <LiveConfig ctx={inner} />);
   if (route.kind === "board") {
     const nav = <FactoryNav route={route} rows={rows} />;
-    return shell("pipeline", <BoardView nav={nav} actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} />);
+    return shell("pipeline", <BoardView nav={nav} actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} />);
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,

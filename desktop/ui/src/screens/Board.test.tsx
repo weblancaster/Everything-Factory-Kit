@@ -103,3 +103,12 @@ test("error and loading states unchanged with chips", () => {
   expect(html(<BoardView loading stages={[]} onStages={() => {}} />)).toContain('aria-busy="true"');
   expect(text(html(<BoardView stages={[]} error={{ code: "E_X", message: "m" } as never} />))).toContain("Couldn't read the factory. E_X");
 });
+
+test("planning bucket lists a planner task by its readable request title (not empty)", () => {
+  const it = { id: "ask-billing.plan", kind: "task", title: "Add CSV export to billing", status: "queued", since: null, plan_id: "ask-billing" };
+  const d: Overview = { ...FULL, stages: FULL.stages.map((s) => (s.id === "planning" ? { ...s, count: 1, task_count: 1, items: [it] } : s)) };
+  const t = text(html(<BoardView data={d} stages={["planning"]} />));
+  expect(t).toContain("Add CSV export to billing");
+  expect(t).toContain("Waiting for planner");
+  expect(t).not.toContain("Nothing in this stage");
+});
