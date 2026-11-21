@@ -19,6 +19,14 @@ type TaskRef struct {
 	DependsOn []string `json:"depends_on,omitempty"`
 }
 
+// AutoApproveData is task_auto_approve_set: a human turns per-task agent self-approval on or off.
+// Ceiling is reversible | irreversible | financial ("" = reversible).
+type AutoApproveData struct {
+	TaskRef
+	Enabled bool   `json:"enabled"`
+	Ceiling string `json:"ceiling,omitempty"`
+}
+
 type EffectData struct {
 	TaskRef
 	EffectID     string          `json:"effect_id,omitempty"`

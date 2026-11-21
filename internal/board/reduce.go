@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
 
@@ -55,6 +56,12 @@ func apply(b *Board, e eventlog.Event) error {
 			return err
 		}
 		return applyTask(b, e, d)
+	case "task_auto_approve_set":
+		var d eventlog.AutoApproveData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		return applyAutoApprove(b, e, d)
 	case "run_usage":
 		var d eventlog.UsageData
 		if err := decode(e, &d); err != nil {
@@ -281,6 +288,34 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		}
 		t.LastError, t.LastMessage = "", ""
 	}
+	return nil
+}
+
+// applyAutoApprove records the per-task auto-approve flag. Human actors only; a released or
+// cancelled task is closed to changes (reading its flag stays allowed).
+func applyAutoApprove(b *Board, e eventlog.Event, d eventlog.AutoApproveData) error {
+	if e.Actor.Kind != "human" {
+		return efkerr.New("AUTO_APPROVE_HUMAN_ONLY", fmt.Sprintf("task_auto_approve_set from %s actor %q", e.Actor.Kind, e.Actor.ID))
+	}
+	if d.TaskID == "" {
+		return fmt.Errorf("missing task_id")
+	}
+	t := b.Tasks[d.TaskID]
+	if t == nil {
+		return fmt.Errorf("unknown task %s", d.TaskID)
+	}
+	if t.Status == StatusReleased || t.Status == StatusCancelled {
+		return efkerr.New("TASK_CLOSED", fmt.Sprintf("task %s is %s", d.TaskID, t.Status))
+	}
+	if _, ok := CeilingRank(d.Ceiling); !ok {
+		return fmt.Errorf("unknown auto-approve ceiling %q", d.Ceiling)
+	}
+	ceiling := d.Ceiling
+	if ceiling == "" {
+		ceiling = CeilingReversible
+	}
+	t.AutoApprove = AutoApprove{Enabled: d.Enabled, Ceiling: ceiling, SetBy: e.Actor.ID, SetAt: e.TS}
+	t.AutoApproveSeq++
 	return nil
 }
 

@@ -4,6 +4,7 @@ package board
 import (
 	"maps"
 	"slices"
+	"time"
 )
 
 const (
@@ -82,6 +83,38 @@ type Task struct {
 	ReleasedBase string `json:"released_base,omitempty"`
 	// Merge is the merge evidence recorded on the latest verified_pass (nil = none recorded).
 	Merge *MergeEvidence `json:"merge,omitempty"`
+	// AutoApprove is the human-set per-task self-approval switch (zero value = off).
+	AutoApprove AutoApprove `json:"auto_approve,omitempty"`
+	// AutoApproveSeq counts task_auto_approve_set events for this task; confirm tokens bind to it.
+	AutoApproveSeq uint64 `json:"auto_approve_seq,omitempty"`
+}
+
+// Auto-approve ceilings, ordered reversible < irreversible < financial.
+const (
+	CeilingReversible   = "reversible"
+	CeilingIrreversible = "irreversible"
+	CeilingFinancial    = "financial"
+)
+
+// CeilingRank orders ceilings; ok is false for an unknown name. "" is reversible.
+func CeilingRank(c string) (rank int, ok bool) {
+	switch c {
+	case "", CeilingReversible:
+		return 0, true
+	case CeilingIrreversible:
+		return 1, true
+	case CeilingFinancial:
+		return 2, true
+	}
+	return 0, false
+}
+
+// AutoApprove is a task's auto-approve flag. SetBy is the human actor id; SetAt the event time.
+type AutoApprove struct {
+	Enabled bool      `json:"enabled"`
+	Ceiling string    `json:"ceiling,omitempty"`
+	SetBy   string    `json:"set_by,omitempty"`
+	SetAt   time.Time `json:"set_at,omitzero"`
 }
 
 // MergeEvidence is the result of the read-only merge check run at gate pass.
