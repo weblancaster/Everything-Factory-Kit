@@ -1654,6 +1654,23 @@ mod tests {
     }
 
     #[test]
+    fn config_set_accepts_the_exact_argv_the_ui_emits() {
+        // Mirrors `setArgv` in desktop/ui/src/config.ts; keep the two in sync.
+        let sha = "a".repeat(64);
+        for dry in [false, true] {
+            let mut ui = vec!["config", "set", "--expect-sha", &sha];
+            if dry {
+                ui.push("--dry-run");
+            }
+            ui.extend(["--", "limits.max_workers", "6", "name", "x"]);
+            assert!(act(&ui).is_ok(), "UI argv rejected (dry_run={dry}): {ui:?}");
+            // Same pairs without `--` are rejected (the original bug).
+            ui.retain(|a| *a != "--");
+            assert!(act(&ui).is_err(), "pairs without -- must be rejected (dry_run={dry})");
+        }
+    }
+
+    #[test]
     fn config_set_rejects_config_and_set_flags() {
         let sha = "a".repeat(64);
         for bad in [

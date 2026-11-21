@@ -99,7 +99,7 @@ test("AC11 legacy efk: read-only values, notice, no edit controls", async () => 
 
 test("argv: set pairs carry the load sha; raw uses stdin; only changed keys are sent", () => {
   const sha = SCHEMA.file_sha256;
-  expect(setArgv(sha, { "limits.max_workers": "6" }, true)).toEqual(["config", "set", "--expect-sha", sha, "--dry-run", "limits.max_workers", "6"]);
+  expect(setArgv(sha, { "limits.max_workers": "6" }, true)).toEqual(["config", "set", "--expect-sha", sha, "--dry-run", "--", "limits.max_workers", "6"]);
   expect(setYamlArgv(sha, false)).toEqual(["config", "set", "--yaml", "-", "--expect-sha", sha]);
   expect(changedEdits(SCHEMA.keys, SOURCES, { "limits.max_workers": "4", name: "x" })).toEqual({ name: "x" });
 });

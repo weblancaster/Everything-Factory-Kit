@@ -41,10 +41,15 @@ export const schemaArgv = (): string[] => ["config", "schema"];
 export const sourcesArgv = (): string[] => ["config", "show", "--sources"];
 export const checkArgv = (): string[] => ["config", "check"];
 
-/** `config set` pairs; Rust inserts `--` before them so a value can never be read as a flag. */
+/**
+ * `config set` pairs after a literal `--`: the Tauri allowlist (`build_action`) only splits key/value
+ * pairs off after it. Contract pinned by `config_set_accepts_the_exact_argv_the_ui_emits` in
+ * desktop/src-tauri/src/lib.rs; change both together.
+ */
 export function setArgv(sha: string, edits: Record<string, string>, dryRun: boolean): string[] {
   const out = ["config", "set", "--expect-sha", sha];
   if (dryRun) out.push("--dry-run");
+  out.push("--");
   for (const [k, v] of Object.entries(edits)) out.push(k, v);
   return out;
 }
