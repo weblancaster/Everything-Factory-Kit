@@ -217,34 +217,10 @@ export function InboxView(p: InboxViewProps) {
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {first && <GetStartedPane controls={p.controls} onDaemon={p.onDaemon} />}
       {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} /> : null) : <AllClear />}
-      {!first && <InFlightPane data={data} onOpenPlan={p.onOpenPlan} />}
       <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} onOpenPlan={p.onOpenPlan} />
     </>
   );
 }
-
-/** Nothing needs you: what is building and verifying right now, plus the queue size. */
-export function InFlightPane({ data, onOpenPlan }: { data: Overview; onOpenPlan?: (planId: string) => void }) {
-  const items = data.stages.filter((s) => s.id === "building" || s.id === "verifying").flatMap((s) => s.items);
-  const queued = data.stages.find((s) => s.id === "queued")?.count ?? 0;
-  return (
-    <Panel title="In flight" subtitle={`${fmtCount(queued)} queued`}>
-      {items.length === 0 ? <p className="m-0 text-label text-ink-2">Nothing is building or verifying.</p> : (
-        <ul className="m-0 flex flex-col p-0">
-          {items.map((it) => {
-            const pid = planChipFor(it);
-            return (
-              <ListRow key={it.id} title={it.title || it.id} subtitle={it.id} media={<StatusIcon status="running" label={recentLabel(it.status)} />}
-                trailing={pid ? <PlanChip planId={pid} label={planLabel(data, pid)} onOpen={(id) => onOpenPlan?.(id)} /> : undefined} />
-            );
-          })}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
-const recentLabel = (status: string) => (status === "submitted" ? "Verifying" : "Building");
 
 /** First run: the steps that get a new factory working. */
 export function GetStartedPane({ controls, onDaemon }: { controls: ShellControls; onDaemon?: () => void }) {

@@ -157,18 +157,15 @@ test("AC-12: decision renders in the 480px SlideOver with Esc hint (no column)",
 import { InboxDecision } from "./Inbox";
 import type { ShellControls } from "@/components/shell/AppShell";
 const aside = (data: typeof FULL, _decision: null, controls: ShellControls = p.controls) => html(<InboxView {...p} controls={controls} data={data} />);
-test("AC-11: In flight and Get started are main-column panels; no decision open = no panel (AC-2)", () => {
+test("AC-11: Get started is a main-column panel, no In flight panel; no decision open = no panel (AC-2)", () => {
   expect(html(<InboxDecision data={FULL} now={now} decision={null} details={{ kind: "item" }} actions={acts} onClose={() => {}} />)).toBe("");
   expect(html(<InboxDecision data={FULL} now={now} decision={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} onClose={() => {}} />)).toContain("data-slideover");
   const full = html(<InboxView {...p} data={FULL} />);
   expect(full).not.toContain("data-slideover");
   expect(full).not.toContain("<aside");
-  expect(full).toContain('<section aria-label="In flight"');
-  expect(full.indexOf('aria-label="Needs you"')).toBeLessThan(full.indexOf('aria-label="In flight"'));
+  expect(full).not.toContain('aria-label="In flight"');
   const clear = aside(CLEAR, null);
-  expect(clear).toContain(">In flight<");
-  for (const s of ["building", "verifying"]) for (const i of CLEAR.stages.find((x) => x.id === s)!.items) expect(clear).toContain(i.title);
-  expect(clear).toContain(`${CLEAR.stages.find((s) => s.id === "queued")!.count} queued`);
+  expect(clear).not.toContain('aria-label="In flight"');
   expect(clear).not.toContain("Factory registered");
   const empty = aside(EMPTY, null, { daemon: "not_installed", killswitch: false });
   expect(empty).toContain('<section aria-label="Get this factory running"');
@@ -178,6 +175,14 @@ test("AC-11: In flight and Get started are main-column panels; no decision open 
   expect(empty).not.toContain('aria-label="In flight"');
   expect(empty).not.toContain("New plan");
   expect(aside(EMPTY, null, { daemon: "running", killswitch: false })).not.toContain("Install daemon");
+});
+
+test("Needs you is followed directly by Latest activity (no section between)", () => {
+  const full = html(<InboxView {...p} data={FULL} />);
+  const labels = [...full.matchAll(/<section aria-label="([^"]+)"/g)].map((m) => m[1]);
+  const i = labels.indexOf("Needs you");
+  expect(i).toBeGreaterThanOrEqual(0);
+  expect(labels[i + 1]).toBe("Latest activity");
 });
 
 import { ActivityView } from "./Activity";
@@ -359,8 +364,6 @@ test("AC-15: plan chips: task + effect rows with plan_id get one chip with the p
     expect(r).toContain("EFK self-improvement");
   }
   expect(rowOf(out, "plan:billing")).not.toContain("data-plan-chip");
-  const inflight = out.match(/aria-label="In flight"[\s\S]*?<\/section>/)![0];
-  expect(inflight).toContain("data-plan-chip");
   const legacy = html(<InboxView {...p} data={LEGACY} />);
   // old efk: no plan_id on inbox items → no row chips (recent[] already carried plan_id, so feed chips are real)
   expect(needs(legacy)).not.toContain("data-plan-chip");
