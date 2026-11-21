@@ -81,7 +81,7 @@ function Banners({ controls, onTurnOffKillswitch, onDaemon }: Pick<InboxViewProp
     <>
       {controls.killswitch === true && (
         <Banner tone="bad" icon={Power} title="Killswitch is on" body="Irreversible and financial effects are denied. Building and verifying continue."
-          action={<Button size="sm" variant="danger" onClick={onTurnOffKillswitch}>Turn off…</Button>} />
+          action={<Button size="sm" variant="destructive" onClick={onTurnOffKillswitch}>Turn off…</Button>} />
       )}
       {down && (
         <Banner tone="warn" icon={Server} title={controls.daemon === "stopped" ? "Daemon is not running" : "Daemon is not installed"}
@@ -117,7 +117,7 @@ function RowButtons({ item, kind, busy, onOpen, onRowAction }: { item: OverviewI
   return (
     <>
       {rowActionsFor(kind).map((a) => (
-        <Button key={a.act} size="sm" variant={a.act === "unblock" ? "secondary" : "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id)}
+        <Button key={a.act} size="sm" variant={a.variant ?? "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id)}
           onClick={() => (a.act === "open" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
           {a.label}
         </Button>

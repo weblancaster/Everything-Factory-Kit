@@ -145,7 +145,7 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   ) : item && dialog === "revise" ? (
     <ReviseDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "cancel" ? (
-    <ConfirmDialog title={`Cancel ${cancelTarget(item).id}?`} confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(cancelTarget(item).id, cancelTarget(item).status))} onClose={() => setDialog(null)} />
+    <ConfirmDialog title={`Cancel ${cancelTarget(item).id}?`} tone="destructive" confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(cancelTarget(item).id, cancelTarget(item).status))} onClose={() => setDialog(null)} />
   ) : null;
   return { actions, dialogs };
 }
@@ -236,7 +236,7 @@ export function useRowActions(ctx: ActionsCtx) {
     else if (act === "killswitch") setDialog({ kind: "killswitch", item });
   }, [runner, cancelRunner]);
   const dialogs = dialog?.kind === "cancel" ? (
-    <ConfirmDialog title={`Cancel ${dialog.item.id}?`} confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(dialog.item.id, dialog.item.status))} onClose={() => setDialog(null)} />
+    <ConfirmDialog title={`Cancel ${dialog.item.id}?`} tone="destructive" confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(dialog.item.id, dialog.item.status))} onClose={() => setDialog(null)} />
   ) : dialog?.kind === "killswitch" ? (
     <ApprovalDialog ctx={ctx} item={{ id: dialog.item.id, kind: dialog.item.kind, title: dialog.item.title }} onClose={() => setDialog(null)} />
   ) : null;
