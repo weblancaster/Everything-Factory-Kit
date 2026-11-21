@@ -481,7 +481,7 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		if _, err := tx.Emit("verified_pass", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}}); err != nil {
 			return err
 		}
-		if rv.Verdict != "PASS" || pl.Origin == "planner" {
+		if rv.Verdict != "PASS" || (pl.Origin == "planner" && pl.RequestGrant == nil) {
 			return nil
 		}
 		p, err := LoadPlan(tx.Board, e.blobs(), t.PlanID)
@@ -492,7 +492,7 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 			return err
 		}
 		ref.Tier = p.Tier
-		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: reviewedSHA, ApprovedVia: "plan_review"}); err != nil {
+		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: reviewedSHA, ApprovedVia: "plan_review", Autonomous: grantAutonomous(pl)}); err != nil {
 			return err
 		}
 		approved = true
@@ -506,6 +506,9 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 				return efkerr.New("PLAN_EXISTS", "task "+tid+" already exists")
 			}
 			if _, err := tx.Emit("task_queued", planTaskRef(p, pt, r.Stage)); err != nil {
+				return err
+			}
+			if err := grantTask(tx, pl, tid); err != nil {
 				return err
 			}
 			ids = append(ids, tid)

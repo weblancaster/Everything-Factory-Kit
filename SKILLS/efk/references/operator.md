@@ -93,3 +93,11 @@ efk kit add <id>
 
 ## Plan review gate
 A role with `stage: PLAN_REVIEW` (`efk init` writes `plan_reviewer`) gates `efk plan add`: the plan stays a draft and `<plan>.plan-review` runs. PASS approves it and queues its tasks; BLOCK leaves it in `efk pending` with `review_verdict` and `blockers` for the human to fix, reject, or approve. To fix, edit the same plan file and `efk plan add` it again under the same id: before the first task, answer every blocker with `- <blocker id>: FIX|CONTEST <note>` (missing or unknown ids fail PLAN_RESPONSES_INCOMPLETE). That records `plan_revised` (revision 2, 3, ...), keeps the old review as `prior_review`, and runs the review again with the responses and previous blockers in its capsule; any old approval token stops working. Approved or rejected plans still need a new id. Plans from `efk ask` are reviewed too but still need the human's `efk plan approve`. `efk task add` and `efk ask` are never gated. Remove the role to turn the gate off.
+
+Autonomous request (the human grants it once at ask time; plan review PASS then approves the plan and every task self-approves up to the ceiling; BLOCK still waits; `self_approve: false` kinds always need the human; needs a PLAN_REVIEW role, else AUTONOMY_NEEDS_REVIEW; the planner must keep plan id `<id>`, else PLAN_ID_MISMATCH):
+
+```
+efk ask "<request>" --autonomous [--up-to reversible|irreversible|financial] [--id <id>]   # preview: what, token, self_approve_applied, kinds_forced_false
+efk ask "<request>" --autonomous --up-to <c> --confirm <token>                            # human only; stale text/id/ceiling/config -> APPROVAL_STALE
+efk ask --autonomous --probe                                                              # applied self-approval levels, no token
+```

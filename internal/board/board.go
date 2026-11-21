@@ -40,6 +40,19 @@ type Plan struct {
 	Revision int `json:"revision,omitempty"`
 	// PriorReview is the review of the previous revision; its blockers are what the current text answers.
 	PriorReview *PlanReview `json:"prior_review,omitempty"`
+	// RequestGrant is the human's ask-time autonomy grant (efk ask --autonomous): on review PASS
+	// the plan approves itself and its tasks auto-approve effects up to Ceiling.
+	RequestGrant *RequestGrant `json:"request_grant,omitempty"`
+}
+
+// RequestGrant is a recorded ask-time autonomy grant. From is the ask-<id> plan it came from
+// ("" on that plan itself).
+type RequestGrant struct {
+	Ceiling        string `json:"ceiling"`
+	ApprovalSHA256 string `json:"approval_sha256,omitempty"`
+	ApprovedVia    string `json:"approved_via,omitempty"`
+	GrantedBy      string `json:"granted_by,omitempty"`
+	From           string `json:"from,omitempty"`
 }
 
 // PlanReview is the recorded outcome of a plan review (plan_reviewed).

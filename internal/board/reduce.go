@@ -412,6 +412,13 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 		if p != nil && p.Status == "approved" && !imported(b, e) {
 			return fmt.Errorf("plan %s already approved", id)
 		}
+		if d.Grant != nil {
+			g, err := acceptGrant(b, e, id, d)
+			if err != nil {
+				return err
+			}
+			np.RequestGrant = g
+		}
 		b.Plans[id] = np
 		return nil
 	}
@@ -449,9 +456,44 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 			p.Status = "rejected"
 		}
 	case "plan_autonomy_revoked":
-		p.Autonomous = false
+		p.Autonomous, p.RequestGrant = false, nil
 	}
 	return nil
+}
+
+// acceptGrant validates a plan_added grant. Only two shapes are accepted, never from an import:
+// a human records it on an ask-<id> plan with an approval proof, or a planner ingest copies it
+// from the planner task's own ask-<id> plan to plan <id> (the copy is taken from the board, not
+// the payload).
+func acceptGrant(b *Board, e eventlog.Event, id string, d eventlog.PlanData) (*RequestGrant, error) {
+	bad := func(msg string) (*RequestGrant, error) {
+		return nil, efkerr.New("GRANT_INVALID", fmt.Sprintf("plan %s: %s", id, msg))
+	}
+	if imported(b, e) || e.Actor.Kind != "human" {
+		return bad(fmt.Sprintf("grant from %s actor %q", e.Actor.Kind, e.Actor.ID))
+	}
+	if tid, ok := strings.CutPrefix(d.Reason, "planner:"); ok {
+		t := b.Tasks[tid]
+		if t == nil || !strings.HasPrefix(t.PlanID, "ask-") || b.Plans[t.PlanID] == nil || b.Plans[t.PlanID].RequestGrant == nil {
+			return bad("no granted ask plan behind planner task " + tid)
+		}
+		if strings.TrimPrefix(t.PlanID, "ask-") != id {
+			return bad("produced plan id does not match " + t.PlanID)
+		}
+		g := *b.Plans[t.PlanID].RequestGrant
+		g.From = t.PlanID
+		return &g, nil
+	}
+	if !strings.HasPrefix(id, "ask-") || d.Reason != "" {
+		return bad("a grant is recorded only on an ask- plan")
+	}
+	if _, ok := CeilingRank(d.Grant.Ceiling); !ok || d.Grant.Ceiling == "" {
+		return bad(fmt.Sprintf("unknown ceiling %q", d.Grant.Ceiling))
+	}
+	if d.Grant.ApprovedVia == "" || d.Grant.ApprovedVia == "self" || d.Grant.Confirm == "" || d.Grant.ApprovalSHA256 == "" {
+		return bad("grant has no human approval proof")
+	}
+	return &RequestGrant{Ceiling: d.Grant.Ceiling, ApprovalSHA256: d.Grant.ApprovalSHA256, ApprovedVia: d.Grant.ApprovedVia, GrantedBy: e.Actor.ID}, nil
 }
 
 func applyCandidate(b *Board, typ string, d eventlog.CandidateData) error {
