@@ -84,8 +84,8 @@ func Overview(reg *effect.Registry) VerbFunc {
 			return err
 		}
 		var pend []overview.Pending
-		for _, it := range pendingItems(b, file, applied) { // selfApprovedItems need no human: left out
-			pend = append(pend, overview.Pending{ID: it.ID, What: it.What, Blockers: it.Blockers})
+		for _, it := range withLogLines(pendingItems(b, file, applied), e.dir) { // selfApprovedItems need no human: left out
+			pend = append(pend, overview.Pending{ID: it.ID, What: it.What, Blockers: it.Blockers, ErrorCode: it.ErrorCode, TaskID: it.TaskID, LogLine: it.LogLine})
 		}
 		var dm overview.Daemon
 		if sp, serr := serviceFor(e.dir, repoRoot(e.dir)); serr == nil {

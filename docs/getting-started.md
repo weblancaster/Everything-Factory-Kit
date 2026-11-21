@@ -35,7 +35,7 @@ What each daemon tick does for a task:
 1. **queued** → `git worktree add .worktrees/<task> -b efk/<task>`, then `efk next --task <task>`
    runs the engineer's harness there with a capsule (task text, where to write `result.json`).
 2. The worker commits and writes `result.json` (`{"summary": "...", "branch": "efk/<task>"}`). No
-   result → the task is **blocked** (`NO_RESULT`); `efk unblock <task>` after fixing.
+   result → the task is retried once automatically, then **blocked** (`NO_RESULT`); `efk unblock <task>` after fixing.
 3. **submitted** → `efk verify` runs `gates.commands` in the worktree.
 4. **verified (fail)** → `efk requeue` (up to `retries`); **verified (pass)** → `efk release`:
    `gh.pr_create` pushes the branch and opens the PR; `git.merge_pr` merges when its tier allows

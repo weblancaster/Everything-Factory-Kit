@@ -31,6 +31,8 @@ type Pending struct {
 	ID       string // plan:<id>, effect:<id>, improve:<id>, config, killswitch, task:<id>
 	What     string
 	Blockers int // review blocker_count (plan-blocked only)
+	// ErrorCode, TaskID and LogLine describe a stuck review (review-stuck:<plan> only).
+	ErrorCode, TaskID, LogLine string
 }
 
 // Daemon is the installed state of the daemon service for the factory's repo.
@@ -64,6 +66,11 @@ type Item struct {
 	PlanID string `json:"plan_id,omitempty"`
 	// Blockers is the review blocker count (plan-blocked items only).
 	Blockers int `json:"blockers,omitempty"`
+	// ErrorCode, TaskID and LogLine are set on a plan-stuck item: the blocked review task, its
+	// error code and the first line of its worker.log.
+	ErrorCode string `json:"error_code,omitempty"`
+	TaskID    string `json:"task_id,omitempty"`
+	LogLine   string `json:"log_line,omitempty"`
 	// Evidence is the release checklist (passed-stage tasks only; null elsewhere).
 	Evidence *Evidence `json:"evidence"`
 }
@@ -257,6 +264,9 @@ func mergeInFlight(b board.Board, taskID string) bool {
 	}
 	return false
 }
+
+// reviewSuffix is the plan review task id suffix (<plan>.plan-review).
+const reviewSuffix = "plan-review"
 
 func isPlanner(t *board.Task) bool { return t.Stage == stagePlanReview || t.Stage == stagePlan }
 
@@ -464,6 +474,8 @@ func pendingKind(id string) string {
 		return "plan"
 	case strings.HasPrefix(id, "plan-blocked:"):
 		return "plan-blocked"
+	case strings.HasPrefix(id, "review-stuck:"):
+		return "plan-stuck"
 	case strings.HasPrefix(id, "effect:"):
 		return "effect"
 	case strings.HasPrefix(id, "improve:"):
@@ -531,7 +543,11 @@ func Build(in Input) Overview {
 		at, has := lookup(f.planAdded, id)
 		switch p.Status {
 		case "draft", "reviewed":
-			st["planning"].add(Item{ID: id, Kind: "plan", Title: planTitle(id), Status: p.Status}, at, has, false)
+			status := p.Status
+			if rt := b.Tasks[id+"."+reviewSuffix]; rt != nil && rt.Stage == stagePlanReview && rt.Status == board.StatusBlocked {
+				status = "review_stuck"
+			}
+			st["planning"].add(Item{ID: id, Kind: "plan", Title: planTitle(id), Status: status}, at, has, false)
 		case "rejected":
 			if rt, ok := lookup(f.planRejected, id); ok && inWindow(rt) {
 				st["cancelled"].add(Item{ID: id, Kind: "plan", Title: planTitle(id), Status: p.Status}, rt, true, false)
@@ -615,6 +631,15 @@ func Build(in Input) Overview {
 				it.Status = "revising"
 			}
 			at, has = lookup(f.planReviewed, pid)
+		case "plan-stuck":
+			pid := strings.TrimPrefix(p.ID, "review-stuck:")
+			it.Title, it.Status, it.ErrorCode, it.TaskID, it.LogLine, it.PlanID = planTitle(pid), p.ErrorCode, p.ErrorCode, p.TaskID, p.LogLine, pid
+			if it.Status == "" {
+				it.Status = "review_stuck"
+			}
+			if t := b.Tasks[p.TaskID]; t != nil {
+				at, has = lookup(f.changed, p.TaskID)
+			}
 		case "improve":
 			cid := strings.TrimPrefix(p.ID, "improve:")
 			if at, has = lookup(f.candEval, cid); !has {

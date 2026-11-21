@@ -442,7 +442,7 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		return stale()
 	}
 	reviewedSHA := pl0.PlanSHA256
-	raw, found, relocated := locateReview(filepath.Clean(e.dir), t.RunID)
+	raw, found, relocated := locateReview(filepath.Clean(e.dir), t.RunID, t.TaskID)
 	if found == "" {
 		return failPlan(e, t, "PLAN_REVIEW_MISSING", "the plan reviewer wrote no review.json in its artifacts dir"+reviewStrays(filepath.Clean(e.dir), t.RunID))
 	}
@@ -529,18 +529,26 @@ func ingestReview(e *cfgEnv, t *board.Task) (map[string]any, error) {
 }
 
 // reviewDirs are where a run's review.json is looked for, canonical first: the artifacts dir, then
-// the two places reviewers misplace it (same run only).
-func reviewDirs(dir, runID string) []string {
-	return []string{filepath.Join(dir, "artifacts", runID), filepath.Join(dir, "runs", runID, "artifacts"), filepath.Join(dir, "runs", runID)}
+// the places reviewers misplace it (same run only), relative to the factory dir.
+func reviewDirs(runID, taskID string) []string {
+	ds := []string{"artifacts/" + runID, "runs/" + runID + "/artifacts", "runs/" + runID}
+	if taskID != "" {
+		ds = append(ds, "runs/"+runID+"/artifacts/"+taskID)
+	}
+	return ds
 }
 
-// locateReview reads the first review.json found in reviewDirs; relocated is true when it was not
-// at the canonical path. found is "" when there is none. Other file names are never accepted.
-func locateReview(dir, runID string) (raw []byte, found string, relocated bool) {
-	for i, d := range reviewDirs(dir, runID) {
-		p := filepath.Join(d, "review.json")
-		if b, err := os.ReadFile(p); err == nil {
-			return b, p, i > 0
+// locateReview reads the first review.json found in reviewDirs, confined (no symlinked file or
+// dir, regular, <= maxRescuedReview); relocated is true when it was not at the canonical path.
+// found is "" when there is none. Other file names are never accepted.
+func locateReview(dir, runID string, taskID ...string) (raw []byte, found string, relocated bool) {
+	tid := ""
+	if len(taskID) > 0 {
+		tid = taskID[0]
+	}
+	for i, d := range reviewDirs(runID, tid) {
+		if b, err := readConfined(dir, d+"/review.json", maxRescuedReview); err == nil {
+			return b, filepath.Join(dir, filepath.FromSlash(d), "review.json"), i > 0
 		}
 	}
 	return nil, "", false
@@ -551,7 +559,8 @@ func locateReview(dir, runID string) (raw []byte, found string, relocated bool) 
 func reviewStrays(dir, runID string) string {
 	own := map[string]bool{"result.json": true, "capsule.md": true}
 	var found []string
-	for _, d := range reviewDirs(dir, runID) {
+	for _, rd := range reviewDirs(runID, "") {
+		d := filepath.Join(dir, filepath.FromSlash(rd))
 		ents, _ := os.ReadDir(d)
 		for _, en := range ents {
 			n := en.Name()

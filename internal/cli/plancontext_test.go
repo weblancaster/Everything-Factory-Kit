@@ -68,7 +68,7 @@ func TestSettleSynthesizesResultForReview(t *testing.T) { // AC-5
 func TestSettleReviewWithoutAnyFileBlocks(t *testing.T) { // AC-6
 	reviewerSetup(t, "", "exit 0")
 	addGated(t, "g1")
-	daemonTicks(t, 1)
+	daemonTicks(t, 2) // the first NO_RESULT is retried automatically once
 	if rt := boardOf(t).Tasks["g1.plan-review"]; rt.Status != board.StatusBlocked || rt.LastError != "NO_RESULT" {
 		t.Fatalf("%+v", rt)
 	}

@@ -6,7 +6,7 @@ L1| Review plan p.
 
 ## Workspace
 
-Work only in /tmp/ws.
+Work (read code, run commands) in /tmp/ws. Write the files under Deliver at these exact absolute paths, even though they are outside the workspace; the result path is also $EFK_RESULT_PATH and the review path $EFK_REVIEW_PATH.
 
 ## Deliver
 

@@ -25,7 +25,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
-// Result is what a worker writes to $EFK_RUN_DIR/result.json before `efk submit`.
+// Result is what a worker writes to $EFK_RESULT_PATH ($EFK_RUN_DIR/result.json) before `efk submit`.
 type Result struct {
 	Summary string `json:"summary"`
 	// Title is the optional conventional-commit PR title (<type>(<scope>): <desc>, <= 72 chars).
