@@ -96,10 +96,13 @@ func TaskAdd(reg *effect.Registry) VerbFunc {
 		if len(args) > 0 && args[0] == "show" {
 			return taskShow(args[1:], out, errw)
 		}
+		if len(args) > 0 && args[0] == "auto-approve" {
+			return taskAutoApprove(args[1:], out, errw)
+		}
 		if len(args) > 0 && args[0] == "log" {
 			return taskLog(args[1:], out, errw)
 		}
-		usage := efkerr.New("USAGE", "efk task add <task_id> \"<description>\" [--role R] [--dir D] | show <task_id> | log <task_id> [--run R]")
+		usage := efkerr.New("USAGE", "efk task add <task_id> \"<description>\" [--role R] [--dir D] | show <task_id> | log <task_id> [--run R] | auto-approve <task_id> on|off")
 		if len(args) < 3 || args[0] != "add" {
 			return usage
 		}

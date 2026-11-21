@@ -25,6 +25,7 @@ type AutoApproveData struct {
 	TaskRef
 	Enabled bool   `json:"enabled"`
 	Ceiling string `json:"ceiling,omitempty"`
+	Approval
 }
 
 type EffectData struct {

@@ -85,6 +85,8 @@ type Task struct {
 	Merge *MergeEvidence `json:"merge,omitempty"`
 	// AutoApprove is the human-set per-task self-approval switch (zero value = off).
 	AutoApprove AutoApprove `json:"auto_approve,omitempty"`
+	// AutoApproveCeiling mirrors AutoApprove.Ceiling for `efk board`; omitted when off.
+	AutoApproveCeiling string `json:"auto_approve_ceiling,omitempty"`
 	// AutoApproveSeq counts task_auto_approve_set events for this task; confirm tokens bind to it.
 	AutoApproveSeq uint64 `json:"auto_approve_seq,omitempty"`
 }
