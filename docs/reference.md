@@ -185,6 +185,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `PR_AMBIGUOUS` | More than one open PR has this task's branch as head; close the duplicates on GitHub, then run efk release again. |
 | `PR_HEAD_NOT_EFK` | EFK only pushes and opens PRs for efk/ branches; have the worker commit on its efk/<task> branch and efk requeue <task>. |
 | `PR_CLOSED` | Reopen the PR and efk unblock <task>, or efk cancel <task>. |
+| `BASE_CONFLICT_UNRESOLVED` | Verify refused: the task HEAD conflicts with origin/<base>, or is the same commit that already parked PR_CONFLICT. Merge origin/<base> into the task branch and resolve the conflicts (never rebase or force-push), commit, then resubmit. |
 | `PR_CONFLICT` | Rebase/redo the branch (then efk unblock <task>), or efk cancel <task> and re-add it. |
 | `PR_SUPERSEDED` | the change is already on base; efk cancel <task> and close the PR |
 | `PR_MERGED_OUTSIDE` | The PR was merged outside EFK; efk cancel <task> (re-add it if more work is needed). |

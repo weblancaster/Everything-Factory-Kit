@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -68,8 +69,17 @@ func TestVerifyMergeEvidenceRealGit(t *testing.T) {
 		commitAll(t)
 		gitT(t, "push", "-q", "origin", "main")
 		gitT(t, "checkout", "-q", "efk/t1")
-		d := verifyBranch(t)
-		if d.MergeClean == nil || *d.MergeClean || !reflect.DeepEqual(d.ChangedFiles, []string{"base.txt"}) {
+		// An unresolved base conflict never reaches the gates (BASE_CONFLICT_UNRESOLVED).
+		seedClaim(t, "tok-1")
+		writeResult(t, "r1", `{"summary":"s","branch":"efk/t1"}`)
+		if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+			t.Fatal(e)
+		}
+		unsetEnv(t, "EFK_WORKER_TOKEN")
+		if c, _, e := run(t, nil, "verify", "t1"); c == 0 || !strings.Contains(e, "BASE_CONFLICT_UNRESOLVED") || !strings.Contains(e, "base.txt") {
+			t.Fatalf("%d %s", c, e)
+		}
+		if d := lastData(t, "verified_fail"); d.ErrorCode != "BASE_CONFLICT_UNRESOLVED" {
 			t.Fatalf("%+v", d)
 		}
 	})

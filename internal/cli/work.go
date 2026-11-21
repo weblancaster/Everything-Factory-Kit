@@ -259,13 +259,21 @@ func Verify(reg *effect.Registry) VerbFunc {
 				}
 			}
 		}
-		spec := gate.Spec{Commands: eff.Gates.Commands, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
-			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
 		ref := eventlog.TaskRef{TaskID: id, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
 		emit := func(typ string, d eventlog.RunData) error {
 			d.TaskRef = ref
 			return recordVerdict(ctx, s, actor(ctx, s), t, typ, d)
 		}
+		if msg, err := e.unresolvedBase(ctx, b, eff, t, ws, head); err != nil {
+			return err
+		} else if msg != "" {
+			if err := emit("verified_fail", eventlog.RunData{TaskRef: ref, GateStatus: "fail", ErrorCode: "BASE_CONFLICT_UNRESOLVED", Message: msg, MaxAttempts: eff.Retries.MaxAttempts}); err != nil {
+				return err
+			}
+			return efkerr.New("BASE_CONFLICT_UNRESOLVED", msg)
+		}
+		spec := gate.Spec{Commands: eff.Gates.Commands, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
+			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
 		if eff.Gates.Cache == "on" {
 			if fp := gateFingerprint(ctx, ws, eff.Gates.Fingerprint); fp != "" {
 				tree := gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
@@ -577,4 +585,29 @@ func (e *cfgEnv) mergeEvidence(ctx context.Context, reg *effect.Registry, b boar
 	sort.Strings(files)
 	d.MergeBase, d.MergeClean, d.ChangedFiles = base, &clean, files
 	d.MergeCheckedAt = time.Now().UTC().Format(time.RFC3339)
+}
+
+// unresolvedBase is why verify must refuse HEAD before running gates, or "": HEAD is the very
+// commit release already parked as PR_CONFLICT for this lineage, or origin/<base> is not merged
+// and merging it conflicts. A clean lag passes (release merges it as today). A failed fetch
+// fails closed (FETCH_FAILED). Tasks with no resolvable base (no sdlc config) are not checked.
+func (e *cfgEnv) unresolvedBase(ctx context.Context, b board.Board, eff *config.Config, t *board.Task, ws, head string) (string, error) {
+	if t.Stage != "" && t.Stage != "PRODUCE" {
+		return "", nil
+	}
+	base := taskBaseBranch(b, eff, t)
+	if base == "" {
+		return "", nil
+	}
+	if e.parkedConflictSHAs(ctx, b, t)[head] {
+		return fmt.Sprintf("no new commit since the last PR_CONFLICT: HEAD %s already conflicted with %s; merge origin/%s into the task branch and resolve the conflicts", short(head), base, base), nil
+	}
+	paths, conflicted, err := baseConflict(ctx, ws, base)
+	if err != nil {
+		return "", err
+	}
+	if conflicted {
+		return fmt.Sprintf("HEAD %s conflicts with origin/%s on %s; merge origin/%s into the task branch and resolve the conflicts", short(head), base, strings.Join(paths, ", "), base), nil
+	}
+	return "", nil
 }
