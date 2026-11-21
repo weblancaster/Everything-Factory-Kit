@@ -329,15 +329,7 @@ func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 	if len(deps) > 0 {
 		res["dependencies"] = deps
 	}
-	if r := b.Plans[id].Review; r != nil {
-		res["review"] = r
-		if bl := priorBlockers(e.blobs(), r); len(bl) > 0 {
-			res["blockers"] = bl
-		}
-		if ns := planNotes(e.blobs(), r); len(ns) > 0 {
-			res["notes"] = ns
-		}
-	}
+	addFindings(res, e.blobs(), b.Plans[id])
 	if rev := b.Plans[id].Revision; rev > 0 {
 		res["revision"] = rev
 	}
@@ -371,5 +363,63 @@ func taskPlan(b board.Board, blobs eventlog.Blobs, t *board.Task) map[string]any
 	if pl.Review != nil {
 		res["review"] = pl.Review
 	}
+	addFindings(res, blobs, pl)
 	return res
+}
+
+// splitFindings reads review r's findings blob once and splits it by severity. ok is false when
+// the review has findings (blocker_count+note_count > 0) that cannot be read or decoded.
+func splitFindings(blobs eventlog.Blobs, r *board.PlanReview) (blockers, notes []ReviewFinding, ok bool) {
+	if r.BlockerCount+r.NoteCount == 0 {
+		return nil, nil, true
+	}
+	if r.FindingsSHA256 == "" {
+		return nil, nil, false
+	}
+	raw, err := blobs.Get(r.FindingsSHA256)
+	if err != nil {
+		return nil, nil, false
+	}
+	var fs []ReviewFinding
+	if json.Unmarshal(raw, &fs) != nil {
+		return nil, nil, false
+	}
+	for _, f := range fs {
+		if f.Severity == "blocker" {
+			blockers = append(blockers, f)
+		} else {
+			notes = append(notes, f)
+		}
+	}
+	return blockers, notes, true
+}
+
+// addFindings adds the reviewer findings of plan pl to res (additive fields): blockers/notes of the
+// current review; in the re-review state (no review, prior set) prior_review, prior_blockers and
+// prior_notes; findings_unavailable when the review in use has findings that cannot be read.
+func addFindings(res map[string]any, blobs eventlog.Blobs, pl *board.Plan) {
+	if pl == nil {
+		return
+	}
+	r, pre := pl.Review, ""
+	if r == nil && pl.PriorReview != nil {
+		r, pre = pl.PriorReview, "prior_"
+		res["prior_review"] = r
+	} else if r != nil {
+		res["review"] = r
+	}
+	if r == nil {
+		return
+	}
+	bl, ns, ok := splitFindings(blobs, r)
+	if !ok {
+		res["findings_unavailable"] = true
+		return
+	}
+	if len(bl) > 0 {
+		res[pre+"blockers"] = bl
+	}
+	if len(ns) > 0 {
+		res[pre+"notes"] = ns
+	}
 }
