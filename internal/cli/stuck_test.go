@@ -76,6 +76,8 @@ func TestSettleRecoversMisplacedResult(t *testing.T) {
 	}
 }
 
+// Regression guard: on main nothing is ever rescued, so these pass there too; they pin that the
+// rescue added by this fix never follows symlinks or reads oversize/non-regular files.
 func TestSettleRefusesUnsafeMisplacedResult(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "secret.json")
 	_ = os.WriteFile(secret, []byte(`{"summary":"CANARY"}`), 0o600)
@@ -109,6 +111,7 @@ func TestSettleRefusesUnsafeMisplacedResult(t *testing.T) {
 	}
 }
 
+// Regression guard (passes on main by design): the rescue must never overwrite a canonical result.
 func TestSettleCanonicalResultWins(t *testing.T) {
 	daemonSetup(t, "AUTO")
 	setWorker(t, `echo done > out.txt && git add out.txt && git -c user.name=w -c user.email=w@w -c commit.gpgsign=false commit -qm work && mkdir -p {run_dir}/artifacts && echo '{"summary":"stray"}' > {run_dir}/artifacts/result.json && echo '{"summary":"canon"}' > {run_dir}/result.json`)
@@ -291,6 +294,7 @@ func TestReviewStuckItemsStatuses(t *testing.T) {
 	}
 }
 
+// firstLogLine is new in this fix; on main this test does not compile.
 func TestFirstLogLine(t *testing.T) {
 	fd := t.TempDir()
 	rd := filepath.Join(fd, "runs", "r1")
