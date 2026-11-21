@@ -118,13 +118,13 @@ test("task: last error, attempt, Unblock + Cancel (AC-15)", () => {
   expect(out).toContain("Cancel task");
   expect(pane("task", { kind: "task", load: { status: "loading" } })).toContain("Loading task");
 });
-test("effect and killswitch primaries are danger (I-4)", () => {
+test("effect and killswitch primaries are destructive (I-4)", () => {
   const e = pane("effect", { kind: "item" });
   expect(e).toContain(">Effect<");
-  expect(primary(e)).toContain("bg-bad-ink");
+  expect(primary(e)).toContain('data-variant="destructive"');
   expect(primary(e)).toContain("Approve");
   const k = pane("killswitch", { kind: "item" });
-  expect(primary(k)).toContain("bg-bad-ink");
+  expect(primary(k)).toContain('data-variant="destructive"');
   expect(primary(k)).toContain("Turn off");
 });
 test("config: ConfigDiff + Apply gated on changes", () => {

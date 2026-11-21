@@ -34,7 +34,7 @@ export type DecisionActions = {
 
 const Loading = () => <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
 
-type Spec = { evidence: ReactNode; primary?: { label: string; danger?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string };
+type Spec = { evidence: ReactNode; primary?: { label: string; destructive?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string };
 
 function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionActions, onOpenPlan: (id: string) => void): Spec | null {
   const reload = actions.onReload ?? (() => undefined);
@@ -82,13 +82,13 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
         primary: { label: "Unblock" }, secondary: "Cancel task",
       };
     case "effect":
-      return { evidence: <ItemSheetBody item={item} />, primary: { label: "Approve", danger: true } };
+      return { evidence: <ItemSheetBody item={item} />, primary: { label: "Approve", destructive: true } };
     case "config": {
       const b = details.kind === "config" ? details.binding : ({ status: "loading" } as Binding);
       return { evidence: <BindingDetails b={b} onReload={reload} />, primary: { label: "Apply", disabled: !canApproveDecision(b) } };
     }
     case "killswitch":
-      return { evidence: <p className="m-0 text-label text-ink">The killswitch is on. Irreversible and financial effects are denied.</p>, primary: { label: "Turn off", danger: true } };
+      return { evidence: <p className="m-0 text-label text-ink">The killswitch is on. Irreversible and financial effects are denied.</p>, primary: { label: "Turn off", destructive: true } };
     case "improve":
       return { evidence: <code className="break-all text-caption text-ink">{improveCommand(item)}</code>, note: "Promote it from a terminal; the app has no promote action." };
     default:
@@ -150,7 +150,7 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
     <>
       <div className="flex gap-2">
         {s.primary && (
-          <Button primaryAction variant={s.primary.danger ? "danger" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
+          <Button primaryAction variant={s.primary.destructive ? "destructive" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
             {s.primary.label}
           </Button>
         )}

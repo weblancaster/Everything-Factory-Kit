@@ -8,9 +8,9 @@ test("rendered entry count === GALLERY.length (B-AC5), ids unique", () => {
   expect(out.match(/data-gallery-entry=/g)?.length).toBe(GALLERY.length);
   expect(new Set(GALLERY.map((e) => e.id)).size).toBe(GALLERY.length);
 });
-test("Button covers 4 variants × 2 sizes × 3 states = 24 (B-AC4)", () => {
+test("Button covers 5 variants × 2 sizes × 3 states = 30 (B-AC4)", () => {
   const b = GALLERY.filter((e) => e.component === "Button");
-  expect(b.length).toBe(24);
+  expect(b.length).toBe(30);
   expect(new Set(b.map((e) => e.state))).toEqual(new Set(["default", "disabled", "loading"]));
 });
 test("every primitive appears; states cover overflow/empty/error/loading/disabled", () => {

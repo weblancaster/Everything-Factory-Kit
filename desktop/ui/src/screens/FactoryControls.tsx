@@ -65,7 +65,7 @@ function ReasonDialog({ ctx, onClose }: { ctx: ActionsCtx; onClose: () => void }
       {s.status === "error" && <ErrorLine error={s.error as ActionError} />}
       <div className="flex justify-end gap-2">
         <Button size="sm" onClick={onClose}>No</Button>
-        <Button size="sm" variant="danger" disabled={invalid !== null} loading={s.status === "pending"} onClick={() => void r.run(killswitchOnArgv(reason))}>Turn on</Button>
+        <Button size="sm" variant="destructive" disabled={invalid !== null} loading={s.status === "pending"} onClick={() => void r.run(killswitchOnArgv(reason))}>Turn on</Button>
       </div>
     </Modal>
   );

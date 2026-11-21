@@ -231,7 +231,7 @@ export function ConfirmDialog({ title, confirmLabel, run, state, onClose }: { ti
       {state.status === "error" && <ErrorLine error={state.error} />}
       <div className="flex justify-end gap-2">
         <Button size="sm" onClick={onClose}>No</Button>
-        <Button size="sm" variant="danger" loading={state.status === "pending"} onClick={run}>{confirmLabel}</Button>
+        <Button size="sm" variant="destructive" loading={state.status === "pending"} onClick={run}>{confirmLabel}</Button>
       </div>
     </Modal>
   );
