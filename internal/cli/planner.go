@@ -106,13 +106,18 @@ func Ask(reg *effect.Registry) VerbFunc {
 		desc := "Plan this request: " + req + "\n\n" +
 			"Do not change code. Write the plan to plan.md in your artifacts dir (one `## <id>: <title>` heading per task, " +
 			"its description below; first line `id: " + target + "`, then a line `# <short title>` naming the plan in a few words), " +
-			"and list \"plan.md\" in result.json artifacts. " +
+			"and list \"plan.md\" in result.json artifacts. " + plannerDepsRule +
 			"A human approves the plan before any of its tasks run."
 		p := plan.Plan{ID: "ask-" + target, Title: plan.RequestTitle(req), Tasks: []plan.Task{{ID: "plan", Role: role, Description: desc}}}
 		b, _ := json.Marshal(p)
 		return e.addPlanAs(p.ID+".yaml", b, out, false, true)
 	}
 }
+
+// plannerDepsRule teaches the planner the one way a dependency is expressed.
+const plannerDepsRule = "Put a task's dependencies on a `depends_on: a, b` line directly under its `## <id>: <title>` heading; " +
+	"prose such as \"depends on a\" is ignored by the engine and the plan is rejected. " +
+	"A task that touches files another task also changes must depend on it. "
 
 // MaxNoteChars caps `plan revise --note` (the app's reason limit).
 const MaxNoteChars = 500
@@ -232,7 +237,7 @@ func reviseDescription(p plan.Plan, blockers, notes []ReviewFinding, note string
 	sb.WriteString("---\nWrite the whole revised plan to plan.md in your artifacts dir and list \"plan.md\" in result.json artifacts. " +
 		"Keep the first line `id: " + p.ID + "` and its `# Title` line. Before the first task add one line `- <blocker id>: FIX|CONTEST <note>` " +
 		"for every blocker above (FIX: what changed; CONTEST: why the blocker is wrong). A missing or unknown answer fails the revision. " +
-		"Then one `## <id>: <title>` heading per task with its description. A human approves the plan only after the review passes.\n")
+		"Then one `## <id>: <title>` heading per task with its description. " + plannerDepsRule + "A human approves the plan only after the review passes.\n")
 	return sb.String()
 }
 
