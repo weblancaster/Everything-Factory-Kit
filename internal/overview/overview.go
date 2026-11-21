@@ -563,6 +563,17 @@ func Build(in Input) Overview {
 			st["needs_you"].add(it, at, has, true)
 			continue
 		}
+		if t.Stage == stagePlan && strings.HasPrefix(t.PlanID, "ask-") {
+			// Initial planner task: visible until its draft plan replaces it (verified_pass).
+			switch t.Status {
+			case board.StatusQueued, board.StatusClaimed, board.StatusSubmitted, board.StatusVerifiedFail:
+				st["planning"].add(it, at, has, true)
+				continue
+			case board.StatusBlocked:
+				st["blocked"].add(it, at, has, true)
+				continue
+			}
+		}
 		if isPlanner(t) {
 			continue
 		}
