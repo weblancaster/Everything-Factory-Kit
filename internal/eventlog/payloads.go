@@ -155,6 +155,8 @@ type Approval struct {
 	Actor               string `json:"actor,omitempty"`
 	Justification       string `json:"justification,omitempty"`
 	JustificationSHA256 string `json:"justification_sha256,omitempty"`
+	// SelfApproveReason says which rule allowed a self-approval: "config" | "task_override".
+	SelfApproveReason string `json:"self_approve_reason,omitempty"`
 }
 
 // ConfigData is the payload of config_applied / config_reloaded / config_reload_failed.
