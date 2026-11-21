@@ -2,11 +2,14 @@ package board
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
 
@@ -361,7 +364,7 @@ func TestLegacyMovesOnlyForImporter(t *testing.T) {
 		}
 	}
 	// live verified_pass -> blocked_human only with a PR park code
-	for _, c := range []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE"} {
+	for _, c := range []string{"PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERGED_OUTSIDE"} {
 		d := eventlog.RunData{TaskRef: task("t1")}
 		d.ErrorCode = c
 		nb, err := Reduce(boardWithTask(StatusVerifiedPass, 1), ev(5, "blocked_human", d))
@@ -461,7 +464,7 @@ func TestPlanReviewReduce(t *testing.T) {
 }
 
 func TestUnblockTargetAndCancelVerifiedPass(t *testing.T) {
-	for _, r := range []struct{ code, want string }{{"PR_CLOSED", StatusVerifiedPass}, {"PR_CONFLICT", StatusQueued}, {"PR_MERGED_OUTSIDE", StatusQueued}} {
+	for _, r := range []struct{ code, want string }{{"PR_CLOSED", StatusVerifiedPass}, {"PR_CONFLICT", StatusQueued}, {"PR_SUPERSEDED", StatusQueued}, {"PR_MERGED_OUTSIDE", StatusQueued}} {
 		b := boardWithTask(StatusVerifiedPass, 1)
 		b.Tasks["t1"].VerifiedSHA = "abc"
 		d := eventlog.RunData{TaskRef: task("t1")}
@@ -603,5 +606,161 @@ func TestRunDataOldDecoderIgnoresMergeFields(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"merge_clean":false`) {
 		t.Fatalf("merge_clean false must serialize: %s", raw)
+	}
+}
+
+func autoApproveEv(seq uint64, kind string, d eventlog.AutoApproveData) eventlog.Event {
+	e := ev(seq, "task_auto_approve_set", d)
+	e.Actor.Kind = kind
+	e.TS = time.Unix(1700000000+int64(seq), 0).UTC()
+	return e
+}
+
+func TestAutoApproveSetRoundTripAndSeq(t *testing.T) {
+	b := boardWithTask(StatusQueued, 0)
+	b, err := Reduce(b, autoApproveEv(1, "human", eventlog.AutoApproveData{TaskRef: task("t1"), Enabled: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := b.Tasks["t1"].AutoApprove
+	if !a.Enabled || a.Ceiling != CeilingReversible || a.SetBy != "u" || a.SetAt.IsZero() || b.Tasks["t1"].AutoApproveSeq != 1 {
+		t.Fatalf("got %+v seq %d", a, b.Tasks["t1"].AutoApproveSeq)
+	}
+	b, err = Reduce(b, autoApproveEv(2, "human", eventlog.AutoApproveData{TaskRef: task("t1"), Enabled: true, Ceiling: CeilingFinancial}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Tasks["t1"].AutoApprove.Ceiling != CeilingFinancial || b.Tasks["t1"].AutoApproveSeq != 2 {
+		t.Fatalf("got %+v", b.Tasks["t1"])
+	}
+	b, err = Reduce(b, autoApproveEv(3, "human", eventlog.AutoApproveData{TaskRef: task("t1")}))
+	if err != nil || b.Tasks["t1"].AutoApprove.Enabled || b.Tasks["t1"].AutoApproveSeq != 3 {
+		t.Fatalf("off: %v %+v", err, b.Tasks["t1"])
+	}
+	if _, err := Reduce(b, autoApproveEv(4, "human", eventlog.AutoApproveData{TaskRef: task("t1"), Ceiling: "bogus"})); err == nil {
+		t.Fatal("bogus ceiling accepted")
+	}
+}
+
+func TestAutoApproveRejectsNonHuman(t *testing.T) {
+	for _, kind := range []string{"agent", "system"} {
+		b := boardWithTask(StatusQueued, 0)
+		_, err := Reduce(b, autoApproveEv(1, kind, eventlog.AutoApproveData{TaskRef: task("t1"), Enabled: true}))
+		var ee *efkerr.Error
+		if !errors.As(err, &ee) || ee.Code != "AUTO_APPROVE_HUMAN_ONLY" || ee.Remediation == "" {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if b.Tasks["t1"].AutoApprove.Enabled || b.Tasks["t1"].AutoApproveSeq != 0 {
+			t.Fatal("board mutated")
+		}
+	}
+}
+
+func TestAutoApproveClosedTask(t *testing.T) {
+	for _, st := range []string{StatusReleased, StatusCancelled} {
+		b := boardWithTask(st, 1)
+		b.Tasks["t1"].AutoApprove = AutoApprove{Enabled: true, Ceiling: CeilingIrreversible}
+		_, err := Reduce(b, autoApproveEv(1, "human", eventlog.AutoApproveData{TaskRef: task("t1")}))
+		var ee *efkerr.Error
+		if !errors.As(err, &ee) || ee.Code != "TASK_CLOSED" || ee.Remediation == "" {
+			t.Fatalf("%s: %v", st, err)
+		}
+		// Reading a closed task's flag is allowed and unchanged.
+		if !b.Tasks["t1"].AutoApprove.Enabled {
+			t.Fatal("flag lost")
+		}
+	}
+}
+
+func TestAutoApproveSurvivesReplay(t *testing.T) {
+	events := []eventlog.Event{
+		ev(1, "task_queued", task("t1")),
+		autoApproveEv(2, "human", eventlog.AutoApproveData{TaskRef: task("t1"), Enabled: true, Ceiling: CeilingIrreversible}),
+		ev(3, "claimed", task("t1")),
+		ev(4, "submitted", task("t1")),
+		ev(5, "verified_pass", task("t1")),
+		ev(6, "effect_proposed", eventlog.EffectData{TaskRef: task("t1"), EffectID: "e1", Kind: "k"}),
+		ev(7, "effect_executed", eventlog.EffectData{TaskRef: task("t1"), EffectID: "e1"}),
+	}
+	b := New()
+	for _, e := range events {
+		var err error
+		if b, err = Reduce(b, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tk := b.Tasks["t1"]
+	if tk.Status != StatusReleased || !tk.AutoApprove.Enabled || tk.AutoApprove.Ceiling != CeilingIrreversible || tk.AutoApproveSeq != 1 {
+		t.Fatalf("%+v", tk)
+	}
+	raw, _ := json.Marshal(b)
+	var back Board
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back.Tasks["t1"].AutoApprove, tk.AutoApprove) {
+		t.Fatalf("json round trip: %+v vs %+v", back.Tasks["t1"].AutoApprove, tk.AutoApprove)
+	}
+}
+
+func grantEv(seq uint64, id, reason string, g *eventlog.RequestGrant, kind string) eventlog.Event {
+	e := ev(seq, "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}, PlanSHA256: "s", Reason: reason, Grant: g})
+	e.Actor.Kind = kind
+	return e
+}
+
+func goodGrant() *eventlog.RequestGrant {
+	return &eventlog.RequestGrant{Ceiling: "irreversible", ApprovalSHA256: "a", Approval: eventlog.Approval{ApprovedVia: "app", Confirm: "t"}}
+}
+
+func TestRequestGrantRecordedCopiedRevokedAndForgeryRefused(t *testing.T) {
+	b := New()
+	if err := Apply(&b, grantEv(1, "ask-x", "", goodGrant(), "human")); err != nil {
+		t.Fatal(err)
+	}
+	g := b.Plans["ask-x"].RequestGrant
+	if g == nil || g.Ceiling != "irreversible" || g.ApprovedVia != "app" || g.GrantedBy != "u" || g.From != "" {
+		t.Fatalf("%+v", g)
+	}
+	b.Tasks["ask-x.plan"] = &Task{TaskID: "ask-x.plan", PlanID: "ask-x", Status: StatusSubmitted}
+	// copy: payload grant is a marker; the copied value comes from the board.
+	if err := Apply(&b, grantEv(2, "x", "planner:ask-x.plan", &eventlog.RequestGrant{Ceiling: "financial"}, "human")); err != nil {
+		t.Fatal(err)
+	}
+	if c := b.Plans["x"].RequestGrant; c == nil || c.Ceiling != "irreversible" || c.From != "ask-x" {
+		t.Fatalf("%+v", c)
+	}
+	// revise keeps it
+	if err := Apply(&b, ev(3, "plan_revised", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}, PlanSHA256: "s2"})); err != nil {
+		t.Fatal(err)
+	}
+	if b.Plans["x"].RequestGrant == nil {
+		t.Fatal("revise dropped grant")
+	}
+	if err := Apply(&b, ev(4, "plan_approved", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}})); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(&b, ev(5, "plan_autonomy_revoked", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}})); err != nil {
+		t.Fatal(err)
+	}
+	if b.Plans["x"].RequestGrant != nil {
+		t.Fatal("revoke kept grant")
+	}
+	b.Tasks["ask-y.plan"] = &Task{TaskID: "ask-y.plan", PlanID: "ask-y"}
+	b.Tasks["ask-x.plan"].PlanID = "ask-x"
+	bad := []eventlog.Event{
+		grantEv(6, "ask-a", "", goodGrant(), "agent"),                                     // agent actor
+		grantEv(6, "plain", "", goodGrant(), "human"),                                     // not ask-
+		grantEv(6, "ask-b", "", &eventlog.RequestGrant{Ceiling: "irreversible"}, "human"), // no proof
+		grantEv(6, "ask-c", "", &eventlog.RequestGrant{Ceiling: "bogus", ApprovalSHA256: "a", Approval: eventlog.Approval{ApprovedVia: "app", Confirm: "t"}}, "human"),
+		grantEv(6, "y", "planner:ask-y.plan", goodGrant(), "human"),     // ask plan has no grant
+		grantEv(6, "other", "planner:ask-x.plan", goodGrant(), "human"), // id mismatch
+		grantEv(6, "ask-d", "", &eventlog.RequestGrant{Ceiling: "reversible", ApprovalSHA256: "a", Approval: eventlog.Approval{ApprovedVia: "self", Confirm: "t"}}, "human"),
+	}
+	for i, e := range bad {
+		var ee *efkerr.Error
+		if err := Apply(&b, e); !errors.As(err, &ee) || ee.Code != "GRANT_INVALID" {
+			t.Errorf("case %d: %v", i, err)
+		}
 	}
 }

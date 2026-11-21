@@ -62,7 +62,7 @@ export type InboxViewProps = {
 export const INBOX_ACTIVITY_ROWS = 12;
 
 const KIND_ICON: Record<DecisionKind, typeof Zap> = {
-  task: CircleAlert, plan: FileText, "plan-blocked": FileText, effect: Zap, config: Settings2, killswitch: Power, improve: Sparkles, release: Rocket,
+  task: CircleAlert, plan: FileText, "plan-blocked": FileText, "plan-stuck": CircleAlert, effect: Zap, config: Settings2, killswitch: Power, improve: Sparkles, release: Rocket,
 };
 
 function Banner({ tone, icon: I, title, body, action }: { tone: "bad" | "warn"; icon: typeof Zap; title: string; body: string; action: ReactNode }) {
@@ -84,7 +84,7 @@ function Banners({ controls, onTurnOffKillswitch, onDaemon }: Pick<InboxViewProp
     <>
       {controls.killswitch === true && (
         <Banner tone="bad" icon={Power} title="Killswitch is on" body="Irreversible and financial effects are denied. Building and verifying continue."
-          action={<Button size="sm" variant="danger" onClick={onTurnOffKillswitch}>Turn off…</Button>} />
+          action={<Button size="sm" variant="destructive" onClick={onTurnOffKillswitch}>Turn off…</Button>} />
       )}
       {down && (
         <Banner tone="warn" icon={Server} title={controls.daemon === "stopped" ? "Daemon is not running" : "Daemon is not installed"}
@@ -120,7 +120,7 @@ function RowButtons({ item, kind, busy, onOpen, onRowAction }: { item: OverviewI
   return (
     <>
       {rowActionsFor(kind).map((a) => (
-        <Button key={a.act} size="sm" variant={a.act === "unblock" || a.act === "release" ? "secondary" : "ghost"} disabled={busy}
+        <Button key={a.act} size="sm" variant={a.variant ?? "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id)}
           onClick={() => (a.act === "open" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
           {a.label}
         </Button>
@@ -139,7 +139,7 @@ function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAct
           const k = decisionKind(it)!;
           const I = KIND_ICON[k];
           const when = ago(it.since, data.generated_at);
-          const sub = k === "plan-blocked" ? `${planIdOf(it.id)} · ${it.status === "revising" ? "revising" : `${it.blockers ?? 0} blockers`}` : k === "plan" ? planIdOf(it.id) : k === "release" ? releaseTaskIdOf(it.id) : it.id;
+          const sub = k === "plan-blocked" ? `${planIdOf(it.id)} · ${it.status === "revising" ? "revising" : `${it.blockers ?? 0} blockers`}` : k === "plan" ? planIdOf(it.id) : k === "release" ? releaseTaskIdOf(it.id) : k === "plan-stuck" ? `${it.plan_id ?? it.id} · ${it.error_code ?? it.status}` : it.id;
           const pid = planChipFor(it);
           return (
             <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected || it.id === open} className="px-2" title={it.title || it.id}

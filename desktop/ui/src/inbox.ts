@@ -1,3 +1,4 @@
+import type { ButtonVariant } from "@/components/ds/Button";
 // Pure Inbox model. Every number is read from the overview payload; nothing is recounted (I-1).
 import type { BadgeTone } from "@/components/ds/Badge";
 import { actionKind, isRevisionTask } from "@/actions";
@@ -6,12 +7,13 @@ import type { ShellControls } from "@/components/shell/AppShell";
 import type { Overview, OverviewActivity, OverviewEvidence, OverviewItem, StageId } from "@/overview";
 import { ago } from "@/time";
 
-export type DecisionKind = "task" | "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "improve" | "release";
+export type DecisionKind = "task" | "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "improve" | "release";
 
 export const KIND_META: Record<DecisionKind, { label: string; tone: BadgeTone }> = {
   task: { label: "Blocked", tone: "bad" },
   plan: { label: "Approve plan", tone: "human" },
   "plan-blocked": { label: "Plan blocked", tone: "warn" },
+  "plan-stuck": { label: "Review stuck", tone: "bad" },
   effect: { label: "Effect", tone: "warn" },
   config: { label: "Config", tone: "accent" },
   killswitch: { label: "Killswitch", tone: "bad" },
@@ -251,21 +253,22 @@ export function inboxKey(
   return none;
 }
 
-const NO_CHIP = new Set(["plan", "plan-blocked", "killswitch", "config", "improve"]);
+const NO_CHIP = new Set(["plan", "plan-blocked", "plan-stuck", "killswitch", "config", "improve"]);
 /** The plan a row's chip opens: its `plan_id` (efk ≥ G1). Plan rows are the plan; factory-wide kinds have none. */
 export const planChipFor = (row: { kind: string; plan_id?: string }): string | null => (!row.plan_id || NO_CHIP.has(row.kind) ? null : row.plan_id);
 /** Chip text: the plan's `# Title` from `overview.plans`, else its id. */
 export const planLabel = (ov: Pick<Overview, "plans">, id: string): string => ov.plans?.[id]?.title || id;
 
-export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "release" | "open"; label: string };
+export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "release" | "open"; label: string; variant: ButtonVariant };
 /** Row buttons: no-input actions run inline; anything needing review opens the panel. */
 export function rowActionsFor(kind: string): RowAction[] {
   switch (kind) {
-    case "task": return [{ act: "unblock", label: "Unblock" }, { act: "cancel", label: "Cancel" }];
-    case "killswitch": return [{ act: "killswitch", label: "Turn off…" }];
-    case "release": return [{ act: "release", label: "Release" }, { act: "open", label: "Review…" }];
-    case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…" }];
-    case "improve": return [{ act: "open", label: "Details" }];
+    case "task": return [{ act: "unblock", label: "Unblock", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }];
+    case "killswitch": return [{ act: "killswitch", label: "Turn off…", variant: "destructive" }];
+    case "release": return [{ act: "release", label: "Release", variant: "secondary" }, { act: "open", label: "Review…", variant: "ghost" }];
+    case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…", variant: "ghost" }];
+    case "plan-stuck": return [{ act: "open", label: "Details…", variant: "ghost" }, { act: "unblock", label: "Retry", variant: "secondary" }];
+    case "improve": return [{ act: "open", label: "Details", variant: "ghost" }];
     default: return [];
   }
 }

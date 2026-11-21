@@ -100,3 +100,18 @@ test("AC-10: n opens only when not typing and no dialog is open", () => {
   expect(newRequestKey("n", { typing: false, dialogOpen: false, mod: true })).toBe(false);
   expect(newRequestKey("j", { typing: false, dialogOpen: false, mod: false })).toBe(false);
 });
+
+test("autonomy: option hidden unless offered; checkbox + ceiling; autonomous footer and success copy", () => {
+  expect(view({ text: "x" })).not.toContain("Run autonomously");
+  const off = view({ text: "x", autonomyOption: true });
+  expect(text(off)).toContain("Run autonomously");
+  expect(off).not.toContain("Autonomy ceiling");
+  const on = view({ text: "x", autonomyOption: true, autonomous: true, ceiling: "irreversible" });
+  expect(on).toContain('aria-label="Autonomy ceiling"');
+  expect(text(on)).toContain("It will run without approvals up to irreversible effects");
+  const conf = view({ text: "x", autonomyOption: true, autonomous: true, phase: { kind: "confirm", what: "run request x autonomously: agents will approve", token: "t" } });
+  expect(text(conf)).toContain("Confirm and send");
+  expect(text(conf)).toContain("agents will approve");
+  const ok = view({ text: "x", phase: { kind: "success", planId: "hello", autonomous: "financial" } });
+  expect(text(ok)).toContain("It will run without approvals up to financial");
+});

@@ -4,6 +4,7 @@ package board
 import (
 	"maps"
 	"slices"
+	"time"
 )
 
 const (
@@ -39,6 +40,19 @@ type Plan struct {
 	Revision int `json:"revision,omitempty"`
 	// PriorReview is the review of the previous revision; its blockers are what the current text answers.
 	PriorReview *PlanReview `json:"prior_review,omitempty"`
+	// RequestGrant is the human's ask-time autonomy grant (efk ask --autonomous): on review PASS
+	// the plan approves itself and its tasks auto-approve effects up to Ceiling.
+	RequestGrant *RequestGrant `json:"request_grant,omitempty"`
+}
+
+// RequestGrant is a recorded ask-time autonomy grant. From is the ask-<id> plan it came from
+// ("" on that plan itself).
+type RequestGrant struct {
+	Ceiling        string `json:"ceiling"`
+	ApprovalSHA256 string `json:"approval_sha256,omitempty"`
+	ApprovedVia    string `json:"approved_via,omitempty"`
+	GrantedBy      string `json:"granted_by,omitempty"`
+	From           string `json:"from,omitempty"`
 }
 
 // PlanReview is the recorded outcome of a plan review (plan_reviewed).
@@ -73,6 +87,9 @@ type Task struct {
 	LastError   string `json:"last_error,omitempty"`
 	// LastMessage is the human-readable detail of the last error_code (e.g. which PR conflicts).
 	LastMessage string `json:"last_message,omitempty"`
+	// NoResultCount counts NO_RESULT requeues/blocks since the task was last queued or unblocked;
+	// settle retries a NO_RESULT automatically only while it is 0.
+	NoResultCount int `json:"no_result_count,omitempty"`
 	// WorkerTokenSHA256 identifies the current run's worker credential (set on claimed).
 	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
 	// DependsOn lists full task ids (<plan>.<task>) that must be released before this task is claimed.
@@ -82,6 +99,40 @@ type Task struct {
 	ReleasedBase string `json:"released_base,omitempty"`
 	// Merge is the merge evidence recorded on the latest verified_pass (nil = none recorded).
 	Merge *MergeEvidence `json:"merge,omitempty"`
+	// AutoApprove is the human-set per-task self-approval switch (zero value = off).
+	AutoApprove AutoApprove `json:"auto_approve,omitempty"`
+	// AutoApproveCeiling mirrors AutoApprove.Ceiling for `efk board`; omitted when off.
+	AutoApproveCeiling string `json:"auto_approve_ceiling,omitempty"`
+	// AutoApproveSeq counts task_auto_approve_set events for this task; confirm tokens bind to it.
+	AutoApproveSeq uint64 `json:"auto_approve_seq,omitempty"`
+}
+
+// Auto-approve ceilings, ordered reversible < irreversible < financial.
+const (
+	CeilingReversible   = "reversible"
+	CeilingIrreversible = "irreversible"
+	CeilingFinancial    = "financial"
+)
+
+// CeilingRank orders ceilings; ok is false for an unknown name. "" is reversible.
+func CeilingRank(c string) (rank int, ok bool) {
+	switch c {
+	case "", CeilingReversible:
+		return 0, true
+	case CeilingIrreversible:
+		return 1, true
+	case CeilingFinancial:
+		return 2, true
+	}
+	return 0, false
+}
+
+// AutoApprove is a task's auto-approve flag. SetBy is the human actor id; SetAt the event time.
+type AutoApprove struct {
+	Enabled bool      `json:"enabled"`
+	Ceiling string    `json:"ceiling,omitempty"`
+	SetBy   string    `json:"set_by,omitempty"`
+	SetAt   time.Time `json:"set_at,omitzero"`
 }
 
 // MergeEvidence is the result of the read-only merge check run at gate pass.
@@ -108,6 +159,7 @@ type Effect struct {
 	ApprovedBy          string `json:"approved_by,omitempty"`
 	Justification       string `json:"justification,omitempty"`
 	JustificationSHA256 string `json:"justification_sha256,omitempty"`
+	SelfApproveReason   string `json:"self_approve_reason,omitempty"`
 }
 
 type Loop struct {

@@ -79,19 +79,21 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
     enabled: wantsBinding,
     retry: 0,
   });
+  const isTask = k === "task" || k === "release" || (k === "plan-stuck" && !!item?.task_id);
+  const taskId = k === "plan-stuck" ? item?.task_id ?? "" : k === "release" && item ? releaseTaskIdOf(item.id) : item?.id ?? "";
   const task = useQuery({
-    queryKey: ["task-show", ctx.factory, item?.id ?? ""],
-    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskShowArgv(k === "release" ? releaseTaskIdOf(item!.id) : item!.id) }) as Promise<TaskShow>,
-    enabled: k === "task" || k === "release",
+    queryKey: ["task-show", ctx.factory, taskId],
+    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskShowArgv(taskId) }) as Promise<TaskShow>,
+    enabled: isTask,
     retry: 0,
   });
   const [run, setRun] = useState<string | undefined>();
   useEffect(() => { setRun(undefined); }, [item?.id]);
   const runId = run ?? task.data?.runs.at(-1)?.run_id;
   const log = useQuery({
-    queryKey: ["task-log", ctx.factory, item?.id ?? "", runId ?? ""],
-    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskLogArgv(k === "release" ? releaseTaskIdOf(item!.id) : item!.id, runId) }) as Promise<TaskLog>,
-    enabled: (k === "task" || k === "release") && !!runId,
+    queryKey: ["task-log", ctx.factory, taskId, runId ?? ""],
+    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskLogArgv(taskId, runId) }) as Promise<TaskLog>,
+    enabled: isTask && !!runId,
     retry: 0,
   });
   const pendingTask = useQuery({
@@ -101,7 +103,7 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
     retry: 0,
   });
   const b: Binding = binding.data ?? (binding.error ? { status: "error", error: normalizeError(binding.error) } : { status: "loading" });
-  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : k === "task" || k === "release" ? { kind: "task", load: toLoad(task), log: toLoad(log), run: runId, onSelectRun: setRun } : k === "effect" ? { kind: "effect", taskId: toLoad(pendingTask) } : { kind: "item" };
+  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : isTask ? { kind: "task", load: toLoad(task), log: toLoad(log), run: runId, onSelectRun: setRun } : k === "effect" ? { kind: "effect", taskId: toLoad(pendingTask) } : { kind: "item" };
   const reload = () => void (wantsBinding ? binding.refetch() : task.refetch());
   return { details, reload };
 }
@@ -129,6 +131,10 @@ export function useReleaseAction(ctx: ActionsCtx) {
   };
 }
 
+/** The task a Cancel acts on: a plan-stuck decision cancels its blocked review task. */
+export const cancelTarget = (it: OverviewItem): { id: string; status: string } =>
+  it.kind === "plan-stuck" && it.task_id ? { id: it.task_id, status: "blocked" } : { id: it.id, status: it.status };
+
 /** Wires the pane's buttons to the existing argv helpers and dialogs. */
 function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details: DecisionDetails, reload: () => void) {
   const runner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
@@ -141,12 +147,16 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   const rel = useReleaseAction(ctx);
   const actions: DecisionActions = { busy: run.status === "pending" || (rel.busy && rel.taskId === (item ? releaseTaskIdOf(item.id) : null)), error: run.status === "error" ? (run.error as ActionError) : rel.error && rel.taskId === (item ? releaseTaskIdOf(item.id) : null) ? rel.error : null, onReload: reload };
   if (item) {
-    const ref = { id: item.id, kind: item.kind, title: item.title };
+    const ref = { id: item.id, kind: item.kind, title: item.title, task_id: item.task_id };
     const k = decisionKind(item);
     const b = details.kind === "plan" || details.kind === "config" ? details.binding : null;
     if ((k === "plan" || k === "config") && b?.status === "ready") actions.onPrimary = () => void runner.run(approveArgv(ref, b.token));
     if (k === "plan-blocked" && !isRevising(item)) actions.onRevise = () => setDialog("revise");
     if (k === "plan" || k === "plan-blocked") actions.onSecondary = () => void runner.run(rejectArgv(ref));
+    if (k === "plan-stuck" && item.task_id) {
+      actions.onPrimary = () => void runner.run(unblockArgv(ref));
+      actions.onSecondary = () => { cancelRunner.reset(); setDialog("cancel"); };
+    }
     if (k === "task") {
       actions.onPrimary = () => void runner.run(unblockArgv(ref));
       actions.onSecondary = () => { cancelRunner.reset(); setDialog("cancel"); };
@@ -160,7 +170,7 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   ) : item && dialog === "revise" ? (
     <ReviseDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "cancel" ? (
-    <ConfirmDialog title={`Cancel ${item.id}?`} confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(item.id, item.status))} onClose={() => setDialog(null)} />
+    <ConfirmDialog title={`Cancel ${cancelTarget(item).id}?`} tone="destructive" confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(cancelTarget(item).id, cancelTarget(item).status))} onClose={() => setDialog(null)} />
   ) : null);
   return { actions, dialogs };
 }
@@ -244,13 +254,16 @@ export function useRowActions(ctx: ActionsCtx) {
   useEffect(() => { if (cancelState.status === "success") setDialog(null); }, [cancelState.status]);
   useEffect(() => { if (run.status !== "pending") setBusy(null); }, [run.status]);
   const onRowAction = useCallback((item: OverviewItem, act: RowAction["act"]) => {
-    if (act === "unblock") { setBusy(item.id); void runner.run(unblockArgv({ id: item.id, kind: item.kind, title: item.title })); }
+    if (act === "unblock") {
+      if (item.kind === "plan-stuck" && !item.task_id) return;
+      setBusy(item.id); void runner.run(unblockArgv({ id: item.id, kind: item.kind, title: item.title, task_id: item.task_id }));
+    }
     else if (act === "cancel") { cancelRunner.reset(); setDialog({ kind: "cancel", item }); }
     else if (act === "killswitch") setDialog({ kind: "killswitch", item });
     else if (act === "release") rel.start(releaseTaskIdOf(item.id));
   }, [runner, cancelRunner, rel.start]);
   const dialogs = dialog?.kind === "cancel" ? (
-    <ConfirmDialog title={`Cancel ${dialog.item.id}?`} confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(dialog.item.id, dialog.item.status))} onClose={() => setDialog(null)} />
+    <ConfirmDialog title={`Cancel ${dialog.item.id}?`} tone="destructive" confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(dialog.item.id, dialog.item.status))} onClose={() => setDialog(null)} />
   ) : dialog?.kind === "killswitch" ? (
     <ApprovalDialog ctx={ctx} item={{ id: dialog.item.id, kind: dialog.item.kind, title: dialog.item.title }} onClose={() => setDialog(null)} />
   ) : rel.approval;

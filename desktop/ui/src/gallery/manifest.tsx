@@ -25,7 +25,7 @@ export type GalleryEntry = { id: string; component: string; variant: string; siz
 const entry = (component: string, variant: string, size: string, state: GalleryState, render: () => ReactNode): GalleryEntry =>
   ({ id: `${component}/${variant}/${size}/${state}`, component, variant, size, state, render });
 
-const VARIANTS: ButtonVariant[] = ["primary", "secondary", "ghost", "danger"];
+const VARIANTS: ButtonVariant[] = ["primary", "secondary", "ghost", "destructive", "destructive-outline"];
 const SIZES: ButtonSize[] = ["sm", "md"];
 const BUTTON_STATES = ["default", "disabled", "loading"] as const;
 const TONES: BadgeTone[] = ["neutral", "accent", "accent-2", ...STATUSES];

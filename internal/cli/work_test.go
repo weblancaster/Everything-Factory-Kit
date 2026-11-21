@@ -363,3 +363,64 @@ func TestVerifyRecordsCachedGates(t *testing.T) {
 		t.Fatalf("gate_cached = %+v", d.GateCached)
 	}
 }
+
+func seedReviewClaim(t *testing.T, tok, role, stage string) {
+	t.Helper()
+	ctx := context.Background()
+	s := store.Open(".factory", store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	if err := s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "system", ID: "test"}}, func(tx *store.Tx) error {
+		if _, err := tx.Emit("task_queued", eventlog.TaskRef{TaskID: "t1", Role: role, Stage: stage}); err != nil {
+			return err
+		}
+		_, err := tx.Emit("claimed", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t1", RunID: "r1"}, WorkerTokenSHA256: worker.TokenSHA(tok)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const extraResult = `{"summary":"reviewed","verdict":"pass","blockers":[],"outcome":"ok"}`
+
+func TestReviewerExtraFieldsWithReviewJSONSubmitted(t *testing.T) {
+	workSetup(t, "")
+	seedReviewClaim(t, "tok-1", "plan_reviewer", "PLAN_REVIEW")
+	writeResult(t, "r1", extraResult)
+	ad := filepath.Join(".factory", "artifacts", "r1")
+	_ = os.MkdirAll(ad, 0o755)
+	_ = os.WriteFile(filepath.Join(ad, "review.json"), []byte(`{"verdict":"pass","findings":[]}`), 0o644)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+		t.Fatal(e)
+	}
+	tk := task(t, "t1")
+	if tk.Status != board.StatusSubmitted {
+		t.Fatalf("%+v", tk)
+	}
+	blob, err := (eventlog.Blobs{Dir: filepath.Join(".factory", "blobs", "sha256")}).Get(tk.ArtifactsSHA256)
+	if err != nil || strings.Contains(string(blob), "verdict") || !strings.Contains(string(blob), "reviewed") {
+		t.Fatalf("%s %v", blob, err)
+	}
+}
+
+func TestReviewerExtraFieldsWithoutReviewJSONInvalid(t *testing.T) {
+	workSetup(t, "")
+	seedReviewClaim(t, "tok-1", "plan_reviewer", "PLAN_REVIEW")
+	writeResult(t, "r1", extraResult)
+	want, _ := filepath.Abs(filepath.Join(".factory", "artifacts", "r1", "review.json"))
+	c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit")
+	if c == 0 || !strings.Contains(e, "RESULT_INVALID") || !strings.Contains(e, want) {
+		t.Fatalf("%d %s (want path %s)", c, e, want)
+	}
+}
+
+func TestEngineerExtraFieldStillInvalid(t *testing.T) {
+	workSetup(t, "")
+	seedClaim(t, "tok-1")
+	writeResult(t, "r1", `{"summary":"s","verdict":"pass"}`)
+	ad := filepath.Join(".factory", "artifacts", "r1")
+	_ = os.MkdirAll(ad, 0o755)
+	_ = os.WriteFile(filepath.Join(ad, "review.json"), []byte(`{}`), 0o644)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c == 0 || !strings.Contains(e, "RESULT_INVALID") || !strings.Contains(e, "unknown field") {
+		t.Fatalf("%d %s", c, e)
+	}
+}

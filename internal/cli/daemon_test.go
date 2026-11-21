@@ -92,6 +92,11 @@ func TestDaemonNoResultBlocks(t *testing.T) {
 	if c, _, e := run(t, nil, "apply", "--confirm", token(t, "config")); c != 0 {
 		t.Fatal(e)
 	}
+	gitT(t, "push", "-q", "origin", "main")
+	// The first NO_RESULT is retried automatically once; the second blocks.
+	if c, out, e := run(t, nil, "daemon", "--once"); c != 0 || !strings.Contains(out, `"status":"queued"`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
 	if c, out, e := run(t, nil, "daemon", "--once"); c != 0 || !strings.Contains(out, `"status":"blocked"`) {
 		t.Fatalf("%d %s %s", c, out, e)
 	}

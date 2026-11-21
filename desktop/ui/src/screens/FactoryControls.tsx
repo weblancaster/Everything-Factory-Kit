@@ -33,11 +33,11 @@ function DaemonRow({ ctx, daemon }: { ctx: ActionsCtx; daemon: Controls["daemon"
     <>
       <Row label="Daemon" badge={badge}>
         {daemon.installed
-          ? <Button size="sm" onClick={() => { uninstall.reset(); setOpen(true); }}>Uninstall daemon</Button>
+          ? <Button size="sm" variant="destructive-outline" onClick={() => { uninstall.reset(); setOpen(true); }}>Uninstall daemon</Button>
           : <Button size="sm" variant="primary" loading={is.status === "pending"} onClick={() => void install.run(daemonInstallArgv())}>Install daemon</Button>}
       </Row>
       {is.status === "error" && <ErrorLine error={is.error} />}
-      {open && <ConfirmDialog title="Uninstall the daemon?" confirmLabel="Uninstall" state={us} run={() => void uninstall.run(daemonUninstallArgv())} onClose={() => setOpen(false)} />}
+      {open && <ConfirmDialog title="Uninstall the daemon?" tone="destructive" confirmLabel="Uninstall" state={us} run={() => void uninstall.run(daemonUninstallArgv())} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -65,7 +65,7 @@ function ReasonDialog({ ctx, onClose }: { ctx: ActionsCtx; onClose: () => void }
       {s.status === "error" && <ErrorLine error={s.error as ActionError} />}
       <div className="flex justify-end gap-2">
         <Button size="sm" onClick={onClose}>No</Button>
-        <Button size="sm" variant="danger" disabled={invalid !== null} loading={s.status === "pending"} onClick={() => void r.run(killswitchOnArgv(reason))}>Turn on</Button>
+        <Button size="sm" variant="destructive" disabled={invalid !== null} loading={s.status === "pending"} onClick={() => void r.run(killswitchOnArgv(reason))}>Turn on</Button>
       </div>
     </Modal>
   );

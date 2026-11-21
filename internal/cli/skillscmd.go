@@ -17,6 +17,9 @@ type skillHarness struct {
 	ID        string `json:"id"`
 	Dir       string `json:"dir"`
 	Installed bool   `json:"installed"`
+	// Missing names shipped skills absent from Dir when some are installed (an install that
+	// predates a newly shipped skill); rerun `efk skills install` to complete it.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // Skills implements `efk skills list | install [--harness auto|ID,...]`: show or (re)install
@@ -42,7 +45,15 @@ func Skills(args []string, out, errw io.Writer) error {
 		for _, id := range harness.IDs() {
 			h := skillHarness{ID: id, Dir: skills.Dir(id, home, os.Getenv)}
 			if h.Dir != "" {
-				h.Installed = dirExists(filepath.Join(h.Dir, "efk", "SKILL.md"))
+				for _, n := range shipped.Names {
+					if !dirExists(filepath.Join(h.Dir, n, "SKILL.md")) {
+						h.Missing = append(h.Missing, n)
+					}
+				}
+				h.Installed = len(h.Missing) == 0
+				if len(h.Missing) == len(shipped.Names) {
+					h.Missing = nil
+				}
 			}
 			hs = append(hs, h)
 		}

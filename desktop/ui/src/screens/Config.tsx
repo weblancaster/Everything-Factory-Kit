@@ -205,7 +205,7 @@ export function ConfigView(p: ConfigViewProps) {
       )}
       <div className="sticky -bottom-6 z-10 -mx-6 -mb-6 flex items-center justify-end gap-2 border-t border-line bg-canvas px-6 py-3">
         <span className="mr-auto text-caption text-ink-2">{p.tab === "raw" ? "Raw edits replace the whole file." : dirty ? `${dirty} unsaved change${dirty === 1 ? "" : "s"}` : "No changes"}</span>
-        <Button variant="ghost" disabled={busy || (p.tab === "form" && dirty === 0)} onClick={p.onDiscard}>Discard</Button>
+        <Button variant="destructive-outline" disabled={busy || (p.tab === "form" && dirty === 0)} onClick={p.onDiscard}>Discard</Button>
         <Button variant="primary" loading={p.phase.kind === "reviewing"} disabled={(p.tab === "form" && (dirty === 0 || invalid)) || busy} onClick={p.onReview}>Review changes</Button>
       </div>
       {(p.phase.kind === "review" || p.phase.kind === "saving") && (

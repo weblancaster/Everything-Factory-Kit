@@ -1,4 +1,4 @@
-import { normalizeError, runAction, type ActionError, type Call } from "@/actions";
+import { CEILINGS, normalizeError, runAction, type ActionError, type Call, type Ceiling } from "@/actions";
 
 /** Same cap as Go `MaxAskBytes` and Rust `MAX_ROUTINE_BYTES`. */
 export const MAX_REQUEST_BYTES = 64 << 10;
@@ -8,6 +8,28 @@ export const askArgv = (id?: string): string[] => {
   const v = id?.trim();
   return v ? ["ask", "--file", "-", "--id", v] : ["ask", "--file", "-"];
 };
+
+/** Autonomous ask: preview (no token) or confirm (token). Rust adds `--via app`; the app never sends it. */
+export const askAutonomousArgv = (id: string | undefined, ceiling: Ceiling, token?: string): string[] => {
+  const v = id?.trim();
+  const base = ["ask", "--autonomous", "--file", "-", ...(v ? ["--id", v] : []), "--up-to", ceiling];
+  return token ? [...base, "--confirm", token] : base;
+};
+
+/** Read-only: what the applied config already self-approves (no token, no write). */
+export const AUTONOMY_PROBE_ARGV = ["ask", "--autonomous", "--probe"];
+
+export type AutonomyProbe = { self_approve_applied?: Partial<Record<Ceiling, boolean>>; kinds_forced_false?: string[]; review_role?: boolean };
+
+/** The "Run autonomously" option is hidden only when every level already self-approves and no kind is pinned off. */
+export const autonomyVisible = (p: AutonomyProbe | null | undefined): boolean => {
+  if (!p) return false;
+  const all = CEILINGS.every((k) => p.self_approve_applied?.[k] === true);
+  return !(all && (p.kinds_forced_false ?? []).length === 0);
+};
+
+export const autonomousNote = (ceiling: Ceiling): string =>
+  `It will run without approvals up to ${ceiling} effects: the plan review approves the plan and agents self-approve its effects.`;
 
 export const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 
@@ -72,6 +94,8 @@ const COPY: Record<string, string> = {
   WORKER_FORBIDDEN: "Workers can't send requests.",
   BOARD_LOCKED: "The factory is busy. Try again in a moment.",
   ACTION_REJECTED: "The app refused this request. Check the plan id and length.",
+  AUTONOMY_NEEDS_REVIEW: "Autonomous requests need a plan reviewer role (stage: PLAN_REVIEW). Add one and run `efk apply`, or send without Run autonomously.",
+  APPROVAL_STALE: "The request changed since you confirmed it. Send again to review the new confirmation.",
   USAGE: "The CLI refused the request. Check the plan id (letters, digits, - and _). If the installed efk is older than this app, update efk, then try again.",
 };
 
@@ -79,12 +103,31 @@ export const requestErrorCopy = (e: ActionError): string => COPY[e.code] ?? e.re
 
 export type SendResult = { ok: true; planId: string } | { ok: false; error: ActionError };
 
-/** Validates, then sends `ask --file -` with the trimmed text on stdin. Returns the target plan id. */
-export async function sendRequest(call: Call, factory: string, text: string, id: string): Promise<SendResult> {
+export type AutonomousPreview = { ok: true; what: string; token: string; planId: string } | { ok: false; error: ActionError };
+
+/** Step 1 of an autonomous send: preview (emits nothing) and return what the human approves plus its token. */
+export async function previewAutonomous(call: Call, factory: string, text: string, id: string, ceiling: Ceiling): Promise<AutonomousPreview> {
   const invalid = validateRequest(text) ?? validatePlanId(id);
   if (invalid) return { ok: false, error: { code: "INVALID", message: invalid } };
   try {
-    const out = (await runAction(call, factory, askArgv(id), text.trim())) as { plan_id?: string } | null;
+    const out = (await runAction(call, factory, askAutonomousArgv(id, ceiling), text.trim())) as { what?: string; token?: string; plan_id?: string } | null;
+    if (!out?.token || !out.what) return { ok: false, error: { code: "USAGE", message: "efk returned no confirmation token" } };
+    return { ok: true, what: out.what, token: out.token, planId: out.plan_id ?? id.trim() };
+  } catch (e) {
+    return { ok: false, error: normalizeError(e) };
+  }
+}
+
+/**
+ * Validates, then sends `ask --file -` with the trimmed text on stdin. Returns the target plan id.
+ * With `autonomous` (step 2, after previewAutonomous) it confirms the grant with the preview's token.
+ */
+export async function sendRequest(call: Call, factory: string, text: string, id: string, autonomous?: { ceiling: Ceiling; token: string }): Promise<SendResult> {
+  const invalid = validateRequest(text) ?? validatePlanId(id);
+  if (invalid) return { ok: false, error: { code: "INVALID", message: invalid } };
+  try {
+    const argv = autonomous ? askAutonomousArgv(id, autonomous.ceiling, autonomous.token) : askArgv(id);
+    const out = (await runAction(call, factory, argv, text.trim())) as { plan_id?: string } | null;
     const pid = typeof out?.plan_id === "string" ? out.plan_id.replace(/^ask-/, "") : id.trim();
     return { ok: true, planId: pid };
   } catch (e) {

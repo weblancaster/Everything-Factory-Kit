@@ -370,3 +370,96 @@ func TestApplyWithoutConfirmPreviews(t *testing.T) {
 		t.Fatal("preview applied the config")
 	}
 }
+
+// setTaskAutoApprove records the human's per-task auto-approve flag on t1.
+func setTaskAutoApprove(t *testing.T, enabled bool, ceiling string) {
+	t.Helper()
+	s := store.Open(".factory", store.Options{})
+	defer s.Close(context.Background())
+	err := s.Mutate(context.Background(), store.Meta{Actor: eventlog.Actor{Kind: "human", ID: "u"}}, func(tx *store.Tx) error {
+		_, err := tx.Emit("task_auto_approve_set", eventlog.AutoApproveData{TaskRef: eventlog.TaskRef{TaskID: "t1", PlanID: "p"}, Enabled: enabled, Ceiling: ceiling})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func applySelfCfg(t *testing.T) {
+	t.Helper()
+	if c, _, e := run(t, human, "apply", "--confirm", token(t, "config"), "--quote", "apply it"); c != 0 {
+		t.Fatal(e)
+	}
+}
+
+const globalOff = "approvals:\n  self_approve: {reversible: false}\n"
+
+func TestSelfApproveTaskOverrideAllowed(t *testing.T) {
+	selfRig(t, cfgV1+globalOff, effect.Reversible)
+	applySelfCfg(t)
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
+		t.Fatalf("global off, no flag: %s", e)
+	}
+	setTaskAutoApprove(t, true, "")
+	_, out, _ := run(t, human, "pending")
+	if strings.Contains(out, `"self_approve_reason"`) {
+		t.Fatalf("nothing self-approved yet: %s", out)
+	}
+	c, out, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why)
+	if c != 0 || !strings.Contains(out, `"approved_via":"self"`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	_, out, _ = run(t, human, "pending")
+	if !strings.Contains(out, `"self_approve_reason":"task_override"`) {
+		t.Fatalf("pending: %s", out)
+	}
+	_, out, _ = run(t, human, "approvals", "--self")
+	if !strings.Contains(out, `"reason":"task_override"`) {
+		t.Fatalf("approvals: %s", out)
+	}
+}
+
+func TestSelfApproveTaskOverrideAboveCeiling(t *testing.T) {
+	selfRig(t, cfgV1, effect.Irreversible)
+	setTaskAutoApprove(t, true, "reversible")
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
+		t.Fatalf("above ceiling: %s", e)
+	}
+	setTaskAutoApprove(t, true, "irreversible")
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c != 0 {
+		t.Fatalf("within ceiling: %s", e)
+	}
+}
+
+func TestSelfApproveTaskOverrideKindFalseWins(t *testing.T) {
+	selfRig(t, cfgV1+"effects:\n  k: {self_approve: \"false\"}\n", effect.Reversible)
+	tok := token(t, "config")
+	if c, _, e := run(t, human, "apply", "--confirm", tok, "--quote", "apply it"); c != 0 {
+		t.Fatal(e)
+	}
+	setTaskAutoApprove(t, true, "financial")
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
+		t.Fatalf("per-kind false must win: %s", e)
+	}
+}
+
+func TestSelfApproveTaskOverrideOffRefused(t *testing.T) {
+	selfRig(t, cfgV1+globalOff, effect.Reversible)
+	applySelfCfg(t)
+	setTaskAutoApprove(t, true, "")
+	setTaskAutoApprove(t, false, "")
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c == 0 || !strings.Contains(e, "SELF_APPROVE_DISABLED") {
+		t.Fatalf("flag off: %s", e)
+	}
+}
+
+func TestSelfApproveGlobalOnReasonConfig(t *testing.T) {
+	selfRig(t, cfgV1, effect.Reversible)
+	if c, _, e := run(t, workerEnv, "approve", "effect:e1", "--justify", why); c != 0 {
+		t.Fatal(e)
+	}
+	_, out, _ := run(t, human, "pending")
+	if !strings.Contains(out, `"self_approve_reason":"config"`) {
+		t.Fatalf("pending: %s", out)
+	}
+}

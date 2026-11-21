@@ -5,7 +5,7 @@ import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import { fmtStarted, runUsageText, type PlanFinding, type PlanReview, type PlanShow, type PlanTask, type TaskLog, type TaskPlan, type TaskShow } from "@/actions";
 import { recentStatus } from "./Overview";
-import { ErrorLine } from "./NeedsYouActions";
+import { ErrorLine, ReviewFindings } from "./NeedsYouActions";
 import { CachedGates, type Load } from "./TaskActions";
 
 /** Collapsible panel section; the header is the toggle (aria-expanded). */
@@ -49,12 +49,6 @@ function PlanTaskList({ planId, list, states, current }: { planId: string; list:
     </ol>
   );
 }
-
-const Findings = ({ label, items }: { label: string; items: PlanFinding[] }) => (
-  <ul aria-label={label} className="m-0 flex flex-col gap-2 p-0">
-    {items.map((f) => <li key={f.id} className="list-none break-words text-label text-ink"><span className="font-medium">{`${f.id} · `}</span>{f.text}</li>)}
-  </ul>
-);
 
 /** Full task view: description, plan (siblings), dependencies, runs, result, worker log (closed). */
 export function TaskFull({ show, log, onOpenPlan, selectedRun, onSelectRun }: {
@@ -127,22 +121,19 @@ export function TaskFull({ show, log, onOpenPlan, selectedRun, onSelectRun }: {
 }
 
 /** `task show`'s plan object → the plan view's shape (used when `plan show` is not needed). */
-export const planFromTask = (p: TaskPlan): PlanShow => ({ title: p.title, status: p.status, plan: { id: p.id, tasks: p.task_list ?? [], tier: p.tier, context: p.context }, tasks: p.tasks, review: p.review });
+export const planFromTask = (p: TaskPlan): PlanShow => ({ title: p.title, status: p.status, plan: { id: p.id, tasks: p.task_list ?? [], tier: p.tier, context: p.context }, tasks: p.tasks, review: p.review, blockers: p.blockers, notes: p.notes, prior_review: p.prior_review, prior_blockers: p.prior_blockers, prior_notes: p.prior_notes, findings_unavailable: p.findings_unavailable });
 
 /** Full plan view: summary, context, review (blockers, notes), every task with its live state. */
-export function PlanFull({ show }: { show: Load<PlanShow> }) {
+export function PlanFull({ show, revising }: { show: Load<PlanShow>; revising?: boolean }) {
   if (show.status === "loading") return <Loading what="plan" />;
   if (show.status === "error") return <ErrorLine error={show.error} />;
   const p = show.data;
-  const r = p.review;
   return (
     <>
       <Muted>{[p.status, p.plan.tier, p.revision ? `revision ${p.revision}` : ""].filter(Boolean).join(" · ")}</Muted>
       {p.plan.context && <Section title="Context"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.plan.context}</p></Section>}
       <Section title="Review">
-        <Muted>{[reviewLine(r), r?.reviewer_model].filter(Boolean).join(" · ")}</Muted>
-        {p.blockers && p.blockers.length > 0 && <Findings label="Blockers" items={p.blockers} />}
-        {p.notes && p.notes.length > 0 && <Findings label="Notes" items={p.notes} />}
+        <ReviewFindings show={p} revising={revising} />
       </Section>
       <Section title={`Tasks · ${p.plan.tasks.length}`}>
         {p.plan.tasks.length === 0 ? <Muted>No tasks.</Muted> : <PlanTaskList planId={p.plan.id} list={p.plan.tasks} states={p.tasks} />}

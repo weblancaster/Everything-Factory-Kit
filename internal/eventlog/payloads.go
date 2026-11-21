@@ -19,6 +19,15 @@ type TaskRef struct {
 	DependsOn []string `json:"depends_on,omitempty"`
 }
 
+// AutoApproveData is task_auto_approve_set: a human turns per-task agent self-approval on or off.
+// Ceiling is reversible | irreversible | financial ("" = reversible).
+type AutoApproveData struct {
+	TaskRef
+	Enabled bool   `json:"enabled"`
+	Ceiling string `json:"ceiling,omitempty"`
+	Approval
+}
+
 type EffectData struct {
 	TaskRef
 	EffectID     string          `json:"effect_id,omitempty"`
@@ -48,6 +57,17 @@ type PlanData struct {
 	FindingsSHA256 string `json:"findings_sha256,omitempty"`
 	BlockerCount   int    `json:"blocker_count,omitempty"`
 	Override       bool   `json:"override,omitempty"`
+	// Grant (plan_added only) is a human's ask-time autonomy grant: recorded on an ask-<id>
+	// planner plan by `efk ask --autonomous --confirm`, copied to the produced plan on ingest.
+	Grant *RequestGrant `json:"grant,omitempty"`
+}
+
+// RequestGrant is an ask-time autonomy grant. Ceiling is reversible | irreversible | financial;
+// ApprovalSHA256 is the sha256 of the approved token content; Approval is the human's proof.
+type RequestGrant struct {
+	Ceiling        string `json:"ceiling"`
+	ApprovalSHA256 string `json:"approval_sha256,omitempty"`
+	Approval
 }
 
 type RunData struct {
@@ -147,6 +167,8 @@ type Approval struct {
 	Actor               string `json:"actor,omitempty"`
 	Justification       string `json:"justification,omitempty"`
 	JustificationSHA256 string `json:"justification_sha256,omitempty"`
+	// SelfApproveReason says which rule allowed a self-approval: "config" | "task_override".
+	SelfApproveReason string `json:"self_approve_reason,omitempty"`
 }
 
 // ConfigData is the payload of config_applied / config_reloaded / config_reload_failed.

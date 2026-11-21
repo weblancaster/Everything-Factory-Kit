@@ -118,13 +118,13 @@ test("task: last error, attempt, Unblock + Cancel (AC-15)", () => {
   expect(out).toContain("Cancel task");
   expect(pane("task", { kind: "task", load: { status: "loading" } })).toContain("Loading task");
 });
-test("effect and killswitch primaries are danger (I-4)", () => {
+test("effect and killswitch primaries are destructive (I-4)", () => {
   const e = pane("effect", { kind: "item" });
   expect(e).toContain(">Effect<");
-  expect(primary(e)).toContain("bg-bad-ink");
+  expect(primary(e)).toContain('data-variant="destructive"');
   expect(primary(e)).toContain("Approve");
   const k = pane("killswitch", { kind: "item" });
-  expect(primary(k)).toContain("bg-bad-ink");
+  expect(primary(k)).toContain('data-variant="destructive"');
   expect(primary(k)).toContain("Turn off");
 });
 test("config: ConfigDiff + Apply gated on changes", () => {
@@ -345,6 +345,7 @@ test("AC-7/AC-8: inline row actions; no inline Approve/Apply on plan/config/effe
   const task = rowOf(out, "self.t101");
   expect(task).toMatch(/>Unblock</);
   expect(task).toMatch(/>Cancel</);
+  expect(task).toMatch(/data-variant="destructive-outline"[^>]*>(<[^>]*>)*Cancel</);
   for (const id of ["plan:billing", "eff-9"]) {
     const r = rowOf(out, id);
     expect(r).toMatch(/>Review…</);
@@ -445,4 +446,22 @@ test("release row: busy disables its buttons; a row action error shows code and 
   const row = out.match(/id="decision-release:self\.t105"[\s\S]*?<\/li>/)![0];
   expect(row.match(/disabled/g)?.length).toBeGreaterThanOrEqual(2);
   expect(out).toContain("CHECKS_PENDING. Wait for checks.");
+});
+test("plan-blocked pane shows the reviewer's notes and, when revising, the revision line", () => {
+  const show = { title: "Plan x", plan: { id: "x", tasks: [] }, review: { verdict: "BLOCK", blocker_count: 1, note_count: 0 }, blockers: [{ id: "B1", text: "no rollback", line: 4 }] };
+  const b: Binding = { status: "ready", token: "t", details: { kind: "plan", show } };
+  const o = pane("plan-blocked", { kind: "plan", binding: b });
+  expect(o).toContain("no rollback");
+  expect(o).toContain("line 4");
+  expect(o).not.toContain("Revision in progress");
+  const rev = html(<DecisionPane item={{ ...it("plan-blocked"), status: "revising" }} details={{ kind: "plan", binding: b }} actions={acts} onClose={() => {}} />);
+  expect(rev).toContain("Revision in progress");
+});
+test("killswitch row Turn off and banner are destructive", () => {
+  const ov = structuredClone(FULL);
+  const ny = ov.off_path.find((b) => b.id === "needs_you")!;
+  ny.items = [...ny.items, { ...ny.items[0], id: "killswitch", kind: "killswitch", title: "Killswitch" }];
+  const out = html(<InboxView {...p} data={ov} controls={{ daemon: "running", killswitch: true }} />);
+  expect(out).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
+  expect(rowOf(out, "killswitch")).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
 });

@@ -1,11 +1,11 @@
 import { SlideOver } from "@/components/shell/SlideOver";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Badge } from "@/components/ds/Badge";
-import { Button } from "@/components/ds/Button";
+import { Button, type ButtonVariant } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
   MAX_REASON, actionKind, canApprove, cancelArgv, createApproval, createReleaseFlow, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, releaseTaskIdOf, reviseArgv, unblockArgv,
-  type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanFinding, type PlanShow, type RoutineDetail, type RunState,
+  type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanFinding, type PlanReview, type PlanShow, type RoutineDetail, type RunState,
 } from "@/actions";
 
 export type ActionsCtx = { call: Call; factory: string; onDone: () => Promise<unknown> | void };
@@ -58,35 +58,71 @@ function Finding({ f }: { f: PlanFinding }) {
   );
 }
 
-export function PlanDetails({ show }: { show: PlanShow }) {
+const counts = (r: PlanReview) => `${r.blocker_count ?? 0} blockers · ${r.note_count ?? 0} notes`;
+
+function FindingLists({ blockers, notes }: { blockers?: PlanFinding[]; notes?: PlanFinding[] }) {
+  return (
+    <>
+      {blockers && blockers.length > 0 && (
+        <>
+          <h3 className="m-0 text-label font-semibold text-ink">Blockers</h3>
+          <ul aria-label="Blockers" className="m-0 flex flex-col gap-2 p-0">{blockers.map((b) => <Finding key={b.id} f={b} />)}</ul>
+        </>
+      )}
+      {notes && notes.length > 0 && (
+        <>
+          <h3 className="m-0 text-label font-semibold text-ink">Notes</h3>
+          <ul aria-label="Review notes" className="m-0 flex flex-col gap-2 p-0">{notes.map((n) => <Finding key={n.id} f={n} />)}</ul>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * The reviewer's findings for a plan, shared by the plan pane and the "Open plan" slide-over:
+ * blocked (current review), re-review (prior review's notes), unavailable, or no review yet.
+ * `revising`: a revise task for this plan is queued or running.
+ */
+export function ReviewFindings({ show, revising }: { show: PlanShow; revising?: boolean }) {
+  const r = show.review;
+  const prior = show.prior_review;
+  const gone = show.findings_unavailable === true;
+  const muted = "m-0 text-label text-ink-2";
+  const lost = <p className={muted}>The reviewer's notes for this review are missing or damaged and can't be recovered. Revise the plan to get a fresh review.</p>;
+  if (!r && prior) {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className={muted}>Re-review in progress · the reviewer's notes from the last review:</p>
+        {gone ? lost : <FindingLists blockers={show.prior_blockers} notes={show.prior_notes} />}
+        <p className={muted}>The revised plan is waiting for review; these notes are what it answers.</p>
+      </div>
+    );
+  }
+  if (!r) return <p className={muted}>No review yet</p>;
+  const blocked = r.verdict === "BLOCK";
+  const head = [blocked ? "Review blocked" : `Review: ${r.verdict ?? "none"}`, counts(r), r.reviewer_model].filter(Boolean).join(" · ");
+  return (
+    <div className="flex flex-col gap-2">
+      <p className={muted}>{head}</p>
+      {gone ? (
+        <>
+          {lost}
+          {blocked && <p className={muted}>CLI: <code>efk plan revise {show.plan.id}</code></p>}
+        </>
+      ) : <FindingLists blockers={show.blockers} notes={show.notes} />}
+      {blocked && revising && <p className={muted}>Revision in progress · the planner is answering these notes.</p>}
+    </div>
+  );
+}
+
+export function PlanDetails({ show, revising }: { show: PlanShow; revising?: boolean }) {
   const r = show.review;
   return (
     <div className="flex max-h-80 flex-col gap-3 overflow-auto">
       <p className="m-0 text-body font-medium text-ink">{show.title || show.plan.id}</p>
-      <p className="m-0 text-label text-ink-2">
-        {r?.verdict === "BLOCK" ? `Review blocked · ${r.blocker_count ?? 0} blockers` : r ? `Review: ${r.verdict ?? "none"} · ${r.blocker_count ?? 0} blockers` : "Review: none yet"}
-      </p>
-      {r?.verdict === "BLOCK" && (
-        <>
-          {show.blockers && show.blockers.length > 0 && (
-            <>
-              <h3 className="m-0 text-label font-semibold text-ink">Blockers</h3>
-              <ul aria-label="Blockers" className="m-0 flex flex-col gap-2 p-0">
-                {show.blockers.map((b) => <Finding key={b.id} f={b} />)}
-              </ul>
-            </>
-          )}
-          {show.notes && show.notes.length > 0 && (
-            <>
-              <h3 className="m-0 text-label font-semibold text-ink">Notes</h3>
-              <ul aria-label="Review notes" className="m-0 flex flex-col gap-2 p-0">
-                {show.notes.map((n) => <Finding key={n.id} f={n} />)}
-              </ul>
-            </>
-          )}
-          <p className="m-0 text-label text-ink-2">Revise it here, or edit the plan file and run efk plan add &lt;file&gt;; it comes back here after the review passes.</p>
-        </>
-      )}
+      <ReviewFindings show={show} revising={revising} />
+      {r?.verdict === "BLOCK" && <p className="m-0 text-label text-ink-2">Revise it here, or edit the plan file and run efk plan add &lt;file&gt;; it comes back here after the review passes.</p>}
       <ul aria-label="Plan tasks" className="m-0 flex flex-col gap-3 p-0">
         {show.plan.tasks.map((t) => (
           <li key={t.id} className="list-none rounded-md border border-line p-3">
@@ -119,7 +155,7 @@ export function RoutineDetails({ show }: { show: RoutineDetail }) {
 }
 
 /** Binding state → copy: loading, changed (+ Reload), error (+ Retry), or the plan/config body. */
-export function BindingDetails({ b, onReload }: { b: Binding; onReload: () => void }) {
+export function BindingDetails({ b, onReload, revising }: { b: Binding; onReload: () => void; revising?: boolean }) {
   if (b.status === "loading") return <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
   if (b.status === "changed") {
     return (
@@ -130,7 +166,7 @@ export function BindingDetails({ b, onReload }: { b: Binding; onReload: () => vo
     );
   }
   if (b.status === "error") return <div className="flex flex-col gap-2"><ErrorLine error={b.error} /><div><Button size="sm" onClick={onReload}>Retry</Button></div></div>;
-  if (b.details.kind === "plan") return <PlanDetails show={b.details.show} />;
+  if (b.details.kind === "plan") return <PlanDetails show={b.details.show} revising={revising} />;
   if (b.details.kind === "config") return <ConfigDiff changes={b.details.changes} />;
   if (b.details.kind === "routine") return <RoutineDetails show={b.details.show} />;
   return null;
@@ -189,13 +225,14 @@ export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: 
 }
 
 /** Plain confirm (no codes): runs once on the primary button. */
-export function ConfirmDialog({ title, confirmLabel, run, state, onClose }: { title: string; confirmLabel: string; run: () => void; state: RunState; onClose: () => void }) {
+/** tone: "destructive" (default) for confirms that destroy, abandon or remove; "neutral" otherwise. */
+export function ConfirmDialog({ title, confirmLabel, run, state, onClose, tone = "destructive" }: { title: string; confirmLabel: string; run: () => void; state: RunState; onClose: () => void; tone?: "destructive" | "neutral" }) {
   return (
     <Modal title={title} onClose={onClose}>
       {state.status === "error" && <ErrorLine error={state.error} />}
       <div className="flex justify-end gap-2">
         <Button size="sm" onClick={onClose}>No</Button>
-        <Button size="sm" variant="danger" loading={state.status === "pending"} onClick={run}>{confirmLabel}</Button>
+        <Button size="sm" variant={tone === "neutral" ? "primary" : "destructive"} loading={state.status === "pending"} onClick={run}>{confirmLabel}</Button>
       </div>
     </Modal>
   );
@@ -233,7 +270,7 @@ export function ReviseDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: It
 }
 
 /** A one-click action (reject, unblock) with pending / error states. */
-export function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: "primary" | "secondary" }) {
+export function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: ButtonVariant }) {
   const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const s = useStore(r.store);
   return (
@@ -252,8 +289,8 @@ export function CancelTask({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: s
   useEffect(() => { if (s.status === "success") setOpen(false); }, [s.status]);
   return (
     <>
-      <Button size="sm" onClick={() => { r.reset(); setOpen(true); }}>Cancel task</Button>
-      {open && <ConfirmDialog title={`Cancel ${taskId}?`} confirmLabel="Cancel task" state={s} run={() => void r.run(cancelArgv(taskId, status))} onClose={() => setOpen(false)} />}
+      <Button size="sm" variant="destructive-outline" onClick={() => { r.reset(); setOpen(true); }}>Cancel task</Button>
+      {open && <ConfirmDialog title={`Cancel ${taskId}?`} tone="destructive" confirmLabel="Cancel task" state={s} run={() => void r.run(cancelArgv(taskId, status))} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -283,7 +320,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
   if (kind === "plan-blocked") {
     return (
       <>
-        {item.status !== "revising" && <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />}
+        {item.status !== "revising" && <QuickAction ctx={ctx} label="Reject" variant="destructive-outline" argv={rejectArgv(item)} />}
         <Button size="sm" disabled={item.status === "revising"} onClick={() => setOpen(true)}>{item.status === "revising" ? "Revising…" : "Revise…"}</Button>
         {open && <ReviseDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}
       </>
@@ -291,10 +328,11 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
   }
   if (kind === "release") return <ReleaseTask ctx={ctx} taskId={releaseTaskIdOf(item.id)} />;
   if (kind === "task") return <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv(item)} />;
+  if (kind === "plan-stuck") return item.task_id ? <QuickAction ctx={ctx} label="Retry" argv={unblockArgv(item)} /> : null;
   const label = kind === "config" ? "Apply" : kind === "killswitch" ? "Turn off" : "Approve";
   return (
     <>
-      {kind === "plan" && <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />}
+      {kind === "plan" && <QuickAction ctx={ctx} label="Reject" variant="destructive-outline" argv={rejectArgv(item)} />}
       <Button size="sm" variant="primary" onClick={() => setOpen(true)}>{label}</Button>
       {open && <ApprovalDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}
     </>

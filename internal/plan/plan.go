@@ -127,6 +127,9 @@ func (p *Plan) check(defaultRole string) error {
 // its tasks, no task depends on itself, and the graph has no cycle. Cross-plan ids are checked
 // against the board by the CLI.
 func (p *Plan) checkDeps() error {
+	if err := p.checkProseDeps(); err != nil {
+		return err
+	}
 	edges := map[string][]string{}
 	for _, t := range p.Tasks {
 		for _, d := range t.DependsOn {
@@ -316,4 +319,27 @@ func (p Plan) Find(id string) (Task, bool) {
 		}
 	}
 	return Task{}, false
+}
+
+var proseDepRe = regexp.MustCompile(`(?i)\bdepends on ([A-Za-z0-9_-]+)`)
+
+// checkProseDeps rejects a task whose description says "depends on <id>" for a task of the same
+// plan that is not in its depends_on: the engine only honours the depends_on line.
+func (p *Plan) checkProseDeps() error {
+	for _, t := range p.Tasks {
+		declared := map[string]bool{}
+		for _, d := range t.DependsOn {
+			declared[strings.TrimPrefix(p.FullDep(d), p.ID+".")] = true
+		}
+		for _, m := range proseDepRe.FindAllStringSubmatch(t.Description, -1) {
+			id := m[1]
+			if id == t.ID || declared[id] {
+				continue
+			}
+			if _, ok := p.Find(id); ok {
+				return bad(fmt.Sprintf("task %s: description says it depends on %s but depends_on does not list it; add a `depends_on: %s` line directly under the task heading", t.ID, id, id))
+			}
+		}
+	}
+	return nil
 }

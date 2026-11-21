@@ -246,6 +246,9 @@ test("AC-7/AC-8: inline row actions per kind; no inline Approve/Apply", () => {
   expect(rowActionsFor("release").map((a) => a.act)).toEqual(["release", "open"]);
   expect(k("mystery")).toEqual([]);
   expect(rowActionsFor("task").map((a) => a.act)).toEqual(["unblock", "cancel"]);
+  expect(rowActionsFor("task").map((a) => a.variant)).toEqual(["secondary", "destructive-outline"]);
+  expect(rowActionsFor("killswitch").map((a) => a.variant)).toEqual(["destructive"]);
+  expect(rowActionsFor("plan").map((a) => a.variant)).toEqual(["ghost"]);
 });
 import { activityPlanChip } from "./inbox";
 import { releaseTaskIdOf } from "./actions";

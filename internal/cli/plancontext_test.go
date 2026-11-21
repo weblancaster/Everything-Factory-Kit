@@ -68,6 +68,10 @@ func TestSettleSynthesizesResultForReview(t *testing.T) { // AC-5
 func TestSettleReviewWithoutAnyFileBlocks(t *testing.T) { // AC-6
 	reviewerSetup(t, "", "exit 0")
 	addGated(t, "g1")
+	daemonTicks(t, 1) // the first NO_RESULT is retried automatically once (fails on main: blocks at once)
+	if rt := boardOf(t).Tasks["g1.plan-review"]; rt.Status != board.StatusQueued || rt.LastError != "NO_RESULT" {
+		t.Fatalf("first: %+v", rt)
+	}
 	daemonTicks(t, 1)
 	if rt := boardOf(t).Tasks["g1.plan-review"]; rt.Status != board.StatusBlocked || rt.LastError != "NO_RESULT" {
 		t.Fatalf("%+v", rt)
@@ -86,5 +90,15 @@ func TestSettleSynthesizedInvalidReviewFailsIngest(t *testing.T) { // QA: invali
 	}
 	if b := boardOf(t); b.Plans["g1"].Status == "approved" {
 		t.Fatalf("%+v", b.Plans["g1"])
+	}
+}
+
+func TestReviewInstructionsFlagOverlapAndMissingDependsOn(t *testing.T) {
+	p := plan.Plan{ID: "p1", Tier: "AUTO", Tasks: []plan.Task{{ID: "a", Description: "Do"}}}
+	d := reviewDescription(p, nil)
+	for _, want := range []string{"same file or behaviour without a depends_on", "missing from that task's depends_on line"} {
+		if !strings.Contains(d, want) {
+			t.Fatalf("review instructions lack %q:\n%s", want, d)
+		}
 	}
 }

@@ -278,3 +278,38 @@ func appendNew(xs []string, add ...string) []string {
 
 // Done reports whether every question in the graph has an answer.
 func (s *State) Done() bool { return s.Next() == nil }
+
+// PlanningHint tells the user which built-in skill plans their factory and which intent fields
+// are empty. Planners read the intent; every empty field is a decision they must guess.
+type PlanningHint struct {
+	Skill string   `json:"skill"`
+	Gaps  []string `json:"gaps"`
+}
+
+// PlanningGaps names, in a fixed order, the plan-shaping intent fields left empty. nil when none.
+func PlanningGaps(in Intent) []string {
+	var gaps []string
+	for _, f := range []struct {
+		name  string
+		empty bool
+	}{
+		{"constraints", len(in.Constraints) == 0},
+		{"never_without_me", len(in.NeverWithoutMe) == 0},
+		{"success_metrics", len(in.SuccessMetrics) == 0},
+		{"cadence", in.Cadence == ""},
+	} {
+		if f.empty {
+			gaps = append(gaps, f.name)
+		}
+	}
+	return gaps
+}
+
+// PlanningHintFor is the planning hint for in; Gaps is [] (never nil) so JSON shows a list.
+func PlanningHintFor(in Intent) PlanningHint {
+	g := PlanningGaps(in)
+	if g == nil {
+		g = []string{}
+	}
+	return PlanningHint{Skill: "efk-plan", Gaps: g}
+}

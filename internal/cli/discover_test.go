@@ -155,7 +155,24 @@ func TestInterviewDoneNextDiscover(t *testing.T) {
 		}
 	}
 	c, out, e = run(t, nil, "interview", "done")
-	if c != 0 || !strings.Contains(out, `"next":"efk discover"`) {
+	if c != 0 || !strings.Contains(out, `"next":"efk discover"`) || !strings.Contains(out, `"planning":{"skill":"efk-plan","gaps":["constraints"]}`) {
+		t.Fatal(c, out, e)
+	}
+}
+
+// discover reports the planning hint: built-in efk-plan plus the intent fields left empty.
+func TestDiscoverPlanningHint(t *testing.T) {
+	discSetup(t, &cliSrc{fail: true})
+	c, out, e := run(t, nil, "discover", "--json")
+	if c != 0 || !strings.Contains(out, `"planning":{"skill":"efk-plan","gaps":["constraints","never_without_me","success_metrics","cadence"]}`) {
+		t.Fatal(c, out, e)
+	}
+	c, out, e = run(t, nil, "discover")
+	if c != 0 || !strings.Contains(out, "\nplanning: efk-plan; intent gaps: constraints, never_without_me, success_metrics, cadence\n") {
+		t.Fatal(c, out, e)
+	}
+	_ = os.WriteFile(".factory/intent.yaml", []byte(discIntent+"constraints: [c]\nnever_without_me: [n]\nsuccess_metrics: [m]\ncadence: daily\n"), 0o644)
+	if c, out, e = run(t, nil, "discover"); c != 0 || !strings.Contains(out, "planning: efk-plan; intent complete\n") {
 		t.Fatal(c, out, e)
 	}
 }

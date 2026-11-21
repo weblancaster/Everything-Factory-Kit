@@ -292,11 +292,11 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
                   {form.tasks.filter((o, j) => j !== i && o.id.trim()).map((o) => <option key={o.id} value={o.id}>{o.id}</option>)}
                 </select>
               </Field>
-              {form.tasks.length > 1 && <div><Button size="sm" onClick={() => set({ tasks: form.tasks.filter((_, j) => j !== i) })}>{`Remove task ${t.id || i + 1}`}</Button></div>}
+              {form.tasks.length > 1 && <div><Button size="sm" variant="destructive-outline" onClick={() => set({ tasks: form.tasks.filter((_, j) => j !== i) })}>{`Remove task ${t.id || i + 1}`}</Button></div>}
             </div>
           ))}
           {err("tasks") && <p role="alert" className="m-0 text-caption text-bad-ink">{err("tasks")}</p>}
-          <div><Button size="sm" onClick={() => set({ tasks: [...form.tasks, emptyTask(roles[0] ?? "")] })}>+ Add task</Button></div>
+          <div><Button size="sm" variant="destructive-outline" onClick={() => set({ tasks: [...form.tasks, emptyTask(roles[0] ?? "")] })}>+ Add task</Button></div>
         </fieldset>
         {err("form") && <p role="alert" className="m-0 text-caption text-bad-ink">{err("form")}</p>}
     </SlideOver>

@@ -46,7 +46,7 @@ Approved by the human from earlier runs. Follow each one; if one conflicts with 
 
 ## Workspace
 
-Work only in {{.Workspace}}.
+Work (read code, run commands) in {{.Workspace}}. Write the files under Deliver at these exact absolute paths, even though they are outside the workspace; the result path is also $EFK_RESULT_PATH{{if .Review}} and the review path $EFK_REVIEW_PATH{{end}}.
 
 ## Deliver
 {{if .Review}}

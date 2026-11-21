@@ -19,10 +19,11 @@ import { HealthView } from "./Health";
 import { InboxView } from "./Inbox";
 import { InboxPanel } from "./InboxPanel";
 import { toLoad } from "./TaskActions";
-import type { ActionError, PlanShow } from "@/actions";
+import type { ActionError, PlanShow, TaskShow } from "@/actions";
 import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, usePlanShow, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
 import { ApprovalDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
+import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
 import { FactoriesView } from "./Factories";
 import { LiveRoutines, RoutinesView } from "./Routines";
 import { ConfigView, LiveConfig } from "./Config";
@@ -57,6 +58,7 @@ export function previewProps(state: string) {
     case "slideclosed": case "slidetask": case "slidedecision": case "slideplan": return { data: FULL };
     case "nrempty": return { data: EMPTY };
     case "revise": case "reviseinbox": case "revising": return { data: reviseFixture(state) };
+    case "stuck": case "stuckpanel": return { data: stuckFixture() };
     default: return { data: FULL };
   }
 }
@@ -152,6 +154,9 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const sc = useShellControls(ctx);
   const controls = mergeControls(q.data, sc.controls);
   const inner = useMemo<ActionsCtx>(() => ({ ...ctx, onDone: async () => { await Promise.all([refetch(), sc.refetch()]); } }), [ctx, refetch, sc.refetch]);
+  const awaitingPostAsk = useAwaitingPostAsk(route.id);
+  // The first successful fetch after an ask consumes the flag, whatever it contains.
+  useEffect(() => { if (awaitingPostAsk && q.data) postAskFlags.clear(route.id); }, [awaitingPostAsk, q.data, route.id]);
   const inbox = useInboxState(route.id, q.data);
   const { details, reload } = useDecisionDetails(inner, route.kind === "inbox" ? inbox.item : null);
   const { actions, dialogs } = useDecisionActions(inner, route.kind === "inbox" ? inbox.item : null, details, reload);
@@ -182,7 +187,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   if (route.kind === "settings") return shell("settings", <LiveConfig ctx={inner} />);
   if (route.kind === "board") {
     const nav = <FactoryNav route={route} rows={rows} />;
-    return shell("pipeline", <BoardView nav={nav} actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} />);
+    return shell("pipeline", <BoardView nav={nav} actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} />);
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
@@ -204,6 +209,7 @@ const KILLSWITCH_ITEM = { id: "killswitch", kind: "killswitch", title: "release 
 
 /** Preview stand-in for the live pending read: fixture effect → its task (R2-2). */
 function previewDetails(item: OverviewItem | null): DecisionDetails {
+  if (item?.kind === "plan-stuck") return { kind: "task", load: { status: "ready", data: PREVIEW_STUCK_SHOW }, log: { status: "ready", data: { run_id: "r-b2", worker_log: "", result: null, truncated: false } } };
   if (item?.kind === "task") return { kind: "task", load: { status: "ready", data: PREVIEW_TASK_SHOW }, log: { status: "ready", data: { run_id: "r2", worker_log: "preview log", result: null, truncated: false } } };
   if (item?.kind === "plan-blocked") return { kind: "plan", binding: { status: "ready", token: "preview", details: { kind: "plan", show: PREVIEW_BLOCKED_SHOW } } };
   if (item?.kind === "plan") return { kind: "plan", binding: { status: "ready", token: "preview", details: { kind: "plan", show: PREVIEW_PLAN_SHOW } } };
@@ -222,6 +228,26 @@ function reviseFixture(state: string): Overview {
   return ov;
 }
 
+const PREVIEW_STUCK_SHOW: TaskShow = {
+  id: "billing.plan-review", status: "blocked", attempt: 2, last_error: "NO_RESULT",
+  runs: [
+    { run_id: "r-b1", started_at: "2026-11-17T19:40:00Z", outcome: "requeued" },
+    { run_id: "r-b2", started_at: "2026-11-17T20:00:00Z", outcome: "blocked" },
+  ],
+};
+
+/** Review stuck fixtures: the plan-stuck decision first in Needs you, and its planning row. */
+function stuckFixture(): Overview {
+  const ov = structuredClone(FULL);
+  const b = ov.off_path.find((x) => x.id === "needs_you")!;
+  const stuck: OverviewItem = { id: "review-stuck:billing", kind: "plan-stuck", title: "Billing export", status: "NO_RESULT", since: b.items[0]?.since ?? null, plan_id: "billing", task_id: "billing.plan-review", error_code: "NO_RESULT", log_line: "error: no credentials found for provider \"copilot\"" };
+  b.items = [stuck, ...b.items];
+  b.count = b.items.length;
+  const pl = ov.stages.find((s) => s.id === "planning");
+  if (pl) pl.items = [{ id: "billing", kind: "plan", title: "Billing export", status: "review_stuck", since: null }, ...pl.items.filter((i) => i.id !== "billing")];
+  return ov;
+}
+
 const PREVIEW_BLOCKED_SHOW: PlanShow = {
   ...PREVIEW_PLAN_SHOW,
   review: { verdict: "BLOCK", blocker_count: 2 },
@@ -236,6 +262,7 @@ function usePreviewOpen(state: string, inbox: ReturnType<typeof useInboxState>) 
     if (state === "slidetask") openItem("self.t101");
     if (state === "slidedecision") openItem("plan:billing");
     if (state === "revise" || state === "revising") openItem("plan-blocked:billing");
+    if (state === "stuckpanel") openItem("review-stuck:billing");
     if (state === "slideplan") { openItem("self.t101"); openPlan("self"); }
   }, [state, openItem, openPlan]);
 }

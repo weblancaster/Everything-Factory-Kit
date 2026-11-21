@@ -9,7 +9,9 @@ import { StatusIcon } from "@/components/ds/StatusIcon";
 import { STAGE_IDS, type Overview, type OverviewError, type StageId } from "@/overview";
 import { TaskRowControls } from "./TaskActions";
 import type { ActionsCtx } from "./NeedsYouActions";
-import { STAGE_META, ago, fmtCount, recentStatus } from "./Overview";
+import { STAGE_META, ago, fmtCount } from "./Overview";
+import { itemStatus } from "@/time";
+import { postAskGate } from "@/postAsk";
 
 export const boardHash = (id: StageId) => `#board?stage=${id}`;
 
@@ -36,6 +38,10 @@ export type BoardViewProps = {
   tabs?: ReactNode;
   /** Task actions and the read-only drawer; absent in the browser preview. */
   actions?: ActionsCtx;
+  /** A request was just sent and no overview fetch has succeeded since (see postAsk.ts). */
+  awaitingPostAsk?: boolean;
+  /** Retry button on the post-ask error state. */
+  onRetry?: () => void;
 };
 
 /** Next selection after toggling `id`; deselecting the last chip (or picking everything) resets to All ([]). */
@@ -58,7 +64,7 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
         <>
           <ul data-board-items className="m-0 p-0">
             {bucket.items.map((it) => {
-              const st = recentStatus(it.status);
+              const st = itemStatus(bucket.id, it);
               const kind = it.kind === "task" ? it.id : it.kind;
               const when = ago(it.since, data.generated_at);
               return (
@@ -73,6 +79,8 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
                         {actions && <TaskRowControls ctx={actions} taskId={it.id} status={it.status} />}
                         <StatusIcon status={st.status} label={st.label} />
                       </>
+                    ) : it.kind === "plan" && it.status === "review_stuck" ? (
+                      <Badge tone="bad">Review stuck</Badge>
                     ) : undefined
                   }
                 />
@@ -90,7 +98,7 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
  * Board filtered to a set of stages. Items come straight from the overview payload's
  * stage buckets (Go `internal/overview` classifies; nothing is re-derived here).
  */
-export function BoardView({ stages, onStages, data, error, loading, onBack, nav, tabs, actions }: BoardViewProps) {
+export function BoardView({ stages, onStages, data, error, loading, onBack, nav, tabs, actions, awaitingPostAsk, onRetry }: BoardViewProps) {
   const selected = STAGE_IDS.filter((id) => stages.includes(id));
   const shown = selected.length ? selected : STAGE_IDS;
   const back = onBack && (
@@ -117,14 +125,17 @@ export function BoardView({ stages, onStages, data, error, loading, onBack, nav,
       })}
     </div>
   );
+  const gate = postAskGate(!!awaitingPostAsk, { hasData: !!data, failed: !!error });
+  const skeleton = (
+    <ul aria-busy="true" className="m-0 flex flex-col gap-2 p-0">
+      {Array.from({ length: 6 }, (_, i) => <li key={i} data-skeleton className="skeleton h-12 list-none rounded-md bg-panel" />)}
+    </ul>
+  );
   let body;
-  if (!data && error) body = <EmptyState tone="error" title={`Couldn't read the factory. ${error.code}`} description={error.remediation ?? error.message} />;
-  else if (!data)
-    body = (
-      <ul aria-busy="true" className="m-0 flex flex-col gap-2 p-0">
-        {Array.from({ length: 6 }, (_, i) => <li key={i} data-skeleton className="skeleton h-12 list-none rounded-md bg-panel" />)}
-      </ul>
-    );
+  if (gate.view === "loading") body = skeleton;
+  else if (gate.view === "error") body = <EmptyState tone="error" title="Couldn't load the pipeline." action={<Button size="sm" onClick={onRetry}>Retry</Button>} />;
+  else if (!data && error) body = <EmptyState tone="error" title={`Couldn't read the factory. ${error.code}`} description={error.remediation ?? error.message} />;
+  else if (!data) body = skeleton;
   else
     body = (
       <>
