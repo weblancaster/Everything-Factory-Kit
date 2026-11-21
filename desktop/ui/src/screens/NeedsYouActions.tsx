@@ -4,7 +4,7 @@ import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
-  MAX_REASON, actionKind, canApprove, cancelArgv, createApproval, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, reviseArgv, unblockArgv,
+  MAX_REASON, actionKind, canApprove, cancelArgv, createApproval, createReleaseFlow, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, releaseTaskIdOf, reviseArgv, unblockArgv,
   type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanFinding, type PlanShow, type RoutineDetail, type RunState,
 } from "@/actions";
 
@@ -258,6 +258,22 @@ export function CancelTask({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: s
   );
 }
 
+/** Release: step 1, then (on APPROVAL_REQUIRED) the approval modal, then release again. */
+export function ReleaseTask({ ctx, taskId }: { ctx: ActionsCtx; taskId: string }) {
+  const f = useMemo(() => createReleaseFlow(ctx.call, ctx.factory, taskId, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone, taskId]);
+  const s = useStore(f.store);
+  const item = s.status === "approval" ? s.item : null;
+  // After Approve succeeds the dialog's onDone runs release again, which executes the merge.
+  const approvalCtx = useMemo(() => ({ ...ctx, onDone: () => f.finish() }), [ctx, f]);
+  return (
+    <>
+      <Button size="sm" variant="primary" loading={s.status === "pending"} onClick={() => void f.start()}>Release</Button>
+      {s.status === "error" && <ErrorLine error={s.error} />}
+      {item && <ApprovalDialog ctx={approvalCtx} item={item} onClose={f.dismiss} />}
+    </>
+  );
+}
+
 /** Actions for one Needs you row, by kind. Improve rows are read-only and show the CLI command. */
 export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { status?: string } }) {
   const [open, setOpen] = useState(false);
@@ -273,6 +289,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
       </>
     );
   }
+  if (kind === "release") return <ReleaseTask ctx={ctx} taskId={releaseTaskIdOf(item.id)} />;
   if (kind === "task") return <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv(item)} />;
   const label = kind === "config" ? "Apply" : kind === "killswitch" ? "Turn off" : "Approve";
   return (

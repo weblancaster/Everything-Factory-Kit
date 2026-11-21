@@ -3,7 +3,7 @@ import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Panel } from "@/components/ds/Panel";
 import { Spinner } from "@/components/ds/Spinner";
-import { canApproveDecision, improveCommand, type ActionError, type Binding, type TaskLog, type TaskShow, planIdOf } from "@/actions";
+import { canApproveDecision, improveCommand, releaseTaskIdOf, type ActionError, type Binding, type TaskLog, type TaskShow, planIdOf } from "@/actions";
 import { KIND_META, decisionKind, decisionLabel, isRevising, evidenceLines, planChipFor, planLabel, type ReleaseView } from "@/inbox";
 import type { Overview, OverviewItem } from "@/overview";
 import { SlideOver } from "@/components/shell/SlideOver";
@@ -56,7 +56,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
           : `Review blocked · ${item.blockers ?? 0} blockers. Revise sends it back to the planner; the review runs again after.`,
       };
     }
-    case "task":
+    case "task": case "release":
       return {
         evidence: details.kind === "task" ? (
           <>
@@ -64,7 +64,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
             {details.load.status === "error" && actions.onReload && <div><Button size="sm" onClick={actions.onReload}>Reload</Button></div>}
           </>
         ) : <Loading />,
-        primary: { label: "Unblock" }, secondary: "Cancel task",
+        primary: { label: decisionKind(item) === "release" ? "Release" : "Unblock" }, secondary: decisionKind(item) === "release" ? undefined : "Cancel task",
       };
     case "effect":
       return { evidence: <ItemSheetBody item={item} />, primary: { label: "Approve", danger: true } };
@@ -120,13 +120,13 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
       <Badge tone={meta.tone}>{decisionLabel(item, k)}</Badge>
       {release?.auto && <Badge tone="accent">Auto-releases</Badge>}
       {pid && <PlanChip planId={pid} label={planLabel({ plans }, pid)} onOpen={onOpenPlan} />}
-      <span className="min-w-0 truncate text-label text-ink-2">{k === "plan" || k === "plan-blocked" ? planIdOf(item.id) : item.id}</span>
+      <span className="min-w-0 truncate text-label text-ink-2">{k === "plan" || k === "plan-blocked" ? planIdOf(item.id) : k === "release" ? releaseTaskIdOf(item.id) : item.id}</span>
     </div>
   );
   const body = (
     <>
       {release && <Evidence release={release} />}
-      {k === "task" ? s.evidence : <Panel surface="panel" title="Details">{s.evidence}</Panel>}
+      {k === "task" || k === "release" ? s.evidence : <Panel surface="panel" title="Details">{s.evidence}</Panel>}
       {s.note && <p className="m-0 text-label text-ink-2">{s.note}</p>}
       {actions.error && <ErrorLine error={actions.error} />}
     </>

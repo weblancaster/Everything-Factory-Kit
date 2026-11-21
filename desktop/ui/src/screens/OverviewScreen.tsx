@@ -19,7 +19,7 @@ import { HealthView } from "./Health";
 import { InboxView } from "./Inbox";
 import { InboxPanel } from "./InboxPanel";
 import { toLoad } from "./TaskActions";
-import type { PlanShow } from "@/actions";
+import type { ActionError, PlanShow } from "@/actions";
 import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, usePlanShow, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
 import { ApprovalDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
@@ -119,7 +119,7 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
   details: DecisionDetails;
   actions: DecisionActions;
   plan: Load<PlanShow>;
-  rows?: { onRowAction?: InboxRowAction; busyRow?: string | null };
+  rows?: { onRowAction?: InboxRowAction; busyRow?: string | null; error?: ActionError | null };
   onRetry?: () => void;
   onDaemon?: () => void;
   onTurnOffKillswitch?: () => void;
@@ -131,7 +131,7 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
     main: (
       <InboxView data={data} error={error} loading={loading} factoryId={factoryId} factoryName={name} controls={controls}
         selected={inbox.selected} onSelect={inbox.select} open={inbox.open} onOpen={inbox.openItem} onOpenPlan={inbox.openPlan}
-        onRowAction={rows?.onRowAction} busyRow={rows?.busyRow} lastVisit={inbox.lastVisit} now={now} activityHref={activityHash(factoryId)}
+        onRowAction={rows?.onRowAction} busyRow={rows?.busyRow} rowError={rows?.error} lastVisit={inbox.lastVisit} now={now} activityHref={activityHash(factoryId)}
         onRetry={onRetry} onDaemon={onDaemon} onTurnOffKillswitch={onTurnOffKillswitch} onNewRequest={onNewRequest}
         allClearDismissed={inbox.allClearDismissed} onDismissAllClear={inbox.dismissAllClear} />
     ),

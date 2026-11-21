@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
-  approveArgv, cancelArgv, createRunner, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, taskLogArgv, taskShowArgv, unblockArgv,
+  approveArgv, cancelArgv, createReleaseFlow, createRunner, createStore, releaseTaskIdOf, type ReleaseState, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, taskLogArgv, taskShowArgv, unblockArgv,
   type ActionError, type Binding, type Call, type FactoryControls, type PlanShow, type TaskLog, type TaskShow,
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
@@ -81,8 +81,8 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
   });
   const task = useQuery({
     queryKey: ["task-show", ctx.factory, item?.id ?? ""],
-    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskShowArgv(item!.id) }) as Promise<TaskShow>,
-    enabled: k === "task",
+    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskShowArgv(k === "release" ? releaseTaskIdOf(item!.id) : item!.id) }) as Promise<TaskShow>,
+    enabled: k === "task" || k === "release",
     retry: 0,
   });
   const [run, setRun] = useState<string | undefined>();
@@ -90,8 +90,8 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
   const runId = run ?? task.data?.runs.at(-1)?.run_id;
   const log = useQuery({
     queryKey: ["task-log", ctx.factory, item?.id ?? "", runId ?? ""],
-    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskLogArgv(item!.id, runId) }) as Promise<TaskLog>,
-    enabled: k === "task" && !!runId,
+    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskLogArgv(k === "release" ? releaseTaskIdOf(item!.id) : item!.id, runId) }) as Promise<TaskLog>,
+    enabled: (k === "task" || k === "release") && !!runId,
     retry: 0,
   });
   const pendingTask = useQuery({
@@ -101,9 +101,32 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
     retry: 0,
   });
   const b: Binding = binding.data ?? (binding.error ? { status: "error", error: normalizeError(binding.error) } : { status: "loading" });
-  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : k === "task" ? { kind: "task", load: toLoad(task), log: toLoad(log), run: runId, onSelectRun: setRun } : k === "effect" ? { kind: "effect", taskId: toLoad(pendingTask) } : { kind: "item" };
+  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : k === "task" || k === "release" ? { kind: "task", load: toLoad(task), log: toLoad(log), run: runId, onSelectRun: setRun } : k === "effect" ? { kind: "effect", taskId: toLoad(pendingTask) } : { kind: "item" };
   const reload = () => void (wantsBinding ? binding.refetch() : task.refetch());
   return { details, reload };
+}
+
+const IDLE_RELEASE = createStore<ReleaseState>({ status: "idle" });
+
+/** One release at a time: `release <task>`, and on APPROVAL_REQUIRED the approval dialog, then release again. No optimistic removal: the next overview refetch drops the row. */
+export function useReleaseAction(ctx: ActionsCtx) {
+  const [cur, setCur] = useState<{ flow: ReturnType<typeof createReleaseFlow>; taskId: string } | null>(null);
+  const s = useStore(cur?.flow.store ?? IDLE_RELEASE);
+  const start = useCallback((taskId: string) => {
+    const flow = createReleaseFlow(ctx.call, ctx.factory, taskId, ctx.onDone);
+    setCur({ flow, taskId });
+    void flow.start();
+  }, [ctx.call, ctx.factory, ctx.onDone]);
+  const approval = cur && s.status === "approval" ? (
+    <ApprovalDialog ctx={{ ...ctx, onDone: () => cur.flow.finish() }} item={s.item} onClose={cur.flow.dismiss} />
+  ) : null;
+  return {
+    start,
+    taskId: cur?.taskId ?? null,
+    busy: s.status === "pending",
+    error: s.status === "error" ? s.error : null,
+    approval,
+  };
 }
 
 /** Wires the pane's buttons to the existing argv helpers and dialogs. */
@@ -115,7 +138,8 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   const cancelState = useStore(cancelRunner.store);
   useEffect(() => { runner.reset(); setDialog(null); }, [item?.id, runner]);
   useEffect(() => { if (cancelState.status === "success") setDialog(null); }, [cancelState.status]);
-  const actions: DecisionActions = { busy: run.status === "pending", error: run.status === "error" ? (run.error as ActionError) : null, onReload: reload };
+  const rel = useReleaseAction(ctx);
+  const actions: DecisionActions = { busy: run.status === "pending" || (rel.busy && rel.taskId === (item ? releaseTaskIdOf(item.id) : null)), error: run.status === "error" ? (run.error as ActionError) : rel.error && rel.taskId === (item ? releaseTaskIdOf(item.id) : null) ? rel.error : null, onReload: reload };
   if (item) {
     const ref = { id: item.id, kind: item.kind, title: item.title };
     const k = decisionKind(item);
@@ -127,16 +151,17 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
       actions.onPrimary = () => void runner.run(unblockArgv(ref));
       actions.onSecondary = () => { cancelRunner.reset(); setDialog("cancel"); };
     }
+    if (k === "release") actions.onPrimary = () => rel.start(releaseTaskIdOf(item.id));
     if (k === "effect" || k === "killswitch") actions.onPrimary = () => setDialog("approve");
     if (k === "improve") actions.onCopy = (text) => void navigator.clipboard?.writeText(text);
   }
-  const dialogs = item && dialog === "approve" ? (
+  const dialogs = rel.approval ?? (item && dialog === "approve" ? (
     <ApprovalDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "revise" ? (
     <ReviseDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "cancel" ? (
     <ConfirmDialog title={`Cancel ${item.id}?`} confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(item.id, item.status))} onClose={() => setDialog(null)} />
-  ) : null;
+  ) : null);
   return { actions, dialogs };
 }
 
@@ -213,6 +238,7 @@ export function useRowActions(ctx: ActionsCtx) {
   const run = useStore(runner.store);
   const cancelRunner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const cancelState = useStore(cancelRunner.store);
+  const rel = useReleaseAction(ctx);
   const [busy, setBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ kind: "cancel" | "killswitch"; item: OverviewItem } | null>(null);
   useEffect(() => { if (cancelState.status === "success") setDialog(null); }, [cancelState.status]);
@@ -221,13 +247,16 @@ export function useRowActions(ctx: ActionsCtx) {
     if (act === "unblock") { setBusy(item.id); void runner.run(unblockArgv({ id: item.id, kind: item.kind, title: item.title })); }
     else if (act === "cancel") { cancelRunner.reset(); setDialog({ kind: "cancel", item }); }
     else if (act === "killswitch") setDialog({ kind: "killswitch", item });
-  }, [runner, cancelRunner]);
+    else if (act === "release") rel.start(releaseTaskIdOf(item.id));
+  }, [runner, cancelRunner, rel.start]);
   const dialogs = dialog?.kind === "cancel" ? (
     <ConfirmDialog title={`Cancel ${dialog.item.id}?`} confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(dialog.item.id, dialog.item.status))} onClose={() => setDialog(null)} />
   ) : dialog?.kind === "killswitch" ? (
     <ApprovalDialog ctx={ctx} item={{ id: dialog.item.id, kind: dialog.item.kind, title: dialog.item.title }} onClose={() => setDialog(null)} />
-  ) : null;
-  return { onRowAction, busyRow: run.status === "pending" ? busy : null, error: run.status === "error" ? (run.error as ActionError) : null, dialogs };
+  ) : rel.approval;
+  const busyRow = run.status === "pending" ? busy : rel.busy && rel.taskId ? `release:${rel.taskId}` : null;
+  const error = run.status === "error" ? (run.error as ActionError) : rel.error;
+  return { onRowAction, busyRow, error, dialogs };
 }
 
 export { useDecisionActions, useDecisionDetails };

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CheckCircle2, X, CircleAlert, FileText, Plus, Power, Server, Settings2, Sparkles, Zap } from "lucide-react";
+import { CheckCircle2, X, CircleAlert, FileText, Plus, Power, Rocket, Server, Settings2, Sparkles, Zap } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { IconButton } from "@/components/ds/IconButton";
@@ -10,12 +10,13 @@ import { StatusIcon } from "@/components/ds/StatusIcon";
 import type { Status } from "@/components/ds/status";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { cn } from "@/lib/utils";
-import { planIdOf } from "@/actions";
+import { planIdOf, releaseTaskIdOf, type ActionError } from "@/actions";
 import { KIND_META, decisionKind, decisionLabel, decisions, firstRun, needsYouCount, planChipFor, planLabel, releaseView, rowActionsFor, stageHint, type DecisionKind, type RowAction } from "@/inbox";
 import { STAGE_IDS, type Overview, type OverviewError, type OverviewItem } from "@/overview";
 import { boardHashFor } from "@/routes";
 import { ago } from "@/time";
 import { ActivityList } from "./ActivityList";
+import { ErrorLine } from "./NeedsYouActions";
 import { DecisionPane, type DecisionActions, type DecisionDetails } from "./DecisionPane";
 import { PlanChip } from "./PlanChip";
 import { STAGE_META, fmtCount } from "./Overview";
@@ -40,6 +41,8 @@ export type InboxViewProps = {
   onRowAction?: (item: OverviewItem, act: RowAction["act"]) => void;
   /** Busy row id while an inline action runs. */
   busyRow?: string | null;
+  /** Failure of the last inline row action: efk error code plus remediation. */
+  rowError?: ActionError | null;
   lastVisit: string | null;
   now: Date;
   /** Link to the full Activity view. */
@@ -59,7 +62,7 @@ export type InboxViewProps = {
 export const INBOX_ACTIVITY_ROWS = 12;
 
 const KIND_ICON: Record<DecisionKind, typeof Zap> = {
-  task: CircleAlert, plan: FileText, "plan-blocked": FileText, effect: Zap, config: Settings2, killswitch: Power, improve: Sparkles,
+  task: CircleAlert, plan: FileText, "plan-blocked": FileText, effect: Zap, config: Settings2, killswitch: Power, improve: Sparkles, release: Rocket,
 };
 
 function Banner({ tone, icon: I, title, body, action }: { tone: "bad" | "warn"; icon: typeof Zap; title: string; body: string; action: ReactNode }) {
@@ -117,7 +120,7 @@ function RowButtons({ item, kind, busy, onOpen, onRowAction }: { item: OverviewI
   return (
     <>
       {rowActionsFor(kind).map((a) => (
-        <Button key={a.act} size="sm" variant={a.act === "unblock" ? "secondary" : "ghost"} disabled={busy}
+        <Button key={a.act} size="sm" variant={a.act === "unblock" || a.act === "release" ? "secondary" : "ghost"} disabled={busy}
           onClick={() => (a.act === "open" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
           {a.label}
         </Button>
@@ -126,7 +129,7 @@ function RowButtons({ item, kind, busy, onOpen, onRowAction }: { item: OverviewI
   );
 }
 
-function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAction, busyRow }: Pick<InboxViewProps, "selected" | "open" | "onSelect" | "onOpen" | "onOpenPlan" | "onRowAction" | "busyRow"> & { data: Overview }) {
+function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAction, busyRow, rowError }: Pick<InboxViewProps, "selected" | "open" | "onSelect" | "onOpen" | "onOpenPlan" | "onRowAction" | "busyRow" | "rowError"> & { data: Overview }) {
   const items = decisions(data);
   const total = needsYouCount(data);
   return (
@@ -136,7 +139,7 @@ function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAct
           const k = decisionKind(it)!;
           const I = KIND_ICON[k];
           const when = ago(it.since, data.generated_at);
-          const sub = k === "plan-blocked" ? `${planIdOf(it.id)} · ${it.status === "revising" ? "revising" : `${it.blockers ?? 0} blockers`}` : k === "plan" ? planIdOf(it.id) : it.id;
+          const sub = k === "plan-blocked" ? `${planIdOf(it.id)} · ${it.status === "revising" ? "revising" : `${it.blockers ?? 0} blockers`}` : k === "plan" ? planIdOf(it.id) : k === "release" ? releaseTaskIdOf(it.id) : it.id;
           const pid = planChipFor(it);
           return (
             <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected || it.id === open} className="px-2" title={it.title || it.id}
@@ -152,6 +155,7 @@ function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAct
           );
         })}
       </ul>
+      {rowError && <ErrorLine error={rowError} />}
       {total > items.length && <p className="m-0 text-caption text-ink-2">{`Showing ${items.length} of ${fmtCount(total)}`}</p>}
     </Panel>
   );
@@ -222,7 +226,7 @@ export function InboxView(p: InboxViewProps) {
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {first && <GetStartedPane controls={p.controls} onDaemon={p.onDaemon} />}
-      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} /> : null) : p.allClearDismissed ? null : <AllClear onDismiss={p.onDismissAllClear} />}
+      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} rowError={p.rowError} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} /> : null) : p.allClearDismissed ? null : <AllClear onDismiss={p.onDismissAllClear} />}
       {!first && <InFlightPane data={data} onOpenPlan={p.onOpenPlan} />}
       <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} onOpenPlan={p.onOpenPlan} />
     </>

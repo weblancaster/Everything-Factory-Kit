@@ -6,13 +6,14 @@ import { KIND_META, decisionKind, decisions, needsYouCount } from "./inbox";
 test("decisions keep payload order and map to kind badges (AC-7)", () => {
   const d = decisions(FULL);
   expect(d.map((i) => i.id)).toEqual(FULL.off_path.find((b) => b.id === "needs_you")!.items.map((i) => i.id));
-  expect(d.map((i) => KIND_META[decisionKind(i)!].label)).toEqual(["Blocked", "Approve plan", "Effect"]);
-  expect(needsYouCount(FULL)).toBe(3);
+  expect(d.map((i) => KIND_META[decisionKind(i)!].label)).toEqual(["Blocked", "Approve plan", "Effect", "Ready to release"]);
+  expect(needsYouCount(FULL)).toBe(4);
   expect(decisions(EMPTY)).toEqual([]);
 });
 test("every kind has a badge label (AC-7)", () => {
   const k = (kind: string) => KIND_META[decisionKind({ id: "x", kind, title: "x", status: "x", since: null })!].label;
-  expect(["task", "plan", "plan-blocked", "effect", "config", "killswitch", "improve"].map(k)).toEqual(["Blocked", "Approve plan", "Plan blocked", "Effect", "Config", "Killswitch", "Improve"]);
+  expect(["task", "plan", "plan-blocked", "effect", "config", "killswitch", "improve", "release"].map(k)).toEqual(["Blocked", "Approve plan", "Plan blocked", "Effect", "Config", "Killswitch", "Improve", "Ready to release"]);
+  expect(KIND_META.release.tone).toBe("ok");
 });
 test("unknown kinds are dropped", () => {
   const ov = structuredClone(FULL);
@@ -21,7 +22,7 @@ test("unknown kinds are dropped", () => {
 });
 
 import { keepDecision, nextDecision, isTypingTarget } from "./inbox";
-const items = decisions(FULL); // ids: self.t101, plan:billing, eff-9
+const items = decisions(FULL); // ids: self.t101, plan:billing, eff-9, release:self.t105
 test("selection survives refetch, else first (AC-8)", () => {
   expect(keepDecision(items, "plan:billing")).toBe("plan:billing");
   expect(keepDecision(items, "gone")).toBe("self.t101");
@@ -30,7 +31,7 @@ test("selection survives refetch, else first (AC-8)", () => {
 });
 test("j/k clamp (AC-16)", () => {
   expect(nextDecision(items, "self.t101", "j")).toBe("plan:billing");
-  expect(nextDecision(items, "eff-9", "j")).toBe("eff-9");
+  expect(nextDecision(items, "release:self.t105", "j")).toBe("release:self.t105");
   expect(nextDecision(items, "self.t101", "k")).toBe("self.t101");
   expect(nextDecision(items, "plan:billing", "x")).toBe("plan:billing");
   expect(nextDecision([], null, "j")).toBe(null);
@@ -241,10 +242,23 @@ test("AC-7/AC-8: inline row actions per kind; no inline Approve/Apply", () => {
   expect(k("killswitch")).toEqual(["Turn off…"]);
   for (const x of ["plan", "plan-blocked", "config", "effect"]) expect(k(x)).toEqual(["Review…"]);
   expect(k("improve")).toEqual(["Details"]);
+  expect(k("release")).toEqual(["Release", "Review…"]);
+  expect(rowActionsFor("release").map((a) => a.act)).toEqual(["release", "open"]);
   expect(k("mystery")).toEqual([]);
   expect(rowActionsFor("task").map((a) => a.act)).toEqual(["unblock", "cancel"]);
 });
 import { activityPlanChip } from "./inbox";
+import { releaseTaskIdOf } from "./actions";
+test("release rows: chip shows, id helper strips the prefix, a new release item resets the all-clear dismissal", () => {
+  expect(planChipFor({ kind: "release", plan_id: "self" })).toBe("self");
+  expect(releaseTaskIdOf("release:self.t105")).toBe("self.t105");
+  expect(releaseTaskIdOf("self.t105")).toBe("self.t105");
+  const m = new Map<string, string>();
+  const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+  writeAllClearDismissed("f", store);
+  expect(allClearOnPayload(true, true, "f", store)).toBe(false);
+  expect(readAllClearDismissed("f", store)).toBe(false);
+});
 test("AC-15: activity chip only with plan_id, never on improve/factory", () => {
   const a = (kind: string, plan_id?: string) => ({ kind, plan_id });
   expect(activityPlanChip(a("task", "self"))).toBe("self");
