@@ -154,7 +154,7 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
             {s.primary.label}
           </Button>
         )}
-        {s.secondary && <Button disabled={actions.busy || s.secondaryDisabled} onClick={actions.onSecondary}>{s.secondary}</Button>}
+        {s.secondary && <Button variant="destructive-outline" disabled={actions.busy || s.secondaryDisabled} onClick={actions.onSecondary}>{s.secondary}</Button>}
         {k === "improve" && (
           <Button primaryAction variant="primary" className="flex-1" onClick={() => actions.onCopy?.(improveCommand(item))}>Copy command</Button>
         )}

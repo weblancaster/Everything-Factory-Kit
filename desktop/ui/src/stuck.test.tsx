@@ -28,7 +28,7 @@ test("AC11: plan-stuck is a decision with the Review stuck badge, Details… and
   expect(actionKind(stuck())).toBe("plan-stuck");
   expect(decisionKind(stuck())).toBe("plan-stuck");
   expect(KIND_META["plan-stuck"]).toEqual({ label: "Review stuck", tone: "bad" });
-  expect(rowActionsFor("plan-stuck")).toEqual([{ act: "open", label: "Details…" }, { act: "unblock", label: "Retry" }]);
+  expect(rowActionsFor("plan-stuck")).toEqual([{ act: "open", label: "Details…", variant: "ghost" }, { act: "unblock", label: "Retry", variant: "secondary" }]);
   expect(planChipFor(stuck())).toBeNull();
   expect(decisions(withStuck(stuck())).map((i) => i.id)).toContain("review-stuck:billing");
   const t = text(html(<InboxView {...p} data={withStuck(stuck())} />));

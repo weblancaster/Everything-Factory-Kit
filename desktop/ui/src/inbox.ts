@@ -1,3 +1,4 @@
+import type { ButtonVariant } from "@/components/ds/Button";
 // Pure Inbox model. Every number is read from the overview payload; nothing is recounted (I-1).
 import type { BadgeTone } from "@/components/ds/Badge";
 import { actionKind, isRevisionTask } from "@/actions";
@@ -257,15 +258,15 @@ export const planChipFor = (row: { kind: string; plan_id?: string }): string | n
 /** Chip text: the plan's `# Title` from `overview.plans`, else its id. */
 export const planLabel = (ov: Pick<Overview, "plans">, id: string): string => ov.plans?.[id]?.title || id;
 
-export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "open"; label: string };
+export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "open"; label: string; variant: ButtonVariant };
 /** Row buttons: no-input actions run inline; anything needing review opens the panel. */
 export function rowActionsFor(kind: string): RowAction[] {
   switch (kind) {
-    case "task": return [{ act: "unblock", label: "Unblock" }, { act: "cancel", label: "Cancel" }];
-    case "killswitch": return [{ act: "killswitch", label: "Turn off…" }];
-    case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…" }];
-    case "plan-stuck": return [{ act: "open", label: "Details…" }, { act: "unblock", label: "Retry" }];
-    case "improve": return [{ act: "open", label: "Details" }];
+    case "task": return [{ act: "unblock", label: "Unblock", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }];
+    case "killswitch": return [{ act: "killswitch", label: "Turn off…", variant: "destructive" }];
+    case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…", variant: "ghost" }];
+    case "plan-stuck": return [{ act: "open", label: "Details…", variant: "ghost" }, { act: "unblock", label: "Retry", variant: "secondary" }];
+    case "improve": return [{ act: "open", label: "Details", variant: "ghost" }];
     default: return [];
   }
 }

@@ -117,7 +117,7 @@ function RowButtons({ item, kind, busy, onOpen, onRowAction }: { item: OverviewI
   return (
     <>
       {rowActionsFor(kind).map((a) => (
-        <Button key={a.act} size="sm" variant={a.act === "unblock" ? "secondary" : "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id)}
+        <Button key={a.act} size="sm" variant={a.variant ?? "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id)}
           onClick={() => (a.act === "open" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
           {a.label}
         </Button>

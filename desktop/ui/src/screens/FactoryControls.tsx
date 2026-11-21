@@ -33,11 +33,11 @@ function DaemonRow({ ctx, daemon }: { ctx: ActionsCtx; daemon: Controls["daemon"
     <>
       <Row label="Daemon" badge={badge}>
         {daemon.installed
-          ? <Button size="sm" onClick={() => { uninstall.reset(); setOpen(true); }}>Uninstall daemon</Button>
+          ? <Button size="sm" variant="destructive-outline" onClick={() => { uninstall.reset(); setOpen(true); }}>Uninstall daemon</Button>
           : <Button size="sm" variant="primary" loading={is.status === "pending"} onClick={() => void install.run(daemonInstallArgv())}>Install daemon</Button>}
       </Row>
       {is.status === "error" && <ErrorLine error={is.error} />}
-      {open && <ConfirmDialog title="Uninstall the daemon?" confirmLabel="Uninstall" state={us} run={() => void uninstall.run(daemonUninstallArgv())} onClose={() => setOpen(false)} />}
+      {open && <ConfirmDialog title="Uninstall the daemon?" tone="destructive" confirmLabel="Uninstall" state={us} run={() => void uninstall.run(daemonUninstallArgv())} onClose={() => setOpen(false)} />}
     </>
   );
 }

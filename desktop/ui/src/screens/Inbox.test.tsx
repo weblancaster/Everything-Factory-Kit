@@ -345,6 +345,7 @@ test("AC-7/AC-8: inline row actions; no inline Approve/Apply on plan/config/effe
   const task = rowOf(out, "self.t101");
   expect(task).toMatch(/>Unblock</);
   expect(task).toMatch(/>Cancel</);
+  expect(task).toMatch(/data-variant="destructive-outline"[^>]*>(<[^>]*>)*Cancel</);
   for (const id of ["plan:billing", "eff-9"]) {
     const r = rowOf(out, id);
     expect(r).toMatch(/>Review…</);
@@ -433,4 +434,12 @@ test("plan-blocked pane shows the reviewer's notes and, when revising, the revis
   expect(o).not.toContain("Revision in progress");
   const rev = html(<DecisionPane item={{ ...it("plan-blocked"), status: "revising" }} details={{ kind: "plan", binding: b }} actions={acts} onClose={() => {}} />);
   expect(rev).toContain("Revision in progress");
+});
+test("killswitch row Turn off and banner are destructive", () => {
+  const ov = structuredClone(FULL);
+  const ny = ov.off_path.find((b) => b.id === "needs_you")!;
+  ny.items = [...ny.items, { ...ny.items[0], id: "killswitch", kind: "killswitch", title: "Killswitch" }];
+  const out = html(<InboxView {...p} data={ov} controls={{ daemon: "running", killswitch: true }} />);
+  expect(out).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
+  expect(rowOf(out, "killswitch")).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
 });

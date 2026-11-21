@@ -243,6 +243,9 @@ test("AC-7/AC-8: inline row actions per kind; no inline Approve/Apply", () => {
   expect(k("improve")).toEqual(["Details"]);
   expect(k("mystery")).toEqual([]);
   expect(rowActionsFor("task").map((a) => a.act)).toEqual(["unblock", "cancel"]);
+  expect(rowActionsFor("task").map((a) => a.variant)).toEqual(["secondary", "destructive-outline"]);
+  expect(rowActionsFor("killswitch").map((a) => a.variant)).toEqual(["destructive"]);
+  expect(rowActionsFor("plan").map((a) => a.variant)).toEqual(["ghost"]);
 });
 import { activityPlanChip } from "./inbox";
 test("AC-15: activity chip only with plan_id, never on improve/factory", () => {

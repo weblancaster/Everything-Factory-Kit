@@ -1,7 +1,7 @@
 import { SlideOver } from "@/components/shell/SlideOver";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Badge } from "@/components/ds/Badge";
-import { Button } from "@/components/ds/Button";
+import { Button, type ButtonVariant } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
   MAX_REASON, actionKind, canApprove, cancelArgv, createApproval, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, reviseArgv, unblockArgv,
@@ -225,13 +225,14 @@ export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: 
 }
 
 /** Plain confirm (no codes): runs once on the primary button. */
-export function ConfirmDialog({ title, confirmLabel, run, state, onClose }: { title: string; confirmLabel: string; run: () => void; state: RunState; onClose: () => void }) {
+/** tone: "destructive" (default) for confirms that destroy, abandon or remove; "neutral" otherwise. */
+export function ConfirmDialog({ title, confirmLabel, run, state, onClose, tone = "destructive" }: { title: string; confirmLabel: string; run: () => void; state: RunState; onClose: () => void; tone?: "destructive" | "neutral" }) {
   return (
     <Modal title={title} onClose={onClose}>
       {state.status === "error" && <ErrorLine error={state.error} />}
       <div className="flex justify-end gap-2">
         <Button size="sm" onClick={onClose}>No</Button>
-        <Button size="sm" variant="destructive" loading={state.status === "pending"} onClick={run}>{confirmLabel}</Button>
+        <Button size="sm" variant={tone === "neutral" ? "primary" : "destructive"} loading={state.status === "pending"} onClick={run}>{confirmLabel}</Button>
       </div>
     </Modal>
   );
@@ -269,7 +270,7 @@ export function ReviseDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: It
 }
 
 /** A one-click action (reject, unblock) with pending / error states. */
-export function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: "primary" | "secondary" }) {
+export function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: ButtonVariant }) {
   const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const s = useStore(r.store);
   return (
@@ -288,8 +289,8 @@ export function CancelTask({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: s
   useEffect(() => { if (s.status === "success") setOpen(false); }, [s.status]);
   return (
     <>
-      <Button size="sm" onClick={() => { r.reset(); setOpen(true); }}>Cancel task</Button>
-      {open && <ConfirmDialog title={`Cancel ${taskId}?`} confirmLabel="Cancel task" state={s} run={() => void r.run(cancelArgv(taskId, status))} onClose={() => setOpen(false)} />}
+      <Button size="sm" variant="destructive-outline" onClick={() => { r.reset(); setOpen(true); }}>Cancel task</Button>
+      {open && <ConfirmDialog title={`Cancel ${taskId}?`} tone="destructive" confirmLabel="Cancel task" state={s} run={() => void r.run(cancelArgv(taskId, status))} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -303,7 +304,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
   if (kind === "plan-blocked") {
     return (
       <>
-        {item.status !== "revising" && <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />}
+        {item.status !== "revising" && <QuickAction ctx={ctx} label="Reject" variant="destructive-outline" argv={rejectArgv(item)} />}
         <Button size="sm" disabled={item.status === "revising"} onClick={() => setOpen(true)}>{item.status === "revising" ? "Revising…" : "Revise…"}</Button>
         {open && <ReviseDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}
       </>
@@ -314,7 +315,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
   const label = kind === "config" ? "Apply" : kind === "killswitch" ? "Turn off" : "Approve";
   return (
     <>
-      {kind === "plan" && <QuickAction ctx={ctx} label="Reject" argv={rejectArgv(item)} />}
+      {kind === "plan" && <QuickAction ctx={ctx} label="Reject" variant="destructive-outline" argv={rejectArgv(item)} />}
       <Button size="sm" variant="primary" onClick={() => setOpen(true)}>{label}</Button>
       {open && <ApprovalDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}
     </>
