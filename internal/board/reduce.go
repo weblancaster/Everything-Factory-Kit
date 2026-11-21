@@ -315,6 +315,10 @@ func applyAutoApprove(b *Board, e eventlog.Event, d eventlog.AutoApproveData) er
 		ceiling = CeilingReversible
 	}
 	t.AutoApprove = AutoApprove{Enabled: d.Enabled, Ceiling: ceiling, SetBy: e.Actor.ID, SetAt: e.TS}
+	t.AutoApproveCeiling = ""
+	if d.Enabled {
+		t.AutoApproveCeiling = ceiling
+	}
 	t.AutoApproveSeq++
 	return nil
 }
