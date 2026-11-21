@@ -107,26 +107,7 @@ func autoApprovePreview(b board.Board, t *board.Task, enabled bool, ceiling stri
 	if err != nil {
 		applied = nil
 	}
-	// self_approve_applied: what the applied config already lets agents self-approve, by
-	// reversibility. kinds_forced_false: kinds the config pins to false; the flag never widens those.
-	sa := map[string]bool{}
-	for _, r := range []string{"reversible", "irreversible", "financial"} {
-		sa[r] = config.SelfApproveAllowed(nil, "", r)
-		if applied != nil {
-			sa[r] = config.SelfApproveAllowed(applied, "", r)
-		}
-	}
-	res["self_approve_applied"] = sa
-	forced := []string{}
-	if applied != nil {
-		for k, e := range applied.Effects {
-			if e.SelfApprove == "false" {
-				forced = append(forced, k)
-			}
-		}
-		sort.Strings(forced)
-	}
-	res["kinds_forced_false"] = forced
+	res["self_approve_applied"], res["kinds_forced_false"] = selfApproveApplied(applied)
 	if taskClosed(t) {
 		res["token"] = nil
 		res["next"] = fmt.Sprintf("task %s is %s and can no longer change; queue a new task instead", t.TaskID, t.Status)
@@ -145,4 +126,26 @@ func taskAutoApproveView(t *board.Task) map[string]any {
 		v["set_at"] = t.AutoApprove.SetAt
 	}
 	return v
+}
+
+// selfApproveApplied is what the applied config already lets agents self-approve, by
+// reversibility, and the kinds it pins to false (a task flag or request grant never widens those).
+func selfApproveApplied(applied *config.Config) (map[string]bool, []string) {
+	sa := map[string]bool{}
+	for _, r := range []string{"reversible", "irreversible", "financial"} {
+		sa[r] = config.SelfApproveAllowed(nil, "", r)
+		if applied != nil {
+			sa[r] = config.SelfApproveAllowed(applied, "", r)
+		}
+	}
+	forced := []string{}
+	if applied != nil {
+		for k, e := range applied.Effects {
+			if e.SelfApprove == "false" {
+				forced = append(forced, k)
+			}
+		}
+		sort.Strings(forced)
+	}
+	return sa, forced
 }
