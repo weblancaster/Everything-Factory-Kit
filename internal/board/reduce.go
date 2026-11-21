@@ -222,7 +222,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 			if t.Status == StatusCancelled && t.Stage == "PLAN_REVIEW" && !imported(b, e) {
 				nt.Attempt = 0
 			}
-			nt.Status, nt.LastError, nt.LastMessage = StatusQueued, "", ""
+			nt.Status, nt.LastError, nt.LastMessage, nt.NoResultCount = StatusQueued, "", "", 0
 		}
 		setIf(&nt.PlanID, d.PlanID)
 		setIf(&nt.LineageID, d.LineageID)
@@ -257,6 +257,9 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if d.ErrorCode != "" {
 		t.LastError, t.LastMessage = d.ErrorCode, d.Message
 	}
+	if (e.Type == "requeued" || e.Type == "blocked") && d.ErrorCode == "NO_RESULT" {
+		t.NoResultCount++
+	}
 	switch e.Type {
 	case "claimed":
 		if d.Attempt > 0 {
@@ -286,7 +289,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		if prevStatus == StatusBlockedHuman && prev == "PR_CLOSED" && t.VerifiedSHA != "" {
 			t.Status = StatusVerifiedPass
 		}
-		t.LastError, t.LastMessage = "", ""
+		t.LastError, t.LastMessage, t.NoResultCount = "", "", 0
 	}
 	return nil
 }

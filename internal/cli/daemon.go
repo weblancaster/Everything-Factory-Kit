@@ -472,10 +472,13 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 	if b, err := gitRun("git", "worktree", "add", "-q", "--detach", ws, "HEAD"); err != nil {
 		return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
 	}
-	res, err := d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
-	if runID, _ := res["run_id"].(string); runID != "" {
-		rescueWorkspaceReview(ws, filepath.Clean(d.e.dir), runID)
+	// The rescues run inside Next after the worker exits and before settle, so a file the worker
+	// left in its workspace is in place when settle decides NO_RESULT.
+	rescue := func(root, runID string) {
+		rescueWorkspaceReview(root, filepath.Clean(d.e.dir), runID)
+		rescueWorkspaceResult(root, filepath.Clean(d.e.dir), runID)
 	}
+	res, err := d.call(nextWithHook(d.reg, rescue), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
 	after, perr := porcelain()
 	if perr == nil && after == before {
 		return res, err
@@ -503,32 +506,34 @@ func rescueWorkspaceReview(ws, factoryDir, runID string) {
 	if _, err := os.Lstat(dst); err == nil {
 		return
 	}
-	src := filepath.Join(ws, ".factory", "artifacts", runID, "review.json")
 	// The reviewer controls the workspace: never follow a symlink (file or any parent dir) out of it.
-	root, err := filepath.EvalSymlinks(ws)
+	b, err := readConfined(ws, ".factory/artifacts/"+runID+"/review.json", maxRescuedReview)
 	if err != nil {
 		return
 	}
-	real, err := filepath.EvalSymlinks(src)
-	if err != nil || real != filepath.Join(root, ".factory", "artifacts", runID, "review.json") {
+	writeExcl(dst, b)
+}
+
+// rescueWorkspaceResult copies <ws>/result.json (exact name, workspace root only) to the run's
+// canonical result.json when the worker wrote it in its cwd; the workspace is deleted after the
+// run. A result already at the canonical path wins.
+func rescueWorkspaceResult(ws, factoryDir, runID string) {
+	if runID == "" || runID != filepath.Base(runID) || runID == "." || runID == ".." {
 		return
 	}
-	fi, err := os.Lstat(src)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxRescuedReview {
+	dst := filepath.Join(factoryDir, "runs", runID, "result.json")
+	if _, err := os.Lstat(dst); err == nil {
 		return
 	}
-	f, err := os.Open(src)
+	b, err := readConfined(ws, "result.json", maxRescuedReview)
 	if err != nil {
 		return
 	}
-	defer f.Close()
-	if ofi, err := f.Stat(); err != nil || !os.SameFile(fi, ofi) {
-		return
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxRescuedReview+1))
-	if err != nil || len(b) > maxRescuedReview {
-		return
-	}
+	writeExcl(dst, b)
+}
+
+// writeExcl creates dst (0600, never overwriting) with b; a failed write leaves no file.
+func writeExcl(dst string, b []byte) {
 	if os.MkdirAll(filepath.Dir(dst), 0o700) != nil {
 		return
 	}

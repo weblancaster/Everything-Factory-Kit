@@ -68,6 +68,10 @@ func TestSettleSynthesizesResultForReview(t *testing.T) { // AC-5
 func TestSettleReviewWithoutAnyFileBlocks(t *testing.T) { // AC-6
 	reviewerSetup(t, "", "exit 0")
 	addGated(t, "g1")
+	daemonTicks(t, 1) // the first NO_RESULT is retried automatically once (fails on main: blocks at once)
+	if rt := boardOf(t).Tasks["g1.plan-review"]; rt.Status != board.StatusQueued || rt.LastError != "NO_RESULT" {
+		t.Fatalf("first: %+v", rt)
+	}
 	daemonTicks(t, 1)
 	if rt := boardOf(t).Tasks["g1.plan-review"]; rt.Status != board.StatusBlocked || rt.LastError != "NO_RESULT" {
 		t.Fatalf("%+v", rt)

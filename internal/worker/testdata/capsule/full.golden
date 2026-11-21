@@ -32,7 +32,7 @@ You write short, concrete posts.
 
 ## Workspace
 
-Work only in /clients/acme.
+Work (read code, run commands) in /clients/acme. Write the files under Deliver at these exact absolute paths, even though they are outside the workspace; the result path is also $EFK_RESULT_PATH.
 
 ## Deliver
 

@@ -34,7 +34,11 @@ var nextFreeMB = worker.FreeMB
 // Next implements the minimal M4b `efk next --role R`: claim the oldest queued task of that role
 // (recording the config record + worker token sha on `claimed`), write its capsule, and run the
 // role's harness (or command) once. Submit/verify and the full work loop are M5.
-func Next(reg *effect.Registry) VerbFunc {
+func Next(reg *effect.Registry) VerbFunc { return nextWithHook(reg, nil) }
+
+// nextWithHook is Next with afterRun, called with the workspace and run id after the worker
+// exits and before settle (nil = none). The daemon's plan runs rescue workspace files with it.
+func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
 		e := &cfgEnv{reg: reg}
 		fs := flag.NewFlagSet("next", flag.ContinueOnError)
@@ -44,7 +48,7 @@ func Next(reg *effect.Registry) VerbFunc {
 		timeout := fs.Duration("timeout", 30*time.Minute, "worker wall clock")
 		only := fs.String("task", "", "claim this queued task (default: the oldest queued for the role)")
 		wsFlag := fs.String("workspace", "", "worker workspace (default: the current directory)")
-		settle := fs.Bool("settle", false, "after the worker exits: submit its result.json, or block the task (NO_RESULT)")
+		settle := fs.Bool("settle", false, "after the worker exits: submit its result.json, or requeue once then block the task (NO_RESULT)")
 		if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *role == "" {
 			return efkerr.New("USAGE", "efk next --role R [--task T] [--workspace W] [--dir D] [--config F] [--set k=v] [--timeout 30m]")
 		}
@@ -151,6 +155,9 @@ func Next(reg *effect.Registry) VerbFunc {
 		us := e.store()
 		captureUsage(context.Background(), us, runDir, task.TaskID, runID, errw)
 		_ = us.Close(context.Background())
+		if afterRun != nil {
+			afterRun(root, runID)
+		}
 		status := ""
 		if *settle {
 			status = settleRun(e.dir, task.TaskID, runID, tok)
@@ -161,8 +168,10 @@ func Next(reg *effect.Registry) VerbFunc {
 
 // settleRun closes a finished run that is still claimed: a result.json the worker wrote but did
 // not submit is submitted for it; a PLAN_REVIEW run that wrote a review.json but no result.json
-// gets a synthesized one and is submitted the same way; no result at all blocks the task (NO_RESULT) for a human,
-// instead of looping the same failing worker. Returns the task status afterwards.
+// gets a synthesized one and is submitted the same way; a result.json misplaced in the run's own
+// artifacts dirs is recovered first. No result at all requeues the task once (NO_RESULT) and
+// blocks it for a human the second time, instead of looping the same failing worker. Returns the
+// task status afterwards.
 func settleRun(dir, taskID, runID, tok string) string {
 	ctx := context.Background()
 	s := store.Open(filepath.Clean(dir), store.Options{})
@@ -173,17 +182,30 @@ func settleRun(dir, taskID, runID, tok string) string {
 	}
 	if t := b.Tasks[taskID]; t.Status == board.StatusClaimed && t.RunID == runID {
 		resPath := filepath.Join(filepath.Clean(dir), "runs", runID, "result.json")
+		if _, err := os.Lstat(resPath); err != nil {
+			recoverMisplacedResult(filepath.Clean(dir), runID, taskID, resPath)
+		}
 		if _, err := os.Stat(resPath); err != nil && t.Stage == "PLAN_REVIEW" {
-			synthesizeReviewResult(dir, runID, resPath)
+			synthesizeReviewResult(dir, runID, taskID, resPath)
 		}
 		if _, err := os.Stat(resPath); err == nil {
 			_ = submitAs(dir, tok, io.Discard)
 		} else {
 			_ = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
-				if t := tx.Board.Tasks[taskID]; t == nil || t.Status != board.StatusClaimed || t.RunID != runID {
+				t := tx.Board.Tasks[taskID]
+				if t == nil || t.Status != board.StatusClaimed || t.RunID != runID {
 					return nil
 				}
-				_, err := tx.Emit("blocked", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: taskID, RunID: runID}, ErrorCode: "NO_RESULT"})
+				ref := eventlog.TaskRef{TaskID: taskID, RunID: runID}
+				// One automatic retry per lineage (reset by task_queued / unblocked), separate from
+				// retries.max_attempts; the second NO_RESULT blocks for a human.
+				if t.NoResultCount == 0 {
+					_, err := tx.Emit("requeued", eventlog.RunData{TaskRef: ref, ErrorCode: "NO_RESULT",
+						Message: "the worker exited without a result; retried automatically once"})
+					return err
+				}
+				_, err := tx.Emit("blocked", eventlog.RunData{TaskRef: ref, ErrorCode: "NO_RESULT",
+					Message: "the worker exited without a result again after the automatic retry; efk unblock " + taskID + " to run it again"})
 				return err
 			})
 		}
@@ -196,8 +218,8 @@ func settleRun(dir, taskID, runID, tok string) string {
 
 // synthesizeReviewResult writes the summary-only result.json of a review run whose reviewer wrote
 // a review.json (found as ingest finds it) but no result.json; ingest still validates the review.
-func synthesizeReviewResult(dir, runID, resPath string) {
-	raw, found, _ := locateReview(filepath.Clean(dir), runID)
+func synthesizeReviewResult(dir, runID, taskID, resPath string) {
+	raw, found, _ := locateReview(filepath.Clean(dir), runID, taskID)
 	if found == "" {
 		return
 	}
@@ -210,6 +232,20 @@ func synthesizeReviewResult(dir, runID, resPath string) {
 	}
 	b, _ := json.Marshal(map[string]string{"summary": r.Verdict + " (result.json synthesized by efk)"})
 	_ = os.WriteFile(resPath, b, 0o600)
+}
+
+// recoverMisplacedResult copies the first result.json found (confined: no symlinks, regular,
+// <= maxRescuedReview) in runs/<run>/artifacts/ or runs/<run>/artifacts/<task>/ to resPath.
+func recoverMisplacedResult(dir, runID, taskID, resPath string) {
+	if runID != filepath.Base(runID) || taskID != filepath.Base(taskID) || taskID == "" || taskID == "." || taskID == ".." {
+		return
+	}
+	for _, rel := range []string{"artifacts/result.json", "artifacts/" + taskID + "/result.json"} {
+		if b, err := readConfined(filepath.Join(dir, "runs", runID), rel, maxRescuedReview); err == nil {
+			writeExcl(resPath, b)
+			return
+		}
+	}
 }
 
 func oldestQueued(b board.Board, role string) *board.Task {
@@ -267,8 +303,11 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	if err := os.MkdirAll(ghDir, 0o700); err != nil {
 		return worker.Result{}, err
 	}
-	env, err := worker.Env(os.Environ(), r.EnvAllow, config.WorkerSecrets(cfg, kinds),
-		map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_DIR": factory, "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness})
+	extra := map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_DIR": factory, "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_RESULT_PATH": filepath.Join(runDir, "result.json"), "EFK_ARTIFACTS_DIR": artDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness}
+	if r.Stage == "PLAN_REVIEW" {
+		extra["EFK_REVIEW_PATH"] = filepath.Join(artDir, "review.json")
+	}
+	env, err := worker.Env(os.Environ(), r.EnvAllow, config.WorkerSecrets(cfg, kinds), extra)
 	if err != nil {
 		return worker.Result{}, err
 	}
