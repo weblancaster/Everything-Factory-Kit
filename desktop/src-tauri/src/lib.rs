@@ -297,6 +297,19 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["routine", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: None, stdin: false },
     ActionSpec { words: &["routine", "resume"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: None, stdin: false },
     ActionSpec { words: &["routine", "pause"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    // Autonomous request: `--probe` reads what the applied config already self-approves (no token, no write).
+    ActionSpec { words: &["ask", "--autonomous", "--probe"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    // Autonomous request: preview (no --confirm) returns a token; with --confirm it records the human's grant.
+    // Must precede plain `ask` (first matching words win); Rust adds `--via app`, the UI never sends it.
+    ActionSpec {
+        words: &["ask", "--autonomous"],
+        ids: 0,
+        flags: &[("--file", Val::Dash, true), ("--id", Val::Id, false), ("--up-to", Val::Ceiling, false), ("--confirm", Val::Id, false)],
+        approval: true,
+        id_vals: &[],
+        id_prefix: None,
+        stdin: true,
+    },
     // New request: the request text arrives as stdin (`ask --file -`); it only queues a planning task, never approves.
     ActionSpec { words: &["ask"], ids: 0, flags: &[("--file", Val::Dash, true), ("--id", Val::Id, false)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
 ];
@@ -1618,7 +1631,7 @@ mod tests {
         // `config set` needs --expect-sha and `--` pairs (see config_editor_actions_*).
         assert!(act(&["config", "set"]).is_err());
         // The full action surface, pinned: adding a verb must update this count deliberately.
-        assert_eq!(ACTIONS.len(), 36);
+        assert_eq!(ACTIONS.len(), 38);
         assert!(ACTIONS.iter().filter(|a| a.words[0] == "config" && a.words.get(1) == Some(&"set")).all(|a| !a.approval));
     }
 
@@ -1943,6 +1956,32 @@ mod tests {
         assert_eq!(act_in(&["ask", "--file", "-"], Some(&"a".repeat(MAX_ROUTINE_BYTES + 1))).expect_err("big").code, "ACTION_REJECTED");
         let spec = ACTIONS.iter().find(|a| a.words == ["ask"]).expect("spec");
         assert!(!spec.approval);
+    }
+
+    #[test]
+    fn ask_autonomous_specs_build_exact_argv() {
+        let dir = "/tmp/r/.factory";
+        let a = act_in(&["ask", "--autonomous", "--file", "-", "--id", "p1", "--up-to", "irreversible"], Some("build x")).expect("preview");
+        assert_eq!(a.argv, ["/bin/efk", "ask", "--autonomous", "--file", "-", "--id", "p1", "--up-to", "irreversible", "--via", "app", "--dir", dir]);
+        let a = act_in(&["ask", "--autonomous", "--file", "-", "--id", "p1", "--up-to", "irreversible", "--confirm", "ab12cd34"], Some("build x")).expect("confirm");
+        assert_eq!(a.argv, ["/bin/efk", "ask", "--autonomous", "--file", "-", "--id", "p1", "--up-to", "irreversible", "--confirm", "ab12cd34", "--via", "app", "--dir", dir]);
+        assert_eq!(argv_of(&["ask", "--autonomous", "--probe"]), ["/bin/efk", "ask", "--autonomous", "--probe", "--dir", dir]);
+        for bad in [
+            &["ask", "--autonomous", "--file", "-", "--via", "app"][..],
+            &["ask", "--autonomous", "--file", "-", "--quote", "y"],
+            &["ask", "--autonomous", "--file", "-", "--up-to", "everything"],
+            &["ask", "--autonomous", "--file", "-", "--confirm", "-x"],
+            &["ask", "--autonomous", "--file", "-", "--dir", "/x"],
+            &["ask", "--autonomous"],
+        ] {
+            assert!(act_in(bad, Some("x")).is_err(), "{bad:?}");
+        }
+        assert!(act_in(&["ask", "--autonomous", "--probe"], Some("x")).is_err());
+        assert!(act_in(&["ask", "--file", "-", "--autonomous"], Some("x")).is_err(), "plain ask never takes --autonomous");
+        assert!(act_in(&["ask", "--file", "-", "--confirm", "ab12cd34"], Some("x")).is_err());
+        assert!(ACTIONS.iter().find(|a| a.words == ["ask", "--autonomous"]).unwrap().approval);
+        assert!(!ACTIONS.iter().find(|a| a.words == ["ask", "--autonomous", "--probe"]).unwrap().approval);
+        assert!(!ACTIONS.iter().find(|a| a.words == ["ask"]).unwrap().approval);
     }
 
     #[test]
