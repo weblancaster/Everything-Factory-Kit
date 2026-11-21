@@ -65,6 +65,8 @@ var remediations = map[string]string{
 	"RESULT_INVALID":                 "Write $EFK_RUN_DIR/result.json as {\"summary\": ...} plus only the optional fields the capsule names (artifacts, branch, title, effects), no unknown fields; the task was requeued.",
 	"VERIFY_FROM_WORKER":             "Run efk verify from the supervisor or a human terminal, not from a worker run.",
 	"WORKER_FORBIDDEN":               "Ask the supervisor or a human to run this verb.",
+	"AUTO_APPROVE_HUMAN_ONLY":        "Only a human can set a task's auto-approve flag; ask the human to run it from a terminal.",
+	"TASK_CLOSED":                    "The task is released or cancelled and can no longer change; queue a new task instead.",
 	"TASK_NOT_FOUND":                 "Use a task id from `efk board`.",
 	"ILLEGAL_TRANSITION":             "Check the task's status with `efk board`; the verb does not apply from that status.",
 	"BASELINE_RED":                   "The gates fail on the base branch already. Fix main first, then `efk unblock <task>`; or have a human set gates.baseline_red: allow via efk apply.",

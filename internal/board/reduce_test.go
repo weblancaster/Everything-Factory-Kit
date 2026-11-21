@@ -2,11 +2,14 @@ package board
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
 
@@ -603,5 +606,99 @@ func TestRunDataOldDecoderIgnoresMergeFields(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"merge_clean":false`) {
 		t.Fatalf("merge_clean false must serialize: %s", raw)
+	}
+}
+
+func autoApproveEv(seq uint64, kind string, d eventlog.AutoApproveData) eventlog.Event {
+	e := ev(seq, "task_auto_approve_set", d)
+	e.Actor.Kind = kind
+	e.TS = time.Unix(1700000000+int64(seq), 0).UTC()
+	return e
+}
+
+func TestAutoApproveSetRoundTripAndSeq(t *testing.T) {
+	b := boardWithTask(StatusQueued, 0)
+	b, err := Reduce(b, autoApproveEv(1, "human", eventlog.AutoApproveData{TaskRef: task("t1"), Enabled: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := b.Tasks["t1"].AutoApprove
+	if !a.Enabled || a.Ceiling != CeilingReversible || a.SetBy != "u" || a.SetAt.IsZero() || b.Tasks["t1"].AutoApproveSeq != 1 {
+		t.Fatalf("got %+v seq %d", a, b.Tasks["t1"].AutoApproveSeq)
+	}
+	b, err = Reduce(b, autoApproveEv(2, "human", eventlog.AutoApproveData{TaskRef: task("t1"), Enabled: true, Ceiling: CeilingFinancial}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Tasks["t1"].AutoApprove.Ceiling != CeilingFinancial || b.Tasks["t1"].AutoApproveSeq != 2 {
+		t.Fatalf("got %+v", b.Tasks["t1"])
+	}
+	b, err = Reduce(b, autoApproveEv(3, "human", eventlog.AutoApproveData{TaskRef: task("t1")}))
+	if err != nil || b.Tasks["t1"].AutoApprove.Enabled || b.Tasks["t1"].AutoApproveSeq != 3 {
+		t.Fatalf("off: %v %+v", err, b.Tasks["t1"])
+	}
+	if _, err := Reduce(b, autoApproveEv(4, "human", eventlog.AutoApproveData{TaskRef: task("t1"), Ceiling: "bogus"})); err == nil {
+		t.Fatal("bogus ceiling accepted")
+	}
+}
+
+func TestAutoApproveRejectsNonHuman(t *testing.T) {
+	for _, kind := range []string{"agent", "system"} {
+		b := boardWithTask(StatusQueued, 0)
+		_, err := Reduce(b, autoApproveEv(1, kind, eventlog.AutoApproveData{TaskRef: task("t1"), Enabled: true}))
+		var ee *efkerr.Error
+		if !errors.As(err, &ee) || ee.Code != "AUTO_APPROVE_HUMAN_ONLY" || ee.Remediation == "" {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if b.Tasks["t1"].AutoApprove.Enabled || b.Tasks["t1"].AutoApproveSeq != 0 {
+			t.Fatal("board mutated")
+		}
+	}
+}
+
+func TestAutoApproveClosedTask(t *testing.T) {
+	for _, st := range []string{StatusReleased, StatusCancelled} {
+		b := boardWithTask(st, 1)
+		b.Tasks["t1"].AutoApprove = AutoApprove{Enabled: true, Ceiling: CeilingIrreversible}
+		_, err := Reduce(b, autoApproveEv(1, "human", eventlog.AutoApproveData{TaskRef: task("t1")}))
+		var ee *efkerr.Error
+		if !errors.As(err, &ee) || ee.Code != "TASK_CLOSED" || ee.Remediation == "" {
+			t.Fatalf("%s: %v", st, err)
+		}
+		// Reading a closed task's flag is allowed and unchanged.
+		if !b.Tasks["t1"].AutoApprove.Enabled {
+			t.Fatal("flag lost")
+		}
+	}
+}
+
+func TestAutoApproveSurvivesReplay(t *testing.T) {
+	events := []eventlog.Event{
+		ev(1, "task_queued", task("t1")),
+		autoApproveEv(2, "human", eventlog.AutoApproveData{TaskRef: task("t1"), Enabled: true, Ceiling: CeilingIrreversible}),
+		ev(3, "claimed", task("t1")),
+		ev(4, "submitted", task("t1")),
+		ev(5, "verified_pass", task("t1")),
+		ev(6, "effect_proposed", eventlog.EffectData{TaskRef: task("t1"), EffectID: "e1", Kind: "k"}),
+		ev(7, "effect_executed", eventlog.EffectData{TaskRef: task("t1"), EffectID: "e1"}),
+	}
+	b := New()
+	for _, e := range events {
+		var err error
+		if b, err = Reduce(b, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tk := b.Tasks["t1"]
+	if tk.Status != StatusReleased || !tk.AutoApprove.Enabled || tk.AutoApprove.Ceiling != CeilingIrreversible || tk.AutoApproveSeq != 1 {
+		t.Fatalf("%+v", tk)
+	}
+	raw, _ := json.Marshal(b)
+	var back Board
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back.Tasks["t1"].AutoApprove, tk.AutoApprove) {
+		t.Fatalf("json round trip: %+v vs %+v", back.Tasks["t1"].AutoApprove, tk.AutoApprove)
 	}
 }
