@@ -11,6 +11,10 @@ make build                 # Go 1.27+; produces dist/efk
 
 `install-self` also installs this skill into your agent harness (`--skills none` to skip). Re-install later with `efk skills install --harness <id>`; see what is installed with `efk skills list`.
 
+`efk skills install` installs two skills: `efk` (this one) and `efk-plan` (planning). An install from before `efk-plan` shipped shows `"installed": false, "missing": ["efk-plan"]` in `efk skills list` until you rerun `efk skills install`.
+
+**Planning.** Planner (PLAN) and plan reviewer (PLAN_REVIEW) runs always get the built-in `efk-plan` skill in their capsule, copied from the binary, whether or not it is installed in a harness. They also get an `## Intent` section rendered from `.factory/intent.yaml` (at most 4 KB). A factory set up without `efk interview` has no intent.yaml, so its planners get no Intent section. `efk interview done` and `efk discover` report `planning.gaps`: the intent fields (constraints, never_without_me, success_metrics, cadence) left empty. Fill them for better plans.
+
 Check: `efk --version`. Also needed: `git`, `gh` (logged in: `gh auth status`), and the agent CLI the factory will use (e.g. `claude`, `codex`, `pi`).
 
 ## Interview

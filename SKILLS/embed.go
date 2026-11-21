@@ -5,8 +5,8 @@ import "embed"
 
 // FS holds every shipped skill; each is a top-level directory.
 //
-//go:embed all:efk
+//go:embed all:efk all:efk-plan
 var FS embed.FS
 
 // Names lists the shipped skills; each is a top-level directory of FS.
-var Names = []string{"efk"}
+var Names = []string{"efk", "efk-plan"}
