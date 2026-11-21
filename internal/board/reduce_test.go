@@ -364,7 +364,7 @@ func TestLegacyMovesOnlyForImporter(t *testing.T) {
 		}
 	}
 	// live verified_pass -> blocked_human only with a PR park code
-	for _, c := range []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE"} {
+	for _, c := range []string{"PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERGED_OUTSIDE"} {
 		d := eventlog.RunData{TaskRef: task("t1")}
 		d.ErrorCode = c
 		nb, err := Reduce(boardWithTask(StatusVerifiedPass, 1), ev(5, "blocked_human", d))
@@ -464,7 +464,7 @@ func TestPlanReviewReduce(t *testing.T) {
 }
 
 func TestUnblockTargetAndCancelVerifiedPass(t *testing.T) {
-	for _, r := range []struct{ code, want string }{{"PR_CLOSED", StatusVerifiedPass}, {"PR_CONFLICT", StatusQueued}, {"PR_MERGED_OUTSIDE", StatusQueued}} {
+	for _, r := range []struct{ code, want string }{{"PR_CLOSED", StatusVerifiedPass}, {"PR_CONFLICT", StatusQueued}, {"PR_SUPERSEDED", StatusQueued}, {"PR_MERGED_OUTSIDE", StatusQueued}} {
 		b := boardWithTask(StatusVerifiedPass, 1)
 		b.Tasks["t1"].VerifiedSHA = "abc"
 		d := eventlog.RunData{TaskRef: task("t1")}

@@ -81,6 +81,7 @@ var remediations = map[string]string{
 	"FETCH_FAILED":                   "git fetch of the dependency's base from origin failed; the daemon retries on the next tick. Check the origin remote and network.",
 	"CHECKS_PENDING":                 "The PR's CI checks are still running; wait for them to finish, then the daemon or efk release retries on its own.",
 	"PR_CONFLICT":                    "Rebase/redo the branch (then efk unblock <task>), or efk cancel <task> and re-add it.",
+	"PR_SUPERSEDED":                  "the change is already on base; efk cancel <task> and close the PR",
 	"PR_CLOSED":                      "Reopen the PR and efk unblock <task>, or efk cancel <task>.",
 	"PR_MERGED_OUTSIDE":              "The PR was merged outside EFK; efk cancel <task> (re-add it if more work is needed).",
 	"PR_AMBIGUOUS":                   "More than one open PR has this task's branch as head; close the duplicates on GitHub, then run efk release again.",
