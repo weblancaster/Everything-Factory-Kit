@@ -702,3 +702,65 @@ func TestAutoApproveSurvivesReplay(t *testing.T) {
 		t.Fatalf("json round trip: %+v vs %+v", back.Tasks["t1"].AutoApprove, tk.AutoApprove)
 	}
 }
+
+func grantEv(seq uint64, id, reason string, g *eventlog.RequestGrant, kind string) eventlog.Event {
+	e := ev(seq, "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: id}, PlanSHA256: "s", Reason: reason, Grant: g})
+	e.Actor.Kind = kind
+	return e
+}
+
+func goodGrant() *eventlog.RequestGrant {
+	return &eventlog.RequestGrant{Ceiling: "irreversible", ApprovalSHA256: "a", Approval: eventlog.Approval{ApprovedVia: "app", Confirm: "t"}}
+}
+
+func TestRequestGrantRecordedCopiedRevokedAndForgeryRefused(t *testing.T) {
+	b := New()
+	if err := Apply(&b, grantEv(1, "ask-x", "", goodGrant(), "human")); err != nil {
+		t.Fatal(err)
+	}
+	g := b.Plans["ask-x"].RequestGrant
+	if g == nil || g.Ceiling != "irreversible" || g.ApprovedVia != "app" || g.GrantedBy != "u" || g.From != "" {
+		t.Fatalf("%+v", g)
+	}
+	b.Tasks["ask-x.plan"] = &Task{TaskID: "ask-x.plan", PlanID: "ask-x", Status: StatusSubmitted}
+	// copy: payload grant is a marker; the copied value comes from the board.
+	if err := Apply(&b, grantEv(2, "x", "planner:ask-x.plan", &eventlog.RequestGrant{Ceiling: "financial"}, "human")); err != nil {
+		t.Fatal(err)
+	}
+	if c := b.Plans["x"].RequestGrant; c == nil || c.Ceiling != "irreversible" || c.From != "ask-x" {
+		t.Fatalf("%+v", c)
+	}
+	// revise keeps it
+	if err := Apply(&b, ev(3, "plan_revised", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}, PlanSHA256: "s2"})); err != nil {
+		t.Fatal(err)
+	}
+	if b.Plans["x"].RequestGrant == nil {
+		t.Fatal("revise dropped grant")
+	}
+	if err := Apply(&b, ev(4, "plan_approved", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}})); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(&b, ev(5, "plan_autonomy_revoked", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}})); err != nil {
+		t.Fatal(err)
+	}
+	if b.Plans["x"].RequestGrant != nil {
+		t.Fatal("revoke kept grant")
+	}
+	b.Tasks["ask-y.plan"] = &Task{TaskID: "ask-y.plan", PlanID: "ask-y"}
+	b.Tasks["ask-x.plan"].PlanID = "ask-x"
+	bad := []eventlog.Event{
+		grantEv(6, "ask-a", "", goodGrant(), "agent"),                                     // agent actor
+		grantEv(6, "plain", "", goodGrant(), "human"),                                     // not ask-
+		grantEv(6, "ask-b", "", &eventlog.RequestGrant{Ceiling: "irreversible"}, "human"), // no proof
+		grantEv(6, "ask-c", "", &eventlog.RequestGrant{Ceiling: "bogus", ApprovalSHA256: "a", Approval: eventlog.Approval{ApprovedVia: "app", Confirm: "t"}}, "human"),
+		grantEv(6, "y", "planner:ask-y.plan", goodGrant(), "human"),     // ask plan has no grant
+		grantEv(6, "other", "planner:ask-x.plan", goodGrant(), "human"), // id mismatch
+		grantEv(6, "ask-d", "", &eventlog.RequestGrant{Ceiling: "reversible", ApprovalSHA256: "a", Approval: eventlog.Approval{ApprovedVia: "self", Confirm: "t"}}, "human"),
+	}
+	for i, e := range bad {
+		var ee *efkerr.Error
+		if err := Apply(&b, e); !errors.As(err, &ee) || ee.Code != "GRANT_INVALID" {
+			t.Errorf("case %d: %v", i, err)
+		}
+	}
+}
