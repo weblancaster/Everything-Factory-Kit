@@ -172,6 +172,9 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		}
 		if info != nil {
 			if code, why := parkReason(*info, pr); code != "" {
+				if code == "PR_CONFLICT" {
+					code, why = e.classifyConflict(ctx, s, reg, effectID, t, *info, pr, why)
+				}
 				msg := fmt.Sprintf("%s: %s", effectID, why)
 				perr := s.Mutate(ctx, m, func(tx *store.Tx) error {
 					_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: t.RunID}, ErrorCode: code, Message: msg})
@@ -336,6 +339,44 @@ func parkReason(i sdlc.PRInfo, pr int) (code, why string) {
 		return "PR_CONFLICT", fmt.Sprintf("PR #%d conflicts with its base; rebase/redo the branch or efk cancel", pr)
 	}
 	return "", ""
+}
+
+// classifyConflict refines a PR_CONFLICT park: PR_SUPERSEDED when the change is provably already
+// on the base (fail-closed, see superseded), else PR_CONFLICT, noting repeated redo cycles.
+func (e *cfgEnv) classifyConflict(ctx context.Context, s store.Store, reg *effect.Registry, effectID string, t *board.Task, info sdlc.PRInfo, pr int, why string) (string, string) {
+	b, err := s.Board(ctx)
+	if err == nil {
+		if ef := b.Effects[effectID]; ef != nil {
+			if raw, gerr := reg.Blobs.Get(ef.ParamsSHA256); gerr == nil {
+				var p sdlc.MergeParams
+				if json.Unmarshal(raw, &p) == nil && p.Repo != "" && p.PR == pr {
+					ws, _ := filepath.Abs(".")
+					if superseded(ctx, supersedeInput{Dir: ws, Repo: p.Repo, Base: info.Base, BoundBase: p.Base,
+						VerifiedSHA: t.VerifiedSHA, HeadRefOid: info.HeadRefOid}) {
+						return "PR_SUPERSEDED", fmt.Sprintf("PR #%d: the change is already on %s; efk cancel %s and close the PR", pr, p.Base, t.TaskID)
+					}
+				}
+			}
+		}
+	}
+	if n := e.conflictParks(ctx, b, t); n >= 2 {
+		why += fmt.Sprintf("; redone %d times; consider efk cancel", n)
+	}
+	return "PR_CONFLICT", why
+}
+
+// conflictParks counts earlier PR_CONFLICT parks of t's lineage (tasks sharing its lineage id).
+func (e *cfgEnv) conflictParks(ctx context.Context, b board.Board, t *board.Task) int {
+	ids := lineageIDs(b, t)
+	n := 0
+	_ = eventlog.ReadFrom(ctx, filepath.Join(filepath.Clean(e.dir), "events.jsonl"), 0, "", 0, func(ev eventlog.Event, _ int64) error {
+		var d eventlog.RunData
+		if ev.Type == "blocked_human" && json.Unmarshal(ev.Data, &d) == nil && d.ErrorCode == "PR_CONFLICT" && ids[d.TaskID] {
+			n++
+		}
+		return nil
+	})
+	return n
 }
 
 // prState reads the PR bound to the merge effect (read-only gh pr view). info is nil when the

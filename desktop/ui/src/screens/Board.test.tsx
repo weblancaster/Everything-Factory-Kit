@@ -141,3 +141,12 @@ test("plan sheet error state shows the ErrorLine without throwing (AC2)", async 
   const out = html(<PlanDrawerBody show={{ isPending: false, error: { code: "COMMAND_FAILED", message: "boom" } }} />);
   expect(text(out)).toContain("COMMAND_FAILED");
 });
+
+test("planning bucket lists a planner task by its readable request title (not empty)", () => {
+  const it = { id: "ask-billing.plan", kind: "task", title: "Add CSV export to billing", status: "queued", since: null, plan_id: "ask-billing" };
+  const d: Overview = { ...FULL, stages: FULL.stages.map((s) => (s.id === "planning" ? { ...s, count: 1, task_count: 1, items: [it] } : s)) };
+  const t = text(html(<BoardView data={d} stages={["planning"]} />));
+  expect(t).toContain("Add CSV export to billing");
+  expect(t).toContain("Waiting for planner");
+  expect(t).not.toContain("Nothing in this stage");
+});

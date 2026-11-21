@@ -34,7 +34,7 @@ export type DecisionActions = {
 
 const Loading = () => <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
 
-type Spec = { evidence: ReactNode; primary?: { label: string; danger?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string };
+type Spec = { evidence: ReactNode; primary?: { label: string; destructive?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string };
 
 function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionActions, onOpenPlan: (id: string) => void): Spec | null {
   const reload = actions.onReload ?? (() => undefined);
@@ -47,7 +47,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
       const b = details.kind === "plan" ? details.binding : ({ status: "loading" } as Binding);
       const revising = isRevising(item);
       return {
-        evidence: <BindingDetails b={b} onReload={reload} />,
+        evidence: <BindingDetails b={b} onReload={reload} revising={revising} />,
         primary: { label: revising ? "Revising…" : "Revise…", disabled: revising || !actions.onRevise },
         secondary: "Reject",
         secondaryDisabled: revising,
@@ -56,6 +56,21 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
           : `Review blocked · ${item.blockers ?? 0} blockers. Revise sends it back to the planner; the review runs again after.`,
       };
     }
+    case "plan-stuck":
+      return {
+        evidence: (
+          <>
+            {details.kind === "task" ? <TaskFull show={details.load} log={details.log ?? { status: "loading" }} onOpenPlan={onOpenPlan} selectedRun={details.run} onSelectRun={details.onSelectRun} /> : null}
+            {item.log_line ? (
+              <Panel surface="panel" title="First log line">
+                <code className="block whitespace-pre-wrap break-words text-caption text-ink">{item.log_line}</code>
+              </Panel>
+            ) : null}
+          </>
+        ),
+        primary: { label: "Retry review", disabled: !item.task_id }, secondary: "Cancel task", secondaryDisabled: !item.task_id,
+        note: `Review stuck · ${item.error_code || item.status}. The reviewer finished without a result and the automatic retry did not help; Retry runs it again (efk unblock).`,
+      };
     case "task":
       return {
         evidence: details.kind === "task" ? (
@@ -67,13 +82,13 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
         primary: { label: "Unblock" }, secondary: "Cancel task",
       };
     case "effect":
-      return { evidence: <ItemSheetBody item={item} />, primary: { label: "Approve", danger: true } };
+      return { evidence: <ItemSheetBody item={item} />, primary: { label: "Approve", destructive: true } };
     case "config": {
       const b = details.kind === "config" ? details.binding : ({ status: "loading" } as Binding);
       return { evidence: <BindingDetails b={b} onReload={reload} />, primary: { label: "Apply", disabled: !canApproveDecision(b) } };
     }
     case "killswitch":
-      return { evidence: <p className="m-0 text-label text-ink">The killswitch is on. Irreversible and financial effects are denied.</p>, primary: { label: "Turn off", danger: true } };
+      return { evidence: <p className="m-0 text-label text-ink">The killswitch is on. Irreversible and financial effects are denied.</p>, primary: { label: "Turn off", destructive: true } };
     case "improve":
       return { evidence: <code className="break-all text-caption text-ink">{improveCommand(item)}</code>, note: "Promote it from a terminal; the app has no promote action." };
     default:
@@ -126,7 +141,7 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
   const body = (
     <>
       {release && <Evidence release={release} />}
-      {k === "task" ? s.evidence : <Panel surface="panel" title="Details">{s.evidence}</Panel>}
+      {k === "task" || k === "plan-stuck" ? s.evidence : <Panel surface="panel" title="Details">{s.evidence}</Panel>}
       {s.note && <p className="m-0 text-label text-ink-2">{s.note}</p>}
       {actions.error && <ErrorLine error={actions.error} />}
     </>
@@ -135,11 +150,11 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
     <>
       <div className="flex gap-2">
         {s.primary && (
-          <Button primaryAction variant={s.primary.danger ? "danger" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
+          <Button primaryAction variant={s.primary.destructive ? "destructive" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
             {s.primary.label}
           </Button>
         )}
-        {s.secondary && <Button disabled={actions.busy || s.secondaryDisabled} onClick={actions.onSecondary}>{s.secondary}</Button>}
+        {s.secondary && <Button variant="destructive-outline" disabled={actions.busy || s.secondaryDisabled} onClick={actions.onSecondary}>{s.secondary}</Button>}
         {k === "improve" && (
           <Button primaryAction variant="primary" className="flex-1" onClick={() => actions.onCopy?.(improveCommand(item))}>Copy command</Button>
         )}

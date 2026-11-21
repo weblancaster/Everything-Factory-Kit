@@ -26,20 +26,24 @@ type pendingItem struct {
 	What    string `json:"what"`
 	Token   string `json:"token,omitempty"`
 	content []byte
+	runID   string // review-stuck: the blocked review's run (for LogLine)
 	// Review fields are set for a reviewed plan.
 	ReviewVerdict string `json:"review_verdict,omitempty"`
 	Blockers      int    `json:"blockers,omitempty"`
 	// TaskID is the task an effect belongs to (effect items only; empty if none).
 	TaskID string `json:"task_id,omitempty"`
-	// ErrorCode is set for a blocked_human task.
+	// ErrorCode is set for a blocked_human task and a stuck review.
 	ErrorCode string `json:"error_code,omitempty"`
+	// LogLine is the first line of a stuck review's last worker.log (review-stuck items only).
+	LogLine string `json:"log_line,omitempty"`
 	// Tier and TaskCount describe a routine awaiting approval or resume.
 	Tier      string `json:"tier,omitempty"`
 	TaskCount int    `json:"task_count,omitempty"`
 	// Self-approved effects waiting to execute are listed for visibility (no token: nothing to approve).
-	SelfApproved  bool   `json:"self_approved,omitempty"`
-	ApprovedBy    string `json:"approved_by,omitempty"`
-	Justification string `json:"justification,omitempty"`
+	SelfApproved      bool   `json:"self_approved,omitempty"`
+	SelfApproveReason string `json:"self_approve_reason,omitempty"`
+	ApprovedBy        string `json:"approved_by,omitempty"`
+	Justification     string `json:"justification,omitempty"`
 }
 
 func (p pendingItem) request() approve.Request {
@@ -82,7 +86,46 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 	if applied != nil {
 		items = append(items, improveItems(b, applied)...)
 	}
-	return append(append(append(items, blockedItems(b)...), draftPlanItems(b, applied)...), append(routineItems(b), effects...)...)
+	items = append(append(items, blockedItems(b)...), draftPlanItems(b, applied)...)
+	items = append(items, reviewStuckItems(b, applied)...)
+	return append(items, append(routineItems(b), effects...)...)
+}
+
+// reviewStuckItems lists each draft plan whose review task is blocked (e.g. NO_RESULT after the
+// automatic retry): the human retries it with efk unblock. No token: there is nothing to approve.
+// A blocked_human review is already a task: item (blockedItems).
+func reviewStuckItems(b board.Board, applied *config.Config) []pendingItem {
+	if reviewRole(applied) == "" {
+		return nil
+	}
+	var items []pendingItem
+	for id, p := range b.Plans {
+		if p.Status != "draft" && p.Status != "reviewed" {
+			continue
+		}
+		rt := b.Tasks[reviewTaskID(id)]
+		if rt == nil || rt.Stage != "PLAN_REVIEW" || rt.Status != board.StatusBlocked {
+			continue
+		}
+		code := rt.LastError
+		if code == "" {
+			code = "blocked"
+		}
+		items = append(items, pendingItem{ID: "review-stuck:" + id, ErrorCode: rt.LastError, TaskID: rt.TaskID,
+			What: "plan " + id + " review is stuck (" + code + "); retry it: efk unblock " + rt.TaskID, runID: rt.RunID})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items
+}
+
+// withLogLines fills LogLine on review-stuck items from the run's worker.log (confined read).
+func withLogLines(items []pendingItem, factoryDir string) []pendingItem {
+	for i := range items {
+		if items[i].runID != "" && strings.HasPrefix(items[i].ID, "review-stuck:") {
+			items[i].LogLine = firstLogLine(filepath.Clean(factoryDir), items[i].runID)
+		}
+	}
+	return items
 }
 
 // blockedItems lists each blocked_human task with its error code and message: the human has to
@@ -116,7 +159,7 @@ func selfApprovedItems(b board.Board) []pendingItem {
 	for id, ef := range b.Effects {
 		if ef.Status == board.EffectApproved && ef.ApprovedVia == "self" {
 			items = append(items, pendingItem{ID: "effect:" + id, What: "execute " + ef.Kind + " " + id + " (self-approved)",
-				SelfApproved: true, ApprovedBy: ef.ApprovedBy, Justification: ef.Justification})
+				SelfApproved: true, ApprovedBy: ef.ApprovedBy, Justification: ef.Justification, SelfApproveReason: ef.SelfApproveReason})
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
@@ -156,7 +199,7 @@ func Pending(reg *effect.Registry) VerbFunc {
 				return err
 			}
 		}
-		for _, it := range append(pendingItems(b, file, applied), selfApprovedItems(b)...) {
+		for _, it := range append(withLogLines(pendingItems(b, file, applied), e.dir), selfApprovedItems(b)...) {
 			if err := writeJSON(out, it); err != nil {
 				return err
 			}
@@ -244,8 +287,14 @@ func selfProof(b board.Board, blobs eventlog.Blobs, reg *effect.Registry, who ev
 			used[o.JustificationSHA256] = true
 		}
 	}
+	var override config.TaskOverride
+	if t, ok := b.Tasks[ef.TaskID]; ok {
+		override = config.TaskOverride{Enabled: t.AutoApprove.Enabled, Ceiling: t.AutoApprove.Ceiling}
+	}
+	allowed, reason := config.SelfApproveDecision(applied, k.Name, k.Reversibility.String(), override)
 	return approve.Self(approve.SelfInput{
-		Allowed:       config.SelfApproveAllowed(applied, k.Name, k.Reversibility.String()),
+		Allowed:       allowed,
+		Reason:        reason,
 		MinChars:      config.JustificationMinChars(applied),
 		Justification: justification,
 		RunID:         who.ID,
@@ -291,7 +340,7 @@ func Approvals(args []string, out, errw io.Writer) error {
 			model = parts[2]
 		}
 		return writeJSON(out, map[string]any{"seq": ev.Seq, "effect": d.EffectID, "kind": kinds[d.EffectID],
-			"run": ev.Actor.ID, "model": model, "justification": d.Justification, "justification_sha256": d.JustificationSHA256})
+			"run": ev.Actor.ID, "model": model, "justification": d.Justification, "justification_sha256": d.JustificationSHA256, "reason": d.SelfApproveReason})
 	})
 }
 

@@ -29,7 +29,7 @@ func fakeGH(t *testing.T, code int, stderr, stdout string) string {
 	t.Cleanup(func() { listOut, listCode = "[]", 0 })
 	bin := t.TempDir()
 	rec := filepath.Join(bin, "rec")
-	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$1\" = pr ]; then echo \"$2\" >> " + rec + ".calls; fi\nif [ \"$2\" = list ]; then echo '" + listOut + "'; exit " + string(rune('0'+listCode)) + "; fi\nif [ \"$2\" = edit ]; then printf '%s\\n' \"$@\" > " + rec + ".edit; exit 0; fi\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup,mergeable,state ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
+	sh := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$1\" = pr ]; then echo \"$2\" >> " + rec + ".calls; fi\nif [ \"$2\" = list ]; then echo '" + listOut + "'; exit " + string(rune('0'+listCode)) + "; fi\nif [ \"$2\" = edit ]; then printf '%s\\n' \"$@\" > " + rec + ".edit; exit 0; fi\nif [ \"$2\" = view ] && [ \"$7\" = baseRefName,statusCheckRollup,mergeable,state,headRefOid ]; then echo '" + view + "'; exit 0; fi\nprintf '%s\\n' \"$@\" > " + rec + ".argv\nenv > " + rec + ".env\nprintf '" + stdout + "'\nprintf '" + stderr + "' >&2\nexit " + string(rune('0'+code)) + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(sh), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -413,5 +413,16 @@ func TestVerdictEmptyLabelNeverUsesFallback(t *testing.T) {
 	}
 	if bad, _ := i.Verdict(map[string]string{"": "local-ci"}); len(bad) != 1 || bad[0] != "" {
 		t.Fatalf("bad=%q", bad)
+	}
+}
+
+func TestViewReadsHeadRefOid(t *testing.T) {
+	old := view
+	defer func() { view = old }()
+	view = `{"baseRefName":"main","headRefOid":"abc123","statusCheckRollup":[]}`
+	fakeGH(t, 0, "", "")
+	i, err := View(context.Background(), "o/r", 7)
+	if err != nil || i.HeadRefOid != "abc123" || i.Base != "main" {
+		t.Fatal(err, i)
 	}
 }

@@ -20,6 +20,10 @@ export type OverviewItem = {
   evidence?: OverviewEvidence | null;
   /** Plan this row belongs to (tasks, effects via their task; efk ≥ G1); absent when none or older efk. */
   plan_id?: string;
+  /** plan-stuck only (efk ≥ stuck-review): the blocked review task, its error code and the first worker.log line. */
+  task_id?: string;
+  error_code?: string;
+  log_line?: string;
 };
 
 /** Merge evidence recorded at gate pass (checked against the local origin/<base>, no fetch). */

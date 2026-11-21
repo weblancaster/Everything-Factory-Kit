@@ -93,8 +93,11 @@ func TestInstallCopiesAndReplaces(t *testing.T) {
 	_ = os.WriteFile(stale, []byte("x"), 0o644)
 	_ = os.WriteFile(filepath.Join(filepath.Dir(stale), ".efk-managed"), nil, 0o644) // prior EFK install
 	res := Install([]string{"claude-code", "antigravity"}, home, env(nil))
-	if len(res) != 2 || res[0].Error != "" || res[1].Skipped == "" {
+	if len(res) != 4 || res[0].Error != "" || res[1].Error != "" || res[2].Skipped == "" || res[3].Skipped == "" {
 		t.Fatalf("%+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "efk-plan", "SKILL.md")); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "efk", "SKILL.md")); err != nil {
 		t.Fatal(err)
@@ -121,5 +124,21 @@ func TestShippedSkillWarningRejected(t *testing.T) {
 	}
 	if err := auditShipped("x", fstest.MapFS{"SKILL.md": {Data: []byte(md)}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// efk-plan never touches a harness's own `plan` skill.
+func TestInstallLeavesHarnessPlanSkill(t *testing.T) {
+	home := t.TempDir()
+	own := filepath.Join(home, ".claude", "skills", "plan", "SKILL.md")
+	_ = os.MkdirAll(filepath.Dir(own), 0o755)
+	_ = os.WriteFile(own, []byte("mine"), 0o644)
+	for _, r := range Install([]string{"claude-code"}, home, env(nil)) {
+		if r.Error != "" {
+			t.Fatalf("%+v", r)
+		}
+	}
+	if b, err := os.ReadFile(own); err != nil || string(b) != "mine" {
+		t.Fatalf("plan skill changed: %q %v", b, err)
 	}
 }

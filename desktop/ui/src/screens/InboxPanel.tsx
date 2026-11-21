@@ -38,7 +38,7 @@ export function InboxPanel({ data, now, stack, decision, details, actions, plan,
     ) : undefined;
     return (
       <SlideOver title={title} subtitle={<p className="m-0 truncate text-label text-ink-2">{`Plan · ${top.id}`}</p>} footer={footer} onClose={onClose}>
-        <PlanFull show={plan} />
+        <PlanFull show={plan} revising={data.plans?.[top.id]?.status === "revising" || data.off_path.some((b) => b.items.some((i) => i.id === `plan-blocked:${top.id}` && i.status === "revising"))} />
       </SlideOver>
     );
   }

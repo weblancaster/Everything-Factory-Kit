@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 )
 
@@ -55,6 +56,12 @@ func apply(b *Board, e eventlog.Event) error {
 			return err
 		}
 		return applyTask(b, e, d)
+	case "task_auto_approve_set":
+		var d eventlog.AutoApproveData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		return applyAutoApprove(b, e, d)
 	case "run_usage":
 		var d eventlog.UsageData
 		if err := decode(e, &d); err != nil {
@@ -174,10 +181,10 @@ var taskMoves = map[string]struct {
 }
 
 // prParkCodes are the only error codes that may move a live verified_pass task to blocked_human:
-// release found the PR itself unmergeable (conflict, closed, or merged outside EFK), or a dependent
+// release found the PR itself unmergeable (conflict, superseded by its base, closed, or merged outside EFK), or a dependent
 // task's derived base is no longer usable (BASE_NOT_ALLOWED, DEPENDENCY_BASE_UNKNOWN,
 // DEPENDENCY_BASE_MISMATCH).
-var prParkCodes = []string{"PR_CONFLICT", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED", "DEPENDENCY_BASE_UNKNOWN", "DEPENDENCY_BASE_MISMATCH"}
+var prParkCodes = []string{"PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED", "DEPENDENCY_BASE_UNKNOWN", "DEPENDENCY_BASE_MISMATCH"}
 
 // ImportActorID is the actor of events written by `efk import-v2`. Only those events may use
 // legacyFrom: moves the v2 reducer allowed (it set status from the event) that live v3 refuses.
@@ -215,7 +222,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 			if t.Status == StatusCancelled && t.Stage == "PLAN_REVIEW" && !imported(b, e) {
 				nt.Attempt = 0
 			}
-			nt.Status, nt.LastError, nt.LastMessage = StatusQueued, "", ""
+			nt.Status, nt.LastError, nt.LastMessage, nt.NoResultCount = StatusQueued, "", "", 0
 		}
 		setIf(&nt.PlanID, d.PlanID)
 		setIf(&nt.LineageID, d.LineageID)
@@ -250,6 +257,9 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if d.ErrorCode != "" {
 		t.LastError, t.LastMessage = d.ErrorCode, d.Message
 	}
+	if (e.Type == "requeued" || e.Type == "blocked") && d.ErrorCode == "NO_RESULT" {
+		t.NoResultCount++
+	}
 	switch e.Type {
 	case "claimed":
 		if d.Attempt > 0 {
@@ -279,8 +289,40 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		if prevStatus == StatusBlockedHuman && prev == "PR_CLOSED" && t.VerifiedSHA != "" {
 			t.Status = StatusVerifiedPass
 		}
-		t.LastError, t.LastMessage = "", ""
+		t.LastError, t.LastMessage, t.NoResultCount = "", "", 0
 	}
+	return nil
+}
+
+// applyAutoApprove records the per-task auto-approve flag. Human actors only; a released or
+// cancelled task is closed to changes (reading its flag stays allowed).
+func applyAutoApprove(b *Board, e eventlog.Event, d eventlog.AutoApproveData) error {
+	if e.Actor.Kind != "human" {
+		return efkerr.New("AUTO_APPROVE_HUMAN_ONLY", fmt.Sprintf("task_auto_approve_set from %s actor %q", e.Actor.Kind, e.Actor.ID))
+	}
+	if d.TaskID == "" {
+		return fmt.Errorf("missing task_id")
+	}
+	t := b.Tasks[d.TaskID]
+	if t == nil {
+		return fmt.Errorf("unknown task %s", d.TaskID)
+	}
+	if t.Status == StatusReleased || t.Status == StatusCancelled {
+		return efkerr.New("TASK_CLOSED", fmt.Sprintf("task %s is %s", d.TaskID, t.Status))
+	}
+	if _, ok := CeilingRank(d.Ceiling); !ok {
+		return fmt.Errorf("unknown auto-approve ceiling %q", d.Ceiling)
+	}
+	ceiling := d.Ceiling
+	if ceiling == "" {
+		ceiling = CeilingReversible
+	}
+	t.AutoApprove = AutoApprove{Enabled: d.Enabled, Ceiling: ceiling, SetBy: e.Actor.ID, SetAt: e.TS}
+	t.AutoApproveCeiling = ""
+	if d.Enabled {
+		t.AutoApproveCeiling = ceiling
+	}
+	t.AutoApproveSeq++
 	return nil
 }
 
@@ -332,6 +374,7 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 		if !d.Attempting {
 			ef.ApprovedVia, ef.ApprovedBy = d.ApprovedVia, e.Actor.ID
 			ef.Justification, ef.JustificationSHA256 = d.Justification, d.JustificationSHA256
+			ef.SelfApproveReason = d.SelfApproveReason
 		}
 		ef.Attempting = ef.Attempting || d.Attempting
 	case "effect_executed", "effect_failed":
@@ -368,6 +411,13 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 		}
 		if p != nil && p.Status == "approved" && !imported(b, e) {
 			return fmt.Errorf("plan %s already approved", id)
+		}
+		if d.Grant != nil {
+			g, err := acceptGrant(b, e, id, d)
+			if err != nil {
+				return err
+			}
+			np.RequestGrant = g
 		}
 		b.Plans[id] = np
 		return nil
@@ -406,9 +456,44 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 			p.Status = "rejected"
 		}
 	case "plan_autonomy_revoked":
-		p.Autonomous = false
+		p.Autonomous, p.RequestGrant = false, nil
 	}
 	return nil
+}
+
+// acceptGrant validates a plan_added grant. Only two shapes are accepted, never from an import:
+// a human records it on an ask-<id> plan with an approval proof, or a planner ingest copies it
+// from the planner task's own ask-<id> plan to plan <id> (the copy is taken from the board, not
+// the payload).
+func acceptGrant(b *Board, e eventlog.Event, id string, d eventlog.PlanData) (*RequestGrant, error) {
+	bad := func(msg string) (*RequestGrant, error) {
+		return nil, efkerr.New("GRANT_INVALID", fmt.Sprintf("plan %s: %s", id, msg))
+	}
+	if imported(b, e) || e.Actor.Kind != "human" {
+		return bad(fmt.Sprintf("grant from %s actor %q", e.Actor.Kind, e.Actor.ID))
+	}
+	if tid, ok := strings.CutPrefix(d.Reason, "planner:"); ok {
+		t := b.Tasks[tid]
+		if t == nil || !strings.HasPrefix(t.PlanID, "ask-") || b.Plans[t.PlanID] == nil || b.Plans[t.PlanID].RequestGrant == nil {
+			return bad("no granted ask plan behind planner task " + tid)
+		}
+		if strings.TrimPrefix(t.PlanID, "ask-") != id {
+			return bad("produced plan id does not match " + t.PlanID)
+		}
+		g := *b.Plans[t.PlanID].RequestGrant
+		g.From = t.PlanID
+		return &g, nil
+	}
+	if !strings.HasPrefix(id, "ask-") || d.Reason != "" {
+		return bad("a grant is recorded only on an ask- plan")
+	}
+	if _, ok := CeilingRank(d.Grant.Ceiling); !ok || d.Grant.Ceiling == "" {
+		return bad(fmt.Sprintf("unknown ceiling %q", d.Grant.Ceiling))
+	}
+	if d.Grant.ApprovedVia == "" || d.Grant.ApprovedVia == "self" || d.Grant.Confirm == "" || d.Grant.ApprovalSHA256 == "" {
+		return bad("grant has no human approval proof")
+	}
+	return &RequestGrant{Ceiling: d.Grant.Ceiling, ApprovalSHA256: d.Grant.ApprovalSHA256, ApprovedVia: d.Grant.ApprovedVia, GrantedBy: e.Actor.ID}, nil
 }
 
 func applyCandidate(b *Board, typ string, d eventlog.CandidateData) error {

@@ -16,6 +16,19 @@ export function recentStatus(status: string): { status: Status; label: string } 
   }
 }
 
+/** Initial planner rows (`ask-` plan's planning task) in the planning stage get planner progress labels. */
+export function itemStatus(stage: string, it: { kind: string; status: string; plan_id?: string }): { status: Status; label: string } {
+  if (stage === "planning" && it.kind === "task" && it.plan_id?.startsWith("ask-")) {
+    switch (it.status) {
+      case "queued": return { status: "pending", label: "Waiting for planner" };
+      case "claimed": return { status: "running", label: "Planning" };
+      case "submitted": return { status: "running", label: "Drafting plan" };
+      case "verified_fail": return { status: "warn", label: "Planning failed, retrying" };
+    }
+  }
+  return recentStatus(it.status);
+}
+
 /** "4 min ago" relative to the payload's generated_at (deterministic in tests). */
 export function ago(at: string | null, now: string): string {
   if (!at) return "";

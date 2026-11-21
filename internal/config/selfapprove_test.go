@@ -46,3 +46,37 @@ func TestSelfApproveKeysAreSafety(t *testing.T) {
 		t.Fatal("min chars < 1 accepted")
 	}
 }
+
+func TestSelfApproveDecision(t *testing.T) {
+	f := false
+	off := &Config{Approvals: Approvals{SelfApprove: SelfApprove{Reversible: &f, Irreversible: &f, Financial: &f}}}
+	on := TaskOverride{Enabled: true, Ceiling: "irreversible"}
+	forced := func(v string) *Config {
+		c := *off
+		c.Effects = map[string]EffectCfg{"k": {SelfApprove: v}}
+		return &c
+	}
+	cases := []struct {
+		name    string
+		c       *Config
+		rev     string
+		o       TaskOverride
+		allowed bool
+		reason  string
+	}{
+		{"global off, task on", off, "reversible", on, true, "task_override"},
+		{"global off, task off", off, "reversible", TaskOverride{}, false, ""},
+		{"kind false, task on", forced("false"), "reversible", on, false, ""},
+		{"kind true, global off, task off", forced("true"), "irreversible", TaskOverride{}, true, "config"},
+		{"ceiling below reversibility", off, "financial", on, false, ""},
+		{"unknown reversibility", off, "bogus", on, false, ""},
+		{"unknown ceiling", off, "reversible", TaskOverride{Enabled: true, Ceiling: "x"}, false, ""},
+		{"global on wins over task", nil, "reversible", TaskOverride{}, true, "config"},
+	}
+	for _, tc := range cases {
+		ok, why := SelfApproveDecision(tc.c, "k", tc.rev, tc.o)
+		if ok != tc.allowed || why != tc.reason {
+			t.Errorf("%s: got (%v,%q) want (%v,%q)", tc.name, ok, why, tc.allowed, tc.reason)
+		}
+	}
+}

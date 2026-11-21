@@ -131,7 +131,8 @@ func (l Local) Approve(_ context.Context, r Request, in Input) (eventlog.Approva
 
 // SelfInput is an agent's request to approve its own effect.
 type SelfInput struct {
-	Allowed       bool // from the APPLIED config for this kind (config.SelfApproveAllowed)
+	Allowed       bool   // from the APPLIED config for this kind (config.SelfApproveDecision)
+	Reason        string // why it is allowed (config.SelfApproveReason*); recorded on the proof
 	MinChars      int
 	Justification string
 	RunID, Model  string
@@ -153,7 +154,7 @@ func Self(in SelfInput) (eventlog.Approval, error) {
 		return eventlog.Approval{}, efkerr.New("JUSTIFICATION_REUSED", "this justification was already used for another effect in this run; write one specific to this effect")
 	}
 	return eventlog.Approval{ApprovedVia: "self", Actor: "agent:" + in.RunID + ":" + in.Model,
-		Justification: j, JustificationSHA256: h}, nil
+		Justification: j, JustificationSHA256: h, SelfApproveReason: in.Reason}, nil
 }
 
 func sha(s string) string {

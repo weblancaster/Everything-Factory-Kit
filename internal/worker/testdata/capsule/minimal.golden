@@ -6,7 +6,7 @@ Add a health endpoint.
 
 ## Workspace
 
-Work only in /repo.
+Work (read code, run commands) in /repo. Write the files under Deliver at these exact absolute paths, even though they are outside the workspace; the result path is also $EFK_RESULT_PATH.
 
 ## Deliver
 

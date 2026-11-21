@@ -31,6 +31,8 @@ type Pending struct {
 	ID       string // plan:<id>, effect:<id>, improve:<id>, config, killswitch, task:<id>
 	What     string
 	Blockers int // review blocker_count (plan-blocked only)
+	// ErrorCode, TaskID and LogLine describe a stuck review (review-stuck:<plan> only).
+	ErrorCode, TaskID, LogLine string
 }
 
 // Daemon is the installed state of the daemon service for the factory's repo.
@@ -64,6 +66,11 @@ type Item struct {
 	PlanID string `json:"plan_id,omitempty"`
 	// Blockers is the review blocker count (plan-blocked items only).
 	Blockers int `json:"blockers,omitempty"`
+	// ErrorCode, TaskID and LogLine are set on a plan-stuck item: the blocked review task, its
+	// error code and the first line of its worker.log.
+	ErrorCode string `json:"error_code,omitempty"`
+	TaskID    string `json:"task_id,omitempty"`
+	LogLine   string `json:"log_line,omitempty"`
 	// Evidence is the release checklist (passed-stage tasks only; null elsewhere).
 	Evidence *Evidence `json:"evidence"`
 }
@@ -242,6 +249,25 @@ func revising(b board.Board, planID string) bool {
 	return false
 }
 
+// mergeInFlight: taskID has a git.merge_pr effect that already owns its row: proposed (shown as
+// an effect: row or about to auto-execute) or approved with Attempting (executing now). An
+// approved effect that is not attempting (e.g. CHECKS_PENDING) does not count: nothing is in
+// flight and the release row is the human's retry path.
+func mergeInFlight(b board.Board, taskID string) bool {
+	for _, ef := range b.Effects {
+		if ef.Kind != "git.merge_pr" || ef.TaskID != taskID {
+			continue
+		}
+		if ef.Status == board.EffectProposed || (ef.Status == board.EffectApproved && ef.Attempting) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewSuffix is the plan review task id suffix (<plan>.plan-review).
+const reviewSuffix = "plan-review"
+
 func isPlanner(t *board.Task) bool { return t.Stage == stagePlanReview || t.Stage == stagePlan }
 
 func inFlightStatus(s string) bool {
@@ -406,8 +432,8 @@ func (a *acc) bucket(title func(string) string) Bucket {
 	})
 	items := make([]Item, 0, min(len(a.entries), MaxItems))
 	for _, e := range a.entries[:min(len(a.entries), MaxItems)] {
-		if e.it.Kind == "task" {
-			e.it.Title = title(e.it.ID) // only displayed items pay for a blob read
+		if e.it.Kind == "task" || e.it.Kind == "release" {
+			e.it.Title = title(strings.TrimPrefix(e.it.ID, "release:")) // only displayed items pay for a blob read
 		}
 		items = append(items, e.it)
 	}
@@ -448,6 +474,8 @@ func pendingKind(id string) string {
 		return "plan"
 	case strings.HasPrefix(id, "plan-blocked:"):
 		return "plan-blocked"
+	case strings.HasPrefix(id, "review-stuck:"):
+		return "plan-stuck"
 	case strings.HasPrefix(id, "effect:"):
 		return "effect"
 	case strings.HasPrefix(id, "improve:"):
@@ -515,7 +543,11 @@ func Build(in Input) Overview {
 		at, has := lookup(f.planAdded, id)
 		switch p.Status {
 		case "draft", "reviewed":
-			st["planning"].add(Item{ID: id, Kind: "plan", Title: planTitle(id), Status: p.Status}, at, has, false)
+			status := p.Status
+			if rt := b.Tasks[id+"."+reviewSuffix]; rt != nil && rt.Stage == stagePlanReview && rt.Status == board.StatusBlocked {
+				status = "review_stuck"
+			}
+			st["planning"].add(Item{ID: id, Kind: "plan", Title: planTitle(id), Status: status}, at, has, false)
 		case "rejected":
 			if rt, ok := lookup(f.planRejected, id); ok && inWindow(rt) {
 				st["cancelled"].add(Item{ID: id, Kind: "plan", Title: planTitle(id), Status: p.Status}, rt, true, false)
@@ -530,6 +562,17 @@ func Build(in Input) Overview {
 		if t.Status == board.StatusBlockedHuman {
 			st["needs_you"].add(it, at, has, true)
 			continue
+		}
+		if t.Stage == stagePlan && strings.HasPrefix(t.PlanID, "ask-") {
+			// Initial planner task: visible until its draft plan replaces it (verified_pass).
+			switch t.Status {
+			case board.StatusQueued, board.StatusClaimed, board.StatusSubmitted, board.StatusVerifiedFail:
+				st["planning"].add(it, at, has, true)
+				continue
+			case board.StatusBlocked:
+				st["blocked"].add(it, at, has, true)
+				continue
+			}
 		}
 		if isPlanner(t) {
 			continue
@@ -551,6 +594,12 @@ func Build(in Input) Overview {
 		case board.StatusVerifiedPass:
 			it.Evidence = evidence(b, id, t)
 			st["passed"].add(it, at, has, true)
+			if !mergeInFlight(b, id) {
+				// Waiting on `efk release`: tell the human. Not a task row (task_count and the
+				// in_flight metric, which read the passed stage, are unchanged).
+				rel := Item{ID: "release:" + id, Kind: "release", Status: t.Status, PlanID: t.PlanID, Evidence: it.Evidence}
+				st["needs_you"].add(rel, at, has, false)
+			}
 		case board.StatusReleased:
 			released++
 			if has && inWindow(at) {
@@ -593,6 +642,15 @@ func Build(in Input) Overview {
 				it.Status = "revising"
 			}
 			at, has = lookup(f.planReviewed, pid)
+		case "plan-stuck":
+			pid := strings.TrimPrefix(p.ID, "review-stuck:")
+			it.Title, it.Status, it.ErrorCode, it.TaskID, it.LogLine, it.PlanID = planTitle(pid), p.ErrorCode, p.ErrorCode, p.TaskID, p.LogLine, pid
+			if it.Status == "" {
+				it.Status = "review_stuck"
+			}
+			if t := b.Tasks[p.TaskID]; t != nil {
+				at, has = lookup(f.changed, p.TaskID)
+			}
 		case "improve":
 			cid := strings.TrimPrefix(p.ID, "improve:")
 			if at, has = lookup(f.candEval, cid); !has {

@@ -109,6 +109,7 @@ func taskShow(args []string, out, errw io.Writer) error {
 	res := map[string]any{"id": id, "status": status, "attempt": attempt, "last_error": lastErr, "runs": runs}
 	if b, berr := s.Board(ctx); berr == nil {
 		blobs := eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}
+		res["auto_approve"] = taskAutoApproveView(b.Tasks[id])
 		if pl := taskPlan(b, blobs, b.Tasks[id]); pl != nil {
 			res["plan"] = pl
 		}

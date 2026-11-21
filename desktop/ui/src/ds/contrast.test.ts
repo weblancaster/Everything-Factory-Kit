@@ -85,6 +85,11 @@ for (const theme of ["light", "dark"] as const) {
         expect(contrast("ink-2", "running-fill", s)).toBeGreaterThanOrEqual(4.5);
         expect(contrast("ink-2", "ok-fill", s)).toBeGreaterThanOrEqual(4.5);
       });
+      test(`destructive buttons: card on bad-ink, bad-ink outline label, focus ring over ${s}`, () => {
+        expect(contrast("card", "bad-ink", s)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast("bad-ink", s)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast("focus", s)).toBeGreaterThanOrEqual(3);
+      });
       test(`ink on glass over ${s} >= 4.5`, () => expect(contrast("ink", "glass", s)).toBeGreaterThanOrEqual(4.5));
     }
 
