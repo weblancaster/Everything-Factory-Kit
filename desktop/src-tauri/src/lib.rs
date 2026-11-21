@@ -223,6 +223,10 @@ enum Val {
     /// A `config set` value: <= 4096 chars, no control characters, never starting with `-`
     /// (so it can never be read as a flag; Rust also puts `--` before the key/value pairs).
     Value,
+    /// Exactly `on` or `off`.
+    OnOff,
+    /// An effect ceiling: `reversible`, `irreversible` or `financial`.
+    Ceiling,
 }
 
 struct ActionSpec {
@@ -233,6 +237,8 @@ struct ActionSpec {
     flags: &'static [(&'static str, Val, bool)],
     /// Human approval: Rust appends `--via app`; the UI can never pass it (or `--quote`).
     approval: bool,
+    /// Per-position value checks for the positionals; positions past the end are `Val::Id`.
+    id_vals: &'static [Val],
     /// Prefix the first id must carry (`effect:`), if any.
     id_prefix: Option<&'static str>,
     /// Routine file verbs and `ask`: the body arrives as `stdin` (<= 64 KB), never as a path.
@@ -251,47 +257,48 @@ const TASK_STATUSES: [&str; 8] = [
 ];
 
 const ACTIONS: &[ActionSpec] = &[
-    ActionSpec { words: &["pending"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["plan", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["plan", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
-    ActionSpec { words: &["plan", "reject"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["pending"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["plan", "show"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["plan", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["plan", "reject"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     // Sends a review-blocked plan back to the planner; never approves (the review runs again).
-    ActionSpec { words: &["plan", "revise"], ids: 1, flags: &[("--note", Val::Reason, false)], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["config", "diff"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["apply"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
-    ActionSpec { words: &["approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: Some("effect:"), stdin: false },
-    ActionSpec { words: &["killswitch", "off"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
-    ActionSpec { words: &["killswitch", "on"], ids: 0, flags: &[("--reason", Val::Reason, true)], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["unblock"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["requeue"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["cancel"], ids: 1, flags: &[("--expect-status", Val::Status, false)], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["release"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["diagnostics"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["task", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["task", "log"], ids: 1, flags: &[("--run", Val::Id, false)], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["plan", "revise"], ids: 1, flags: &[("--note", Val::Reason, false)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "diff"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["apply"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: Some("effect:"), stdin: false },
+    ActionSpec { words: &["killswitch", "off"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["killswitch", "on"], ids: 0, flags: &[("--reason", Val::Reason, true)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["unblock"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["requeue"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["cancel"], ids: 1, flags: &[("--expect-status", Val::Status, false)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["release"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["diagnostics"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["task", "show"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["task", "auto-approve"], ids: 2, flags: &[("--up-to", Val::Ceiling, false), ("--confirm", Val::Id, false)], approval: true, id_vals: &[Val::Id, Val::OnOff], id_prefix: None, stdin: false },
+    ActionSpec { words: &["task", "log"], ids: 1, flags: &[("--run", Val::Id, false)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     // Daemon and worker controls. `--efk-bin` (install) and `--effective` (config show) are added in Rust.
-    ActionSpec { words: &["daemon", "status"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["daemon", "uninstall"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["config", "show", "--sources"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["config", "show"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["daemon", "status"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["daemon", "uninstall"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "show", "--sources"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "show"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     // Config editor. `schema` gets `--json` from Rust; `set` writes only <root>/.factory/efk.yaml
     // (Rust adds `--dir`; `--config`/`--set` are never accepted). Key/value pairs follow `--`.
-    ActionSpec { words: &["config", "schema"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["config", "check"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["config", "set", "--yaml", "-"], ids: 0, flags: &[("--expect-sha", Val::Sha, true), ("--dry-run", Val::Bool, false)], approval: false, id_prefix: None, stdin: true },
-    ActionSpec { words: &["config", "set"], ids: 0, flags: &[("--expect-sha", Val::Sha, true), ("--dry-run", Val::Bool, false)], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "schema"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "check"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["config", "set", "--yaml", "-"], ids: 0, flags: &[("--expect-sha", Val::Sha, true), ("--dry-run", Val::Bool, false)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    ActionSpec { words: &["config", "set"], ids: 0, flags: &[("--expect-sha", Val::Sha, true), ("--dry-run", Val::Bool, false)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     // Routines. Files go via stdin (`--file -` becomes the positional `-`); approval verbs get `--via app`.
-    ActionSpec { words: &["routine", "list"], ids: 0, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["routine", "show"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["routine", "preview"], ids: 0, flags: &[("--schedule", Val::Cron, true), ("--timezone", Val::Zone, false)], approval: false, id_prefix: None, stdin: false },
-    ActionSpec { words: &["routine", "add"], ids: 0, flags: &[("--file", Val::Dash, true)], approval: false, id_prefix: None, stdin: true },
-    ActionSpec { words: &["routine", "edit"], ids: 1, flags: &[("--file", Val::Dash, true)], approval: false, id_prefix: None, stdin: true },
-    ActionSpec { words: &["routine", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
-    ActionSpec { words: &["routine", "resume"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_prefix: None, stdin: false },
-    ActionSpec { words: &["routine", "pause"], ids: 1, flags: &[], approval: false, id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "list"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "show"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "preview"], ids: 0, flags: &[("--schedule", Val::Cron, true), ("--timezone", Val::Zone, false)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "add"], ids: 0, flags: &[("--file", Val::Dash, true)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    ActionSpec { words: &["routine", "edit"], ids: 1, flags: &[("--file", Val::Dash, true)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    ActionSpec { words: &["routine", "approve"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "resume"], ids: 1, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "pause"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     // New request: the request text arrives as stdin (`ask --file -`); it only queues a planning task, never approves.
-    ActionSpec { words: &["ask"], ids: 0, flags: &[("--file", Val::Dash, true), ("--id", Val::Id, false)], approval: false, id_prefix: None, stdin: true },
+    ActionSpec { words: &["ask"], ids: 0, flags: &[("--file", Val::Dash, true), ("--id", Val::Id, false)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
 ];
 
 /// Largest routine file the app sends (the Go side enforces the same cap).
@@ -344,6 +351,8 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
         Val::Sha => value.len() == 64 && value.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
         Val::Bool => true,
         Val::Value => valid_config_value(value),
+        Val::OnOff => matches!(value, "on" | "off"),
+        Val::Ceiling => matches!(value, "reversible" | "irreversible" | "financial"),
     };
     if ok {
         Ok(())
@@ -383,7 +392,11 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Op
         }
     }
     for (i, id) in ids.iter().enumerate() {
-        if !valid_action_id(id) || (i == 0 && spec.id_prefix.is_some_and(|p| !id.starts_with(p))) {
+        let kind = spec.id_vals.get(i).copied().unwrap_or(Val::Id);
+        if !matches!(kind, Val::Id) {
+            check_val(kind, "value", id)?;
+        }
+        if (matches!(kind, Val::Id) && !valid_action_id(id)) || (i == 0 && spec.id_prefix.is_some_and(|p| !id.starts_with(p))) {
             return Err(action_err("Invalid id"));
         }
     }
@@ -1605,7 +1618,7 @@ mod tests {
         // `config set` needs --expect-sha and `--` pairs (see config_editor_actions_*).
         assert!(act(&["config", "set"]).is_err());
         // The full action surface, pinned: adding a verb must update this count deliberately.
-        assert_eq!(ACTIONS.len(), 35);
+        assert_eq!(ACTIONS.len(), 36);
         assert!(ACTIONS.iter().filter(|a| a.words[0] == "config" && a.words.get(1) == Some(&"set")).all(|a| !a.approval));
     }
 
@@ -1844,6 +1857,29 @@ mod tests {
         // stdin on a verb that takes none is refused
         assert!(act_in(&["routine", "pause", "n"], Some("x")).is_err());
         assert!(act_in(&["pending"], Some("x")).is_err());
+    }
+
+    #[test]
+    fn task_auto_approve_is_human_only_and_validated() {
+        let dir = "/tmp/r/.factory";
+        assert_eq!(
+            argv_of(&["task", "auto-approve", "T1", "on", "--up-to", "irreversible"]),
+            ["/bin/efk", "task", "auto-approve", "T1", "on", "--up-to", "irreversible", "--via", "app", "--dir", dir]
+        );
+        assert_eq!(
+            argv_of(&["task", "auto-approve", "T1", "on", "--up-to", "irreversible", "--confirm", "tok1"]),
+            ["/bin/efk", "task", "auto-approve", "T1", "on", "--up-to", "irreversible", "--confirm", "tok1", "--via", "app", "--dir", dir]
+        );
+        for bad in [
+            &["task", "auto-approve", "T1", "maybe"][..],
+            &["task", "auto-approve", "T1", "on", "--up-to", "everything"],
+            &["task", "auto-approve", "T1", "on", "--via", "app"],
+            &["task", "auto-approve", "T1", "on", "--quote", "y"],
+            &["task", "auto-approve", "-x", "on"],
+            &["task", "auto-approve", "T1"],
+        ] {
+            assert_eq!(act(bad).expect_err("rejected").code, "ACTION_REJECTED", "{bad:?}");
+        }
     }
 
     #[test]
