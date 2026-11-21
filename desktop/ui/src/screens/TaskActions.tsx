@@ -7,6 +7,7 @@ import {
   createReleaseFlow, createRunner, fmtStarted, normalizeError, runUsageText, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
   type ActionError, type ItemRef, type PlanShow, type TaskLog, type TaskShow,
 } from "@/actions";
+import { AutoApprove } from "./AutoApprove";
 import { recentStatus } from "./Overview";
 import type { DrawerSnapshot } from "./overviewLayout";
 import { ApprovalDialog, CancelTask, ErrorLine, ItemActions, Modal, PlanDetails, QuickAction, useStore, type ActionsCtx } from "./NeedsYouActions";
@@ -156,6 +157,7 @@ export function TaskDrawer({ ctx, taskId, status, onClose, snapshot }: { ctx: Ac
     <Modal title={`Task ${taskId}`} onClose={onClose} sheet={!!snapshot}>
       {snapshot && <SnapshotSummary snap={snapshot} />}
       <TaskDetailView taskId={taskId} show={toLoad(show)} log={toLoad(log)} selectedRun={runId} onSelectRun={setRun} />
+      {show.data && <AutoApprove ctx={ctx} taskId={taskId} current={show.data.auto_approve} onChanged={() => show.refetch()} />}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <TaskActions ctx={ctx} taskId={taskId} status={show.data?.status ?? status} />
         <Button size="sm" onClick={onClose}>Close</Button>
