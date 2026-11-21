@@ -1,4 +1,3 @@
-import { SlideOver } from "@/components/shell/SlideOver";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Badge } from "@/components/ds/Badge";
 import { Button, type ButtonVariant } from "@/components/ds/Button";
@@ -37,7 +36,7 @@ const fmtVal = (v: unknown) => (v === null || v === undefined ? "none" : typeof 
 export function ConfigDiff({ changes }: { changes: ConfigChange[] }) {
   if (changes.length === 0) return <p className="m-0 text-body text-ink-2">No changes to apply.</p>;
   return (
-    <ul aria-label="Config changes" className="m-0 flex max-h-64 flex-col gap-2 overflow-auto p-0">
+    <ul aria-label="Config changes" className="m-0 flex flex-col gap-2 p-0">
       {changes.map((c) => (
         <li key={c.path} className="list-none text-label text-ink">
           <span className="font-medium">{c.path}</span>
@@ -119,7 +118,7 @@ export function ReviewFindings({ show, revising }: { show: PlanShow; revising?: 
 export function PlanDetails({ show, revising }: { show: PlanShow; revising?: boolean }) {
   const r = show.review;
   return (
-    <div className="flex max-h-80 flex-col gap-3 overflow-auto">
+    <div className="flex flex-col gap-3">
       <p className="m-0 text-body font-medium text-ink">{show.title || show.plan.id}</p>
       <ReviewFindings show={show} revising={revising} />
       {r?.verdict === "BLOCK" && <p className="m-0 text-label text-ink-2">Revise it here, or edit the plan file and run efk plan add &lt;file&gt;; it comes back here after the review passes.</p>}
@@ -138,7 +137,7 @@ export function PlanDetails({ show, revising }: { show: PlanShow; revising?: boo
 
 export function RoutineDetails({ show }: { show: RoutineDetail }) {
   return (
-    <div className="flex max-h-80 flex-col gap-3 overflow-auto">
+    <div className="flex flex-col gap-3">
       <p className="m-0 text-body font-medium text-ink">{show.id}</p>
       <p className="m-0 text-label text-ink-2">{`${show.text ?? show.schedule} · ${show.schedule} · ${show.timezone} · tier ${show.tier}`}</p>
       <ul aria-label="Routine tasks" className="m-0 flex flex-col gap-3 p-0">
@@ -176,8 +175,7 @@ export function BindingDetails({ b, onReload, revising }: { b: Binding; onReload
  * Native modal <dialog>: focus trap and Escape come from the platform (no extra bundle). Escape and a
  * click on the backdrop both close it, which is "No". `focusNo` puts initial focus on the No button.
  */
-export function Modal({ title, onClose, children, sheet }: { title: string; onClose: () => void; children: ReactNode; sheet?: boolean }) {
-  if (sheet) return <SlideOver title={title} onClose={onClose}>{children}</SlideOver>;
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return <CenteredModal title={title} onClose={onClose}>{children}</CenteredModal>;
 }
 
@@ -194,7 +192,7 @@ function CenteredModal({ title, onClose, children }: { title: string; onClose: (
       aria-labelledby="modal-title"
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
-      className="m-auto w-full max-w-lg rounded-md border border-line bg-card p-0 text-ink backdrop:bg-ink/40"
+      className="m-auto max-h-dvh w-full max-w-lg overflow-y-auto rounded-md border border-line bg-card p-0 text-ink backdrop:bg-ink/40"
     >
       <div className="flex flex-col gap-4 p-6">
         <h2 id="modal-title" className="m-0 text-body font-semibold">{title}</h2>
@@ -296,10 +294,16 @@ export function CancelTask({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: s
 }
 
 /** Actions for one Needs you row, by kind. Improve rows are read-only and show the CLI command. */
+/** True when `ItemActions` renders at least one control (so callers can skip an empty footer). */
+export function hasItemActions(item: ItemRef & { status?: string }): boolean {
+  const kind = actionKind(item);
+  return kind !== null && !(kind === "plan-stuck" && !item.task_id);
+}
+
 export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { status?: string } }) {
   const [open, setOpen] = useState(false);
   const kind = actionKind(item);
-  if (kind === null) return null;
+  if (!hasItemActions(item) || kind === null) return null;
   if (kind === "improve") return <code className="text-caption text-ink-2">{improveCommand(item)}</code>;
   if (kind === "plan-blocked") {
     return (
@@ -311,7 +315,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
     );
   }
   if (kind === "task") return <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv(item)} />;
-  if (kind === "plan-stuck") return item.task_id ? <QuickAction ctx={ctx} label="Retry" argv={unblockArgv(item)} /> : null;
+  if (kind === "plan-stuck") return <QuickAction ctx={ctx} label="Retry" argv={unblockArgv(item)} />;
   const label = kind === "config" ? "Apply" : kind === "killswitch" ? "Turn off" : "Approve";
   return (
     <>
