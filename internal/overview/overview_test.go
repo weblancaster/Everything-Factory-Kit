@@ -139,7 +139,9 @@ func TestStageMappingAndConservation(t *testing.T) {
 	o := f.build()
 	want := map[string][2]int{ // count, task_count
 		"planning": {2, 0}, "queued": {1, 1}, "building": {1, 1}, "verifying": {1, 1}, "passed": {1, 1}, "released": {1, 1},
-		"needs_you": {2, 2}, "retrying": {1, 1}, "blocked": {1, 1}, "cancelled": {2, 1},
+		// 3 = rev-h + human (blocked_human) + release:passed (the fixture's verified_pass task);
+		// task_count stays 2 because the release row is not a task row.
+		"needs_you": {3, 2}, "retrying": {1, 1}, "blocked": {1, 1}, "cancelled": {2, 1},
 	}
 	sum := 0
 	for id, w := range want {
@@ -666,5 +668,96 @@ func TestPlanBlockedRevising(t *testing.T) {
 	st, ids := status()
 	if st == "revising" || !ids["revise-x-r1.plan"] {
 		t.Fatal(st, ids)
+	}
+}
+
+// passedFx has one verified_pass build task "t" (plan p) passed at ago(time.Hour).
+func passedFx(t *testing.T) *fx {
+	f := newFx(t)
+	f.queue(ago(2*time.Hour), "t", "")
+	f.claim(ago(2*time.Hour), "t")
+	f.submit(ago(2*time.Hour), "t")
+	f.pass(ago(time.Hour), "t")
+	return f
+}
+
+func releaseItems(o Overview) []Item {
+	var out []Item
+	for _, it := range stage(o, "needs_you").Items {
+		if it.Kind == "release" {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func TestReleaseItem(t *testing.T) {
+	f := passedFx(t)
+	o := f.build()
+	r := releaseItems(o)
+	if len(r) != 1 || r[0].ID != "release:t" || r[0].Status != board.StatusVerifiedPass || r[0].PlanID != "p" ||
+		r[0].Title != "t" || r[0].Since == nil || *r[0].Since != ago(time.Hour).Format(time.RFC3339) || r[0].Evidence == nil {
+		t.Fatalf("release items %+v", r)
+	}
+	if n := stage(o, "needs_you"); n.Count != 1 || n.TaskCount != 0 {
+		t.Errorf("needs_you %d/%d", n.Count, n.TaskCount)
+	}
+	if p := stage(o, "passed"); p.Count != 1 || p.TaskCount != 1 {
+		t.Errorf("passed %d/%d", p.Count, p.TaskCount)
+	}
+	if o.Metrics.InFlight != 1 {
+		t.Errorf("in_flight %d", o.Metrics.InFlight)
+	}
+}
+
+func TestReleaseItemMergeEffects(t *testing.T) {
+	prop := func(f *fx) {
+		f.emit(ago(30*time.Minute), "effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: "t"}, EffectID: "e1", Kind: "git.merge_pr"})
+	}
+	attempt := func(f *fx) {
+		f.emit(ago(20*time.Minute), "effect_approved", eventlog.EffectData{EffectID: "e1", Attempting: true})
+	}
+	human := func(f *fx) {
+		raw, _ := json.Marshal(eventlog.EffectData{EffectID: "e1", ApprovedVia: "tty"})
+		f.seq++
+		e := eventlog.Event{V: 3, Seq: f.seq, TS: ago(25 * time.Minute), Type: "effect_approved", Data: raw, Hash: "h", Actor: eventlog.Actor{Kind: "human", ID: "me"}}
+		if err := board.Apply(&f.b, e); err != nil {
+			t.Fatal(err)
+		}
+		f.evs = append(f.evs, e)
+	}
+	cases := []struct {
+		name  string
+		steps []func(*fx)
+		want  int
+	}{
+		{"proposed", []func(*fx){prop}, 0},
+		{"approved attempting", []func(*fx){prop, attempt}, 0},
+		{"approved not attempting (CHECKS_PENDING)", []func(*fx){func(f *fx) {
+			f.emit(ago(30*time.Minute), "effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: "t"}, EffectID: "e1", Kind: "git.merge_pr", NeedsYes: true})
+		}, human}, 1},
+		{"failed", []func(*fx){prop, attempt, func(f *fx) { f.emit(ago(10*time.Minute), "effect_failed", eventlog.EffectData{EffectID: "e1"}) }}, 1},
+		{"denied", []func(*fx){prop, func(f *fx) { f.emit(ago(10*time.Minute), "effect_denied", eventlog.EffectData{EffectID: "e1"}) }}, 1},
+	}
+	for _, c := range cases {
+		f := passedFx(t)
+		for _, s := range c.steps {
+			s(f)
+		}
+		if got := len(releaseItems(f.build())); got != c.want {
+			t.Errorf("%s: %d release items, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+func TestReleaseItemSkipsPlannerAndReleased(t *testing.T) {
+	f := newFx(t)
+	f.queue(ago(time.Hour), "pl", "PLAN")
+	f.claim(ago(time.Hour), "pl")
+	f.submit(ago(time.Hour), "pl")
+	f.pass(ago(time.Hour), "pl")
+	f.done(ago(time.Hour), "done")
+	if r := releaseItems(f.build()); len(r) != 0 {
+		t.Fatalf("unexpected release items %+v", r)
 	}
 }

@@ -242,6 +242,22 @@ func revising(b board.Board, planID string) bool {
 	return false
 }
 
+// mergeInFlight: taskID has a git.merge_pr effect that already owns its row: proposed (shown as
+// an effect: row or about to auto-execute) or approved with Attempting (executing now). An
+// approved effect that is not attempting (e.g. CHECKS_PENDING) does not count: nothing is in
+// flight and the release row is the human's retry path.
+func mergeInFlight(b board.Board, taskID string) bool {
+	for _, ef := range b.Effects {
+		if ef.Kind != "git.merge_pr" || ef.TaskID != taskID {
+			continue
+		}
+		if ef.Status == board.EffectProposed || (ef.Status == board.EffectApproved && ef.Attempting) {
+			return true
+		}
+	}
+	return false
+}
+
 func isPlanner(t *board.Task) bool { return t.Stage == stagePlanReview || t.Stage == stagePlan }
 
 func inFlightStatus(s string) bool {
@@ -406,8 +422,8 @@ func (a *acc) bucket(title func(string) string) Bucket {
 	})
 	items := make([]Item, 0, min(len(a.entries), MaxItems))
 	for _, e := range a.entries[:min(len(a.entries), MaxItems)] {
-		if e.it.Kind == "task" {
-			e.it.Title = title(e.it.ID) // only displayed items pay for a blob read
+		if e.it.Kind == "task" || e.it.Kind == "release" {
+			e.it.Title = title(strings.TrimPrefix(e.it.ID, "release:")) // only displayed items pay for a blob read
 		}
 		items = append(items, e.it)
 	}
@@ -551,6 +567,12 @@ func Build(in Input) Overview {
 		case board.StatusVerifiedPass:
 			it.Evidence = evidence(b, id, t)
 			st["passed"].add(it, at, has, true)
+			if !mergeInFlight(b, id) {
+				// Waiting on `efk release`: tell the human. Not a task row (task_count and the
+				// in_flight metric, which read the passed stage, are unchanged).
+				rel := Item{ID: "release:" + id, Kind: "release", Status: t.Status, PlanID: t.PlanID, Evidence: it.Evidence}
+				st["needs_you"].add(rel, at, has, false)
+			}
 		case board.StatusReleased:
 			released++
 			if has && inWindow(at) {
