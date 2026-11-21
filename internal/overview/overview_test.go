@@ -761,3 +761,104 @@ func TestReleaseItemSkipsPlannerAndReleased(t *testing.T) {
 		t.Fatalf("unexpected release items %+v", r)
 	}
 }
+
+func askFx(t *testing.T) *fx {
+	f := newFx(t)
+	f.emit(ago(2*time.Hour), "task_queued", eventlog.TaskRef{TaskID: "ask-x.plan", PlanID: "ask-x", Stage: "PLAN", Role: "planner"})
+	return f
+}
+
+func buildTitled(f *fx) Overview {
+	return Build(Input{Board: f.b, Events: f.evs, Now: now,
+		Title:     func(id string) string { return "Plan this request: " + id },
+		PlanTitle: func(id string) string { return map[string]string{"ask-x": "Make plan titles readable"}[id] },
+		PR:        func(string) *int { return nil }})
+}
+
+func ids(b Bucket) []string {
+	var out []string
+	for _, it := range b.Items {
+		out = append(out, it.ID)
+	}
+	return out
+}
+
+func TestInitialPlannerTaskVisible(t *testing.T) {
+	f := askFx(t)
+	check := func(want string) {
+		t.Helper()
+		o := buildTitled(f)
+		pl := stage(o, "planning")
+		if pl.Count != 1 || pl.Items[0].ID != "ask-x.plan" || pl.Items[0].Title != "Make plan titles readable" {
+			t.Fatalf("%s: planning %+v", want, pl)
+		}
+		if q := stage(o, "queued"); q.Count != 0 || o.Metrics.OldestQueuedS != nil {
+			t.Fatalf("planner counted as build queue: %+v", q)
+		}
+	}
+	check("queued")
+	f.claim(ago(time.Hour), "ask-x.plan")
+	check("claimed")
+	f.submit(ago(time.Hour), "ask-x.plan")
+	check("submitted")
+	f.pass(ago(30*time.Minute), "ask-x.plan")
+	f.emit(ago(30*time.Minute), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}})
+	if got := ids(stage(buildTitled(f), "planning")); len(got) != 1 || got[0] != "x" {
+		t.Fatalf("after draft: %v", got)
+	}
+}
+
+func TestInitialPlannerTaskBlocked(t *testing.T) {
+	f := askFx(t)
+	f.claim(ago(time.Hour), "ask-x.plan")
+	f.emit(ago(30*time.Minute), "blocked", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "ask-x.plan"}, ErrorCode: "NO_RESULT"})
+	o := buildTitled(f)
+	bl := stage(o, "blocked")
+	if bl.Count != 1 || bl.Items[0].Title != "Make plan titles readable" || stage(o, "planning").Count != 0 {
+		t.Fatalf("blocked %+v planning %+v", bl, stage(o, "planning"))
+	}
+	// revise- PLAN task stays skipped
+	g := newFx(t)
+	g.emit(ago(2*time.Hour), "task_queued", eventlog.TaskRef{TaskID: "revise-x-r1.plan", PlanID: "revise-x-r1", Stage: "PLAN", Role: "planner"})
+	g.claim(ago(time.Hour), "revise-x-r1.plan")
+	g.emit(ago(30*time.Minute), "blocked", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "revise-x-r1.plan"}, ErrorCode: "NO_RESULT"})
+	o = g.build()
+	if stage(o, "blocked").Count != 0 || stage(o, "planning").Count != 0 {
+		t.Fatalf("revise task shown: %+v", o)
+	}
+}
+
+func TestInitialPlannerTaskPreexistingTargetAndHuman(t *testing.T) {
+	f := newFx(t)
+	f.emit(ago(4*time.Hour), "plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "old"}})
+	f.emit(ago(2*time.Hour), "task_queued", eventlog.TaskRef{TaskID: "ask-x.plan", PlanID: "ask-x", Stage: "PLAN", Role: "planner"})
+	if stage(f.build(), "planning").Count != 2 {
+		t.Fatal("want old plan and planner task")
+	}
+	f.claim(ago(time.Hour), "ask-x.plan")
+	f.submit(ago(time.Hour), "ask-x.plan")
+	f.fail(ago(time.Hour), "ask-x.plan", 3)
+	if got := stage(f.build(), "planning"); got.Count != 2 {
+		t.Fatalf("after fail: %+v", got)
+	}
+	f.emit(ago(time.Minute), "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "ask-x.plan"}})
+	o := f.build()
+	if got := ids(stage(o, "needs_you")); len(got) != 1 || got[0] != "ask-x.plan" {
+		t.Fatalf("needs_you %v", got)
+	}
+}
+
+func TestPlanReviewTaskHidden(t *testing.T) {
+	f := newFx(t)
+	f.emit(ago(2*time.Hour), "task_queued", eventlog.TaskRef{TaskID: "ask-x.review", PlanID: "ask-x", Stage: "PLAN_REVIEW", Role: "reviewer"})
+	o := f.build()
+	if stage(o, "planning").Count != 0 || stage(o, "blocked").Count != 0 {
+		t.Fatalf("%+v", o)
+	}
+	f.claim(ago(time.Hour), "ask-x.review")
+	f.emit(ago(30*time.Minute), "blocked", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "ask-x.review"}, ErrorCode: "NO_RESULT"})
+	o = f.build()
+	if stage(o, "planning").Count != 0 || stage(o, "blocked").Count != 0 {
+		t.Fatalf("%+v", o)
+	}
+}
