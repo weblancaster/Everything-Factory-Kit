@@ -110,3 +110,24 @@ func TestMarkdownTitle(t *testing.T) {
 		t.Fatalf("%v %+v", err, p)
 	}
 }
+
+func TestProseDependencyNeedsDependsOnLine(t *testing.T) {
+	cases := map[string]struct {
+		md string
+		ok bool
+	}{
+		"prose only":  {"id: p\n## board-flag: Flag\nflag\n## cli-verb: Verb\nDepends on board-flag.\n", false},
+		"with line":   {"id: p\n## board-flag: Flag\nflag\n## cli-verb: Verb\ndepends_on: board-flag\nDepends on board-flag.\n", true},
+		"non-task":    {"id: p\n## a: A\nDepends on the weather.\n## b: B\nb\n", true},
+		"case-insens": {"id: p\n## a: A\na\n## b: B\nit DEPENDS ON a here\n", false},
+	}
+	for name, c := range cases {
+		_, err := Parse("p.md", []byte(c.md), "eng")
+		if c.ok && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !c.ok && (err == nil || !strings.Contains(err.Error(), "PLAN_INVALID") || !strings.Contains(err.Error(), "depends_on")) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

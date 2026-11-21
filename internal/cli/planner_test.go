@@ -156,3 +156,9 @@ func TestAskPlanCarriesRequestTitle(t *testing.T) {
 		t.Fatal("re-ask must be PLAN_EXISTS", e)
 	}
 }
+
+func TestPlannerDepsRuleDocumentsDependsOn(t *testing.T) {
+	if !strings.Contains(plannerDepsRule, "depends_on:") {
+		t.Fatal(plannerDepsRule)
+	}
+}
