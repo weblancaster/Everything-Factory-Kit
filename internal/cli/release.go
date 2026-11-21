@@ -367,16 +367,7 @@ func (e *cfgEnv) classifyConflict(ctx context.Context, s store.Store, reg *effec
 
 // conflictParks counts earlier PR_CONFLICT parks of t's lineage (tasks sharing its lineage id).
 func (e *cfgEnv) conflictParks(ctx context.Context, b board.Board, t *board.Task) int {
-	lin := t.LineageID
-	if lin == "" {
-		lin = t.TaskID
-	}
-	ids := map[string]bool{t.TaskID: true}
-	for id, x := range b.Tasks {
-		if x.LineageID == lin || id == lin {
-			ids[id] = true
-		}
-	}
+	ids := lineageIDs(b, t)
 	n := 0
 	_ = eventlog.ReadFrom(ctx, filepath.Join(filepath.Clean(e.dir), "events.jsonl"), 0, "", 0, func(ev eventlog.Event, _ int64) error {
 		var d eventlog.RunData

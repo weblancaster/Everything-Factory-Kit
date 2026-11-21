@@ -80,6 +80,7 @@ var remediations = map[string]string{
 	"DEPENDENCY_BASE_UNKNOWN":        "A dependency was released before EFK recorded its base and several sdlc.base_branches are applied, so EFK will not guess. efk cancel this task and re-plan it without that dependency.",
 	"FETCH_FAILED":                   "git fetch of the dependency's base from origin failed; the daemon retries on the next tick. Check the origin remote and network.",
 	"CHECKS_PENDING":                 "The PR's CI checks are still running; wait for them to finish, then the daemon or efk release retries on its own.",
+	"BASE_CONFLICT_UNRESOLVED":       "Merge origin/<base> into the task branch and resolve the conflicts (never rebase or force-push), commit, then resubmit.",
 	"PR_CONFLICT":                    "Rebase/redo the branch (then efk unblock <task>), or efk cancel <task> and re-add it.",
 	"PR_SUPERSEDED":                  "the change is already on base; efk cancel <task> and close the PR",
 	"PR_CLOSED":                      "Reopen the PR and efk unblock <task>, or efk cancel <task>.",

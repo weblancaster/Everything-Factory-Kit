@@ -105,7 +105,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		}
 		var task *board.Task
 		var kitIDs []string
-		var desc, roleBody string
+		var desc, roleBody, syncBase string
 		runID := newRunID()
 		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
 		s := e.store()
@@ -134,6 +134,9 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			} else {
 				desc += planContextSection(tx.Board, e.blobs(), task)
 			}
+			if r.Stage == "" || r.Stage == "PRODUCE" {
+				syncBase = taskBaseBranch(tx.Board, applied, task)
+			}
 			kitIDs = installedKit(tx.Board)
 			roleBody = liveRoleBody(tx.Board, e.blobs(), *role)
 			d.TaskID, d.RunID, d.WorkerTokenSHA256, d.Workspace = task.TaskID, runID, tokSHA, root
@@ -147,6 +150,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		if task == nil {
 			return writeJSON(out, map[string]any{"claimed": nil})
 		}
+		desc = conflictPreamble(ctx, root, syncBase, errw) + desc
 		res, err := spawn(ctx, e, r, task, desc, roleBody, kitIDs, runID, runDir, artDir, root, tok, *timeout)
 		if err != nil {
 			return err
@@ -490,4 +494,22 @@ func subsetOf(got, allowed []string) bool {
 		}
 	}
 	return true
+}
+
+// conflictPreamble is the "Base conflict (resolve first)" capsule section for a retried PRODUCE
+// task whose existing branch conflicts with origin/<base>, or "" (clean, no base, or the check
+// failed: verify still refuses an unresolved conflict, so a missed hint never ships one).
+func conflictPreamble(ctx context.Context, ws, base string, errw io.Writer) string {
+	if base == "" {
+		return ""
+	}
+	paths, conflicted, err := baseConflict(ctx, ws, base)
+	if err != nil {
+		fmt.Fprintf(errw, "efk next: base conflict check skipped: %v\n", err)
+		return ""
+	}
+	if !conflicted {
+		return ""
+	}
+	return baseConflictSection(base, gitOutIn(ws, "rev-parse", "--verify", "origin/"+base), paths)
 }

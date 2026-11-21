@@ -312,6 +312,9 @@ func reverify(t *testing.T, n int) {
 		t.Fatal(err)
 	}
 	_ = s.Close(ctx)
+	// A redo is a new commit: verify refuses the SHA that already parked PR_CONFLICT.
+	_ = os.WriteFile(fmt.Sprintf("redo%d.txt", n), []byte("x\n"), 0o644)
+	commitAll(t)
 	writeResult(t, run_, `{"summary":"s","pr":{"repo":"o/r","number":7,"head_sha":"`+gitT(t, "rev-parse", "HEAD")+`"}}`)
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": tok}, "submit"); c != 0 {
 		t.Fatal(e)
