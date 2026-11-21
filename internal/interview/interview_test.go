@@ -185,3 +185,19 @@ func TestIntentMultiLineGoals(t *testing.T) {
 		t.Fatalf("goals = %q", got)
 	}
 }
+
+func TestPlanningGaps(t *testing.T) {
+	got := PlanningGaps(Intent{Packs: []string{"x"}, Goals: []string{"g"}})
+	want := []string{"constraints", "never_without_me", "success_metrics", "cadence"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %v", got)
+	}
+	full := Intent{Packs: []string{"x"}, Goals: []string{"g"}, Constraints: []string{"c"}, NeverWithoutMe: []string{"n"},
+		SuccessMetrics: []string{"m"}, Cadence: "daily"}
+	if PlanningGaps(full) != nil {
+		t.Fatal("complete intent must have no gaps")
+	}
+	if p := PlanningHintFor(full); p.Skill != "efk-plan" || p.Gaps == nil || len(p.Gaps) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}

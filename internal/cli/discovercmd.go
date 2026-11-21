@@ -60,6 +60,8 @@ func Discover(args []string, out, errw io.Writer) error {
 		return err
 	}
 	res := discover.Run(ctx, in, root, discover.Env{Src: discoverSrc, CacheDir: filepath.Join(d, "cache")}, installedKit(board))
+	hint := interview.PlanningHintFor(in)
+	res.Planning = &hint
 
 	suggested := suggestedIDs(filepath.Join(d, "events.jsonl"))
 	var fresh []discover.Rec
@@ -93,6 +95,11 @@ func Discover(args []string, out, errw io.Writer) error {
 	}
 	for _, k := range res.Skipped {
 		_, _ = fmt.Fprintf(out, "skipped %s: %s\n", k.Source, k.Reason)
+	}
+	if len(hint.Gaps) == 0 {
+		_, _ = fmt.Fprintln(out, "planning: efk-plan; intent complete")
+	} else {
+		_, _ = fmt.Fprintf(out, "planning: efk-plan; intent gaps: %s\n", strings.Join(hint.Gaps, ", "))
 	}
 	if res.AuditFailed+res.AuditUnresolved > 0 {
 		_, _ = fmt.Fprintf(out, "skills dropped: %d failed the audit, %d could not be fetched\n", res.AuditFailed, res.AuditUnresolved)

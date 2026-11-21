@@ -15,6 +15,8 @@ type Result struct {
 	Skipped         []Skip   `json:"skipped"`
 	AuditFailed     int      `json:"audit_failed"`
 	AuditUnresolved int      `json:"audit_unresolved"`
+	// Planning is set by the CLI, not Run: the built-in planning skill and the intent's gaps.
+	Planning *interview.PlanningHint `json:"planning,omitempty"`
 }
 
 // Run derives terms, queries every source (a failed source is skipped, never fatal), merges the

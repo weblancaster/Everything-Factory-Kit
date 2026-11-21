@@ -287,7 +287,8 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	}
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role, RoleBody: roleBody,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
-		Branch: branchFor(r, root), Review: r.Stage == "PLAN_REVIEW", Skills: installedSkills(e, kitIDs, r.Stage, runDir)}.Render()
+		Branch: branchFor(r, root), Review: r.Stage == "PLAN_REVIEW", Skills: installedSkills(e, kitIDs, r.Stage, runDir),
+		Intent: intentFor(r.Stage, e.absDir())}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}
@@ -415,9 +416,13 @@ func branchFor(r config.Role, root string) string {
 	return gitOutIn(root, "symbolic-ref", "-q", "--short", "HEAD")
 }
 
-// installedSkills lists the vendored skills of installed skill: items for PRODUCE runs, sorted by
-// (name, path). A skill whose dir is missing or no longer passes the audit is left out and logged.
+// installedSkills lists the capsule skills for a run: the built-in efk-plan for PLAN/PLAN_REVIEW;
+// for PRODUCE the vendored skills of installed skill: items, sorted by (name, path). A skill whose
+// dir is missing or no longer passes the audit is left out and logged. Other stages get none.
 func installedSkills(e *cfgEnv, kitIDs []string, stage, runDir string) []worker.CapsuleSkill {
+	if planStage(stage) {
+		return planSkill(runDir)
+	}
 	if stage != "PRODUCE" {
 		return nil
 	}
