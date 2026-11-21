@@ -34,7 +34,7 @@ var remediations = map[string]string{
 	"EFFECT_UNKNOWN":                 "Use an effect kind registered by an enabled pack (`efk effects`).",
 	"EFFECT_INVALID":                 "Fix the effect params to match the kind's schema.",
 	"APPROVAL_REQUIRED":              "Run `efk pending` and approve the item.",
-	"SELF_APPROVE_DISABLED":          "Ask a human to approve it (`efk pending`, then `efk approve effect:<id> --confirm <token>`), or have a human enable self-approval for this kind with `efk apply`.",
+	"SELF_APPROVE_DISABLED":          "Ask a human to approve it (`efk pending`, then `efk approve effect:<id> --confirm <token>`), have a human enable self-approval for this kind with `efk apply`, or turn on auto-approve for this task with `efk task auto-approve <task> on`.",
 	"JUSTIFICATION_TOO_SHORT":        "Write a longer --justify: what the effect does, why it is needed now, and why it is safe.",
 	"JUSTIFICATION_REUSED":           "Write a justification specific to this effect; reusing one across effects in a run is refused.",
 	"WORKER_ENV_MISSING":             "Add PATH and HOME to roles.<role>.env_allow (harness CLIs need them to start and find their login), then efk apply.",
