@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ds/Button";
 import { SlideOver } from "@/components/shell/SlideOver";
 import { runAction, type ActionError } from "@/actions";
@@ -7,6 +7,7 @@ import type { ShellControls } from "@/components/shell/AppShell";
 import { requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
 import { boardHashFor, healthHash } from "@/routes";
 import { cn } from "@/lib/utils";
+import { onAskSent, postAskFlags } from "@/postAsk";
 import { UpdateEfkButton } from "@/efkUpdate";
 import type { ActionsCtx } from "./NeedsYouActions";
 
@@ -129,6 +130,7 @@ export function NewRequestSheet({ ctx, daemon, onClose }: { ctx: ActionsCtx; dae
   const inFlight = useRef(false);
   const cfg = useQuery({ queryKey: ["config-roles", ctx.factory], queryFn: () => runAction(ctx.call, ctx.factory, ["config", "show"]) as Promise<{ roles?: Record<string, { stage?: string }> }>, retry: 0 });
   const hasPlanRole = cfg.isError ? null : planRoleOf(cfg.data?.roles);
+  const queryClient = useQueryClient();
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   async function send() {
@@ -142,6 +144,7 @@ export function NewRequestSheet({ ctx, daemon, onClose }: { ctx: ActionsCtx; dae
     if (!mounted.current) return;
     if (r.ok) {
       setPhase({ kind: "success", planId: r.planId });
+      onAskSent(postAskFlags, queryClient, ctx.factory);
       try { await ctx.onDone(); } catch { /* the next poll refetches */ }
     } else setPhase({ kind: "error", error: r.error });
   }
