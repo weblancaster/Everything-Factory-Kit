@@ -37,9 +37,10 @@ type pendingItem struct {
 	Tier      string `json:"tier,omitempty"`
 	TaskCount int    `json:"task_count,omitempty"`
 	// Self-approved effects waiting to execute are listed for visibility (no token: nothing to approve).
-	SelfApproved  bool   `json:"self_approved,omitempty"`
-	ApprovedBy    string `json:"approved_by,omitempty"`
-	Justification string `json:"justification,omitempty"`
+	SelfApproved      bool   `json:"self_approved,omitempty"`
+	SelfApproveReason string `json:"self_approve_reason,omitempty"`
+	ApprovedBy        string `json:"approved_by,omitempty"`
+	Justification     string `json:"justification,omitempty"`
 }
 
 func (p pendingItem) request() approve.Request {
@@ -116,7 +117,7 @@ func selfApprovedItems(b board.Board) []pendingItem {
 	for id, ef := range b.Effects {
 		if ef.Status == board.EffectApproved && ef.ApprovedVia == "self" {
 			items = append(items, pendingItem{ID: "effect:" + id, What: "execute " + ef.Kind + " " + id + " (self-approved)",
-				SelfApproved: true, ApprovedBy: ef.ApprovedBy, Justification: ef.Justification})
+				SelfApproved: true, ApprovedBy: ef.ApprovedBy, Justification: ef.Justification, SelfApproveReason: ef.SelfApproveReason})
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
@@ -244,8 +245,14 @@ func selfProof(b board.Board, blobs eventlog.Blobs, reg *effect.Registry, who ev
 			used[o.JustificationSHA256] = true
 		}
 	}
+	var override config.TaskOverride
+	if t, ok := b.Tasks[ef.TaskID]; ok {
+		override = config.TaskOverride{Enabled: t.AutoApprove.Enabled, Ceiling: t.AutoApprove.Ceiling}
+	}
+	allowed, reason := config.SelfApproveDecision(applied, k.Name, k.Reversibility.String(), override)
 	return approve.Self(approve.SelfInput{
-		Allowed:       config.SelfApproveAllowed(applied, k.Name, k.Reversibility.String()),
+		Allowed:       allowed,
+		Reason:        reason,
 		MinChars:      config.JustificationMinChars(applied),
 		Justification: justification,
 		RunID:         who.ID,
@@ -291,7 +298,7 @@ func Approvals(args []string, out, errw io.Writer) error {
 			model = parts[2]
 		}
 		return writeJSON(out, map[string]any{"seq": ev.Seq, "effect": d.EffectID, "kind": kinds[d.EffectID],
-			"run": ev.Actor.ID, "model": model, "justification": d.Justification, "justification_sha256": d.JustificationSHA256})
+			"run": ev.Actor.ID, "model": model, "justification": d.Justification, "justification_sha256": d.JustificationSHA256, "reason": d.SelfApproveReason})
 	})
 }
 

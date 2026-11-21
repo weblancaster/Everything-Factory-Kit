@@ -371,6 +371,7 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 		if !d.Attempting {
 			ef.ApprovedVia, ef.ApprovedBy = d.ApprovedVia, e.Actor.ID
 			ef.Justification, ef.JustificationSHA256 = d.Justification, d.JustificationSHA256
+			ef.SelfApproveReason = d.SelfApproveReason
 		}
 		ef.Attempting = ef.Attempting || d.Attempting
 	case "effect_executed", "effect_failed":

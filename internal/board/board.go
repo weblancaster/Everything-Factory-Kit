@@ -143,6 +143,7 @@ type Effect struct {
 	ApprovedBy          string `json:"approved_by,omitempty"`
 	Justification       string `json:"justification,omitempty"`
 	JustificationSHA256 string `json:"justification_sha256,omitempty"`
+	SelfApproveReason   string `json:"self_approve_reason,omitempty"`
 }
 
 type Loop struct {
