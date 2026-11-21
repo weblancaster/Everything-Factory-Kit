@@ -244,6 +244,9 @@ func reviewInstructions(planID, reviewPath, factoryDir string) string {
 		"Every finding needs a unique id and non-empty text. BLOCK needs at least one blocker; PASS may have none. " +
 		"Every blocker needs \"line\": the number of the non-blank plan line the blocker is about; a blocker with a missing, " +
 		"out-of-range or blank line is rejected. Notes need no line.\n")
+	sb.WriteString("Overlap check: raise a blocker for any two tasks that will change the same file or behaviour without a " +
+		"depends_on between them, and for any task description that names a dependency (\"depends on X\", \"after X\") " +
+		"missing from that task's depends_on line.\n")
 	if reviewPath != "" {
 		cmd := "efk plan check-review " + reviewPath + " --plan " + planID
 		if factoryDir != "" {

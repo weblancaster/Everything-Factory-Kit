@@ -92,3 +92,13 @@ func TestSettleSynthesizedInvalidReviewFailsIngest(t *testing.T) { // QA: invali
 		t.Fatalf("%+v", b.Plans["g1"])
 	}
 }
+
+func TestReviewInstructionsFlagOverlapAndMissingDependsOn(t *testing.T) {
+	p := plan.Plan{ID: "p1", Tier: "AUTO", Tasks: []plan.Task{{ID: "a", Description: "Do"}}}
+	d := reviewDescription(p, nil)
+	for _, want := range []string{"same file or behaviour without a depends_on", "missing from that task's depends_on line"} {
+		if !strings.Contains(d, want) {
+			t.Fatalf("review instructions lack %q:\n%s", want, d)
+		}
+	}
+}
