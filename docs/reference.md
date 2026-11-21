@@ -186,6 +186,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `PR_HEAD_NOT_EFK` | EFK only pushes and opens PRs for efk/ branches; have the worker commit on its efk/<task> branch and efk requeue <task>. |
 | `PR_CLOSED` | Reopen the PR and efk unblock <task>, or efk cancel <task>. |
 | `PR_CONFLICT` | Rebase/redo the branch (then efk unblock <task>), or efk cancel <task> and re-add it. |
+| `PR_SUPERSEDED` | the change is already on base; efk cancel <task> and close the PR |
 | `PR_MERGED_OUTSIDE` | The PR was merged outside EFK; efk cancel <task> (re-add it if more work is needed). |
 | `REPO_NOT_ALLOWED` | Add the repo (owner/name) to sdlc.repos in .factory/efk.yaml and have a human run efk apply. |
 | `NO_RESULT` | The worker exited without writing $EFK_RESULT_PATH. EFK retries it once automatically; after a second NO_RESULT the task is blocked: check `efk task log <task>`, fix the cause (e.g. harness credentials), then `efk unblock <task>`. |
