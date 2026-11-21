@@ -56,6 +56,21 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
           : `Review blocked · ${item.blockers ?? 0} blockers. Revise sends it back to the planner; the review runs again after.`,
       };
     }
+    case "plan-stuck":
+      return {
+        evidence: (
+          <>
+            {details.kind === "task" ? <TaskFull show={details.load} log={details.log ?? { status: "loading" }} onOpenPlan={onOpenPlan} selectedRun={details.run} onSelectRun={details.onSelectRun} /> : null}
+            {item.log_line ? (
+              <Panel surface="panel" title="First log line">
+                <code className="block whitespace-pre-wrap break-words text-caption text-ink">{item.log_line}</code>
+              </Panel>
+            ) : null}
+          </>
+        ),
+        primary: { label: "Retry review", disabled: !item.task_id }, secondary: "Cancel task", secondaryDisabled: !item.task_id,
+        note: `Review stuck · ${item.error_code || item.status}. The reviewer finished without a result and the automatic retry did not help; Retry runs it again (efk unblock).`,
+      };
     case "task":
       return {
         evidence: details.kind === "task" ? (
@@ -126,7 +141,7 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
   const body = (
     <>
       {release && <Evidence release={release} />}
-      {k === "task" ? s.evidence : <Panel surface="panel" title="Details">{s.evidence}</Panel>}
+      {k === "task" || k === "plan-stuck" ? s.evidence : <Panel surface="panel" title="Details">{s.evidence}</Panel>}
       {s.note && <p className="m-0 text-label text-ink-2">{s.note}</p>}
       {actions.error && <ErrorLine error={actions.error} />}
     </>

@@ -6,12 +6,13 @@ import type { ShellControls } from "@/components/shell/AppShell";
 import type { Overview, OverviewActivity, OverviewEvidence, OverviewItem, StageId } from "@/overview";
 import { ago } from "@/time";
 
-export type DecisionKind = "task" | "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "improve";
+export type DecisionKind = "task" | "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "improve";
 
 export const KIND_META: Record<DecisionKind, { label: string; tone: BadgeTone }> = {
   task: { label: "Blocked", tone: "bad" },
   plan: { label: "Approve plan", tone: "human" },
   "plan-blocked": { label: "Plan blocked", tone: "warn" },
+  "plan-stuck": { label: "Review stuck", tone: "bad" },
   effect: { label: "Effect", tone: "warn" },
   config: { label: "Config", tone: "accent" },
   killswitch: { label: "Killswitch", tone: "bad" },
@@ -250,7 +251,7 @@ export function inboxKey(
   return none;
 }
 
-const NO_CHIP = new Set(["plan", "plan-blocked", "killswitch", "config", "improve"]);
+const NO_CHIP = new Set(["plan", "plan-blocked", "plan-stuck", "killswitch", "config", "improve"]);
 /** The plan a row's chip opens: its `plan_id` (efk ≥ G1). Plan rows are the plan; factory-wide kinds have none. */
 export const planChipFor = (row: { kind: string; plan_id?: string }): string | null => (!row.plan_id || NO_CHIP.has(row.kind) ? null : row.plan_id);
 /** Chip text: the plan's `# Title` from `overview.plans`, else its id. */
@@ -263,6 +264,7 @@ export function rowActionsFor(kind: string): RowAction[] {
     case "task": return [{ act: "unblock", label: "Unblock" }, { act: "cancel", label: "Cancel" }];
     case "killswitch": return [{ act: "killswitch", label: "Turn off…" }];
     case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…" }];
+    case "plan-stuck": return [{ act: "open", label: "Details…" }, { act: "unblock", label: "Retry" }];
     case "improve": return [{ act: "open", label: "Details" }];
     default: return [];
   }

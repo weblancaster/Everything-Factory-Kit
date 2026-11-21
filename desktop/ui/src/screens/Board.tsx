@@ -73,6 +73,8 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
                         {actions && <TaskRowControls ctx={actions} taskId={it.id} status={it.status} />}
                         <StatusIcon status={st.status} label={st.label} />
                       </>
+                    ) : it.kind === "plan" && it.status === "review_stuck" ? (
+                      <Badge tone="bad">Review stuck</Badge>
                     ) : undefined
                   }
                 />

@@ -48,13 +48,13 @@ export type TaskPlan = {
 export const MAX_REASON = 500;
 
 /** Item kinds the Needs you list can carry; only these have actions. */
-export type ActionKind = "plan" | "plan-blocked" | "effect" | "config" | "killswitch" | "task";
+export type ActionKind = "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "task";
 export type RoutineKind = "routine-approve" | "routine-resume";
-export type ItemRef = { id: string; kind: string; title: string };
+export type ItemRef = { id: string; kind: string; title: string; task_id?: string };
 
 export function actionKind(it: ItemRef): ActionKind | "improve" | null {
   switch (it.kind) {
-    case "plan": case "plan-blocked": case "effect": case "config": case "killswitch": case "task": return it.kind;
+    case "plan": case "plan-blocked": case "plan-stuck": case "effect": case "config": case "killswitch": case "task": return it.kind;
     case "improve": return "improve";
     default: return null;
   }
@@ -97,7 +97,8 @@ export const noteError = (n: string): string | null => (n.trim() === "" ? null :
 export const isRevisionTask = (id: string) => /^revise-.+-r\d+(-\d+)?\.plan$/.test(id);
 
 export const rejectArgv = (it: ItemRef): string[] => ["plan", "reject", planId(it.id)];
-export const unblockArgv = (it: ItemRef): string[] => ["unblock", it.id];
+/** A plan-stuck decision unblocks its review task (`task_id`), never an id built from the plan id. */
+export const unblockArgv = (it: ItemRef): string[] => ["unblock", it.task_id ?? it.id];
 export const improveCommand = (it: ItemRef, token = "<token>") => `efk improve promote ${strip(it.id, "improve:")} --confirm ${token}`;
 
 /** Cancel (plain confirm, no code): carries the status the dialog showed. */

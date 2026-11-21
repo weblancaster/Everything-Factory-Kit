@@ -310,6 +310,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
     );
   }
   if (kind === "task") return <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv(item)} />;
+  if (kind === "plan-stuck") return item.task_id ? <QuickAction ctx={ctx} label="Retry" argv={unblockArgv(item)} /> : null;
   const label = kind === "config" ? "Apply" : kind === "killswitch" ? "Turn off" : "Approve";
   return (
     <>
