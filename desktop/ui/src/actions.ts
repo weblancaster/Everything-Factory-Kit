@@ -20,6 +20,12 @@ export type PlanShow = {
   notes?: PlanFinding[];
   /** Plan revision (efk ≥ G3; only when revised). */
   revision?: number;
+  /** Review before the one being re-reviewed (the plan was revised; its review is pending). */
+  prior_review?: PlanReview;
+  prior_blockers?: PlanFinding[];
+  prior_notes?: PlanFinding[];
+  /** The findings blob for the shown review is missing or damaged. */
+  findings_unavailable?: boolean;
 };
 /** `task show` `plan` object (efk ≥ G2): the task's stored plan; absent when none or older efk. */
 export type TaskPlan = {
@@ -31,6 +37,12 @@ export type TaskPlan = {
   review?: PlanReview;
   tasks?: Record<string, string>;
   task_list?: PlanTask[];
+  blockers?: PlanFinding[];
+  notes?: PlanFinding[];
+  prior_review?: PlanReview;
+  prior_blockers?: PlanFinding[];
+  prior_notes?: PlanFinding[];
+  findings_unavailable?: boolean;
 };
 
 export const MAX_REASON = 500;

@@ -3,6 +3,7 @@ import { renderToStaticMarkup as html } from "react-dom/server";
 import type { PlanShow, TaskShow } from "@/actions";
 import { PlanChip, chipClick } from "./PlanChip";
 import { PlanFull, TaskFull, planFromTask } from "./Detail";
+import { PlanDetails } from "./NeedsYouActions";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 const TASK: TaskShow = {
@@ -87,4 +88,47 @@ test("AC-16: chip opens the plan and stops the row's own click", () => {
   chipClick((id) => { opened = id; }, "self")({ stopPropagation: () => { stopped = true; } });
   expect(opened).toBe("self");
   expect(stopped).toBe(true);
+});
+
+const BLOCKED: PlanShow = {
+  title: "Billing", plan: { id: "billing", tasks: [] }, review: { verdict: "BLOCK", blocker_count: 1, note_count: 1, reviewer_model: "opus" },
+  blockers: [{ id: "B1", text: "no rollback", line: 7 }], notes: [{ id: "N1", text: "name the cron", line: 3 }],
+};
+const planOut = (d: PlanShow, revising?: boolean) => text(html(<PlanFull show={{ status: "ready", data: d }} revising={revising} />));
+const detailsOut = (d: PlanShow, revising?: boolean) => text(html(<PlanDetails show={d} revising={revising} />));
+
+for (const [name, render] of [["PlanFull", planOut], ["PlanDetails", detailsOut]] as const) {
+  test(`${name}: blocked plan lists blockers and notes with line numbers; revision line only when revising`, () => {
+    const o = render(BLOCKED);
+    for (const s of ["Review blocked · 1 blockers · 1 notes · opus", "Blockers", "Notes", "B1", "no rollback", "line 7", "N1", "name the cron", "line 3"]) expect(o).toContain(s);
+    expect(o).not.toContain("Revision in progress");
+    expect(render(BLOCKED, true)).toContain("Revision in progress · the planner is answering these notes.");
+  });
+  test(`${name}: re-review shows the prior notes and the re-review copy`, () => {
+    const o = render({ title: "Billing", plan: { id: "billing", tasks: [] }, prior_review: { verdict: "BLOCK", blocker_count: 1 }, prior_blockers: [{ id: "B1", text: "no rollback", line: 7 }], prior_notes: [{ id: "N1", text: "name the cron" }] });
+    for (const s of ["Re-review in progress · the reviewer's notes from the last review:", "no rollback", "line 7", "name the cron", "The revised plan is waiting for review; these notes are what it answers."]) expect(o).toContain(s);
+    expect(o).not.toContain("No review yet");
+  });
+  test(`${name}: findings_unavailable shows the recovery copy, never "efk plan show"`, () => {
+    const o = render({ ...BLOCKED, blockers: undefined, notes: undefined, findings_unavailable: true });
+    expect(o).toContain("The reviewer's notes for this review are missing or damaged and can't be recovered. Revise the plan to get a fresh review.");
+    expect(o).toContain("efk plan revise billing");
+    expect(o).not.toContain("efk plan show");
+    const re = render({ plan: { id: "billing", tasks: [] }, prior_review: { verdict: "BLOCK" }, findings_unavailable: true });
+    expect(re).toContain("missing or damaged");
+    expect(re).not.toContain("efk plan revise");
+  });
+  test(`${name}: PASS with no notes renders no empty headings; no review at all says No review yet`, () => {
+    const o = render({ plan: { id: "p", tasks: [] }, review: { verdict: "PASS", blocker_count: 0, note_count: 0 } });
+    expect(o).not.toContain("Blockers");
+    expect(o).not.toContain("Notes");
+    expect(render({ plan: { id: "p", tasks: [] } })).toContain("No review yet");
+  });
+}
+test("planFromTask carries findings so a task-opened plan renders like plan show", () => {
+  const p = planFromTask({ id: "billing", review: BLOCKED.review, blockers: BLOCKED.blockers, notes: BLOCKED.notes, prior_review: { verdict: "BLOCK" }, prior_blockers: [{ id: "B9", text: "x" }], prior_notes: [], findings_unavailable: false });
+  expect(p.blockers).toEqual(BLOCKED.blockers);
+  expect(p.notes).toEqual(BLOCKED.notes);
+  expect(p.prior_blockers?.[0].id).toBe("B9");
+  expect(planOut(p)).toContain("no rollback");
 });

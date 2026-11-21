@@ -47,7 +47,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
       const b = details.kind === "plan" ? details.binding : ({ status: "loading" } as Binding);
       const revising = isRevising(item);
       return {
-        evidence: <BindingDetails b={b} onReload={reload} />,
+        evidence: <BindingDetails b={b} onReload={reload} revising={revising} />,
         primary: { label: revising ? "Revising…" : "Revise…", disabled: revising || !actions.onRevise },
         secondary: "Reject",
         secondaryDisabled: revising,
