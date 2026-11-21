@@ -1,6 +1,8 @@
 .PHONY: lint test build
 lint:  ; go vet ./... && test -z "$$(gofmt -l cmd internal)"
-test:  ; go test -race ./...
+test:  ; go test -race ./... && sh scripts/hooks/post-merge_test.sh >/dev/null
+.PHONY: hook-test
+hook-test: ; sh scripts/hooks/post-merge_test.sh
 build: ; rm -f dist/cli.js && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/efk ./cmd/efk
 .PHONY: docs-check
 docs-check: ; go run ./cmd/efk config docs | diff -u docs/reference-config.md -
