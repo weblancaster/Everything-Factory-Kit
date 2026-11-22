@@ -86,6 +86,8 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
                       </>
                     ) : it.kind === "plan" && it.status === "review_stuck" ? (
                       <Badge tone="bad">Review stuck</Badge>
+                    ) : it.kind === "plan" && it.status === "revising" ? (
+                      <Badge tone="running">Revising</Badge>
                     ) : undefined
                   }
                 />
