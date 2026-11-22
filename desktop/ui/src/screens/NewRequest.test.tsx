@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { NewRequestView, type NewRequestViewProps } from "./NewRequest";
@@ -9,13 +10,18 @@ const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").r
 const view = (p: Partial<NewRequestViewProps>) => html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" {...p} />);
 const sendBtn = (out: string) => out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?(Send request|Try again)[\s\S]*?<\/button>/)?.[0] ?? "";
 
-test("AC-8 editing: SlideOver, counter, draft note, Send disabled while empty", () => {
-  const out = view({});
-  expect(out).toContain("data-slideover");
-  expect(text(out)).toContain("New request");
+test("inline composer: collapsed when idle, expands on focus or text, no slide-over", () => {
+  const idle = view({});
+  expect(idle).toContain("data-composer");
+  expect(idle).not.toContain("data-slideover");
+  expect(idle).toContain('rows="1"');
+  expect(text(idle)).not.toContain("Send request");
+  const out = view({ focused: true });
+  expect(out).toContain('rows="5"');
   expect(text(out)).toContain("0 B / 64 KB");
   expect(text(out)).toContain("Nothing is built until you approve it");
   expect(sendBtn(out)).toContain('disabled=""');
+  expect(out).toContain("motion-reduce:animate-none");
   const ok = view({ text: "build a hello page" });
   expect(sendBtn(ok)).not.toContain('disabled=""');
   expect(ok).toContain('placeholder="build-a-hello-page"');
@@ -31,10 +37,9 @@ test("AC-8 invalid: whitespace, over 64 KB, bad id show inline errors and disabl
   expect(sendBtn(id)).toContain('disabled=""');
 });
 
-test("AC-8 sending: Send aria-busy, Cancel and fields disabled", () => {
+test("AC-8 sending: Send aria-busy, fields disabled", () => {
   const out = view({ text: "x", phase: { kind: "sending" } });
   expect(sendBtn(out)).toContain('aria-busy="true"');
-  expect(out).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Cancel/);
   expect(out).toMatch(/<textarea[^>]*disabled=""/);
 });
 
@@ -46,13 +51,12 @@ test("AC-8 error: code + copy, text preserved, Try again", () => {
   expect(sendBtn(out)).toContain("Try again");
 });
 
-test("AC-8 success: Sent note, View in Pipeline (planning), Done; daemon-stopped warning", () => {
+test("AC-8 success: Sent note, View in Pipeline (planning); daemon-stopped warning", () => {
   const out = view({ text: "x", phase: { kind: "success", planId: "hello" } });
   expect(text(out)).toContain("The planner is working on “x” (hello).");
   const long = view({ text: "Add a healthz endpoint. Return 200.", phase: { kind: "success", planId: "add-a-healthz-endpoint-return-200" } });
   expect(text(long)).toContain("The planner is working on “Add a healthz endpoint” (add-a-healthz-endpoint-return-200).");
   expect(out).toContain('href="#f/f1/board?stage=planning"');
-  expect(text(out)).toContain("Done");
   expect(text(out)).not.toContain("daemon isn't running");
   const down = view({ text: "x", phase: { kind: "success", planId: "hello" }, daemon: "stopped" });
   expect(text(down)).toContain("The planner won't start until the daemon runs.");
@@ -73,18 +77,20 @@ test("AC-9: the composer has no approve control", () => {
   }
 });
 
-const ib = (data: typeof FULL, onNewRequest?: () => void) => html(
-  <InboxView data={data} factoryId="f1" factoryName="F" controls={{ daemon: "running", killswitch: false }} selected={null} onSelect={() => undefined} lastVisit={null} now={new Date(data.generated_at)} onNewRequest={onNewRequest} />,
+const ib = (data: typeof FULL, composer?: ReactNode) => html(
+  <InboxView data={data} factoryId="f1" factoryName="F" controls={{ daemon: "running", killswitch: false }} selected={null} onSelect={() => undefined} lastVisit={null} now={new Date(data.generated_at)} composer={composer} />,
 );
+const COMPOSER = <NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" />;
 
-test("AC-10: New request button in the Inbox header and the empty Inbox CTA", () => {
-  const full = ib(FULL, () => undefined);
-  expect(full).toMatch(/<header[\s\S]*?New request[\s\S]*?<\/header>/);
-  const empty = ib(EMPTY, () => undefined);
+test("AC-10: inline composer sits under the Inbox header; no New request button", () => {
+  const full = ib(FULL, COMPOSER);
+  expect(full).toMatch(/<\/header>\s*<section[^>]*data-composer/);
+  expect(full).not.toMatch(/<button[^>]*>[\s\S]*?New request[\s\S]*?<\/button>/);
+  const empty = ib(EMPTY, COMPOSER);
   expect(text(empty)).toContain("Nothing to decide yet");
-  expect((empty.match(/New request/g) ?? []).length).toBeGreaterThanOrEqual(2);
-  expect(text(ib(CLEAR, () => undefined))).toContain("New request");
-  expect(ib(FULL)).not.toContain("New request"); // no handler, no button
+  expect((empty.match(/data-composer/g) ?? []).length).toBe(1);
+  expect(ib(CLEAR, COMPOSER)).toContain("data-composer");
+  expect(ib(FULL)).not.toContain("data-composer");
 });
 
 test("empty factory copy points at New request", () => {
@@ -93,7 +99,7 @@ test("empty factory copy points at New request", () => {
   expect(out).not.toContain("Ask your AI session");
 });
 
-test("AC-10: n opens only when not typing and no dialog is open", () => {
+test("AC-10: n focuses the composer only when not typing and no dialog is open", () => {
   expect(newRequestKey("n", { typing: false, dialogOpen: false, mod: false })).toBe(true);
   expect(newRequestKey("n", { typing: true, dialogOpen: false, mod: false })).toBe(false);
   expect(newRequestKey("n", { typing: false, dialogOpen: true, mod: false })).toBe(false);
@@ -106,9 +112,10 @@ test("autonomy: option hidden unless offered; checkbox + ceiling; autonomous foo
   const off = view({ text: "x", autonomyOption: true });
   expect(text(off)).toContain("Run autonomously");
   expect(off).not.toContain("Autonomy ceiling");
-  const on = view({ text: "x", autonomyOption: true, autonomous: true, ceiling: "irreversible" });
-  expect(on).toContain('aria-label="Autonomy ceiling"');
-  expect(text(on)).toContain("It will run without approvals up to irreversible effects");
+  const on = view({ text: "x", autonomyOption: true, autonomous: true });
+  expect(on).not.toContain("Autonomy ceiling");
+  expect(on).not.toContain("<select");
+  expect(text(on)).toContain("It will run without approvals up to reversible effects");
   const conf = view({ text: "x", autonomyOption: true, autonomous: true, phase: { kind: "confirm", what: "run request x autonomously: agents will approve", token: "t" } });
   expect(text(conf)).toContain("Confirm and send");
   expect(text(conf)).toContain("agents will approve");
