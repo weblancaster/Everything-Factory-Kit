@@ -52,7 +52,7 @@ function Finding({ f }: { f: PlanFinding }) {
   return (
     <li className="flex list-none items-start gap-2 text-label text-ink">
       <Badge tone="neutral">{f.id}</Badge>
-      <span className="min-w-0 break-words">{f.text}{f.line !== undefined && <span className="text-ink-2">{` · line ${f.line}`}</span>}</span>
+      <span className="min-w-0 break-words">{f.text}{f.line !== undefined && <span className="text-ink-2">{` · line ${f.line}`}</span>}{f.recommendation && <span className="block text-ink-2">{`Suggested change: ${f.recommendation}`}</span>}</span>
     </li>
   );
 }
@@ -122,6 +122,7 @@ export function PlanDetails({ show, revising }: { show: PlanShow; revising?: boo
       <p className="m-0 text-body font-medium text-ink">{show.title || show.plan.id}</p>
       <ReviewFindings show={show} revising={revising} />
       {r?.verdict === "BLOCK" && <p className="m-0 text-label text-ink-2">Revise it here, or edit the plan file and run efk plan add &lt;file&gt;; it comes back here after the review passes.</p>}
+      {r?.verdict === "BLOCK" && show.blockers?.some((b) => b.recommendation) && <p className="m-0 text-label text-ink-2">Suggested changes come from the reviewer; the planner follows them or explains why not.</p>}
       <ul aria-label="Plan tasks" className="m-0 flex flex-col gap-3 p-0">
         {show.plan.tasks.map((t) => (
           <li key={t.id} className="list-none rounded-md border border-line p-3">
