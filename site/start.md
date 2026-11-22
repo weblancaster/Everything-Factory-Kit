@@ -22,7 +22,7 @@ CLI the factory will use (e.g. `claude`, `codex`, `pi`).
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh
-efk init            # refuses if .factory/ already exists
+efk init --pack sdlc  # or --from-intent after efk interview; refuses if .factory/ already exists
 ```
 
 Open `.factory/efk.yaml` with the human and set: the engineer role's `harness` and `model`, the

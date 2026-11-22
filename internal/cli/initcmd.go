@@ -22,8 +22,8 @@ import (
 // GitignoreLines are what `efk init` appends: runtime state stays out of git.
 var GitignoreLines = []string{".factory/", ".worktrees/"}
 
-// Init implements `efk init [--dir D] [--test CMD] [--from-intent F]`: compile <dir>/efk.yaml
-// from an intent (default: the sdlc pack) plus what it detects — harnesses on PATH (planner,
+// Init implements `efk init [--dir D] [--test CMD] (--from-intent F | --pack sdlc)`: compile <dir>/efk.yaml
+// from an intent (or the sdlc pack default with --pack sdlc) plus what it detects — harnesses on PATH (planner,
 // engineer, an independent reviewer), gates from Makefile/package.json/go.mod, the GitHub repo
 // from origin — and add the runtime dirs to .gitignore. Only installed packs compile; others
 // fail with PACK_NOT_AVAILABLE. Refuses when <dir>/efk.yaml already exists.
@@ -34,8 +34,12 @@ func Init(reg *effect.Registry) VerbFunc {
 		dir := dirFlag(fs)
 		test := fs.String("test", "", "test gate command (default: detected from Makefile | package.json | go.mod)")
 		from := fs.String("from-intent", "", "compile this intent.yaml (from `efk interview done`)")
-		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-			return efkerr.New("USAGE", "efk init [--dir D] [--test CMD] [--from-intent FILE]")
+		pack := fs.String("pack", "", "skip the interview: compile the built-in default for this pack (only: sdlc)")
+		if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*pack != "" && *from != "") || (*pack != "" && *pack != "sdlc") {
+			return efkerr.New("USAGE", "efk init [--dir D] [--test CMD] (--from-intent FILE | --pack sdlc)")
+		}
+		if *pack == "" && *from == "" {
+			return efkerr.New("INTENT_REQUIRED", "efk init needs an intent: run the interview, or pass --pack sdlc")
 		}
 		d := filepath.Clean(*dir)
 		cfg := filepath.Join(d, "efk.yaml")
