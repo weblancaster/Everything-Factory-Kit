@@ -36,7 +36,7 @@ Lost your place: `efk interview next --json`. You may add follow-up questions (n
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh
-efk init            # or: efk init --from-intent .factory/intent.yaml; refuses if .factory/efk.yaml exists
+efk init --from-intent .factory/intent.yaml   # or: efk init --pack sdlc; refuses if .factory/efk.yaml exists
 ```
 
 Open `.factory/efk.yaml` with the human and set:

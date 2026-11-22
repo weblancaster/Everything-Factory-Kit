@@ -325,7 +325,7 @@ func quote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-// Defaults is the intent plain `efk init` compiles: the sdlc pack and nothing else.
+// Defaults is the intent `efk init --pack sdlc` compiles: the sdlc pack and nothing else.
 func Defaults() interview.Intent {
 	return interview.Intent{Packs: []string{"sdlc"}, Goals: []string{"ship changes to this repo through reviewed, gated pull requests"}}
 }

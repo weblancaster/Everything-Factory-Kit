@@ -8,7 +8,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 
 | Verb | What it does |
 | :-- | :-- |
-| `init [--test CMD] [--from-intent FILE]` | Compile `.factory/efk.yaml` from an intent (default: the sdlc pack): harnesses detected on PATH → `planner` + `engineer` + a `reviewer` that `checks: engineer` with another model family; gates from Makefile targets (lint/test/build/e2e), else package.json scripts, else go.mod/Cargo.toml; `sdlc.repos` from a github.com origin (https or ssh). Only installed packs compile (`PACK_NOT_AVAILABLE` names the pack + milestone). Adds `.gitignore` lines. Refuses if `.factory/efk.yaml` exists. |
+| `init [--test CMD] (--from-intent FILE \| --pack sdlc)` | Compile `.factory/efk.yaml` from an intent, or from the built-in sdlc default with `--pack sdlc` (bare `init` fails `INTENT_REQUIRED`; `--pack` only takes `sdlc` and not with `--from-intent`; a workflow in the intent is listed as a `# workflow:` comment): harnesses detected on PATH → `planner` + `engineer` + a `reviewer` that `checks: engineer` with another model family; gates from Makefile targets (lint/test/build/e2e), else package.json scripts, else go.mod/Cargo.toml; `sdlc.repos` from a github.com origin (https or ssh). Only installed packs compile (`PACK_NOT_AVAILABLE` names the pack + milestone). Adds `.gitignore` lines. Refuses if `.factory/efk.yaml` exists. |
 | `reset [--keep-log] [--force] [--confirm T [--quote Q]]` | Wipe factory state (board, events, runs, task worktrees, local `efk/*` branches, daemon service); keeps `.factory/efk.yaml` and `intent.yaml`; removes the applied settings, so run `efk apply` again (`--keep-log` keeps the log and applied settings). Without `--confirm`: dry run listing every action + token. Human-only, from the repo root (`TEARDOWN_NOT_ROOT`); stops the daemon service first, then refuses while another daemon runs (`DAEMON_RUNNING`), or while a task worktree is dirty or an `efk/*` branch has unpushed commits (`TEARDOWN_DIRTY`, override with `--force` in the preview). Remote branches/PRs untouched. If you renamed the folder, run `efk daemon status` first (the service is named after the folder and factory id). |
 | `uninstall [--force] [--confirm T [--quote Q]]` | Like `reset`, but also deletes `.factory/` and strips EFK's own `.gitignore` block. Only worktrees on `efk/*` branches are removed; `.worktrees/` itself goes only if nothing else is in it. A branch whose unpushed state can't be checked (e.g. base branch missing) counts as unpushed. `--dir` must hold `efk.yaml` and can't be the repo root. Leaves the `efk` binary (`~/.local/bin/efk`) in place. |
 | `ask "<request>" [--id ID]` / `ask --file <path\|-> [--id ID]` | Queue a planning task for the `PLAN` role. `--file` reads the request from a file or stdin (`-`): at most 64 KB of UTF-8, not blank (`ASK_INVALID` / `USAGE`); it cannot be combined with the positional request. The plan id is `--id`, else the slug of the request, else `request-<first 8 hex of sha256>` when the request has no ASCII letters or digits (asking the same text again is `PLAN_EXISTS`). The `ask-<id>` plan's title is the request's first sentence (≤ 60 characters, cut at a word with `…`), and the planner is asked to start `plan.md` with a `# <short title>` line. Works on a factory with no plans; needs an applied config (`CONFIG_NOT_APPLIED`) and a role with `stage: PLAN` (`PLAN_ROLE_MISSING`). The daemon runs the planner in the repo root. Planner (PLAN) and plan reviewer (PLAN_REVIEW) capsules always list the built-in `efk-plan` skill, copied from the binary into the run dir, and carry an `## Intent` section rendered from `.factory/intent.yaml` (at most 4 KB, cut at a line with `…(truncated)`; absent when there is no valid intent.yaml). The `plan.md` it writes to its artifacts dir becomes a **draft** plan (`plan_added`). Nothing runs until a human runs `efk plan approve`. With a `PLAN_REVIEW` role the draft also gets a `<plan>.plan-review` task (PASS leaves it `reviewed` for the human). |
@@ -16,7 +16,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | `plan approve <id> --confirm T [--quote Q \| --via app]` / `plan reject <id>` | Human decision on a draft plan (listed in `efk pending` as `plan:<id>`, or `plan-blocked:<id>` with no token when its review is BLOCK). With a PLAN_REVIEW role, approval needs a PASS review at the current plan sha, else `REVIEW_NOT_PASSED`; no override. Approval records `plan_approved` and queues the tasks. Workers get `WORKER_FORBIDDEN`. |
 | `plan revise <id> [--note N]` | Send a review-blocked plan (draft/reviewed, review BLOCK; else `PLAN_NOT_BLOCKED`) back to the `PLAN` role. Queues one planner task `revise-<id>-r<rev>.plan` whose capsule holds the plan as reviewed, every blocker, the notes and the optional owner note (`--note`, 1-500 characters after trimming, else `USAGE`). The planner's `plan.md` must keep `id: <id>` and answer every blocker (`- <id>: FIX\|CONTEST <note>`); it then revises the plan like `plan add` (`plan_revised`, the review runs again). A missing answer, another id, or a plan no longer draft/reviewed fails the task to **blocked_human**, shown in the Inbox as *Revision failed*; `plan revise` again cancels it and queues `revise-<id>-r<rev>-<n>.plan`. While a revision is live a second call is `PLAN_EXISTS`. Revise never approves; the app offers it as *Revise…* on a *Plan blocked* row. Workers get `WORKER_FORBIDDEN`. |
 | `improve list \| propose <spec.json> \| run [<id>] \| promote <id> --confirm T \| revert <id>` | Improve loop. A candidate (`{"role","prompt","skills"}` only) changes one role's prompt and skills. `run` replays up to `improve.shadow_tasks` recorded tasks of that role in throwaway worktrees with the incumbent and the candidate (same harness), runs the gates on each, and has the reviewer pick A or B blind (`eval_recorded` per task). With ≥ `improve.min_wins` wins, more wins than losses, and no more gate failures, it records `candidate_promoted` (auto when `improve.auto_promote`; otherwise listed in `efk pending`). `run` also proposes an interview question for any `blocked_human` reason seen twice; questions always need a human yes. `revert` records `candidate_reverted` and restores the previous candidate. Promotions never change efk.yaml or the applied config. |
-| `interview start \| next [--json] \| answer <id> "<text>" \| show \| done` | Deterministic intent interview your agent drives: `next` returns the next question (generic, then each chosen pack's set, then ambiguity follow-ups); `answer` records the human's words; `done` writes `.factory/intent.yaml`, records `intent_recorded`, and prints `planning: {skill: "efk-plan", gaps: [...]}`, the plan-shaping fields left empty (constraints, never_without_me, success_metrics, cadence). |
+| `interview start \| next [--json] \| answer <id> "<text>" \| workflow <file\|-> \| show \| done` | Deterministic intent interview your agent drives: `next` returns the next question (generic, then each chosen pack's set, then ambiguity follow-ups); `answer` records the human's words; `workflow <file\|->` records one workflow (see Workflows; same id replaces); `done` needs at least one (`INTERVIEW_NO_WORKFLOW`), writes `.factory/intent.yaml`, records `intent_recorded`, and prints `planning: {skill: "efk-plan", gaps: [...]}`, the plan-shaping fields left empty (constraints, never_without_me, success_metrics, cadence). |
 | `interview clarify --prompt` / `interview clarify <file\|->` | Optional planner-LLM ambiguity pass: print its prompt, then ingest its reply. Only `{"questions":[{"text","why"}]}` is accepted; it can add questions, never config or intent fields. |
 | `install-self [--to DIR] [--skills auto\|none\|ID,...] [--json]` | Copy the running binary to `~/.local/bin/efk` (atomic, 0755). Reports `"replaced"` when it overwrote an older install (e.g. a TypeScript-era symlink). Also installs the `efk` and `efk-plan` agent skills into each harness skills dir (`auto`: the detected harness plus every harness found on PATH or by its home dir; `none` skips); results under `"skills"`. Runs `upgrade check` first: a `refuse` or `error` factory aborts with `UPGRADE_BLOCKED` before anything is written; `missing` factories (or an unreadable registry) are listed under `"warnings"`. Skill failures never change the exit code. `--json` is accepted for the desktop app (output is always JSON); the app runs its bundled efk with `--to ~/.efk/bin` (Windows: `%LOCALAPPDATA%\\efk\\bin`) and then runs that binary. |
 | `upgrade check [--json]` | Check every registered factory against this binary before it takes over (read-only). Per factory: `ok`; `refuse` (event log newer than this efk, `FORMAT_NEWER`, or older with no migration step, `FORMAT_OLDER_UNSUPPORTED`); `missing` (path gone, a warning); `error` (efk.yaml or event log unreadable). Only the event log is versioned; `snapshot.json` is a cache that is rebuilt. `--json` prints `{status: ok\|warn\|fail, registry_error: null\|{code,message}, factories:[{id,path,verdict,detail}]}`; an unreadable registry gives status `fail`, `registry_error` set and `factories: []`. Exit 0 for ok/warn, 1 for fail. |
@@ -134,15 +134,17 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `IMPROVE_CANDIDATE_UNKNOWN` | Check the id with `efk improve list`. |
 | `IMPROVE_NOT_PROMOTED` | Only a promoted candidate can be reverted; see `efk improve list`. |
 | `IMPROVE_NOT_READY` | Run `efk improve run` until it has improve.min_wins wins, then check `efk pending`. |
-| `IMPROVE_NO_REVIEWER` | Add a role with `checks: <role>` (efk init adds `reviewer`) so shadow runs can be judged blind. |
+| `IMPROVE_NO_REVIEWER` | Add a role with `checks: <role>` (efk init --pack sdlc adds `reviewer`) so shadow runs can be judged blind. |
 | `IMPROVE_SHADOW_FAILED` | Shadow runs need a git repo with a HEAD commit; check `git worktree list` and retry. |
 | `IMPROVE_SPEC_INVALID` | A candidate is JSON with only role, prompt and skills; it can never set models, harnesses, effects, gates or approvals. |
-| `INTENT_INVALID` | Fix intent.yaml: known keys only (packs, goals, constraints, never_without_me, success_metrics, cadence, harnesses, pack, clarifications) and at least one pack. |
+| `INTENT_INVALID` | Fix intent.yaml: known keys only (packs, goals, constraints, never_without_me, success_metrics, cadence, harnesses, pack, clarifications, workflows) and at least one pack. |
+| `INTENT_REQUIRED` | Run `efk interview start` and finish it with `efk interview done`, then `efk init --from-intent .factory/intent.yaml`. For a plain code-shipping factory: `efk init --pack sdlc`. |
 | `INTERVIEW_ANSWER_INVALID` | Ask the human again; required questions need an answer and choices must match. |
 | `INTERVIEW_CLARIFY_INVALID` | The ambiguity pass may only return {"questions":[{"text":"...?","why":"..."}]}; re-run the planner with `efk interview clarify --prompt`. |
 | `INTERVIEW_EXISTS` | An interview is already in progress: continue with `efk interview next`, or delete .factory/interview/ to start over. |
 | `INTERVIEW_INCOMPLETE` | Keep asking: `efk interview next --json`, then `efk interview answer <id> "<words>"`. |
 | `INTERVIEW_NOT_STARTED` | Run `efk interview start` first. |
+| `INTERVIEW_NO_WORKFLOW` | Record at least one workflow with `efk interview workflow <file>` before `efk interview done`. |
 | `INTERVIEW_QUESTION_UNKNOWN` | Answer the id `efk interview next --json` returned. |
 | `JUSTIFICATION_REUSED` | Write a justification specific to this effect; reusing one across effects in a run is refused. |
 | `JUSTIFICATION_TOO_SHORT` | Write a longer --justify: what the effect does, why it is needed now, and why it is safe. |
@@ -154,7 +156,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `MCP_CALL_FAILED` | The MCP server dropped or rejected the call; rerun with the server's own logs. |
 | `MCP_CONNECT_FAILED` | Check the kit entry's kernel_mcp command is installed and on PATH, and its OAuth secret is set. |
 | `MCP_TOOL_ERROR` | The tool reported an error; read its message and fix the arguments or account state. |
-| `NOT_A_FACTORY` | Run from a factory root or pass --dir; create one with `efk init`. |
+| `NOT_A_FACTORY` | Run from a factory root or pass --dir; create one with `efk interview start` or `efk init --pack sdlc`. |
 | `DAEMON_INSTALLED` | Run `efk daemon uninstall` in that factory first. |
 | `FACTORY_UNKNOWN` | Run `efk factories --json` to list registered factories. |
 | `PORT_IN_USE` | Close some local listeners and retry. |
@@ -179,7 +181,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `PLAN_REVIEW_MISSING` | The plan reviewer must write review.json (exactly that name) in its artifacts dir; the task is retried, or `efk requeue <task>`. |
 | `REVIEW_NOT_PASSED` | A plan is approvable only when its review is PASS at the current plan text. Revise a BLOCK plan with `efk plan add <id>` (queues a fresh review; `--responses` answers blockers), or wait for a running review. |
 | `PLAN_REVIEW_STALE` | The plan was decided or changed while its review ran; the review task was cancelled. Nothing to do. |
-| `PLAN_ROLE_MISSING` | Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`. |
+| `PLAN_ROLE_MISSING` | Add a role with stage: PLAN (efk init --pack sdlc adds `planner`), then `efk apply`. |
 | `POLICY_DENIED` | The effect broke a policy limit. Read the reasons; change the proposal, not the policy. |
 | `RECONCILE_MISMATCH` | The PR was merged at another head or closed; inspect it on GitHub, then requeue or cancel the task. |
 | `PR_AMBIGUOUS` | More than one open PR has this task's branch as head; close the duplicates on GitHub, then run efk release again. |
@@ -218,4 +220,27 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `WORKER_GONE` | The worker process died without submitting; the task was requeued. |
 | `WORKER_NO_COMMAND` | Set exactly one of roles.<id>.harness or roles.<id>.command, then `efk apply`. |
 | `WORKER_TOKEN_REQUIRED` | Run efk submit from inside the worker run (EFK_WORKER_TOKEN is set by efk next). |
+| `WORKFLOW_INVALID` | Fix the workflow: id (lowercase, digits, dashes), name, trigger, done_when and 1–20 steps each with `do` are required. See docs/reference.md#workflows. |
 | `WORKSPACE_FAILED` | Check `git worktree list`; remove a stale .worktrees/<task> with `git worktree remove --force` and retry. |
+
+## Workflows
+
+`efk interview workflow <file|->` takes ONE workflow per file, YAML or JSON, with top-level keys and no `workflows:` wrapper. Unknown keys fail `WORKFLOW_INVALID`.
+
+```yaml
+id: ship-pr              # lowercase letters, digits, dashes
+name: Ship a PR
+trigger: on request
+done_when: PR merged
+steps:                   # 1-20
+  - do: write the change
+    inputs: [plan]
+    outputs: [branch]
+    tool: git
+    human_decides: false
+checked_by: reviewer     # optional
+ships_to: GitHub         # optional
+examples: [PR #12]       # optional, up to 5
+```
+
+In `.factory/intent.yaml` the recorded workflows appear under `workflows:` as a list of these objects. `WORKFLOW_INVALID` is also returned for a bad or duplicate id in intent.yaml.

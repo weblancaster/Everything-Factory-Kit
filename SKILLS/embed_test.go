@@ -146,3 +146,15 @@ func TestEfkPlanExampleParses(t *testing.T) {
 		t.Fatalf("id=%s tasks=%d tier=%s", p.ID, len(p.Tasks), p.Tier)
 	}
 }
+
+func TestReferenceDocsInterviewWorkflow(t *testing.T) {
+	b, err := os.ReadFile("../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"interview workflow", "--pack sdlc", "WORKFLOW_INVALID", "INTERVIEW_NO_WORKFLOW", "INTENT_REQUIRED"} {
+		if !strings.Contains(string(b), c) {
+			t.Errorf("docs/reference.md lacks %q", c)
+		}
+	}
+}
