@@ -15,6 +15,12 @@ import {
   sendRoutineFile, toFieldError, zoneLongName, type ConfigRoles, type FieldError, type Preset, type RoutineForm, type RoutinePreview, type RoutineRow, type RoutineShow,
 } from "@/routines";
 import { EFK_UPDATE_COPY } from "@/efkUpdate";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ApprovalDialog, ErrorLine, QuickAction, remediationFor, type ActionsCtx } from "./NeedsYouActions";
 
 const REMEDIATION: Record<string, string> = {
@@ -31,7 +37,7 @@ export const ROUTINES_COPY = {
   editNote: "Saving sends it back for your approval; it keeps its run history.",
 };
 
-const cellHead = "px-3 py-2 text-left text-caption font-medium text-ink-2";
+const cellHead = "px-3 text-caption";
 const cell = "px-3 py-3 align-top text-label text-ink";
 
 function lastRun(r: RoutineRow, zone: string): ReactNode {
@@ -64,44 +70,44 @@ export function RoutineActions({ ctx, row, onEdit }: { ctx?: ActionsCtx; row: Ro
 
 export function RoutinesTable({ rows, zone, nowMs, ctx, onEdit }: { rows: RoutineRow[]; zone: string; nowMs: number; ctx?: ActionsCtx; onEdit: (r: RoutineRow) => void }) {
   return (
-    <div className="min-w-0 overflow-x-auto">
-      <table className="w-full min-w-190 border-collapse">
-        <thead>
-          <tr className="border-b border-line">
-            <th scope="col" className={cellHead}>Routine</th>
-            <th scope="col" className={cellHead}>Schedule</th>
-            <th scope="col" className={cellHead}>Next run</th>
-            <th scope="col" className={cellHead}>Last run</th>
-            <th scope="col" className={cellHead}>Status</th>
-            <th scope="col" className={cellHead}><span className="sr-only">Actions</span></th>
-          </tr>
-        </thead>
-        <tbody>
+    <div className="min-w-0">
+      <Table className="min-w-190 border-collapse">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead scope="col" className={cellHead}>Routine</TableHead>
+            <TableHead scope="col" className={cellHead}>Schedule</TableHead>
+            <TableHead scope="col" className={cellHead}>Next run</TableHead>
+            <TableHead scope="col" className={cellHead}>Last run</TableHead>
+            <TableHead scope="col" className={cellHead}>Status</TableHead>
+            <TableHead scope="col" className={cellHead}><span className="sr-only">Actions</span></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((r) => {
             const pill = STATUS_PILL[r.status];
             return (
-              <tr key={r.id} data-routine={r.id} className="border-b border-line last:border-0">
-                <th scope="row" className={`${cell} text-left`}>
+              <TableRow key={r.id} data-routine={r.id} className="hover:bg-transparent">
+                <TableHead scope="row" className={`${cell} text-left whitespace-normal text-ink`}>
                   <span className="block font-semibold">{r.id}</span>
                   <span className="text-caption font-normal text-ink-2">{`${r.task_count} ${r.task_count === 1 ? "task" : "tasks"} · tier ${r.tier}`}</span>
-                </th>
-                <td className={cell}>
+                </TableHead>
+                <TableCell className={cell}>
                   <span className="block">{r.text ?? r.schedule}</span>
                   <code className="font-mono text-caption text-ink-2">{r.schedule}</code>
-                </td>
-                <td className={cell}>
+                </TableCell>
+                <TableCell className={cell}>
                   {r.status === "approved" && r.next_unix ? (
                     <span><span className="block">{fmtWhen(r.next_unix, zone)}</span><span className="text-caption text-ink-2">{fmtRelative(r.next_unix, nowMs)}</span></span>
                   ) : "—"}
-                </td>
-                <td className={cell}>{lastRun(r, zone)}</td>
-                <td className={cell}><StatusPill status={pill.status} label={pill.label} /></td>
-                <td className={cell}><RoutineActions ctx={ctx} row={r} onEdit={onEdit} /></td>
-              </tr>
+                </TableCell>
+                <TableCell className={cell}>{lastRun(r, zone)}</TableCell>
+                <TableCell className={cell}><StatusPill status={pill.status} label={pill.label} /></TableCell>
+                <TableCell className={cell}><RoutineActions ctx={ctx} row={r} onEdit={onEdit} /></TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }
@@ -170,13 +176,12 @@ export function RoutinesView(p: RoutinesViewProps) {
 
 // ---- side sheet ----
 
-const input = "h-10 w-full min-w-0 rounded-md border border-line-strong bg-card px-3 text-body text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus disabled:bg-panel disabled:text-ink-2";
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 function Field({ label, htmlFor, error, children }: { label: string; htmlFor: string; error?: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={htmlFor} className="text-label font-medium text-ink">{label}</label>
+      <Label htmlFor={htmlFor} className="font-medium">{label}</Label>
       {children}
       {error && <p id={`${htmlFor}-error`} role="alert" className="m-0 text-caption text-bad-ink">{error}</p>}
     </div>
@@ -224,31 +229,29 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
       }
     >
         <Field label="Name" htmlFor="routine-id" error={err("id")}>
-          <input id="routine-id" className={input} value={form.id} readOnly={edit} disabled={edit} aria-invalid={err("id") ? true : undefined} aria-describedby={err("id") ? "routine-id-error" : undefined} onChange={(e) => set({ id: e.target.value })} />
+          <Input id="routine-id" value={form.id} readOnly={edit} disabled={edit} aria-invalid={err("id") ? true : undefined} aria-describedby={err("id") ? "routine-id-error" : undefined} onChange={(e) => set({ id: e.target.value })} />
         </Field>
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
           <legend className="mb-1 text-label font-medium text-ink">Schedule</legend>
-          <div role="group" aria-label="Schedule presets" className="flex flex-wrap gap-2">
-            {PRESETS.map((p) => (
-              <button key={p.id} type="button" aria-pressed={preset === p.id} onClick={() => apply(p.id)} className={`h-8 rounded-pill border px-3 text-label font-medium outline-none focus-visible:outline-2 focus-visible:outline-focus ${preset === p.id ? "border-ink bg-ink text-card" : "border-line-strong bg-card text-ink hover:bg-panel"}`}>{p.label}</button>
-            ))}
-          </div>
+          <ToggleGroup type="single" aria-label="Schedule presets" value={preset} onValueChange={(v) => { if (v) apply(v as Preset); }}>
+            {PRESETS.map((p) => <ToggleGroupItem key={p.id} value={p.id} className="font-medium">{p.label}</ToggleGroupItem>)}
+          </ToggleGroup>
           {preset === "custom" ? (
             <Field label="Cron expression" htmlFor="routine-cron" error={err("schedule")}>
-              <input id="routine-cron" className={`${input} font-mono`} value={form.cron} aria-invalid={err("schedule") ? true : undefined} aria-describedby={err("schedule") ? "routine-cron-error" : undefined} onChange={(e) => set({ cron: e.target.value })} />
+              <Input id="routine-cron" className="font-mono" value={form.cron} aria-invalid={err("schedule") ? true : undefined} aria-describedby={err("schedule") ? "routine-cron-error" : undefined} onChange={(e) => set({ cron: e.target.value })} />
             </Field>
           ) : (
             <div className="flex flex-wrap items-end gap-3">
               {preset === "weekly" && (
-                <Field label="Day" htmlFor="routine-dow"><select id="routine-dow" className={input} value={parts.dow} onChange={(e) => part({ dow: Number(e.target.value) })}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></Field>
+                <Field label="Day" htmlFor="routine-dow"><NativeSelect id="routine-dow" value={parts.dow} onChange={(e) => part({ dow: Number(e.target.value) })}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</NativeSelect></Field>
               )}
               {preset === "monthly" && (
-                <Field label="Day of month" htmlFor="routine-dom"><select id="routine-dom" className={input} value={parts.dom} onChange={(e) => part({ dom: Number(e.target.value) })}>{Array.from({ length: 28 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></Field>
+                <Field label="Day of month" htmlFor="routine-dom"><NativeSelect id="routine-dom" value={parts.dom} onChange={(e) => part({ dom: Number(e.target.value) })}>{Array.from({ length: 28 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</NativeSelect></Field>
               )}
               {preset === "hourly" ? (
-                <Field label="Minute" htmlFor="routine-minute"><input id="routine-minute" type="number" min={0} max={59} className={input} value={parts.minute} onChange={(e) => part({ minute: Math.min(59, Math.max(0, Number(e.target.value) || 0)) })} /></Field>
+                <Field label="Minute" htmlFor="routine-minute"><Input id="routine-minute" type="number" min={0} max={59} value={parts.minute} onChange={(e) => part({ minute: Math.min(59, Math.max(0, Number(e.target.value) || 0)) })} /></Field>
               ) : (
-                <Field label="Time" htmlFor="routine-time"><input id="routine-time" type="time" className={input} value={hhmm} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); part({ hour: h || 0, minute: m || 0 }); }} /></Field>
+                <Field label="Time" htmlFor="routine-time"><Input id="routine-time" type="time" value={hhmm} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); part({ hour: h || 0, minute: m || 0 }); }} /></Field>
               )}
               {err("schedule") && <p role="alert" className="m-0 w-full text-caption text-bad-ink">{err("schedule")}</p>}
             </div>
@@ -266,31 +269,29 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
         </fieldset>
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
           <legend className="mb-1 text-label font-medium text-ink">Merge rule</legend>
-          <div role="radiogroup" aria-label="Merge rule" className="inline-flex gap-1 self-start rounded-pill bg-panel p-1">
-            {TIERS.map((t) => (
-              <button key={t} type="button" role="radio" aria-checked={form.tier === t} onClick={() => set({ tier: t })} className={`h-8 rounded-pill px-4 text-label font-medium outline-none focus-visible:outline-2 focus-visible:outline-focus ${form.tier === t ? "bg-card text-ink shadow-1" : "text-ink-2 hover:text-ink"}`}>{t}</button>
-            ))}
-          </div>
+          <ToggleGroup type="single" aria-label="Merge rule" value={form.tier} onValueChange={(v) => { if (v) set({ tier: v as typeof form.tier }); }} className="inline-flex gap-1 self-start rounded-pill bg-panel p-1">
+            {TIERS.map((t) => <ToggleGroupItem key={t} value={t} className="border-0 bg-transparent px-4 font-medium text-ink-2 hover:bg-transparent hover:text-ink data-[state=on]:bg-card data-[state=on]:text-ink data-[state=on]:shadow-1">{t}</ToggleGroupItem>)}
+          </ToggleGroup>
         </fieldset>
         <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <legend className="mb-1 text-label font-medium text-ink">Tasks</legend>
           {form.tasks.map((t, i) => (
             <div key={i} data-task className="flex flex-col gap-2 rounded-md border border-line p-3">
               <div className="grid grid-cols-2 gap-2">
-                <Field label="Task id" htmlFor={`task-id-${i}`}><input id={`task-id-${i}`} className={input} value={t.id} onChange={(e) => setTask(i, { id: e.target.value })} /></Field>
+                <Field label="Task id" htmlFor={`task-id-${i}`}><Input id={`task-id-${i}`} value={t.id} onChange={(e) => setTask(i, { id: e.target.value })} /></Field>
                 <Field label="Role" htmlFor={`task-role-${i}`}>
-                  <select id={`task-role-${i}`} className={input} value={t.role} onChange={(e) => setTask(i, { role: e.target.value })}>
+                  <NativeSelect id={`task-role-${i}`} value={t.role} onChange={(e) => setTask(i, { role: e.target.value })}>
                     {t.role === "" && <option value="">Choose a role</option>}
                     {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-                  </select>
+                  </NativeSelect>
                 </Field>
               </div>
-              <Field label="Description" htmlFor={`task-desc-${i}`}><textarea id={`task-desc-${i}`} rows={3} className={`${input} h-auto py-2`} value={t.description} onChange={(e) => setTask(i, { description: e.target.value })} /></Field>
+              <Field label="Description" htmlFor={`task-desc-${i}`}><Textarea id={`task-desc-${i}`} rows={3} value={t.description} onChange={(e) => setTask(i, { description: e.target.value })} /></Field>
               <Field label="After (optional)" htmlFor={`task-after-${i}`}>
-                <select id={`task-after-${i}`} className={input} value={t.after} onChange={(e) => setTask(i, { after: e.target.value })}>
+                <NativeSelect id={`task-after-${i}`} value={t.after} onChange={(e) => setTask(i, { after: e.target.value })}>
                   <option value="">Nothing</option>
                   {form.tasks.filter((o, j) => j !== i && o.id.trim()).map((o) => <option key={o.id} value={o.id}>{o.id}</option>)}
-                </select>
+                </NativeSelect>
               </Field>
               {form.tasks.length > 1 && <div><Button size="sm" variant="destructive-outline" onClick={() => set({ tasks: form.tasks.filter((_, j) => j !== i) })}>{`Remove task ${t.id || i + 1}`}</Button></div>}
             </div>

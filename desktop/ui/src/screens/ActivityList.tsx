@@ -4,6 +4,7 @@ import { Badge } from "@/components/ds/Badge";
 import { Panel } from "@/components/ds/Panel";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import { cn } from "@/lib/utils";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { activityPlanChip, planLabel, ACTIVITY_FILTERS, FEED_FILTERS, activityRow, filterActivity, filterFeed, groupByDay, isAutonomous, isUnseen, type ActivityFilter, type FeedFilter } from "@/inbox";
 import type { Overview, OverviewActivity, OverviewRecent } from "@/overview";
 import { recentStatus } from "@/time";
@@ -11,19 +12,19 @@ import { PlanChip } from "./PlanChip";
 
 const hhmm = (at: string) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-const CHIP = "h-7 cursor-pointer rounded-pill border-0 px-3 text-label focus-visible:outline-2 focus-visible:outline-focus";
 const ROW = "flex list-none items-start gap-3 rounded-md px-2 py-1.5 hover:bg-panel";
 
 function Chips<F extends string>({ filters, value, onChange }: { filters: readonly F[]; value: F; onChange: (f: F) => void }) {
   return (
-    <div role="tablist" aria-label="Filter activity" className="flex flex-wrap gap-1">
-      {filters.map((f) => (
-        <button key={f} type="button" role="tab" aria-selected={value === f} onClick={() => onChange(f)}
-          className={cn(CHIP, value === f ? "bg-ink text-card" : "bg-panel text-ink-2 hover:text-ink")}>
-          {f}
-        </button>
-      ))}
-    </div>
+    <Tabs value={value} onValueChange={(f) => onChange(f as F)}>
+      <TabsList aria-label="Filter activity" className="flex-wrap gap-1 rounded-none bg-transparent p-0">
+        {filters.map((f) => (
+          <TabsTrigger key={f} value={f} className="h-7 px-3 py-0 data-[state=active]:bg-ink data-[state=active]:text-card data-[state=active]:shadow-none data-[state=inactive]:bg-panel">
+            {f}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }
 

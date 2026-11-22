@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { cn } from "@/lib/utils";
+import { Textarea } from "@/components/ui/textarea";
 import {
   createRunner, daemonInstallArgv, daemonUninstallArgv, killswitchOnArgv, loadControls, normalizeError, reasonError, MAX_REASON,
   type ActionError, type FactoryControls as Controls, type ItemRef,
@@ -53,13 +54,12 @@ function ReasonDialog({ ctx, onClose }: { ctx: ActionsCtx; onClose: () => void }
       <p className="m-0 text-body text-ink-2">Irreversible and financial effects are denied until you turn it off. Reversible effects still run.</p>
       <label className="flex flex-col gap-1 text-label text-ink">
         Reason
-        <textarea
+        <Textarea
           data-default-focus
           value={reason}
           maxLength={MAX_REASON}
           rows={3}
           onChange={(e) => setReason(e.target.value)}
-          className="rounded-md border border-line-strong bg-card p-2 text-body text-ink"
         />
       </label>
       {s.status === "error" && <ErrorLine error={s.error as ActionError} />}
