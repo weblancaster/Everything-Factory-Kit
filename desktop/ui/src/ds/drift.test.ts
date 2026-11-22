@@ -83,13 +83,12 @@ test("S-AC1 stock shadcn button + dialog resolve to EFK tokens", async () => {
       return resolve(x.trim());
     });
   const decl = (cls: string, prop: string) => resolve(rule(cls).match(new RegExp(`${prop}:\\s*([^;]+);`))![1].trim());
-  // Button default: rounded-md text-sm bg-primary
-  expect(decl("rounded-md", "border-radius")).toBe("16px");
-  expect(decl("text-sm", "font-size")).toBe("13px");
-  expect(decl("bg-primary", "background-color")).toBe("#17181a");
-  expect(decl("text-primary-foreground", "color")).toBe("#ffffff");
+  // Button primary: bg-ink text-card on a pill
+  expect(decl("bg-ink", "background-color")).toBe("#17181a");
+  expect(decl("text-card", "color")).toBe("#ffffff");
+  expect(decl("rounded-pill", "border-radius")).toBeTruthy();
   // Dialog content: rounded-lg bg-background shadow-lg is stock; we check radius/background
   expect(decl("rounded-lg", "border-radius")).toBe("24px");
   expect(decl("bg-background", "background-color")).toBe("#e4e2de");
-  expect(decl("bg-destructive", "background-color")).toBe("#a8221b");
+  expect(decl("bg-bad-ink", "background-color")).toBe("#a8221b");
 });

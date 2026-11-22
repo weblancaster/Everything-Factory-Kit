@@ -1,19 +1,11 @@
 import type { MouseEvent, ReactNode } from "react";
-import { cva, type VariantProps } from "class-variance-authority";
+import type { VariantProps } from "class-variance-authority";
+import { Button as UiButton, type buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export const iconButtonVariants = cva(
-  "relative inline-flex shrink-0 items-center justify-center rounded-pill transition-colors duration-150 ease-out focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:shrink-0",
-  {
-    variants: {
-      variant: { secondary: "border border-line-strong bg-card text-ink hover:bg-panel", ghost: "bg-transparent text-ink hover:bg-panel" },
-      size: { sm: "size-8 [&_svg]:size-4", md: "size-10 [&_svg]:size-5" },
-    },
-    defaultVariants: { variant: "secondary", size: "md" },
-  },
-);
+const ICON_SIZE = { sm: "size-8 p-0 [&_svg]:size-4", md: "size-10 p-0 [&_svg]:size-5" } as const;
 
-export type IconButtonProps = VariantProps<typeof iconButtonVariants> & {
+export type IconButtonProps = Pick<VariantProps<typeof buttonVariants>, "size"> & { variant?: "secondary" | "ghost" } & {
   /** Accessible name; required because the button has no visible text. */
   label: string;
   icon: ReactNode;
@@ -27,8 +19,8 @@ export type IconButtonProps = VariantProps<typeof iconButtonVariants> & {
 export function IconButton({ label, icon, indicator, onClick, disabled, variant, size, className }: IconButtonProps) {
   const hint = indicator === true ? "new" : indicator || undefined;
   return (
-    <button type="button" aria-label={hint ? `${label} (${hint})` : label} title={label} disabled={disabled} onClick={disabled ? undefined : onClick}
-      className={cn(iconButtonVariants({ variant, size }), className)}>
+    <UiButton variant={variant} size={size} aria-label={hint ? `${label} (${hint})` : label} title={label} disabled={disabled} onClick={disabled ? undefined : onClick}
+      className={cn(ICON_SIZE[size ?? "md"], className)}>
       <span aria-hidden="true" className="inline-flex">{icon}</span>
       {hint && (
         <>
@@ -36,6 +28,6 @@ export function IconButton({ label, icon, indicator, onClick, disabled, variant,
           <span className="sr-only">{hint}</span>
         </>
       )}
-    </button>
+    </UiButton>
   );
 }
