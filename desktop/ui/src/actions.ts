@@ -48,13 +48,13 @@ export type TaskPlan = {
 export const MAX_REASON = 500;
 
 /** Item kinds the Needs you list can carry; only these have actions. */
-export type ActionKind = "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "task";
+export type ActionKind = "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "task" | "release";
 export type RoutineKind = "routine-approve" | "routine-resume";
 export type ItemRef = { id: string; kind: string; title: string; task_id?: string };
 
 export function actionKind(it: ItemRef): ActionKind | "improve" | null {
   switch (it.kind) {
-    case "plan": case "plan-blocked": case "plan-stuck": case "effect": case "config": case "killswitch": case "task": return it.kind;
+    case "plan": case "plan-blocked": case "plan-stuck": case "effect": case "config": case "killswitch": case "task": case "release": return it.kind;
     case "improve": return "improve";
     default: return null;
   }
@@ -63,6 +63,8 @@ export function actionKind(it: ItemRef): ActionKind | "improve" | null {
 const strip = (id: string, prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : id);
 /** Plan id of a `plan:` / `plan-blocked:` decision id (other ids unchanged). */
 export const planIdOf = (id: string) => strip(strip(id, "plan-blocked:"), "plan:");
+/** Task id of a `release:<task>` decision id (other ids unchanged). */
+export const releaseTaskIdOf = (id: string) => strip(id, "release:");
 /** argv for `plan show <id>` (id already stripped). */
 export const planShowArgv = (pid: string) => ["plan", "show", pid];
 const planId = planIdOf;

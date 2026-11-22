@@ -25,15 +25,15 @@ test("needs you lists decisions in order with kind badges; no all-clear (AC-7)",
   expect(out).toMatch(/aria-current="true"[\s\S]*?Approve plan billing/);
   expect(out.match(/aria-current="true"/g)?.length).toBe(1);
   const needs = out.match(/aria-label="Needs you"[\s\S]*?<\/section>/)![0];
-  expect([...needs.matchAll(/id="decision-([^"]+)"/g)].map((m) => m[1])).toEqual(["self.t101", "plan:billing", "eff-9"]);
-  expect(needs).toMatch(/Blocked[\s\S]*Approve plan[\s\S]*Effect/);
+  expect([...needs.matchAll(/id="decision-([^"]+)"/g)].map((m) => m[1])).toEqual(["self.t101", "plan:billing", "eff-9", "release:self.t105"]);
+  expect(needs).toMatch(/Blocked[\s\S]*Approve plan[\s\S]*Effect[\s\S]*Ready to release/);
   expect(out).not.toContain("all caught up");
 });
 test("needs you shows the payload count when items are capped (I-1)", () => {
   const ov = structuredClone(FULL);
   ov.off_path.find((b) => b.id === "needs_you")!.count = 40;
   const out = html(<InboxView {...p} data={ov} />);
-  expect(out).toContain("Showing 3 of 40");
+  expect(out).toContain("Showing 4 of 40");
   expect(out).toMatch(/data-tone="human"[^>]*>(<[^>]*>)*40</);
 });
 test("all clear when nothing waits (AC-9)", () => {
@@ -425,6 +425,28 @@ test("all-clear: Dismiss button only with onDismissAllClear; hidden when dismiss
   expect(hidden).toContain("Latest activity");
 });
 
+test("release row: title, badge, plan chip, task id, Release + Review… buttons, counted, no all-clear", () => {
+  const ov = structuredClone(CLEAR);
+  const b = ov.off_path.find((x) => x.id === "needs_you")!;
+  b.items = [{ id: "release:self.t105", kind: "release", title: "feat(desktop): activity feed chips", status: "verified_pass", since: null, plan_id: "self" }];
+  b.count = 1;
+  const out = html(<InboxView {...p} data={ov} />);
+  const row = out.match(/id="decision-release:self\.t105"[\s\S]*?<\/li>/)![0];
+  expect(row).toContain("feat(desktop): activity feed chips");
+  expect(row).toContain("Ready to release");
+  expect(row).toContain("self.t105");
+  expect(row).toContain("EFK self-improvement");
+  expect(row).toMatch(/>Release</);
+  expect(row).toContain("Review…");
+  expect(out).toContain("1 decision");
+  expect(out).not.toContain("all caught up");
+});
+test("release row: busy disables its buttons; a row action error shows code and remediation", () => {
+  const out = html(<InboxView {...p} data={FULL} busyRow="release:self.t105" rowError={{ code: "CHECKS_PENDING", message: "wait", remediation: "Wait for checks." }} />);
+  const row = out.match(/id="decision-release:self\.t105"[\s\S]*?<\/li>/)![0];
+  expect(row.match(/disabled/g)?.length).toBeGreaterThanOrEqual(2);
+  expect(out).toContain("CHECKS_PENDING. Wait for checks.");
+});
 test("plan-blocked drawer asks `plan show <bare id>`, never the prefixed id (AC5)", async () => {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ItemDrawer } = await import("./TaskActions");

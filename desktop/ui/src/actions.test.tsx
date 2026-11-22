@@ -175,6 +175,7 @@ test("rows: plan has Approve+Reject, effect Approve, config Apply, killswitch Tu
   expect(row("config", "config")).toContain("Apply");
   expect(row("killswitch", "killswitch")).toContain("Turn off");
   expect(row("self.t1", "task")).toContain("Unblock");
+  expect(row("release:self.t1", "release")).toContain("Release");
   const improve = row("improve:c1", "improve");
   expect(improve).toContain("efk improve promote c1 --confirm <token>");
   expect(improve).not.toContain("Approve");
@@ -214,7 +215,7 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
 
 
 // ---- Board task actions ----
-import { createReleaseFlow, findReleaseEffect, isRevisionTask, noteError, reviseArgv, taskActionsFor, taskLogArgv } from "./actions";
+import { actionKind, releaseTaskIdOf, createReleaseFlow, findReleaseEffect, isRevisionTask, noteError, reviseArgv, taskActionsFor, taskLogArgv } from "./actions";
 import { BoardView } from "./screens/Board";
 import { CachedGates, TaskActions, TaskDetailView } from "./screens/TaskActions";
 
@@ -368,4 +369,20 @@ test("C: reviseArgv: bare, with a trimmed note; noteError allows blank; revision
   expect(noteError("x".repeat(501))).not.toBe(null);
   for (const ok of ["revise-billing-r1.plan", "revise-a-b-r3-2.plan"]) expect(isRevisionTask(ok)).toBe(true);
   for (const no of ["ask-x.plan", "revise-billing-r1.t1", "billing.t1"]) expect(isRevisionTask(no)).toBe(false);
+});
+
+test("release row: actionKind is release; Release runs `release <task>` and APPROVAL_REQUIRED opens the approval flow", async () => {
+  expect(actionKind({ id: "release:p.a", kind: "release", title: "t" })).toBe("release");
+  const calls: string[][] = [];
+  const call: Call = async (_cmd, args) => {
+    const argv = (args as { argv: string[] }).argv;
+    calls.push(argv);
+    if (argv[0] === "release") throw { error_code: "APPROVAL_REQUIRED", message: "merge needs approval" };
+    if (argv[0] === "pending") return [{ id: "effect:merge-p.a-a1", what: "m", token: "t1", task_id: "p.a" }];
+    return {};
+  };
+  const f = createReleaseFlow(call, "f", releaseTaskIdOf("release:p.a"), () => undefined);
+  await f.start();
+  expect(calls[0]).toEqual(["release", "p.a"]);
+  expect(f.store.get().status).toBe("approval");
 });

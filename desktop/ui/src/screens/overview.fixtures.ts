@@ -5,7 +5,7 @@ import { OFF_PATH_IDS, STAGE_IDS, type Overview, type OverviewActivity, type Ove
 const DAYS = ["2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17"];
 const item = (id: string, title: string, status: string, kind = "task", since: string | null = "2026-11-17T20:00:00Z"): OverviewItem => {
   // efk ≥ G1 tags task rows with their plan (`self.*` belong to plan self); effects carry their task's plan.
-  const plan_id = kind === "task" && id.startsWith("self.") ? "self" : kind === "effect" && id === "eff-9" ? "self" : undefined;
+  const plan_id = kind === "task" && id.startsWith("self.") ? "self" : (kind === "effect" && id === "eff-9") || kind === "release" ? "self" : undefined;
   return plan_id ? { id, kind, title, status, since, plan_id } : { id, kind, title, status, since };
 };
 
@@ -56,7 +56,7 @@ export const FULL: Overview = {
     { id: "released", count: 15, task_count: 15, items: [item("self.t104", "feat(desktop): design tokens and drift guard", "released")] },
   ],
   off_path: [
-    { id: "needs_you", count: 3, task_count: 1, items: [item("self.t101", "feat(cli): factories --json for desktop", "blocked_human"), item("plan:billing", "Approve plan billing", "approval", "plan"), item("eff-9", "Merge PR #339", "effect", "effect")] },
+    { id: "needs_you", count: 4, task_count: 2, items: [item("self.t101", "feat(cli): factories --json for desktop", "blocked_human"), item("plan:billing", "Approve plan billing", "approval", "plan"), item("eff-9", "Merge PR #339", "effect", "effect"), item("release:self.t105", "feat(desktop): activity feed chips", "verified_pass", "release")] },
     { id: "retrying", count: 1, task_count: 1, items: [item("self.t98", "test(e2e): sidecar boot smoke test", "verified_fail")] },
     { id: "blocked", count: 0, task_count: 0, items: [] },
     { id: "cancelled", count: 2, task_count: 1, items: [item("self.t96", "chore: bump deps", "cancelled")] },

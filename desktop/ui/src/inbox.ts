@@ -7,7 +7,7 @@ import type { ShellControls } from "@/components/shell/AppShell";
 import type { Overview, OverviewActivity, OverviewEvidence, OverviewItem, StageId } from "@/overview";
 import { ago } from "@/time";
 
-export type DecisionKind = "task" | "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "improve";
+export type DecisionKind = "task" | "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "improve" | "release";
 
 export const KIND_META: Record<DecisionKind, { label: string; tone: BadgeTone }> = {
   task: { label: "Blocked", tone: "bad" },
@@ -18,6 +18,7 @@ export const KIND_META: Record<DecisionKind, { label: string; tone: BadgeTone }>
   config: { label: "Config", tone: "accent" },
   killswitch: { label: "Killswitch", tone: "bad" },
   improve: { label: "Improve", tone: "accent-2" },
+  release: { label: "Ready to release", tone: "ok" },
 };
 
 /** Row/pane badge: a failed `plan revise` planner task reads "Revision failed", else the kind's label. */
@@ -258,12 +259,13 @@ export const planChipFor = (row: { kind: string; plan_id?: string }): string | n
 /** Chip text: the plan's `# Title` from `overview.plans`, else its id. */
 export const planLabel = (ov: Pick<Overview, "plans">, id: string): string => ov.plans?.[id]?.title || id;
 
-export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "open"; label: string; variant: ButtonVariant };
+export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "release" | "open"; label: string; variant: ButtonVariant };
 /** Row buttons: no-input actions run inline; anything needing review opens the panel. */
 export function rowActionsFor(kind: string): RowAction[] {
   switch (kind) {
     case "task": return [{ act: "unblock", label: "Unblock", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }];
     case "killswitch": return [{ act: "killswitch", label: "Turn off…", variant: "destructive" }];
+    case "release": return [{ act: "release", label: "Release", variant: "secondary" }, { act: "open", label: "Review…", variant: "ghost" }];
     case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…", variant: "ghost" }];
     case "plan-stuck": return [{ act: "open", label: "Details…", variant: "ghost" }, { act: "unblock", label: "Retry", variant: "secondary" }];
     case "improve": return [{ act: "open", label: "Details", variant: "ghost" }];

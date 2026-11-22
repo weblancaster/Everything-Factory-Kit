@@ -11,23 +11,7 @@ import {
 import { AutoApprove } from "./AutoApprove";
 import { recentStatus } from "./Overview";
 import type { DrawerSnapshot } from "./overviewLayout";
-import { ApprovalDialog, CancelTask, ErrorLine, ItemActions, PlanDetails, QuickAction, hasItemActions, useStore, type ActionsCtx } from "./NeedsYouActions";
-
-/** Release: step 1, then (on APPROVAL_REQUIRED) the approval modal, then release again. */
-function ReleaseTask({ ctx, taskId }: { ctx: ActionsCtx; taskId: string }) {
-  const f = useMemo(() => createReleaseFlow(ctx.call, ctx.factory, taskId, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone, taskId]);
-  const s = useStore(f.store);
-  const item = s.status === "approval" ? s.item : null;
-  // After Approve succeeds the dialog's onDone runs release again, which executes the merge.
-  const approvalCtx = useMemo(() => ({ ...ctx, onDone: () => f.finish() }), [ctx, f]);
-  return (
-    <>
-      <Button size="sm" variant="primary" loading={s.status === "pending"} onClick={() => void f.start()}>Release</Button>
-      {s.status === "error" && <ErrorLine error={s.error} />}
-      {item && <ApprovalDialog ctx={approvalCtx} item={item} onClose={f.dismiss} />}
-    </>
-  );
-}
+import { CancelTask, ErrorLine, ItemActions, PlanDetails, QuickAction, ReleaseTask, hasItemActions, useStore, type ActionsCtx } from "./NeedsYouActions";
 
 /** Only the actions the CLI accepts in this task state (see `taskActionsFor`). */
 export function TaskActions({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: string; status: string }) {
