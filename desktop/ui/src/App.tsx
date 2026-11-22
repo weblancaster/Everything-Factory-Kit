@@ -4,6 +4,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Gallery } from "./gallery/Gallery";
 import { OverviewScreen } from "./screens/OverviewScreen";
 import { EfkSyncNotice } from "./efkUpdate";
+import { useNotifier } from "./useNotifier";
+
+function NotifierHost() {
+  useNotifier();
+  return null;
+}
 
 export type Route = "gallery" | "board" | "factories" | "home";
 
@@ -53,6 +59,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <OverviewScreen hash={hash} previewState={previewStateFor(hash)} />
       <EfkSyncNotice />
+      <NotifierHost />
     </QueryClientProvider>
   );
 }
