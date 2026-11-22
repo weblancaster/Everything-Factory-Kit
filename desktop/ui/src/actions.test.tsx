@@ -201,6 +201,13 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
   expect(withNotes).not.toContain("line ");
   expect(d).toContain("Revise it here, or edit the plan file and run efk plan add <file>; it comes back here after the review passes.");
   expect(d).toContain("Blockers");
+  expect(d).not.toContain("Suggested change");
+  const rec = text(html(<PlanDetails show={{ ...PLAN, review: { verdict: "BLOCK", blocker_count: 1 }, blockers: [{ id: "b1", text: "No rollback", recommendation: "Add a rollback task" }] }} />));
+  expect(rec).toContain("Suggested change: Add a rollback task");
+  expect(rec).toContain("Suggested changes come from the reviewer; the planner follows them or explains why not.");
+  expect(d).not.toContain("Suggested changes come from the reviewer");
+  const reRev = text(html(<PlanDetails show={{ ...PLAN, review: undefined, prior_review: { verdict: "BLOCK", blocker_count: 1 }, prior_blockers: [{ id: "b1", text: "No rollback", recommendation: "Add a rollback task" }] }} />));
+  expect(reRev).toContain("Suggested change: Add a rollback task");
   expect(text(html(<ItemActions ctx={ctx} item={{ id: "plan:billing", kind: "plan", title: "t" }} />))).toContain("Approve");
 });
 
