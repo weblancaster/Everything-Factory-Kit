@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { daemonInstallArgv, killswitchOnArgv, loadControls, reasonError, type Call } from "./actions";
-import { ControlsView, DaemonStatusButton, daemonPill } from "./screens/FactoryControls";
+import { readFileSync } from "node:fs";
+import { ControlDialogs, ControlsView, DaemonStatusButton, daemonPill } from "./screens/FactoryControls";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const ctx = { call: (async () => null) as Call, factory: "f", onDone: () => undefined };
@@ -60,12 +61,21 @@ test("AC-4: daemonPill label, tone and workers for all four cases", () => {
   expect(daemonPill({ ...base, daemon: { installed: false, running: false }, maxWorkers: null })).toEqual({ label: "Daemon not installed", tone: "neutral", workers: null });
 });
 
-test("AC-5: status button is a dialog trigger; popover holds uninstall, killswitch and max workers", () => {
+test("AC-5: status button is a popover trigger; its content holds uninstall, killswitch and max workers", () => {
   const closed = html(<DaemonStatusButton ctx={ctx} controls={base} />);
   expect(closed).toContain('aria-haspopup="dialog"');
+  expect(closed).toContain('aria-expanded="false"');
   expect(text(closed)).toContain("Daemon running 2 workers");
-  expect(closed).not.toContain('role="dialog"');
-  const open = html(<DaemonStatusButton ctx={ctx} controls={base} defaultOpen />);
-  expect(open).toContain('role="dialog"');
-  expect(text(open)).toMatch(/Uninstall daemon.*Killswitch.*Turn on.*Max workers 2.*Change it in \.factory\/efk\.yaml/);
+  // Radix portals the content, so the static render shows the open trigger only; the content is ControlsView.
+  expect(html(<DaemonStatusButton ctx={ctx} controls={base} defaultOpen />)).toContain('aria-expanded="true"');
+  expect(text(html(<ControlsView ctx={ctx} controls={base} />))).toMatch(/Uninstall daemon.*Killswitch.*Turn on.*Max workers 2.*Change it in \.factory\/efk\.yaml/);
+});
+
+test("AC-7: no dialog nodes inside the popover content; dialogs render from the owner", () => {
+  expect(html(<ControlsView ctx={ctx} controls={base} />)).not.toContain("<dialog");
+  expect(html(<ControlDialogs ctx={ctx} open={null} onClose={() => {}} />)).toBe("");
+  expect(html(<ControlDialogs ctx={ctx} open="uninstall" onClose={() => {}} />)).toContain("<dialog");
+  const src = readFileSync(new URL("./screens/FactoryControls.tsx", import.meta.url), "utf8");
+  expect(src).not.toContain('addEventListener("keydown"');
+  expect(src).not.toContain('role="dialog"');
 });
