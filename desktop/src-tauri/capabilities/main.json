@@ -4,6 +4,7 @@
   "description": "Main window capability",
   "windows": ["main"],
   "permissions": [
-    "core:default", "core:window:allow-start-dragging"
+    "core:default", "core:window:allow-start-dragging",
+    "core:window:allow-show", "core:window:allow-set-focus", "notification:default"
   ]
 }
