@@ -5,7 +5,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { factoriesQueryOptions, isUsable, listOverviewOptions } from "./factories";
 import { FailureStreak } from "./overview";
 import { inTauri } from "./runtime";
-import { buildSnapshot, notifierFor, type Notifier, type NotifyDeps } from "./notifier";
+import { useNotifyEnabled } from "./notifySetting";
+import { buildSnapshot, notifierFor, pushIfEnabled, type Notifier, type NotifyDeps } from "./notifier";
 
 function tauriDeps(): NotifyDeps {
   return {
@@ -27,6 +28,7 @@ function tauriDeps(): NotifyDeps {
 /** Sends an OS notification for each task state change. Desktop app only; inert in a browser preview. */
 export function useNotifier(): void {
   const tauri = inTauri();
+  const [enabled] = useNotifyEnabled();
   const notifier = useRef<Notifier | null>(null);
   const streaks = useRef(new Map<string, FailureStreak>());
   if (tauri && !notifier.current) notifier.current = notifierFor(tauri, tauriDeps);
@@ -50,7 +52,7 @@ export function useNotifier(): void {
 
   const stamp = results.map((q) => q.dataUpdatedAt).join(",");
   useEffect(() => {
-    void notifier.current?.push(buildSnapshot(usable, results)).catch(() => undefined);
+    if (notifier.current) void pushIfEnabled(notifier.current, enabled, buildSnapshot(usable, results)).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stamp]);
+  }, [stamp, enabled]);
 }

@@ -79,3 +79,9 @@ export function buildSnapshot(rows: FactoryRow[], results: { data?: Overview }[]
   });
   return snap;
 }
+
+/** Setting gate: off clears the stored snapshot and never reaches push (no permission prompt, no send). */
+export async function pushIfEnabled(n: Notifier, enabled: boolean, next: Snapshot): Promise<void> {
+  if (!enabled) return n.reset();
+  await n.push(next);
+}
