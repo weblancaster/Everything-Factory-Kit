@@ -131,7 +131,7 @@ test("plan sheet: titled 'Plan <id>', Loading plan, read-only, argv plan show <b
   );
   expect(text(out)).toContain("Plan billing");
   expect(text(out)).toContain("Loading plan");
-  expect(text(out)).toContain("Close");
+  expect(out).toContain(`aria-label="Close"`); // header X (SlideOver); no text Close since #460
   expect(out).not.toMatch(/Approve|Revise/);
   expect(planShowArgv(planIdOf("plan:billing"))).toEqual(["plan", "show", "billing"]);
 });
