@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { askArgv, REQUEST_TITLE_RUNES, requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "./request";
+import { askArgv, AUTONOMOUS_CEILING, askAutonomousArgv, previewAutonomous, REQUEST_TITLE_RUNES, requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "./request";
 
 test("askArgv: stdin only, optional id", () => {
   expect(askArgv()).toEqual(["ask", "--file", "-"]);
@@ -102,4 +102,14 @@ test("autonomy: probe visibility, preview then confirm argv (never --via)", asyn
     ["ask", "--autonomous", "--file", "-", "--id", "hello", "--up-to", "irreversible", "--confirm", "ab12cd34"],
   ]);
   for (const a of calls) expect(a).not.toContain("--via");
+});
+
+test("desktop autonomous requests always pass --up-to reversible", async () => {
+  expect(AUTONOMOUS_CEILING).toBe("reversible");
+  const calls: string[][] = [];
+  const call = async (_c: string, args?: Record<string, unknown>) => { calls.push(args!.argv as string[]); return { what: "w", token: "t", plan_id: "p" }; };
+  await previewAutonomous(call, "f1", "x", "", AUTONOMOUS_CEILING);
+  expect(calls[0]).toContain("--up-to");
+  expect(calls[0][calls[0].indexOf("--up-to") + 1]).toBe("reversible");
+  expect(askAutonomousArgv("", AUTONOMOUS_CEILING)).toEqual(["ask", "--autonomous", "--file", "-", "--up-to", "reversible"]);
 });

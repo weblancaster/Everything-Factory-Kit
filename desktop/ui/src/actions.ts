@@ -7,7 +7,7 @@ export type PendingRow = { id: string; what: string; token?: string; task_id?: s
 export type ConfigChange = { path: string; from: unknown; to: unknown };
 export type PlanTask = { id: string; role?: string; description?: string; depends_on?: string[] };
 export type PlanReview = { verdict?: string; blocker_count?: number; note_count?: number; reviewer_model?: string };
-export type PlanFinding = { id: string; text: string; line?: number; severity?: string };
+export type PlanFinding = { id: string; text: string; line?: number; severity?: string; recommendation?: string };
 export type PlanShow = {
   title?: string;
   plan: { id: string; tasks: PlanTask[]; tier?: string; context?: string };
