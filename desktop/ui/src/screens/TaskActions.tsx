@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ds/Badge";
+import { SlideOver } from "@/components/shell/SlideOver";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
-  createReleaseFlow, createRunner, fmtStarted, normalizeError, runUsageText, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
+  createReleaseFlow, createRunner, fmtStarted, normalizeError, planIdOf, planShowArgv, runUsageText, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
   type ActionError, type ItemRef, type PlanShow, type TaskLog, type TaskShow,
 } from "@/actions";
 import { AutoApprove } from "./AutoApprove";
 import { recentStatus } from "./Overview";
 import type { DrawerSnapshot } from "./overviewLayout";
-import { CancelTask, ErrorLine, ItemActions, Modal, PlanDetails, QuickAction, ReleaseTask, useStore, type ActionsCtx } from "./NeedsYouActions";
+import { CancelTask, ErrorLine, ItemActions, PlanDetails, QuickAction, ReleaseTask, hasItemActions, useStore, type ActionsCtx } from "./NeedsYouActions";
 
 /** Only the actions the CLI accepts in this task state (see `taskActionsFor`). */
 export function TaskActions({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: string; status: string }) {
@@ -67,7 +68,7 @@ export function TaskDetailView({ taskId, show, log, onSelectRun, selectedRun }: 
   const t = show.data;
   const st = recentStatus(t.status);
   return (
-    <div className="flex max-h-[70vh] flex-col gap-4 overflow-auto">
+    <div className="flex flex-col gap-4">
       <p className="m-0 text-label text-ink-2">{`${taskId} · ${st.label} · attempt ${t.attempt}`}</p>
       {t.last_error && <p className="m-0 text-label text-bad-ink">{`Last error: ${t.last_error}`}</p>}
       <section aria-label="Runs" className="flex flex-col gap-2">
@@ -116,7 +117,7 @@ export function TaskDetailView({ taskId, show, log, onSelectRun, selectedRun }: 
 export const toLoad = <T,>(q: { isPending: boolean; error: unknown; data?: T }): Load<T> =>
   q.error ? { status: "error", error: normalizeError(q.error) } : q.data !== undefined ? { status: "ready", data: q.data } : { status: "loading" };
 
-/** Drawer: a modal panel over the board; opening it runs `task show` / `task log` (read-only). */
+/** Compact title/PR summary shown above the task details when the caller has a board snapshot. */
 export function SnapshotSummary({ snap }: { snap: DrawerSnapshot }) {
   return (
     <div data-drawer-snapshot className="flex flex-col gap-0.5">
@@ -126,6 +127,11 @@ export function SnapshotSummary({ snap }: { snap: DrawerSnapshot }) {
   );
 }
 
+/**
+ * Rule: details (read: task, plan, item, routine, config diff) open in the right-edge SlideOver, with
+ * one panel scroll area (code/log <pre> blocks are the only inner scrollers) and state actions in the
+ * sticky footer. A quick decision (approve, cancel, revise, confirm) uses the centered Modal instead.
+ */
 export function TaskDrawer({ ctx, taskId, status, onClose, snapshot }: { ctx: ActionsCtx; taskId: string; status: string; onClose: () => void; snapshot?: DrawerSnapshot }) {
   const [run, setRun] = useState<string | undefined>();
   const show = useQuery({ queryKey: ["task-show", ctx.factory, taskId, status], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskShowArgv(taskId) }) as Promise<TaskShow> });
@@ -137,16 +143,14 @@ export function TaskDrawer({ ctx, taskId, status, onClose, snapshot }: { ctx: Ac
     enabled: hasRuns,
     queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskLogArgv(taskId, runId) }) as Promise<TaskLog>,
   });
+  const liveStatus = show.data?.status ?? status;
+  const hasActions = taskActionsFor(liveStatus).length > 0;
   return (
-    <Modal title={`Task ${taskId}`} onClose={onClose} sheet={!!snapshot}>
+    <SlideOver title={`Task ${taskId}`} onClose={onClose} footer={hasActions ? <div className="flex flex-wrap items-center justify-end gap-2"><TaskActions ctx={ctx} taskId={taskId} status={liveStatus} /></div> : undefined}>
       {snapshot && <SnapshotSummary snap={snapshot} />}
       <TaskDetailView taskId={taskId} show={toLoad(show)} log={toLoad(log)} selectedRun={runId} onSelectRun={setRun} />
       {show.data && <AutoApprove ctx={ctx} taskId={taskId} current={show.data.auto_approve} onChanged={() => show.refetch()} />}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <TaskActions ctx={ctx} taskId={taskId} status={show.data?.status ?? status} />
-        <Button size="sm" onClick={onClose}>Close</Button>
-      </div>
-    </Modal>
+    </SlideOver>
   );
 }
 
@@ -162,8 +166,8 @@ export function TaskRowControls({ ctx, taskId, status }: { ctx: ActionsCtx; task
   );
 }
 
-/** `plan:<id>` and bare plan ids both resolve to the plan id `plan show` takes. */
-export const planIdOf = (id: string) => (id.startsWith("plan:") ? id.slice(5) : id);
+/** `plan:<id>`, `plan-blocked:<id>` and bare plan ids all resolve to the plan id `plan show` takes. */
+export { planIdOf };
 
 /** Plan body for a `plan show` result: loading, error, or the plan details. */
 export function PlanDrawerBody({ show }: { show: { isPending: boolean; error: unknown; data?: PlanShow } }) {
@@ -179,15 +183,11 @@ export function PlanDrawerBody({ show }: { show: { isPending: boolean; error: un
 /** Read-only plan sheet (`plan show`), with the item's actions when it is waiting on the human. */
 function PlanDrawer({ ctx, item, onClose, withActions }: { ctx: ActionsCtx; item: ItemRef; onClose: () => void; withActions?: boolean }) {
   const pid = planIdOf(item.id);
-  const show = useQuery({ queryKey: ["plan-show", ctx.factory, pid], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: ["plan", "show", pid] }) as Promise<PlanShow> });
+  const show = useQuery({ queryKey: ["plan-show", ctx.factory, pid], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: planShowArgv(pid) }) as Promise<PlanShow> });
   return (
-    <Modal title={`Plan ${pid}`} onClose={onClose} sheet>
+    <SlideOver title={`Plan ${pid}`} onClose={onClose} footer={withActions && hasItemActions(item) ? <div className="flex flex-wrap items-center justify-end gap-2"><ItemActions ctx={ctx} item={item} /></div> : undefined}>
       <PlanDrawerBody show={show} />
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {withActions && <ItemActions ctx={ctx} item={item} />}
-        <Button size="sm" onClick={onClose}>Close</Button>
-      </div>
-    </Modal>
+    </SlideOver>
   );
 }
 
@@ -199,13 +199,9 @@ export function ItemSheetBody({ item }: { item: ItemRef }) {
 /** Non-task, non-plan item (effect, config, killswitch, improve): what it is plus its actions. */
 function ItemSheet({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef & { since?: string | null }; onClose: () => void }) {
   return (
-    <Modal title={item.title || item.id} onClose={onClose} sheet>
+    <SlideOver title={item.title || item.id} onClose={onClose} footer={hasItemActions(item) ? <div className="flex flex-wrap items-center justify-end gap-2"><ItemActions ctx={ctx} item={item} /></div> : undefined}>
       <ItemSheetBody item={item} />
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <ItemActions ctx={ctx} item={item} />
-        <Button size="sm" onClick={onClose}>Close</Button>
-      </div>
-    </Modal>
+    </SlideOver>
   );
 }
 

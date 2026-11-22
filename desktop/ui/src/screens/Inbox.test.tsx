@@ -447,6 +447,18 @@ test("release row: busy disables its buttons; a row action error shows code and 
   expect(row.match(/disabled/g)?.length).toBeGreaterThanOrEqual(2);
   expect(out).toContain("CHECKS_PENDING. Wait for checks.");
 });
+test("plan-blocked drawer asks `plan show <bare id>`, never the prefixed id (AC5)", async () => {
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { ItemDrawer } = await import("./TaskActions");
+  const calls: unknown[] = [];
+  const ctx = { call: (async (_c: string, a: { argv: string[] }) => { calls.push(a.argv); return {}; }) as never, factory: "f", onDone: () => {} };
+  const qc = new QueryClient();
+  const out = html(<QueryClientProvider client={qc}><ItemDrawer ctx={ctx} item={{ id: "plan-blocked:billing", kind: "plan-blocked", title: "Billing", status: "draft" }} onClose={() => {}} /></QueryClientProvider>);
+  expect(out).toContain("Plan billing");
+  const { planShowArgv, planIdOf } = await import("@/actions");
+  expect(planShowArgv(planIdOf("plan-blocked:billing"))).toEqual(["plan", "show", "billing"]);
+});
+
 test("plan-blocked pane shows the reviewer's notes and, when revising, the revision line", () => {
   const show = { title: "Plan x", plan: { id: "x", tasks: [] }, review: { verdict: "BLOCK", blocker_count: 1, note_count: 0 }, blockers: [{ id: "B1", text: "no rollback", line: 4 }] };
   const b: Binding = { status: "ready", token: "t", details: { kind: "plan", show } };

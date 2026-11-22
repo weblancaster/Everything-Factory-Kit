@@ -50,4 +50,5 @@ test("ItemDrawer routes by kind; planIdOf strips the plan: prefix", async () => 
   const { planIdOf } = await import("./TaskActions");
   expect(planIdOf("plan:p1")).toBe("p1");
   expect(planIdOf("p1")).toBe("p1");
+  expect(planIdOf("plan-blocked:billing")).toBe("billing");
 });

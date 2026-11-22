@@ -65,6 +65,8 @@ const strip = (id: string, prefix: string) => (id.startsWith(prefix) ? id.slice(
 export const planIdOf = (id: string) => strip(strip(id, "plan-blocked:"), "plan:");
 /** Task id of a `release:<task>` decision id (other ids unchanged). */
 export const releaseTaskIdOf = (id: string) => strip(id, "release:");
+/** argv for `plan show <id>` (id already stripped). */
+export const planShowArgv = (pid: string) => ["plan", "show", pid];
 const planId = planIdOf;
 
 export function normalizeError(err: unknown): ActionError {
