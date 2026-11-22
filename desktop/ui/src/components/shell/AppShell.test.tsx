@@ -55,3 +55,8 @@ test("mac title bar: empty drag strips in sidebar and main, hidden unless data-p
   expect(out.match(/<aside[^>]*>([\s\S]*?)<p/)![1]).toContain("data-tauri-drag-region");
   expect(out.match(/<main[^>]*>(<div[^>]*>)/)![1]).toMatch(/data-tauri-drag-region[^>]*sticky -top-6[^>]*bg-canvas/);
 });
+
+test("notifications toggle renders in the server render with its label", () => {
+  const out = html(<AppShell {...base}><p /></AppShell>);
+  expect(out).toContain("Notifications: On. Click to change.");
+});

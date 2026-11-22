@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { Activity, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Power, Server, Settings, Workflow } from "lucide-react";
+import { Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Power, Server, Settings, Workflow } from "lucide-react";
 import { IconButton } from "@/components/ds/IconButton";
 import { useThemePreference, THEME_LABEL, type ThemePreference } from "@/theme";
+import { useNotifyEnabled } from "@/notifySetting";
 import { Badge } from "@/components/ds/Badge";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +41,15 @@ export function ThemeToggle({ preference, onCycle }: { preference: ThemePreferen
   );
 }
 
+export function NotificationsToggle({ enabled, onToggle }: { enabled: boolean; onToggle: () => void }) {
+  return (
+    <div className="flex items-center gap-2 text-label">
+      <Bell aria-hidden="true" className="stroke-icon size-4 shrink-0" />Notifications
+      <span className="ml-auto"><IconButton size="sm" variant="ghost" label={`Notifications: ${enabled ? "On" : "Off"}. Click to change.`} icon={enabled ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />} onClick={onToggle} /></span>
+    </div>
+  );
+}
+
 export function AppShell({ factories, current, views, view, controls, children }: {
   factories: ShellFactory[];
   current: string;
@@ -49,6 +59,7 @@ export function AppShell({ factories, current, views, view, controls, children }
   children: ReactNode;
 }) {
   const [preference, cycle] = useThemePreference();
+  const [notify, setNotify] = useNotifyEnabled();
   return (
     <div className="relative flex h-screen overflow-hidden bg-canvas text-ink">
       <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-panel p-4">
@@ -90,6 +101,7 @@ export function AppShell({ factories, current, views, view, controls, children }
               <span className="ml-auto">{controls.autonomy === "Off" ? <Badge>Off</Badge> : <Badge tone="accent">{controls.autonomy}</Badge>}</span>
             </div>
           )}
+          <NotificationsToggle enabled={notify} onToggle={() => setNotify(!notify)} />
           <ThemeToggle preference={preference} onCycle={cycle} />
         </section>
       </aside>
