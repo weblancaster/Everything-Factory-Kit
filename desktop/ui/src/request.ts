@@ -28,8 +28,11 @@ export const autonomyVisible = (p: AutonomyProbe | null | undefined): boolean =>
   return !(all && (p.kinds_forced_false ?? []).length === 0);
 };
 
-export const autonomousNote = (ceiling: Ceiling): string =>
-  `It will run without approvals up to ${ceiling} effects: the plan review approves the plan and agents self-approve its effects.`;
+/** The desktop app always sends autonomous requests at this ceiling; there is no picker. */
+export const AUTONOMOUS_CEILING: Ceiling = "reversible";
+
+export const autonomousNote = (): string =>
+  `It will run without approvals up to ${AUTONOMOUS_CEILING} effects: the plan review approves the plan and agents self-approve its effects.`;
 
 export const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 
