@@ -5,7 +5,7 @@ import { SlideOver } from "@/components/shell/SlideOver";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
-  createReleaseFlow, createRunner, fmtStarted, normalizeError, runUsageText, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
+  createReleaseFlow, createRunner, fmtStarted, normalizeError, planIdOf, planShowArgv, runUsageText, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
   type ActionError, type ItemRef, type PlanShow, type TaskLog, type TaskShow,
 } from "@/actions";
 import { AutoApprove } from "./AutoApprove";
@@ -182,8 +182,8 @@ export function TaskRowControls({ ctx, taskId, status }: { ctx: ActionsCtx; task
   );
 }
 
-/** `plan:<id>` and bare plan ids both resolve to the plan id `plan show` takes. */
-export const planIdOf = (id: string) => (id.startsWith("plan:") ? id.slice(5) : id);
+/** `plan:<id>`, `plan-blocked:<id>` and bare plan ids all resolve to the plan id `plan show` takes. */
+export { planIdOf };
 
 /** Plan body for a `plan show` result: loading, error, or the plan details. */
 export function PlanDrawerBody({ show }: { show: { isPending: boolean; error: unknown; data?: PlanShow } }) {
@@ -199,7 +199,7 @@ export function PlanDrawerBody({ show }: { show: { isPending: boolean; error: un
 /** Read-only plan sheet (`plan show`), with the item's actions when it is waiting on the human. */
 function PlanDrawer({ ctx, item, onClose, withActions }: { ctx: ActionsCtx; item: ItemRef; onClose: () => void; withActions?: boolean }) {
   const pid = planIdOf(item.id);
-  const show = useQuery({ queryKey: ["plan-show", ctx.factory, pid], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: ["plan", "show", pid] }) as Promise<PlanShow> });
+  const show = useQuery({ queryKey: ["plan-show", ctx.factory, pid], queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: planShowArgv(pid) }) as Promise<PlanShow> });
   return (
     <SlideOver title={`Plan ${pid}`} onClose={onClose} footer={withActions && hasItemActions(item) ? <div className="flex flex-wrap items-center justify-end gap-2"><ItemActions ctx={ctx} item={item} /></div> : undefined}>
       <PlanDrawerBody show={show} />

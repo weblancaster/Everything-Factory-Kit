@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowLeft, FileText } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
@@ -6,8 +6,8 @@ import { EmptyState } from "@/components/ds/EmptyState";
 import { ListRow } from "@/components/ds/ListRow";
 import { Panel } from "@/components/ds/Panel";
 import { StatusIcon } from "@/components/ds/StatusIcon";
-import { STAGE_IDS, type Overview, type OverviewError, type StageId } from "@/overview";
-import { TaskRowControls } from "./TaskActions";
+import { STAGE_IDS, type Overview, type OverviewItem, type OverviewError, type StageId } from "@/overview";
+import { ItemDrawer, TaskRowControls } from "./TaskActions";
 import type { ActionsCtx } from "./NeedsYouActions";
 import { STAGE_META, ago, fmtCount } from "./Overview";
 import { itemStatus } from "@/time";
@@ -56,6 +56,7 @@ export function toggleStage(current: StageId[], id: StageId): StageId[] {
 
 function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][number]; data: Overview; actions?: ActionsCtx }) {
   const meta = STAGE_META[bucket.id];
+  const [open, setOpen] = useState<OverviewItem | null>(null);
   return (
     <Panel title={meta.label} subtitle={`${meta.sub} · ${fmtCount(bucket.count)} items`}>
       {bucket.count === 0 ? (
@@ -67,9 +68,13 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
               const st = itemStatus(bucket.id, it);
               const kind = it.kind === "task" ? it.id : it.kind;
               const when = ago(it.since, data.generated_at);
+              const openable = !!actions && bucket.id === "planning" && it.kind === "plan";
+              const label = it.title || it.id;
               return (
                 <ListRow
                   key={it.id}
+                  onClick={openable ? () => setOpen(it) : undefined}
+                  ariaLabel={openable ? `Open plan ${label}` : undefined}
                   title={it.title || it.id}
                   subtitle={when ? `${kind} · ${when}` : kind}
                   media={<FileText aria-hidden="true" className="stroke-icon size-4" />}
@@ -87,6 +92,7 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
               );
             })}
           </ul>
+          {actions && open && <ItemDrawer ctx={actions} item={open} onClose={() => setOpen(null)} />}
           {bucket.count > bucket.items.length && <p className="m-0 text-caption text-ink-2">{`Showing ${bucket.items.length} of ${fmtCount(bucket.count)}`}</p>}
         </>
       )}
