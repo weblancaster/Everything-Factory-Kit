@@ -12,7 +12,7 @@ import { normalizeError, runAction, type ActionError } from "@/actions";
 import {
   PRESETS, RUN_LABEL, STATUS_PILL, TIERS, emptyForm, emptyTask, fmtRelative, fmtWhen, formFromShow, loadRoutines, lockScroll, machineZone,
   presetCron, producerRoles, routineAddArgv, routineEditArgv, routineFormToFile, routinePauseArgv, routinePreviewArgv, routineShowArgv,
-  sendRoutineFile, toFieldError, zoneLongName, type ConfigRoles, type FieldError, type Preset, type RoutineForm, type RoutinePreview, type RoutineRow, type RoutineShow,
+  onlyNonEmpty, sendRoutineFile, toFieldError, zoneLongName, type ConfigRoles, type FieldError, type Preset, type RoutineForm, type RoutinePreview, type RoutineRow, type RoutineShow,
 } from "@/routines";
 import { EFK_UPDATE_COPY } from "@/efkUpdate";
 import { Input } from "@/components/ui/input";
@@ -233,7 +233,7 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
         </Field>
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
           <legend className="mb-1 text-label font-medium text-ink">Schedule</legend>
-          <ToggleGroup type="single" aria-label="Schedule presets" value={preset} onValueChange={(v) => { if (v) apply(v as Preset); }}>
+          <ToggleGroup type="single" aria-label="Schedule presets" value={preset} onValueChange={onlyNonEmpty((v) => apply(v as Preset))}>
             {PRESETS.map((p) => <ToggleGroupItem key={p.id} value={p.id} className="font-medium">{p.label}</ToggleGroupItem>)}
           </ToggleGroup>
           {preset === "custom" ? (
@@ -269,7 +269,7 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
         </fieldset>
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
           <legend className="mb-1 text-label font-medium text-ink">Merge rule</legend>
-          <ToggleGroup type="single" aria-label="Merge rule" value={form.tier} onValueChange={(v) => { if (v) set({ tier: v as typeof form.tier }); }} className="inline-flex gap-1 self-start rounded-pill bg-panel p-1">
+          <ToggleGroup type="single" aria-label="Merge rule" value={form.tier} onValueChange={onlyNonEmpty((v) => set({ tier: v as typeof form.tier }))} className="inline-flex gap-1 self-start rounded-pill bg-panel p-1">
             {TIERS.map((t) => <ToggleGroupItem key={t} value={t} className="border-0 bg-transparent px-4 font-medium text-ink-2 hover:bg-transparent hover:text-ink data-[state=on]:bg-card data-[state=on]:text-ink data-[state=on]:shadow-1">{t}</ToggleGroupItem>)}
           </ToggleGroup>
         </fieldset>

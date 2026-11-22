@@ -1,8 +1,8 @@
-// Drift guard T1-T10 (plan: "Drift guard, revised for Tailwind").
+// Drift guard T1-T12 (plan: "Drift guard, revised for Tailwind").
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-export type Rule = "T1" | "T2" | "T3" | "T4" | "T5" | "T6" | "T7" | "T8" | "T9" | "T10";
+export type Rule = "T1" | "T2" | "T3" | "T4" | "T5" | "T6" | "T7" | "T8" | "T9" | "T10" | "T11" | "T12";
 export type Violation = { rule: Rule; file: string; match: string };
 
 // Files not scanned: tests, the token sources, and this test tooling.
@@ -30,13 +30,15 @@ function arbitraryLiteral(tok: string): boolean {
   return /#|\d(px|rem|em|ms|s|%)|(^|[^\w-])-?\d*\.?\d+($|[^\w-])/.test(v);
 }
 
-export function scanFile(file: string, src: string): Violation[] {
+export function scanFile(file: string, src: string, opts?: { reducedMotionOk?: boolean }): Violation[] {
   const v: Violation[] = [];
   const add = (rule: Rule, match: string) => v.push({ rule, file, match });
   const stock = file.startsWith("components/ui/");
   const ds = file.startsWith("components/ds/") || !file.startsWith("components/");
 
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
   if (!stock) {
+    for (const m of code.matchAll(/<(input|select|textarea|table)\b|\brole\s*=\s*["'](tab|radio|tablist|radiogroup)["']/g)) add("T11", m[0]);
     const toks = classTokens(src);
     for (const t of toks) {
       if (arbitraryLiteral(t)) add("T1", t);
@@ -59,6 +61,11 @@ export function scanFile(file: string, src: string): Violation[] {
     }
     if (/@keyframes[^{]*\{[\s\S]*?\b(width|height|top|left|margin|padding|gap)\s*:/.test(src)) add("T4", "@keyframes layout");
   }
+  // T12 and T5 (animate-in/out) apply to every scanned file, stock included.
+  for (const t of classTokens(code)) {
+    if (/(^|:)(bg|text|border|ring|fill|stroke|outline)-(white|black|(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d+)(\/\d+)?$/.test(t)) add("T12", t);
+    if (stock && /(^|:)animate-(in|out)$/.test(t) && !(opts?.reducedMotionOk)) add("T5", t);
+  }
   // T3 applies to every scanned file, stock included.
   const lit = src.match(/#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?|oklch)\(/);
   if (lit && !stock) add("T3", lit[0]);
@@ -75,11 +82,18 @@ function walk(dir: string): string[] {
   });
 }
 
+// animate-in/out in components/ui/ is allowed only while styles.css disables it under reduced motion.
+export function reducedMotionGuard(css: string): boolean {
+  return [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g)].some((m) =>
+    ["popover-content", "tabs-content"].every((slot) => new RegExp(`\\[data-slot="${slot}"\\][^{]*\\{[^}]*animation:\\s*none`).test(m[1])));
+}
+
 export function scanTree(root: string): Violation[] {
+  const ok = reducedMotionGuard(readFileSync(join(root, "styles.css"), "utf8"));
   return walk(root)
     .map((p) => relative(root, p))
     .filter((r) => /\.(css|ts|tsx)$/.test(r) && !EXCLUDE.some((e) => e.test(r)))
-    .flatMap((r) => scanFile(r, readFileSync(join(root, r), "utf8")));
+    .flatMap((r) => scanFile(r, readFileSync(join(root, r), "utf8"), { reducedMotionOk: ok }));
 }
 
 export function checkCoreRedefinition(theme: Map<string, string>, core: Map<string, string>): Violation[] {

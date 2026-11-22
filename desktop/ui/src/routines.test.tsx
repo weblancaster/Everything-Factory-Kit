@@ -7,7 +7,7 @@ import { FULL } from "./screens/overview.fixtures";
 import { parseRoute, resolveRoute, routinesHash, switchHash } from "./routes";
 import { approveArgv } from "./actions";
 import {
-  emptyForm, fmtWhen, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
+  emptyForm, fmtWhen, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
   type RoutineRow,
 } from "./routines";
 
@@ -164,4 +164,13 @@ test("approval argv for routines and the zone helpers", () => {
   expect(fmtWhen(NEXT, ZONE)).toBe("Mon 23 Nov, 09:00");
   expect(fmtWhen(NEXT, "Asia/Tokyo")).toBe("Tue 24 Nov, 02:00");
   expect(zoneLongName(ZONE, new Date(NEXT * 1000))).toBe("Pacific Standard Time");
+});
+
+test("AC-8: toggle groups ignore the empty value so a pressed item cannot be cleared", () => {
+  let tier = "AUTO";
+  const change = onlyNonEmpty((v) => { tier = v; });
+  change("");
+  expect(tier).toBe("AUTO");
+  change("HUMAN");
+  expect(tier).toBe("HUMAN");
 });

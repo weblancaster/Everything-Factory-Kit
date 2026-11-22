@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { coreTokens, read, themeTokens, UI_SRC } from "./css";
-import { checkCompiledCss, checkCoreRedefinition, scanFile, scanTree, type Rule } from "./drift";
+import { checkCompiledCss, checkCoreRedefinition, reducedMotionGuard, scanFile, scanTree, type Rule } from "./drift";
 import { compileCss } from "./compile";
 
 // Each fixture must trip exactly its rule.
@@ -13,6 +13,8 @@ const FIXTURES: Record<Exclude<Rule, "T8" | "T9">, { path: string; src: string }
   T5: { path: "components/ds/X.tsx", src: `<span className="animate-spin" />` },
   T6: { path: "components/ds/X.tsx", src: `<div className="backdrop-blur-md" />` },
   T7: { path: "components/ds/X.tsx", src: `<p className="text-accent" />` },
+  T11: { path: "components/ds/X.tsx", src: `<input />` },
+  T12: { path: "components/ds/X.tsx", src: `<div className="bg-black/50" />` },
   T10: { path: "components/ds/X.tsx", src: `<h1 className="text-3xl rounded-2xl" />` },
 };
 
@@ -44,6 +46,26 @@ test("stock shadcn (components/ui) is exempt from T1-T7, T10 but not T3 colour l
   expect(scanFile("components/ui/button.tsx", `<b className="transition-all text-[3px]" />`)).toEqual([]);
 });
 
+test("T11 fails for native controls and hand-rolled roles, ignores comments", () => {
+  for (const src of [`<input />`, `<select>`, `<textarea />`, `<table>`, `<div role="tab" />`, `<div role="radio" />`, `<button\n  role="tab">`])
+    expect(scanFile("components/ds/X.tsx", src).map((v) => v.rule)).toContain("T11");
+  expect(scanFile("components/ds/X.tsx", `// <select>\n/* <table> */\n<div />`)).toEqual([]);
+  expect(scanFile("components/ui/input.tsx", `<input />`)).toEqual([]);
+});
+
+test("T12 fails on palette classes, including in components/ui", () => {
+  expect(scanFile("components/ui/x.tsx", `<div className="bg-black/50" />`).map((v) => v.rule)).toEqual(["T12"]);
+  expect(scanFile("components/ds/X.tsx", `<p className="text-red-500 hover:bg-white" />`).map((v) => v.rule)).toEqual(["T12", "T12"]);
+});
+
+test("T5 in components/ui: animate-in/out needs the reduced-motion block", () => {
+  const src = `<div className="data-[state=open]:animate-in" />`;
+  expect(scanFile("components/ui/p.tsx", src).map((v) => v.rule)).toEqual(["T5"]);
+  expect(scanFile("components/ui/p.tsx", src, { reducedMotionOk: true })).toEqual([]);
+  expect(reducedMotionGuard(read(join(UI_SRC, "styles.css")))).toBe(true);
+  expect(reducedMotionGuard("")).toBe(false);
+});
+
 test("T8 fails when theme redeclares a core name", () => {
   const theme = new Map(themeTokens()).set("amber", "#000");
   expect(checkCoreRedefinition(theme, coreTokens()).map((v) => v.rule)).toEqual(["T8"]);
@@ -54,7 +76,7 @@ test("T9 fails on compiled CSS that contains a default palette", () => {
   expect(checkCompiledCss(":root{--color-red-500:oklch(1 0 0)}").map((v) => v.rule)).toEqual(["T9"]);
 });
 
-test("clean tree passes T1-T10", async () => {
+test("clean tree passes T1-T12", async () => {
   expect(scanTree(UI_SRC)).toEqual([]);
   expect(checkCoreRedefinition(themeTokens(), coreTokens())).toEqual([]);
   const css = await compileCss(["bg-red-500", "text-slate-700", "bg-canvas"]);
@@ -63,10 +85,10 @@ test("clean tree passes T1-T10", async () => {
   expect(checkCompiledCss(css)).toEqual([]);
 });
 
-// S-AC1: stock shadcn Button + Dialog (added unedited via `bunx shadcn@latest add button dialog`)
+// S-AC1: stock shadcn Button (added unedited via `bunx shadcn@latest add button`)
 // resolve to EFK token values when compiled with our theme.
-test("S-AC1 stock shadcn button + dialog resolve to EFK tokens", async () => {
-  const sources = ["components/ui/button.tsx", "components/ui/dialog.tsx"].map((p) => read(join(UI_SRC, p)));
+test("S-AC1 stock shadcn button + popover resolve to EFK tokens", async () => {
+  const sources = ["components/ui/button.tsx", "components/ui/popover.tsx"].map((p) => read(join(UI_SRC, p)));
   const candidates = [...new Set(sources.join("\n").split(/[\s"'`{}()]+/).filter(Boolean))];
   const css = await compileCss(candidates);
   const theme = new Map([...coreTokens(), ...themeTokens()]);
@@ -87,8 +109,7 @@ test("S-AC1 stock shadcn button + dialog resolve to EFK tokens", async () => {
   expect(decl("bg-ink", "background-color")).toBe("#17181a");
   expect(decl("text-card", "color")).toBe("#ffffff");
   expect(decl("rounded-pill", "border-radius")).toBeTruthy();
-  // Dialog content: rounded-lg bg-background shadow-lg is stock; we check radius/background
+  // Popover content: stock rounded-lg resolves to the EFK radius
   expect(decl("rounded-lg", "border-radius")).toBe("24px");
-  expect(decl("bg-background", "background-color")).toBe("#e4e2de");
   expect(decl("bg-bad-ink", "background-color")).toBe("#a8221b");
 });
