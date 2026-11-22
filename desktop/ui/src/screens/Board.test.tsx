@@ -150,3 +150,11 @@ test("planning bucket lists a planner task by its readable request title (not em
   expect(t).toContain("Waiting for planner");
   expect(t).not.toContain("Nothing in this stage");
 });
+
+test("a plan being revised renders in Planning with a Revising badge", () => {
+  const item = { id: "x", kind: "plan", title: "Plan X", status: "revising", since: null };
+  const d: Overview = { ...FULL, stages: FULL.stages.map((s) => (s.id === "planning" ? { ...s, count: 1, task_count: 0, items: [item] } : s)) };
+  const t = text(html(<BoardView data={d} stages={["planning"]} onBack={() => {}} />));
+  expect(t).toContain("Plan X");
+  expect(t).toContain("Revising");
+});

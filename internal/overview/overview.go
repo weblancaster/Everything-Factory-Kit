@@ -638,10 +638,13 @@ func Build(in Input) Overview {
 			if pl := b.Plans[pid]; pl != nil {
 				it.Status = pl.Status
 			}
-			if kind == "plan-blocked" && revising(b, pid) {
-				it.Status = "revising"
-			}
 			at, has = lookup(f.planReviewed, pid)
+			if kind == "plan-blocked" && revising(b, pid) {
+				// A revise planner task is live: nothing for the human to do until the
+				// review runs again, so the plan sits in Planning, not Needs you.
+				st["planning"].add(Item{ID: pid, Kind: "plan", Title: planTitle(pid), Status: "revising"}, at, has, false)
+				continue
+			}
 		case "plan-stuck":
 			pid := strings.TrimPrefix(p.ID, "review-stuck:")
 			it.Title, it.Status, it.ErrorCode, it.TaskID, it.LogLine, it.PlanID = planTitle(pid), p.ErrorCode, p.ErrorCode, p.TaskID, p.LogLine, pid
