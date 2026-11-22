@@ -91,6 +91,7 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 				}
 			}
 		}()
+		d.sweep(ctx, sweepOpts{Gates: true}) // reclaim runs orphaned by a crash, restart or kill
 		for {
 			if err := d.tick(ctx); err != nil {
 				if ctx.Err() != nil { // a signal cancelled the tick mid-flight: that is a shutdown, not a failure
@@ -170,6 +171,30 @@ func (d *daemon) log(step, task string, err error, extra map[string]any) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_ = writeJSON(d.out, m)
+}
+
+// logGlobal writes a daemon-wide record: step, ts and fields, no task_id.
+func (d *daemon) logGlobal(step string, fields map[string]any) {
+	m := map[string]any{"ts": time.Now().UTC().Format(time.RFC3339), "step": step}
+	for k, v := range fields {
+		m[k] = v
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_ = writeJSON(d.out, m)
+}
+
+// sweep reclaims dead-worker claims. A failure is logged and never stops the daemon; cancellation
+// is a shutdown, not an error. Nothing is logged when there is nothing to report.
+func (d *daemon) sweep(ctx context.Context, opts sweepOpts) {
+	killed, expired, err := sweepRunsFn(ctx, filepath.Clean(d.e.dir), opts)
+	switch {
+	case ctx.Err() != nil && err != nil:
+	case err != nil:
+		d.logGlobal("sweep", map[string]any{"error": err.Error()})
+	case len(killed) > 0 || len(expired) > 0:
+		d.logGlobal("sweep", map[string]any{"killed": killed, "expired": expired})
+	}
 }
 
 // maxWorkers is limits.max_workers from the effective config (operational: the file wins without
@@ -265,6 +290,15 @@ func (d *daemon) call(fn VerbFunc, args ...string) (map[string]any, error) {
 }
 
 func (d *daemon) tick(ctx context.Context) error {
+	// Value copy of the in-flight task ids, taken before any store mutation: a claim of ours whose
+	// group died before settlement ran is not an orphan.
+	d.mu.Lock()
+	inflight := make(map[string]bool, len(d.busy))
+	for id := range d.busy {
+		inflight[id] = true
+	}
+	d.mu.Unlock()
+	d.sweep(ctx, sweepOpts{SkipTask: func(id string) bool { return inflight[id] }})
 	b, err := d.e.store().Board(ctx)
 	if err != nil {
 		return err
