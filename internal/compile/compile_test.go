@@ -162,3 +162,12 @@ func TestParsePiModels(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCompileListsWorkflows(t *testing.T) {
+	in := Defaults()
+	in.Workflows = []interview.Workflow{{ID: "a", Name: "N", Trigger: "T", DoneWhen: "D", Steps: []interview.Step{{Do: "x"}}}}
+	b, err := Compile(in, Env{Installed: []string{"sdlc"}, LookPath: fakePath("pi", "hermes"), Root: t.TempDir(), Origin: "https://github.com/a/b"})
+	if err != nil || !strings.Contains(string(b), "# workflow: N (T)") {
+		t.Fatalf("%v %s", err, b)
+	}
+}

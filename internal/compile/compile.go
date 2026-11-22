@@ -249,6 +249,9 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	for _, m := range in.SuccessMetrics {
 		w("# success metric: %s", oneLine(m))
 	}
+	for _, wf := range in.Workflows {
+		w("# workflow: %s (%s)", oneLine(wf.Name), oneLine(wf.Trigger))
+	}
 	w("name: %s", quote(env.Name))
 	w("packs: [%s]", strings.Join(in.Packs, ", "))
 	w("roles:")
