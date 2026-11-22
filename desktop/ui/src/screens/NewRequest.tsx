@@ -31,10 +31,9 @@ export type NewRequestViewProps = {
   onText?: (v: string) => void;
   onPlanId?: (v: string) => void;
   onSend?: () => void;
-  /** Textarea focus state, owned by the stateful composer. */
-  focused?: boolean;
-  onFocus?: () => void;
-  onBlur?: () => void;
+  inputRef?: React.Ref<HTMLTextAreaElement>;
+  /** Clears the success note. */
+  onDismiss?: () => void;
   /** Show "Run autonomously" (false when the applied config already self-approves everything). */
   autonomyOption?: boolean;
   autonomous?: boolean;
@@ -59,7 +58,7 @@ function Note({ tone, title, children }: { tone: "ok" | "warn" | "bad"; title: s
 
 const fmtKB = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
-/** Inline New request composer (pure): sits under the Inbox header; expands on focus or once there is text. */
+/** Inline New request composer (pure): sits under the Inbox header; the controls row slides down once there is text. */
 export function NewRequestView(p: NewRequestViewProps) {
   const { phase } = p;
   const sending = phase.kind === "sending";
@@ -73,20 +72,45 @@ export function NewRequestView(p: NewRequestViewProps) {
   const blocked = p.hasPlanRole === false;
   const canSend = !blocked && !sending && validateRequest(p.text) === null && idErr === null;
   const daemonDown = p.daemon === "stopped" || p.daemon === "not_installed";
-  const expanded = !!p.focused || p.text.length > 0 || phase.kind === "error" || confirming || sending;
+  const reveal = p.text.length > 0 || sending || confirming;
   return (
-    <section aria-label="New request" data-composer="" className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-card p-3">
+    <section aria-label="New request" data-composer="" className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-col gap-1">
+        <label htmlFor="new-request-text" className="text-label font-medium text-ink">New request</label>
+        <textarea id="new-request-text" ref={p.inputRef} data-default-focus="" rows={reveal ? 4 : 1} className={cn(input, "h-auto py-2")} value={p.text} disabled={locked}
+          placeholder="What should the factory build? Include the goal, constraints and how you'll know it works."
+          aria-invalid={textErr ? true : undefined} aria-describedby={textErr ? "new-request-text-error new-request-count" : "new-request-count"}
+          onChange={(e) => p.onText?.(e.target.value)} />
+        {reveal && (
+          <div className="flex items-start justify-between gap-2">
+            {textErr ? <p id="new-request-text-error" role="alert" className="m-0 text-caption text-bad-ink">{textErr}</p> : <span />}
+            <span id="new-request-count" className={cn("shrink-0 text-caption tabular-nums", bytes > MAX_REQUEST_BYTES ? "text-bad-ink" : "text-ink-2")}>{`${fmtKB(bytes)} / 64 KB`}</span>
+          </div>
+        )}
+      </div>
+      {reveal && (
+        <div data-controls="" className="flex min-w-0 animate-in fade-in-0 slide-in-from-top-2 flex-col gap-2 duration-200 motion-reduce:animate-none">
+          <div className="flex min-w-0 flex-wrap items-end gap-3">
+            <div className="flex min-w-40 flex-1 flex-col gap-1">
+              <label htmlFor="new-request-id" className="text-label font-medium text-ink">Plan id <span className="font-normal text-ink-2">(optional)</span></label>
+              <input id="new-request-id" className={cn(input, "h-10 font-mono")} value={p.planId} disabled={locked} placeholder={suggestedId(p.text) || "from the request"}
+                aria-invalid={idErr ? true : undefined} aria-describedby={idErr ? "new-request-id-error" : undefined} onChange={(e) => p.onPlanId?.(e.target.value)} />
+            </div>
+            {p.autonomyOption && (
+              <label className="flex h-10 items-center gap-2 text-label font-medium text-ink" data-autonomy="">
+                <input type="checkbox" checked={!!p.autonomous} disabled={locked} onChange={(e) => p.onAutonomous?.(e.target.checked)} />
+                Run autonomously
+              </label>
+            )}
+            <Button variant="primary" loading={sending} disabled={!canSend && !sending} onClick={p.onSend}>{phase.kind === "error" ? "Try again" : "Send request"}</Button>
+          </div>
+          {idErr && <p id="new-request-id-error" role="alert" className="m-0 text-caption text-bad-ink">{idErr}</p>}
+          <p className="m-0 text-caption text-ink-2">{auto ? autonomousNote() : "The planner writes a draft plan. Nothing is built until you approve it in your Inbox."}</p>
+        </div>
+      )}
       {blocked && (
         <Note tone="warn" title="This factory has no planner role">
           <span>Add a role with <code className="font-mono">stage: PLAN</code> to efk.yaml (efk init adds <code className="font-mono">planner</code>), then run <code className="font-mono">efk apply</code>.</span>
-        </Note>
-      )}
-      {done && (
-        <Note tone="ok" title="Sent">
-          <span>{phase.autonomous
-            ? `The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). It will run without approvals up to ${AUTONOMOUS_CEILING} once its plan review passes; a blocked review still waits for you.`
-            : `The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). Its draft plan appears in your Inbox for approval.`}</span>
-          <a href={boardHashFor(p.factoryId, "planning")} className="w-fit text-ok-ink underline focus-visible:outline-2 focus-visible:outline-focus">View in Pipeline</a>
         </Note>
       )}
       {confirming && (
@@ -98,58 +122,47 @@ export function NewRequestView(p: NewRequestViewProps) {
           </div>
         </Note>
       )}
-      {done && daemonDown && (
-        <Note tone="warn" title="The daemon isn't running">
-          <span>The planner won&apos;t start until the daemon runs. <a href={healthHash(p.factoryId)} className="text-warn-ink underline">Open Health</a></span>
-        </Note>
-      )}
       {phase.kind === "error" && (
         <Note tone="bad" title={`Couldn't send. ${phase.error.code}`}>
           <span>{requestErrorCopy(phase.error)}</span>
           {phase.error.code === "USAGE" && <div><UpdateEfkButton call={p.call} /></div>}
         </Note>
       )}
-      <div className="flex min-w-0 flex-col gap-1">
-        <label htmlFor="new-request-text" className="text-label font-medium text-ink">New request</label>
-        <textarea id="new-request-text" data-default-focus="" rows={expanded ? 5 : 1} className={cn(input, "h-auto py-2", expanded && "animate-in fade-in-0 duration-150 motion-reduce:animate-none")} value={p.text} disabled={locked}
-          placeholder="What should the factory build? Include the goal, constraints and how you'll know it works."
-          aria-invalid={textErr ? true : undefined} aria-describedby={textErr ? "new-request-text-error new-request-count" : "new-request-count"}
-          onFocus={() => p.onFocus?.()} onBlur={() => p.onBlur?.()}
-          onChange={(e) => p.onText?.(e.target.value)} />
-        {expanded && (
-          <div className="flex items-start justify-between gap-2">
-            {textErr ? <p id="new-request-text-error" role="alert" className="m-0 text-caption text-bad-ink">{textErr}</p> : <span />}
-            <span id="new-request-count" className={cn("shrink-0 text-caption tabular-nums", bytes > MAX_REQUEST_BYTES ? "text-bad-ink" : "text-ink-2")}>{`${fmtKB(bytes)} / 64 KB`}</span>
+      {done && (
+        <Note tone="ok" title="Sent">
+          <span>{phase.autonomous
+            ? `The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). It will run without approvals up to ${AUTONOMOUS_CEILING} once its plan review passes; a blocked review still waits for you.`
+            : `The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). Its draft plan appears in your Inbox for approval.`}</span>
+          <div className="flex items-center gap-3">
+            <a href={boardHashFor(p.factoryId, "planning")} className="w-fit text-ok-ink underline focus-visible:outline-2 focus-visible:outline-focus">View in Pipeline</a>
+            <button type="button" onClick={p.onDismiss} className="w-fit rounded-sm text-ok-ink underline focus-visible:outline-2 focus-visible:outline-focus">Dismiss</button>
           </div>
-        )}
-      </div>
-      {expanded && (
-        <div className="flex min-w-0 animate-in fade-in-0 flex-col gap-3 duration-150 motion-reduce:animate-none">
-          <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor="new-request-id" className="text-label font-medium text-ink">Plan id <span className="font-normal text-ink-2">(optional)</span></label>
-            <input id="new-request-id" className={cn(input, "h-10 font-mono")} value={p.planId} disabled={locked} placeholder={suggestedId(p.text) || "from the request"}
-              aria-invalid={idErr ? true : undefined} aria-describedby={idErr ? "new-request-id-error" : undefined} onChange={(e) => p.onPlanId?.(e.target.value)} />
-            {idErr && <p id="new-request-id-error" role="alert" className="m-0 text-caption text-bad-ink">{idErr}</p>}
-          </div>
-          {p.autonomyOption && (
-            <label className="flex items-center gap-2 text-label font-medium text-ink" data-autonomy="">
-              <input type="checkbox" checked={!!p.autonomous} disabled={locked} onChange={(e) => p.onAutonomous?.(e.target.checked)} />
-              Run autonomously
-            </label>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="m-0 text-caption text-ink-2">{auto ? autonomousNote() : "The planner writes a draft plan. Nothing is built until you approve it in your Inbox."}</p>
-            <Button variant="primary" loading={sending} disabled={!canSend && !sending} onClick={p.onSend}>{phase.kind === "error" ? "Try again" : "Send request"}</Button>
-          </div>
-        </div>
+        </Note>
+      )}
+      {done && daemonDown && (
+        <Note tone="warn" title="The daemon isn't running">
+          <span>The planner won&apos;t start until the daemon runs. <a href={healthHash(p.factoryId)} className="text-warn-ink underline">Open Health</a></span>
+        </Note>
       )}
     </section>
   );
 }
 
+export type ComposerFields = { text: string; planId: string; autonomous: boolean; phase: NewRequestPhase };
+type SendResult = Awaited<ReturnType<typeof sendRequest>>;
+
+/** Pure lifecycle: success resets to an empty, editable composer plus a status note; error keeps text and options. */
+export function settleSend(f: ComposerFields, r: SendResult, auto?: boolean): ComposerFields {
+  if (!r.ok) return { ...f, phase: { kind: "error", error: r.error } };
+  return { text: "", planId: "", autonomous: false, phase: { kind: "success", planId: r.planId, autonomous: auto, title: requestTitle(f.text) } };
+}
+
+/** Typing a new request clears a stale error or success note. */
+export const afterTyping = (phase: NewRequestPhase): NewRequestPhase => (phase.kind === "error" || phase.kind === "success" ? { kind: "editing" } : phase);
+
 /** Stateful inline composer: reads PLAN roles from `config show`, sends `ask --file -` once (double submit is ignored). */
 export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: ShellControls["daemon"] }) {
-  const [focused, setFocused] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
   const [planId, setPlanId] = useState("");
   const [touched, setTouched] = useState(false);
@@ -164,6 +177,8 @@ export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: S
   const queryClient = useQueryClient();
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
+  // After a successful send the composer is idle again: refocus the (re-enabled) input.
+  useEffect(() => { if (phase.kind === "success") inputRef.current?.focus(); }, [phase.kind]);
   async function send() {
     setTouched(true);
     if (inFlight.current || hasPlanRole === false) return;
@@ -192,21 +207,23 @@ export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: S
     if (!mounted.current) return;
     await finish(r, true);
   }
-  async function finish(r: Awaited<ReturnType<typeof sendRequest>>, auto?: boolean) {
+  async function finish(r: SendResult, auto?: boolean) {
+    const n = settleSend({ text, planId, autonomous, phase }, r, auto);
+    setText(n.text);
+    setPlanId(n.planId);
+    setAutonomous(n.autonomous);
+    setTouched(false);
+    setPhase(n.phase);
     if (r.ok) {
-      setPhase({ kind: "success", planId: r.planId, autonomous: auto, title: requestTitle(text) });
-      setText("");
-      setPlanId("");
-      setTouched(false);
       onAskSent(postAskFlags, queryClient, ctx.factory);
       try { await ctx.onDone(); } catch { /* the next poll refetches */ }
-    } else setPhase({ kind: "error", error: r.error });
+    }
   }
   return (
     <NewRequestView factoryId={ctx.factory} call={ctx.call} text={text} planId={planId} phase={phase} hasPlanRole={hasPlanRole} daemon={daemon} touched={touched}
-      autonomyOption={autonomyOption} autonomous={autonomous} onAutonomous={setAutonomous} focused={focused} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      autonomyOption={autonomyOption} autonomous={autonomous} onAutonomous={setAutonomous} inputRef={inputRef} onDismiss={() => setPhase({ kind: "editing" })}
       onConfirm={() => void confirm()} onBack={() => setPhase({ kind: "editing" })}
-      onText={(v) => { setText(v); setTouched(true); if (phase.kind === "error" || phase.kind === "success") setPhase({ kind: "editing" }); }}
+      onText={(v) => { setText(v); setTouched(true); setPhase(afterTyping(phase)); }}
       onPlanId={(v) => { setPlanId(v); if (phase.kind === "error") setPhase({ kind: "editing" }); }}
       onSend={() => void send()} />
   );

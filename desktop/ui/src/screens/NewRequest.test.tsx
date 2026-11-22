@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { NewRequestView, type NewRequestViewProps } from "./NewRequest";
+import { NewRequestView, afterTyping, settleSend, type NewRequestViewProps } from "./NewRequest";
 import { InboxView, GetStartedPane } from "./Inbox";
 import { CLEAR, EMPTY, FULL } from "./overview.fixtures";
 import { newRequestKey } from "@/inbox";
@@ -10,21 +10,55 @@ const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").r
 const view = (p: Partial<NewRequestViewProps>) => html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" {...p} />);
 const sendBtn = (out: string) => out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?(Send request|Try again)[\s\S]*?<\/button>/)?.[0] ?? "";
 
-test("inline composer: collapsed when idle, expands on focus or text, no slide-over", () => {
+test("inline composer: controls row hidden when empty, slides in once there is text", () => {
   const idle = view({});
   expect(idle).toContain("data-composer");
   expect(idle).not.toContain("data-slideover");
-  expect(idle).toContain('rows="1"');
+  expect(idle).not.toContain("data-controls");
   expect(text(idle)).not.toContain("Send request");
-  const out = view({ focused: true });
-  expect(out).toContain('rows="5"');
-  expect(text(out)).toContain("0 B / 64 KB");
-  expect(text(out)).toContain("Nothing is built until you approve it");
-  expect(sendBtn(out)).toContain('disabled=""');
+  const out = view({ text: "build a hello page" });
+  expect(out).toContain("data-controls");
+  expect(out).toContain("slide-in-from-top");
   expect(out).toContain("motion-reduce:animate-none");
-  const ok = view({ text: "build a hello page" });
-  expect(sendBtn(ok)).not.toContain('disabled=""');
-  expect(ok).toContain('placeholder="build-a-hello-page"');
+  expect(out).toContain("flex-wrap");
+  expect(text(out)).toContain("0 B / 64 KB".replace("0 B", "18 B"));
+  expect(text(out)).toContain("Nothing is built until you approve it");
+  expect(sendBtn(out)).not.toContain('disabled=""');
+  expect(out).toContain('placeholder="build-a-hello-page"');
+  expect(sendBtn(view({ text: "   " }))).toContain('disabled=""');
+});
+
+test("lifecycle: success resets to an empty editable composer with a dismissable note; second send works", () => {
+  const f = { text: "first", planId: "p1", autonomous: true, phase: { kind: "sending" } as const };
+  const ok = settleSend(f, { ok: true, planId: "first" }, true);
+  expect(ok.text).toBe("");
+  expect(ok.planId).toBe("");
+  expect(ok.autonomous).toBe(false);
+  expect(ok.phase.kind).toBe("success");
+  const out = view({ ...ok, hasPlanRole: true });
+  expect(out).not.toContain("data-controls");
+  expect(out).not.toMatch(/<textarea[^>]*\sdisabled=""/);
+  expect(out).toContain('role="status"');
+  expect(out).toContain("Dismiss");
+  expect(out).toContain(">first<".replace(">first<", "(first)"));
+  // typing again hides the note and allows another send
+  const typed = afterTyping(ok.phase);
+  const again = view({ text: "second", phase: typed });
+  expect(again).not.toContain("Dismiss");
+  expect(sendBtn(again)).not.toContain('disabled=""');
+  expect(settleSend({ ...f, text: "second", phase: { kind: "sending" } }, { ok: true, planId: "second" }).phase).toMatchObject({ kind: "success", planId: "second" });
+});
+
+test("lifecycle: error keeps text and options and stays editable", () => {
+  const f = { text: "keep", planId: "p1", autonomous: true, phase: { kind: "sending" } as const };
+  const bad = settleSend(f, { ok: false, error: { code: "PLAN_EXISTS", message: "m" } });
+  expect(bad).toMatchObject({ text: "keep", planId: "p1", autonomous: true, phase: { kind: "error" } });
+  const out = view({ ...bad, hasPlanRole: true, autonomyOption: true });
+  expect(out).not.toMatch(/<textarea[^>]*\sdisabled=""/);
+  expect(out).toContain(">keep</textarea>");
+  expect(sendBtn(out)).toContain("Try again");
+  expect(afterTyping(bad.phase)).toEqual({ kind: "editing" });
+  expect(afterTyping({ kind: "confirm", what: "w", token: "t" }).kind).toBe("confirm");
 });
 
 test("AC-8 invalid: whitespace, over 64 KB, bad id show inline errors and disable Send", () => {
@@ -84,7 +118,8 @@ const COMPOSER = <NewRequestView factoryId="f1" text="" planId="" phase={{ kind:
 
 test("AC-10: inline composer sits under the Inbox header; no New request button", () => {
   const full = ib(FULL, COMPOSER);
-  expect(full).toMatch(/<\/header>\s*<section[^>]*data-composer/);
+  expect(full).toMatch(/<\/header>[\s\S]*<section[^>]*data-composer[\s\S]*Pipeline/);
+  expect(full.indexOf("data-composer")).toBeLessThan(full.indexOf("Needs you"));
   expect(full).not.toMatch(/<button[^>]*>[\s\S]*?New request[\s\S]*?<\/button>/);
   const empty = ib(EMPTY, COMPOSER);
   expect(text(empty)).toContain("Nothing to decide yet");

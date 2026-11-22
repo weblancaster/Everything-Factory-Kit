@@ -284,7 +284,7 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
   }
   const nr = previewNewRequest(state);
   const body = FactoryBody({
-    kind, factoryId: id, factoryName: factoryName(rows[0]), data, composer: <NewRequestView factoryId={id} text={nr?.text ?? ""} planId="" phase={nr?.phase ?? { kind: "editing" }} hasPlanRole={nr?.role ?? true} daemon={controls.daemon} touched focused={state === "nrsheet"} />, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,
+    kind, factoryId: id, factoryName: factoryName(rows[0]), data, composer: <NewRequestView factoryId={id} text={nr?.text ?? ""} planId="" phase={nr?.phase ?? { kind: "editing" }} hasPlanRole={nr?.role ?? true} daemon={controls.daemon} touched />, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,
     controls, inbox, details: previewDetails(inbox.item), actions: { busy: false }, plan: { status: "ready", data: PREVIEW_PLAN_SHOW }, onRetry: () => undefined,
   });
   return (
