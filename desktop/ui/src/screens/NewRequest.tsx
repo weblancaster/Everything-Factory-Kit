@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ds/Button";
-import { runAction, type ActionError, type Ceiling } from "@/actions";
+import { runAction, type ActionError } from "@/actions";
 import type { ShellControls } from "@/components/shell/AppShell";
-import { AUTONOMY_PROBE_ARGV, autonomousNote, autonomyVisible, previewAutonomous, type AutonomyProbe, requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
+import { AUTONOMOUS_CEILING, AUTONOMY_PROBE_ARGV, autonomousNote, autonomyVisible, previewAutonomous, type AutonomyProbe, requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
 import { boardHashFor, healthHash } from "@/routes";
 import { cn } from "@/lib/utils";
 import { onAskSent, postAskFlags } from "@/postAsk";
@@ -16,7 +16,7 @@ export type NewRequestPhase =
   | { kind: "error"; error: ActionError }
   /** Autonomous send, step 2: the human reads `what` and confirms (token from the preview). */
   | { kind: "confirm"; what: string; token: string }
-  | { kind: "success"; planId: string; autonomous?: Ceiling; title?: string };
+  | { kind: "success"; planId: string; autonomous?: boolean; title?: string };
 
 export type NewRequestViewProps = {
   factoryId: string;
@@ -66,7 +66,6 @@ export function NewRequestView(p: NewRequestViewProps) {
   const done = phase.kind === "success";
   const confirming = phase.kind === "confirm";
   const locked = sending || confirming;
-  const ceiling: Ceiling = "reversible"; // the UI never exposes the ceiling; the CLI default and flag are unchanged
   const auto = !!p.autonomyOption && !!p.autonomous;
   const textErr = p.touched ? validateRequest(p.text) : null;
   const idErr = validatePlanId(p.planId);
@@ -85,7 +84,7 @@ export function NewRequestView(p: NewRequestViewProps) {
       {done && (
         <Note tone="ok" title="Sent">
           <span>{phase.autonomous
-            ? `The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). It will run without approvals up to ${phase.autonomous} once its plan review passes; a blocked review still waits for you.`
+            ? `The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). It will run without approvals up to ${AUTONOMOUS_CEILING} once its plan review passes; a blocked review still waits for you.`
             : `The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). Its draft plan appears in your Inbox for approval.`}</span>
           <a href={boardHashFor(p.factoryId, "planning")} className="w-fit text-ok-ink underline focus-visible:outline-2 focus-visible:outline-focus">View in Pipeline</a>
         </Note>
@@ -139,7 +138,7 @@ export function NewRequestView(p: NewRequestViewProps) {
             </label>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="m-0 text-caption text-ink-2">{auto ? autonomousNote(ceiling) : "The planner writes a draft plan. Nothing is built until you approve it in your Inbox."}</p>
+            <p className="m-0 text-caption text-ink-2">{auto ? autonomousNote() : "The planner writes a draft plan. Nothing is built until you approve it in your Inbox."}</p>
             <Button variant="primary" loading={sending} disabled={!canSend && !sending} onClick={p.onSend}>{phase.kind === "error" ? "Try again" : "Send request"}</Button>
           </div>
         </div>
@@ -162,7 +161,6 @@ export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: S
   const probe = useQuery({ queryKey: ["autonomy-probe", ctx.factory], queryFn: () => runAction(ctx.call, ctx.factory, AUTONOMY_PROBE_ARGV) as Promise<AutonomyProbe>, retry: 0 });
   const autonomyOption = probe.isError ? false : autonomyVisible(probe.data);
   const [autonomous, setAutonomous] = useState(false);
-  const ceiling: Ceiling = "reversible";
   const queryClient = useQueryClient();
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
@@ -173,7 +171,7 @@ export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: S
     inFlight.current = true;
     setPhase({ kind: "sending" });
     if (autonomyOption && autonomous) {
-      const pv = await previewAutonomous(ctx.call, ctx.factory, text, planId, ceiling);
+      const pv = await previewAutonomous(ctx.call, ctx.factory, text, planId, AUTONOMOUS_CEILING);
       inFlight.current = false;
       if (!mounted.current) return;
       setPhase(pv.ok ? { kind: "confirm", what: pv.what, token: pv.token } : { kind: "error", error: pv.error });
@@ -189,12 +187,12 @@ export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: S
     const token = phase.token;
     inFlight.current = true;
     setPhase({ kind: "sending" });
-    const r = await sendRequest(ctx.call, ctx.factory, text, planId, { ceiling, token });
+    const r = await sendRequest(ctx.call, ctx.factory, text, planId, { ceiling: AUTONOMOUS_CEILING, token });
     inFlight.current = false;
     if (!mounted.current) return;
-    await finish(r, ceiling);
+    await finish(r, true);
   }
-  async function finish(r: Awaited<ReturnType<typeof sendRequest>>, auto?: Ceiling) {
+  async function finish(r: Awaited<ReturnType<typeof sendRequest>>, auto?: boolean) {
     if (r.ok) {
       setPhase({ kind: "success", planId: r.planId, autonomous: auto, title: requestTitle(text) });
       setText("");

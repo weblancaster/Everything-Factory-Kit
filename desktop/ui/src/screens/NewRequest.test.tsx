@@ -111,14 +111,14 @@ test("autonomy: option hidden unless offered; checkbox + ceiling; autonomous foo
   expect(view({ text: "x" })).not.toContain("Run autonomously");
   const off = view({ text: "x", autonomyOption: true });
   expect(text(off)).toContain("Run autonomously");
-  expect(off).not.toContain("Autonomy ceiling");
+  expect(off).not.toMatch(/autonomy\s+ceiling/i);
   const on = view({ text: "x", autonomyOption: true, autonomous: true });
-  expect(on).not.toContain("Autonomy ceiling");
+  expect(on).not.toMatch(/autonomy\s+ceiling/i);
   expect(on).not.toContain("<select");
   expect(text(on)).toContain("It will run without approvals up to reversible effects");
   const conf = view({ text: "x", autonomyOption: true, autonomous: true, phase: { kind: "confirm", what: "run request x autonomously: agents will approve", token: "t" } });
   expect(text(conf)).toContain("Confirm and send");
   expect(text(conf)).toContain("agents will approve");
-  const ok = view({ text: "x", phase: { kind: "success", planId: "hello", autonomous: "financial" } });
-  expect(text(ok)).toContain("It will run without approvals up to financial");
+  const ok = view({ text: "x", phase: { kind: "success", planId: "hello", autonomous: true } });
+  expect(text(ok)).toContain("It will run without approvals up to reversible");
 });

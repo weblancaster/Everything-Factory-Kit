@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { askArgv, REQUEST_TITLE_RUNES, requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "./request";
+import { askArgv, AUTONOMOUS_CEILING, askAutonomousArgv, previewAutonomous, REQUEST_TITLE_RUNES, requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "./request";
 
 test("askArgv: stdin only, optional id", () => {
   expect(askArgv()).toEqual(["ask", "--file", "-"]);
@@ -77,7 +77,7 @@ test("requestTitle runs the Go case table (internal/plan/testdata/request_titles
 });
 
 test("autonomy: probe visibility, preview then confirm argv (never --via)", async () => {
-  const { askAutonomousArgv, autonomyVisible, previewAutonomous, AUTONOMY_PROBE_ARGV } = await import("./request");
+  const { askAutonomousArgv, AUTONOMOUS_CEILING, autonomyVisible, previewAutonomous, AUTONOMY_PROBE_ARGV } = await import("./request");
   expect(AUTONOMY_PROBE_ARGV).toEqual(["ask", "--autonomous", "--probe"]);
   const all = { reversible: true, irreversible: true, financial: true };
   expect(autonomyVisible({ self_approve_applied: all, kinds_forced_false: [] })).toBe(false);
@@ -85,6 +85,8 @@ test("autonomy: probe visibility, preview then confirm argv (never --via)", asyn
   expect(autonomyVisible({ self_approve_applied: { reversible: true } })).toBe(true);
   expect(autonomyVisible(null)).toBe(false);
   expect(askAutonomousArgv("", "reversible")).toEqual(["ask", "--autonomous", "--file", "-", "--up-to", "reversible"]);
+  expect(AUTONOMOUS_CEILING).toBe("reversible");
+  expect(askAutonomousArgv("", AUTONOMOUS_CEILING)).toContain("reversible");
   const calls: string[][] = [];
   const call = async (_c: string, args?: Record<string, unknown>) => {
     const argv = args!.argv as string[];
@@ -100,4 +102,14 @@ test("autonomy: probe visibility, preview then confirm argv (never --via)", asyn
     ["ask", "--autonomous", "--file", "-", "--id", "hello", "--up-to", "irreversible", "--confirm", "ab12cd34"],
   ]);
   for (const a of calls) expect(a).not.toContain("--via");
+});
+
+test("desktop autonomous requests always pass --up-to reversible", async () => {
+  expect(AUTONOMOUS_CEILING).toBe("reversible");
+  const calls: string[][] = [];
+  const call = async (_c: string, args?: Record<string, unknown>) => { calls.push(args!.argv as string[]); return { what: "w", token: "t", plan_id: "p" }; };
+  await previewAutonomous(call, "f1", "x", "", AUTONOMOUS_CEILING);
+  expect(calls[0]).toContain("--up-to");
+  expect(calls[0][calls[0].indexOf("--up-to") + 1]).toBe("reversible");
+  expect(askAutonomousArgv("", AUTONOMOUS_CEILING)).toEqual(["ask", "--autonomous", "--file", "-", "--up-to", "reversible"]);
 });
