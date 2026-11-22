@@ -104,3 +104,26 @@ func TestSweepKillsOrphanGateGroup(t *testing.T) {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
 }
+
+// Golden bytes are what origin/main's `efk sweep` printed for the same states.
+func TestSweepCLIOutputShape(t *testing.T) {
+	t.Chdir(t.TempDir())
+	Register("sweep", Sweep)
+	if c, out, e := run(t, nil, "sweep"); c != 0 || out != "{\"expired\":[],\"killed\":[]}\n" {
+		t.Fatalf("%d %q %s", c, out, e)
+	}
+	seedClaim(t, "tok-1")
+	dead := orphan(t, "r1")
+	worker.KillGroup(dead)
+	waitDead(dead)
+	stale := orphan(t, "r-gone")
+	_ = stale
+	pg := orphan(t, "unused")
+	_ = os.RemoveAll(filepath.Join(".factory", "runs", "unused"))
+	_ = os.MkdirAll(filepath.Join(".factory", "locks"), 0o755)
+	_ = os.WriteFile(filepath.Join(".factory", "locks", "gate-0.pgid"), worker.PgidRecord(pg), 0o600)
+	c, out, e := run(t, nil, "sweep")
+	if c != 0 || out != "{\"expired\":[\"t1\"],\"killed\":[\"r-gone\",\"gate-0\"]}\n" {
+		t.Fatalf("%d %q %s", c, out, e)
+	}
+}

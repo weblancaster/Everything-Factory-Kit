@@ -34,14 +34,54 @@ func Sweep(args []string, out, errw io.Writer) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "efk sweep is not available to workers")
 	}
-	d := filepath.Clean(*dir)
-	files, _ := filepath.Glob(filepath.Join(d, "runs", "*", "pgid"))
-	sort.Strings(files)
 	ctx := context.Background()
-	s := store.Open(d, store.Options{})
+	killed, expired, err := sweepRuns(ctx, filepath.Clean(*dir), sweepOpts{Gates: true})
+	if err != nil {
+		return err
+	}
+	return writeJSON(out, map[string][]string{"killed": killed, "expired": expired})
+}
+
+// sweepOpts tunes sweepRuns. SkipTask (optional) names tasks whose claims are never touched (the
+// daemon's own in-flight runs); Gates also reaps orphaned gate groups (startup and manual only).
+type sweepOpts struct {
+	SkipTask func(taskID string) bool
+	Gates    bool
+}
+
+// sweepRunsFn is the daemon's entry to sweepRuns (test seam).
+var sweepRunsFn = sweepRuns
+
+// sweepAfterDecide runs inside the Mutate after every decision is made, before commit (test seam:
+// a returned error aborts the Mutate, so nothing may have been removed or killed).
+var sweepAfterDecide func() error
+
+type sweepKill struct {
+	runID string
+	pg    int
+	start string
+}
+
+// sweepRuns decides inside one Mutate (emit only), then, after a successful commit, removes the
+// pgid files and kills the groups (re-checking the leader first). expired holds task ids, killed
+// run ids (and gate-<i> ids when opts.Gates). Cancellation stops the sweep early without error.
+// A failed Mutate removes and kills nothing and returns empty lists.
+func sweepRuns(ctx context.Context, dir string, opts sweepOpts) (killed, expired []string, err error) {
+	killed, expired = []string{}, []string{}
+	files, err := filepath.Glob(filepath.Join(dir, "runs", "*", "pgid"))
+	if err != nil {
+		return []string{}, []string{}, err
+	}
+	sort.Strings(files)
+	if ctx.Err() != nil {
+		return killed, expired, nil
+	}
+	s := store.Open(dir, store.Options{})
 	defer func() { _ = s.Close(ctx) }()
-	killed, expired := []string{}, []string{}
-	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+	var remove []string
+	var kills []sweepKill
+	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+		expired, remove, kills = []string{}, nil, nil // the closure may be re-run: start clean
 		claimedBy := map[string]*board.Task{}
 		for _, t := range tx.Board.Tasks {
 			if t.Status == board.StatusClaimed && t.RunID != "" {
@@ -49,6 +89,9 @@ func Sweep(args []string, out, errw io.Writer) error {
 			}
 		}
 		for _, f := range files {
+			if ctx.Err() != nil {
+				break
+			}
 			runID := filepath.Base(filepath.Dir(f))
 			b, err := os.ReadFile(f)
 			if err != nil {
@@ -56,10 +99,13 @@ func Sweep(args []string, out, errw io.Writer) error {
 			}
 			pg, start, ok := worker.ParsePgidRecord(b)
 			if !ok {
-				_ = os.Remove(f)
+				remove = append(remove, f)
 				continue
 			}
 			t, claimed := claimedBy[runID]
+			if claimed && opts.SkipTask != nil && opts.SkipTask(t.TaskID) {
+				continue
+			}
 			// A group whose leader is not the recorded process (pid reused, or no start time
 			// recorded) is not ours: treat it as gone and never signal it.
 			alive := worker.GroupAlive(pg) && worker.SameLeader(pg, start)
@@ -72,18 +118,31 @@ func Sweep(args []string, out, errw io.Writer) error {
 				}
 				expired = append(expired, t.TaskID)
 			case alive:
-				worker.KillGroup(pg)
-				killed = append(killed, runID)
+				kills = append(kills, sweepKill{runID, pg, start})
 			}
-			_ = os.Remove(f)
+			remove = append(remove, f)
+		}
+		if sweepAfterDecide != nil {
+			return sweepAfterDecide()
 		}
 		return nil
 	})
 	if err != nil {
-		return err
+		return []string{}, []string{}, err
 	}
-	killed = append(killed, sweepGates(filepath.Join(d, "locks"))...)
-	return writeJSON(out, map[string][]string{"killed": killed, "expired": expired})
+	for _, k := range kills {
+		if worker.GroupAlive(k.pg) && worker.SameLeader(k.pg, k.start) {
+			worker.KillGroup(k.pg)
+			killed = append(killed, k.runID)
+		}
+	}
+	for _, f := range remove {
+		_ = os.Remove(f)
+	}
+	if opts.Gates && ctx.Err() == nil {
+		killed = append(killed, sweepGates(filepath.Join(dir, "locks"))...)
+	}
+	return killed, expired, nil
 }
 
 // sweepGates kills gate groups left by a SIGKILLed verify: the slot lock is free (its holder is
