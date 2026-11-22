@@ -190,7 +190,6 @@ export function InboxView(p: InboxViewProps) {
         <p className="m-0 truncate text-label text-ink-2">{data ? `${p.factoryName} · updated ${ago(data.generated_at, now.toISOString())}` : p.factoryName}</p>
       </div>
     </header>
-    {p.composer}
     </>
   );
   if (!data) {
@@ -198,6 +197,7 @@ export function InboxView(p: InboxViewProps) {
       <>
         {header}
         <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
+        {p.composer}
         {error ? (
           <Panel title="Inbox">
             <EmptyState tone="error" title={`Couldn't read the factory. ${error.code}`} description={error.remediation ?? error.message}
@@ -217,6 +217,7 @@ export function InboxView(p: InboxViewProps) {
     <>
       {header}
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
+      {p.composer}
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {first && <GetStartedPane controls={p.controls} onDaemon={p.onDaemon} />}
       {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} /> : first ? (p.composer ? <NothingToDecide /> : null) : p.allClearDismissed ? null : <AllClear onDismiss={p.onDismissAllClear} />}
