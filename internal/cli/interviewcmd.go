@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
-const interviewUsage = "efk interview start | next [--json] | answer <id> \"<text>\" | show | clarify --prompt | clarify <file|-> | done  [--dir D]"
+const interviewUsage = "efk interview start | next [--json] | answer <id> \"<text>\" | workflow <file|-> | show | clarify --prompt | clarify <file|-> | done  [--dir D]"
 
 // Interview implements `efk interview …`. The human's own harness drives it: `next --json`
 // returns the next question, `answer` records the human's words, `done` writes
@@ -70,6 +71,8 @@ func Interview(args []string, out, errw io.Writer) error {
 			return err
 		}
 		return iv.next(out)
+	case sub == "workflow" && len(pos) == 1:
+		return iv.workflow(pos[0], out)
 	case sub == "show" && len(pos) == 0:
 		s, err := iv.load()
 		if err != nil {
@@ -131,7 +134,12 @@ func (f ivFiles) next(out io.Writer) error {
 	}
 	q := s.Next()
 	if q == nil {
-		return writeJSON(out, map[string]any{"done": true, "next": "efk interview done"})
+		// done:true means "no questions left" (the harness loop stops on it); next says what remains.
+		next := "efk interview workflow <file>"
+		if len(s.Workflows) > 0 {
+			next = "efk interview done"
+		}
+		return writeJSON(out, map[string]any{"done": true, "next": next})
 	}
 	return writeJSON(out, map[string]any{"done": false, "question": q,
 		"answer_with": fmt.Sprintf("efk interview answer %s \"<the human's words>\"", q.ID)})
@@ -169,6 +177,9 @@ func (f ivFiles) done(out io.Writer) error {
 	}
 	if q := s.Next(); q != nil {
 		return efkerr.New("INTERVIEW_INCOMPLETE", "unanswered: "+q.ID)
+	}
+	if len(s.Workflows) == 0 {
+		return efkerr.New("INTERVIEW_NO_WORKFLOW", "no workflow recorded")
 	}
 	body, err := yaml.Marshal(s.Intent())
 	if err != nil {
@@ -212,4 +223,39 @@ func clarifyPrompt(in interview.Intent) string {
 		"Reply with ONLY this JSON, at most " + fmt.Sprint(interview.MaxClarify) + " questions, each ending in '?':\n" +
 		`{"questions":[{"text":"<question for the human>","why":"<what is unclear>"}]}` + "\n" +
 		"Do not propose config, roles or answers; EFK rejects anything but questions.\n\n" + string(b)
+}
+
+// workflow ingests one workflow the harness wrote from the conversation (YAML or JSON; JSON is
+// valid YAML). Strict: unknown keys refused. Same id replaces.
+func (f ivFiles) workflow(src string, out io.Writer) error {
+	s, err := f.load()
+	if err != nil {
+		return err
+	}
+	var b []byte
+	if src == "-" {
+		b, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	} else {
+		b, err = os.ReadFile(src)
+	}
+	if err != nil {
+		return efkerr.New("WORKFLOW_INVALID", "cannot read workflow file: "+err.Error())
+	}
+	var w interview.Workflow
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&w); err != nil {
+		return efkerr.New("WORKFLOW_INVALID", "expected ONE workflow object (top-level id, name, trigger, steps, done_when; not wrapped in workflows:): "+err.Error())
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return efkerr.New("WORKFLOW_INVALID", "file must contain exactly one workflow; run efk interview workflow once per workflow")
+	}
+	if err := s.PutWorkflow(w); err != nil {
+		return err
+	}
+	if err := f.save(s); err != nil {
+		return err
+	}
+	return writeJSON(out, map[string]any{"id": w.ID, "workflows": len(s.Workflows)})
 }
