@@ -104,6 +104,7 @@ type Intent struct {
 	Harnesses      []string                     `yaml:"harnesses,omitempty" json:"harnesses,omitempty"`
 	Pack           map[string]map[string]string `yaml:"pack,omitempty" json:"pack,omitempty"`
 	Clarifications []string                     `yaml:"clarifications,omitempty" json:"clarifications,omitempty"`
+	Workflows      []Workflow                   `yaml:"workflows,omitempty" json:"workflows,omitempty"`
 }
 
 // ParseIntent decodes intent.yaml strictly (unknown keys are an error).
@@ -117,6 +118,9 @@ func ParseIntent(b []byte) (Intent, error) {
 	if len(in.Packs) == 0 {
 		return in, efkerr.New("INTENT_INVALID", "intent names no packs")
 	}
+	if err := validateWorkflows(in.Workflows); err != nil {
+		return in, err
+	}
 	return in, nil
 }
 
@@ -125,6 +129,8 @@ type State struct {
 	Answers map[string]string `json:"answers"`
 	// Extra holds questions added after the graph: LLM clarifications and the clarification loop.
 	Extra []Question `json:"extra,omitempty"`
+	// Workflows are the user's workflows recorded with `efk interview workflow`.
+	Workflows []Workflow `json:"workflows,omitempty"`
 }
 
 // NewState is an empty interview.
@@ -211,6 +217,7 @@ func (s *State) Intent() Intent {
 		}
 		set(&in, q, a)
 	}
+	in.Workflows = slices.Clone(s.Workflows)
 	return in
 }
 
