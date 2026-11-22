@@ -294,11 +294,13 @@ func reviseDescription(p plan.Plan, blockers, notes []ReviewFinding, note string
 			line = fmt.Sprintf(" (line %d)", *f.Line)
 		}
 		fmt.Fprintf(&sb, "- %s%s: %s\n", f.ID, line, strings.TrimSpace(f.Text))
+		sb.WriteString(recommendationLine(f))
 	}
 	if len(notes) > 0 {
 		sb.WriteString("Review notes (context; no answer needed):\n")
 		for _, f := range notes {
 			fmt.Fprintf(&sb, "- %s: %s\n", f.ID, strings.TrimSpace(f.Text))
+			sb.WriteString(recommendationLine(f))
 		}
 	}
 	if note != "" {
@@ -306,7 +308,7 @@ func reviseDescription(p plan.Plan, blockers, notes []ReviewFinding, note string
 	}
 	sb.WriteString("---\nWrite the whole revised plan to plan.md in your artifacts dir and list \"plan.md\" in result.json artifacts. " +
 		"Keep the first line `id: " + p.ID + "` and its `# Title` line. Before the first task add one line `- <blocker id>: FIX|CONTEST <note>` " +
-		"for every blocker above (FIX: what changed; CONTEST: why the blocker is wrong). A missing or unknown answer fails the revision. " +
+		"for every blocker above (FIX: what changed; CONTEST: why the blocker is wrong). A \"Recommended change\" line is the reviewer's advice: you may follow it or CONTEST it. A missing or unknown answer fails the revision. " +
 		"Then one `## <id>: <title>` heading per task with its description. " + plannerDepsRule + "A human approves the plan only after the review passes.\n")
 	return sb.String()
 }

@@ -114,6 +114,7 @@ func priorSection(prior []ReviewFinding) string {
 		"check each fix is real and each CONTEST is sound, and raise a blocker again if not:\n")
 	for _, f := range prior {
 		fmt.Fprintf(&sb, "- %s: %s\n", f.ID, strings.TrimSpace(f.Text))
+		sb.WriteString(recommendationLine(f))
 	}
 	return sb.String()
 }
@@ -240,7 +241,8 @@ func reviewInstructions(planID, reviewPath, factoryDir string) string {
 	}
 	sb.WriteString("---\nReview this plan against the repository. Never change code. The plan above is shown with line numbers " +
 		"(\"L12| ...\"); the \"L12| \" prefix is not part of the plan. " + where + " Exact JSON shape (lowercase severity): " +
-		"{\"verdict\":\"PASS\"|\"BLOCK\",\"findings\":[{\"id\":\"f1\",\"severity\":\"blocker\"|\"note\",\"line\":12,\"text\":\"...\"}]}. " +
+		"{\"verdict\":\"PASS\"|\"BLOCK\",\"findings\":[{\"id\":\"f1\",\"severity\":\"blocker\"|\"note\",\"line\":12,\"text\":\"...\",\"recommendation\":\"...\"}]}. " +
+		"For each blocker a plan edit would fix, put the concrete change in \"recommendation\"; omit it when no plan change makes sense. " +
 		"Every finding needs a unique id and non-empty text. BLOCK needs at least one blocker; PASS may have none. " +
 		"Every blocker needs \"line\": the number of the non-blank plan line the blocker is about; a blocker with a missing, " +
 		"out-of-range or blank line is rejected. Notes need no line.\n")
@@ -281,6 +283,30 @@ type ReviewFinding struct {
 	Detail string `json:"detail,omitempty"`
 	// Summary is another drifted spelling of Title.
 	Summary string `json:"summary,omitempty"`
+	// Recommendation is the optional, advisory plan change that would resolve the finding. It never
+	// approves or edits anything; normalizeReview trims it and caps it at maxRecommendationRunes.
+	Recommendation string `json:"recommendation,omitempty"`
+}
+
+// maxRecommendationRunes caps a finding's recommendation; longer text is cut, never rejected.
+const maxRecommendationRunes = 500
+
+// capRecommendation trims s and cuts it to maxRecommendationRunes runes, ending with "…" when cut.
+func capRecommendation(s string) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= maxRecommendationRunes {
+		return s
+	}
+	return strings.TrimSpace(string(r[:maxRecommendationRunes-1])) + "…"
+}
+
+// recommendationLine is the indented capsule line for f's recommendation ("" when none).
+func recommendationLine(f ReviewFinding) string {
+	if rec := strings.TrimSpace(f.Recommendation); rec != "" {
+		return "  Recommended change: " + rec + "\n"
+	}
+	return ""
 }
 
 // normalizeReview accepts the near-miss shapes reviewers produce instead of failing the review:
@@ -321,6 +347,7 @@ func normalizeReview(r *ReviewFile) {
 			f.Text = strings.TrimSpace(strings.TrimSpace(f.Title) + "\n" + strings.TrimSpace(f.Detail))
 		}
 		f.Title, f.Detail, f.Summary = "", "", ""
+		f.Recommendation = capRecommendation(f.Recommendation)
 		if f.ID == "" {
 			for used[fmt.Sprintf("f%d", next)] {
 				next++
