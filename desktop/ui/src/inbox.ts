@@ -50,7 +50,7 @@ export function nextDecision(items: OverviewItem[], selected: string | null, key
   return selected;
 }
 
-/** `n` opens New request: no modifier, not typing, and no dialog (slide-over or confirm) is open. */
+/** `n` focuses the inline New request input: no modifier, not typing, and no dialog is open. */
 export const newRequestKey = (key: string, s: { typing: boolean; dialogOpen: boolean; mod: boolean }): boolean =>
   key === "n" && !s.typing && !s.dialogOpen && !s.mod;
 

@@ -28,7 +28,7 @@ import { FactoriesView } from "./Factories";
 import { LiveRoutines, RoutinesView } from "./Routines";
 import { ConfigView, LiveConfig } from "./Config";
 import { previewConfig } from "./config.fixtures";
-import { NewRequestSheet, NewRequestView, type NewRequestPhase } from "./NewRequest";
+import { NewRequestComposer, NewRequestView, type NewRequestPhase } from "./NewRequest";
 import type { Overview } from "@/overview";
 import { CLEAR, EMPTY, FULL, LEGACY, PARTIAL, PREVIEW_PENDING_TASK, PREVIEW_PLAN_SHOW, PREVIEW_TASK_SHOW } from "./overview.fixtures";
 import { previewInvoke, previewRows } from "./factories.fixtures";
@@ -105,9 +105,9 @@ type InboxRowAction = (item: OverviewItem, act: RowAction["act"]) => void;
 type ShellKind = "inbox" | "activity" | "health" | "pipeline" | "routines" | "settings";
 
 /** Centre + aside for one factory view; shared by the live screen and the browser preview. */
-function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, stale, staleMinutes, controls, inbox, details, actions, plan, rows, onRetry, onDaemon, onTurnOffKillswitch, onNewRequest, call }: {
+function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, stale, staleMinutes, controls, inbox, details, actions, plan, rows, onRetry, onDaemon, onTurnOffKillswitch, composer, call }: {
   call?: Invoke;
-  onNewRequest?: () => void;
+  composer?: ReactNode;
   kind: Exclude<ShellKind, "pipeline" | "routines" | "settings">;
   factoryId: string;
   factoryName: string;
@@ -134,7 +134,7 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
       <InboxView data={data} error={error} loading={loading} factoryId={factoryId} factoryName={name} controls={controls}
         selected={inbox.selected} onSelect={inbox.select} open={inbox.open} onOpen={inbox.openItem} onOpenPlan={inbox.openPlan}
         onRowAction={rows?.onRowAction} busyRow={rows?.busyRow} rowError={rows?.error} lastVisit={inbox.lastVisit} now={now} activityHref={activityHash(factoryId)}
-        onRetry={onRetry} onDaemon={onDaemon} onTurnOffKillswitch={onTurnOffKillswitch} onNewRequest={onNewRequest}
+        onRetry={onRetry} onDaemon={onDaemon} onTurnOffKillswitch={onTurnOffKillswitch} composer={composer}
         allClearDismissed={inbox.allClearDismissed} onDismissAllClear={inbox.dismissAllClear} />
     ),
     overlay: data ? (
@@ -168,14 +168,13 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const top = inbox.stack[inbox.stack.length - 1];
   const plan = usePlanShow(inner, route.kind === "inbox" && top?.type === "plan" ? top.id : null);
   const rowActions = useRowActions(inner);
-  const [composer, setComposer] = useState(false);
   const isInbox = route.kind === "inbox";
   useEffect(() => {
     if (!isInbox) return;
     const onKey = (e: KeyboardEvent) => {
       if (!newRequestKey(e.key, { typing: isTypingTarget(document.activeElement as HTMLElement | null), dialogOpen: !!document.querySelector("dialog[open]"), mod: e.metaKey || e.ctrlKey || e.altKey })) return;
       e.preventDefault();
-      setComposer(true);
+      document.getElementById("new-request-text")?.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -191,7 +190,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
-    loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, plan: toLoad(plan), rows: rowActions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), onNewRequest: () => setComposer(true), call: ctx.call,
+    loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, plan: toLoad(plan), rows: rowActions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), composer: <NewRequestComposer ctx={inner} daemon={controls.daemon} />, call: ctx.call,
   });
   return (
     <>
@@ -200,7 +199,6 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
       {dialogs}
       {rowActions.dialogs}
       {ks && <ApprovalDialog ctx={inner} item={KILLSWITCH_ITEM} onClose={() => setKs(false)} />}
-      {composer && isInbox && <NewRequestSheet ctx={inner} daemon={controls.daemon} onClose={() => setComposer(false)} />}
     </>
   );
 }
@@ -285,18 +283,14 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
     return <AppShell factories={factories} current={id} views={views} view="pipeline" controls={controls}><BoardView nav={nav} stages={stages} onStages={(next) => go(`#board${next.length ? `?stage=${next.join(",")}` : ""}${state ? `${next.length ? "&" : "?"}state=${state}` : ""}`)} onBack={() => go("#inbox")} data={previewData(state)} /></AppShell>;
   }
   const nr = previewNewRequest(state);
-  const [composer, setComposer] = useState(nr !== null && state !== "nrempty" && state !== "nrheader");
   const body = FactoryBody({
-    kind, factoryId: id, factoryName: factoryName(rows[0]), data, onNewRequest: () => setComposer(true), error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,
+    kind, factoryId: id, factoryName: factoryName(rows[0]), data, composer: <NewRequestView factoryId={id} text={nr?.text ?? ""} planId="" phase={nr?.phase ?? { kind: "editing" }} hasPlanRole={nr?.role ?? true} daemon={controls.daemon} touched focused={state === "nrsheet"} />, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,
     controls, inbox, details: previewDetails(inbox.item), actions: { busy: false }, plan: { status: "ready", data: PREVIEW_PLAN_SHOW }, onRetry: () => undefined,
   });
   return (
     <>
       <AppShell factories={factories} current={id} views={views} view={kind} controls={controls}>{body.main}</AppShell>
       {body.overlay}
-      {composer && kind === "inbox" && (
-        <NewRequestView factoryId={id} text={nr?.text ?? ""} planId="" phase={nr?.phase ?? { kind: "editing" }} hasPlanRole={nr?.role ?? true} daemon={controls.daemon} touched onClose={() => setComposer(false)} />
-      )}
     </>
   );
 }
