@@ -7,7 +7,7 @@ import { FULL } from "./screens/overview.fixtures";
 import { parseRoute, resolveRoute, routinesHash, switchHash } from "./routes";
 import { approveArgv } from "./actions";
 import {
-  emptyForm, fmtWhen, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
+  emptyForm, fmtWhen, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
   type RoutineRow,
 } from "./routines";
 
@@ -103,7 +103,7 @@ test("AC-15: sheet is a dialog, 480px, with its own scroll; edit opens with valu
   expect(text(e)).toContain("Edit routine");
   expect(text(e)).toContain("Saving sends it back for your approval; it keeps its run history.");
   expect(text(e)).toContain("Save changes");
-  expect(e).toMatch(/<input id="routine-id"[^>]*value="nightly"[^>]*readOnly=""[^>]*disabled=""|<input id="routine-id"[^>]*readOnly=""/);
+  expect(e).toMatch(/<input [^>]*id="routine-id"[^>]*readOnly=""/);
   expect(e).toContain("Do b");
   expect(e).toContain('value="0 9 * * 1"');
   expect(e).toContain("+ Add task");
@@ -126,7 +126,7 @@ test("AC-17: role select lists PRODUCE and legacy empty-stage roles, never PLAN 
   const roles = producerRoles({ engineer: { stage: "PRODUCE" }, legacy: {}, planner: { stage: "PLAN" }, reviewer: { stage: "VERIFY" }, plan_reviewer: { stage: "PLAN_REVIEW" } });
   expect(roles).toEqual(["engineer", "legacy"]);
   const out = html(<RoutineSheetView mode="new" form={emptyForm(roles[0])} roles={roles} zone={ZONE} />);
-  const select = out.match(/<select id="task-role-0"[\s\S]*?<\/select>/)![0];
+  const select = out.match(/<select [^>]*id="task-role-0"[\s\S]*?<\/select>/)![0];
   expect(select).toContain(">engineer<");
   expect(select).toContain(">legacy<");
   expect(select).not.toContain("planner");
@@ -164,4 +164,22 @@ test("approval argv for routines and the zone helpers", () => {
   expect(fmtWhen(NEXT, ZONE)).toBe("Mon 23 Nov, 09:00");
   expect(fmtWhen(NEXT, "Asia/Tokyo")).toBe("Tue 24 Nov, 02:00");
   expect(zoneLongName(ZONE, new Date(NEXT * 1000))).toBe("Pacific Standard Time");
+});
+
+test("AC-8: toggle groups ignore the empty value so a pressed item cannot be cleared", () => {
+  let tier = "AUTO";
+  const change = onlyNonEmpty((v) => { tier = v; });
+  change("");
+  expect(tier).toBe("AUTO");
+  change("HUMAN");
+  expect(tier).toBe("HUMAN");
+});
+
+test("AC-9: invalid routine cron renders aria-invalid=\"true\"", () => {
+  const roles = ["engineer"];
+  const err = { field: "schedule" as const, message: "bad cron" };
+  const out = html(<RoutineSheetView mode="new" form={emptyForm(roles[0])} roles={roles} zone={ZONE} error={err} />);
+  expect(out).toMatch(/<input [^>]*id="routine-cron"[^>]*aria-invalid="true"/);
+  expect(out).toContain('aria-describedby="routine-cron-error"');
+  expect(out).toContain('id="routine-cron-error"');
 });

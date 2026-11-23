@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
+import { NativeSelect } from "@/components/ui/native-select";
 import {
   CEILINGS, autoApproveArgv, autoApproveVisible, createAutoApproveFlow, defaultCeiling, normalizeError,
   type AutoApprovePreview, type Ceiling, type TaskAutoApprove,
@@ -36,15 +37,15 @@ export function AutoApproveView({ preview, current, state, ceiling, onCeiling, o
       {!on && (
         <label className="flex items-center gap-2 text-label text-ink">
           Up to
-          <select
+          <NativeSelect
             aria-label="Auto-approve ceiling"
-            className="rounded-md border border-line bg-card px-2 py-1 text-label"
+            className="h-8 w-auto text-label"
             value={ceiling}
             disabled={closed || saving || state.status === "confirm"}
             onChange={(e) => { const v = e.target.value; if (isCeiling(v)) onCeiling(v); }}
           >
             {CEILINGS.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
+          </NativeSelect>
         </label>
       )}
       {state.status === "confirm" ? (

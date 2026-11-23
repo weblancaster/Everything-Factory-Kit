@@ -18,6 +18,19 @@ test("every primitive appears; states cover overflow/empty/error/loading/disable
   for (const c of ["Text", "Stack", "Spinner", "StatusIcon", "Button", "IconButton", "Badge", "StatusPill", "Metric", "Panel", "ListRow", "EmptyState", "MetricChart", "StageRow", "FactoryRow", "FactorySwitcher"]) expect(comps).toContain(c);
   expect(new Set(GALLERY.map((e) => e.state))).toEqual(new Set(["default", "disabled", "loading", "empty", "error", "overflow"]));
 });
+test("AC-10: every ui/* primitive appears in default, disabled and invalid states", () => {
+  const states = (c: string) => new Set(GALLERY.filter((e) => e.component === c).map((e) => e.state));
+  for (const c of ["Input", "Textarea", "NativeSelect", "Checkbox"]) {
+    expect(states(c)).toEqual(new Set(["default", "disabled", "error"]));
+    const inv = GALLERY.find((e) => e.component === c && e.state === "error");
+    expect(html(<>{inv?.render()}</>)).toContain('aria-invalid="true"');
+    const dis = GALLERY.find((e) => e.component === c && e.state === "disabled");
+    expect(html(<>{dis?.render()}</>)).toContain("disabled");
+  }
+  for (const c of ["ToggleGroup", "Tabs", "Popover"]) expect(states(c)).toEqual(new Set(["default", "disabled"]));
+  expect(states("Table")).toEqual(new Set(["default", "empty"]));
+  expect(GALLERY.some((e) => e.component === "Label")).toBe(false);
+});
 test("#gallery route", () => {
   expect(routeFor("#gallery")).toBe("gallery");
   expect(routeFor("")).toBe("home");

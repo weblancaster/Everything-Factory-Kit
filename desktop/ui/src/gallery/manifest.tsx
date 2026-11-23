@@ -17,6 +17,15 @@ import { StatusIcon } from "@/components/ds/StatusIcon";
 import { StatusPill } from "@/components/ds/StatusPill";
 import { Text } from "@/components/ds/Text";
 import { STATUSES } from "@/components/ds/status";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { LONG } from "./fixtures";
 
 export type GalleryState = "default" | "disabled" | "loading" | "empty" | "error" | "overflow";
@@ -35,6 +44,14 @@ const ROLES = ["display", "title", "heading", "body", "label", "caption"] as con
 const FROW: FactoryRowProps = { id: "efk", name: "Everything Factory Kit", root: "/Users/me/Code/Everything-Factory-Kit", kind: "ok", inFlight: 17, needsYou: 2, released: 15, daemon: "running", onOpen: () => undefined };
 const frow = (p: Partial<FactoryRowProps>) => <ul className="m-0 p-0"><FactoryRow {...FROW} {...p} /></ul>;
 const SWITCH_OPTS = [{ id: "efk", name: "Everything Factory Kit" }, { id: "site", name: "site" }, { id: "old", name: "old-repo", disabledReason: "Not a factory — run `efk init` in this folder" }];
+
+/** Form primitives: label alongside, state flags (disabled / invalid) per field. */
+const FIELD_STATES = [["default", {}], ["disabled", { disabled: true }], ["error", { "aria-invalid": true }]] as const;
+const field = (name: string, id: string, control: (p: object) => ReactNode) => FIELD_STATES.map(([state, p]) =>
+  entry(name, "-", "-", state, () => <div className="grid gap-1"><Label htmlFor={`${id}-${state}`}>Name</Label>{control({ id: `${id}-${state}`, ...p })}</div>));
+const TOGGLES = (disabled: boolean) => <ToggleGroup type="single" defaultValue="a" disabled={disabled} aria-label="View"><ToggleGroupItem value="a">List</ToggleGroupItem><ToggleGroupItem value="b">Grid</ToggleGroupItem></ToggleGroup>;
+const TABS = (disabled: boolean) => <Tabs defaultValue="a"><TabsList><TabsTrigger value="a" disabled={disabled}>Overview</TabsTrigger><TabsTrigger value="b" disabled={disabled}>Activity</TabsTrigger></TabsList></Tabs>;
+const TABLE = (rows: string[]) => <Table><TableHeader><TableRow><TableHead>Task</TableHead><TableHead>Status</TableHead></TableRow></TableHeader><TableBody>{rows.length ? rows.map((r) => <TableRow key={r}><TableCell>{r}</TableCell><TableCell>ok</TableCell></TableRow>) : <TableRow><TableCell colSpan={2}>No rows yet</TableCell></TableRow>}</TableBody></Table>;
 
 export const GALLERY: GalleryEntry[] = [
   ...ROLES.map((r) => entry("Text", r, "-", "default", () => <Text role={r}>General overview</Text>)),
@@ -86,4 +103,16 @@ export const GALLERY: GalleryEntry[] = [
   entry("FactorySwitcher", "-", "-", "overflow", () => <FactorySwitcher current={{ id: "o", name: LONG }} options={[{ id: "o", name: LONG }]} onSelect={() => undefined} onAll={() => undefined} />),
   entry("EmptyState", "-", "-", "empty", () => <EmptyState title="No data yet" description="Tasks appear here once a factory runs." />),
   entry("EmptyState", "-", "-", "error", () => <EmptyState tone="error" title="Could not load tasks" action={<Button size="sm">Retry</Button>} />),
+  ...field("Input", "in", (p) => <Input placeholder="Name" {...p} />),
+  ...field("Textarea", "ta", (p) => <Textarea placeholder="Notes" {...p} />),
+  ...field("NativeSelect", "ns", (p) => <NativeSelect {...p}><option>One</option><option>Two</option></NativeSelect>),
+  ...field("Checkbox", "cb", (p) => <Checkbox {...p} />),
+  entry("ToggleGroup", "-", "-", "default", () => TOGGLES(false)),
+  entry("ToggleGroup", "-", "-", "disabled", () => TOGGLES(true)),
+  entry("Tabs", "-", "-", "default", () => TABS(false)),
+  entry("Tabs", "-", "-", "disabled", () => TABS(true)),
+  entry("Table", "-", "-", "default", () => TABLE(["Sidecar health check", "Port reassign"])),
+  entry("Table", "-", "-", "empty", () => TABLE([])),
+  entry("Popover", "trigger", "-", "default", () => <Popover><PopoverTrigger asChild><Button variant="secondary" size="sm">Open</Button></PopoverTrigger></Popover>),
+  entry("Popover", "trigger", "-", "disabled", () => <Popover><PopoverTrigger asChild><Button variant="secondary" size="sm" disabled>Open</Button></PopoverTrigger></Popover>),
 ];

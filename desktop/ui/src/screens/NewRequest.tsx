@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ds/Button";
+import { Button as UiButton } from "@/components/ui/button";
 import { runAction, type ActionError } from "@/actions";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { AUTONOMOUS_CEILING, AUTONOMY_PROBE_ARGV, autonomousNote, autonomyVisible, previewAutonomous, type AutonomyProbe, requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
 import { boardHashFor, healthHash } from "@/routes";
 import { cn } from "@/lib/utils";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { onAskSent, postAskFlags } from "@/postAsk";
 import { UpdateEfkButton } from "@/efkUpdate";
 import type { ActionsCtx } from "./NeedsYouActions";
@@ -44,8 +49,6 @@ export type NewRequestViewProps = {
   call?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 };
 
-const input = "w-full min-w-0 rounded-md border border-line-strong bg-card px-3 text-body text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus disabled:bg-panel disabled:text-ink-2";
-
 function Note({ tone, title, children }: { tone: "ok" | "warn" | "bad"; title: string; children?: React.ReactNode }) {
   return (
     <div role={tone === "bad" ? "alert" : "status"} data-note={tone}
@@ -76,8 +79,8 @@ export function NewRequestView(p: NewRequestViewProps) {
   return (
     <section aria-label="New request" data-composer="" className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-col gap-1">
-        <label htmlFor="new-request-text" className="text-label font-medium text-ink">New request</label>
-        <textarea id="new-request-text" ref={p.inputRef} data-default-focus="" rows={reveal ? 4 : 1} className={cn(input, "h-auto py-2")} value={p.text} disabled={locked}
+        <Label htmlFor="new-request-text" className="font-medium">New request</Label>
+        <Textarea id="new-request-text" ref={p.inputRef} data-default-focus="" rows={reveal ? 4 : 1} value={p.text} disabled={locked}
           placeholder="What should the factory build? Include the goal, constraints and how you'll know it works."
           aria-invalid={textErr ? true : undefined} aria-describedby={textErr ? "new-request-text-error new-request-count" : "new-request-count"}
           onChange={(e) => p.onText?.(e.target.value)} />
@@ -92,13 +95,13 @@ export function NewRequestView(p: NewRequestViewProps) {
         <div data-controls="" className="flex min-w-0 animate-in fade-in-0 slide-in-from-top-2 flex-col gap-2 duration-200 motion-reduce:animate-none">
           <div className="flex min-w-0 flex-wrap items-end gap-3">
             <div className="flex min-w-40 flex-1 flex-col gap-1">
-              <label htmlFor="new-request-id" className="text-label font-medium text-ink">Plan id <span className="font-normal text-ink-2">(optional)</span></label>
-              <input id="new-request-id" className={cn(input, "h-10 font-mono")} value={p.planId} disabled={locked} placeholder={suggestedId(p.text) || "from the request"}
+              <Label htmlFor="new-request-id" className="font-medium">Plan id <span className="font-normal text-ink-2">(optional)</span></Label>
+              <Input id="new-request-id" className="font-mono" value={p.planId} disabled={locked} placeholder={suggestedId(p.text) || "from the request"}
                 aria-invalid={idErr ? true : undefined} aria-describedby={idErr ? "new-request-id-error" : undefined} onChange={(e) => p.onPlanId?.(e.target.value)} />
             </div>
             {p.autonomyOption && (
               <label className="flex h-10 items-center gap-2 text-label font-medium text-ink" data-autonomy="">
-                <input type="checkbox" checked={!!p.autonomous} disabled={locked} onChange={(e) => p.onAutonomous?.(e.target.checked)} />
+                <Checkbox checked={!!p.autonomous} disabled={locked} onCheckedChange={(c) => p.onAutonomous?.(c === true)} />
                 Run autonomously
               </label>
             )}
@@ -135,7 +138,7 @@ export function NewRequestView(p: NewRequestViewProps) {
             : `The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). Its draft plan appears in your Inbox for approval.`}</span>
           <div className="flex items-center gap-3">
             <a href={boardHashFor(p.factoryId, "planning")} className="w-fit text-ok-ink underline focus-visible:outline-2 focus-visible:outline-focus">View in Pipeline</a>
-            <button type="button" onClick={p.onDismiss} className="w-fit rounded-sm text-ok-ink underline focus-visible:outline-2 focus-visible:outline-focus">Dismiss</button>
+            <UiButton variant="ghost" onClick={p.onDismiss} className="h-auto w-fit rounded-sm bg-transparent p-0 font-normal text-ok-ink underline hover:bg-transparent">Dismiss</UiButton>
           </div>
         </Note>
       )}

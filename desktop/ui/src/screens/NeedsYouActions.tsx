@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { Badge } from "@/components/ds/Badge";
 import { Button, type ButtonVariant } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
+import { Button as UiButton } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import {
   MAX_REASON, actionKind, canApprove, cancelArgv, createApproval, createReleaseFlow, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, releaseTaskIdOf, reviseArgv, unblockArgv,
   type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanFinding, type PlanReview, type PlanShow, type RoutineDetail, type RunState,
@@ -216,7 +218,7 @@ export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: 
       <BindingDetails b={b} onReload={() => void a.load()} />
       {run.status === "error" && <ErrorLine error={run.error} />}
       <div className="flex justify-end gap-2">
-        <button type="button" data-default-focus onClick={onClose} className="inline-flex h-8 items-center rounded-pill border border-line-strong bg-card px-3 text-label font-medium text-ink outline-none hover:bg-panel">No</button>
+        <UiButton size="sm" data-default-focus onClick={onClose}>No</UiButton>
         <Button size="sm" variant="primary" disabled={!canApprove(b)} loading={pending} onClick={() => void a.approve()}>Approve</Button>
       </div>
     </Modal>
@@ -249,13 +251,12 @@ export function ReviseDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: It
       <p className="m-0 text-body text-ink-2">The planner rewrites the plan to answer every blocker, then the review runs again. You still approve it here.</p>
       <label className="flex flex-col gap-1 text-label text-ink">
         Note for the planner (optional)
-        <textarea
+        <Textarea
           data-default-focus
           value={note}
           maxLength={MAX_REASON}
           rows={3}
           onChange={(e) => setNote(e.target.value)}
-          className="rounded-md border border-line-strong bg-card p-2 text-body text-ink"
         />
       </label>
       {invalid && <p role="alert" className="m-0 text-caption text-bad-ink">{invalid}</p>}

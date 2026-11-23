@@ -198,6 +198,14 @@
   }
 }
 
+/* shadcn animate-in/out (components/ui): drift guard T5 requires these off under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="popover-content"],
+  [data-slot="tabs-content"] {
+    animation: none;
+  }
+}
+
 /* Slide-over entrance (SlideOver.tsx): tokens only; --motion-move-* is 0s under reduced motion. */
 dialog[data-slideover] {
   transform: translateX(100%);

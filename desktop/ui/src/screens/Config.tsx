@@ -12,10 +12,13 @@ import {
 } from "@/config";
 import { inboxHash } from "@/routes";
 import { cn } from "@/lib/utils";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import type { ActionsCtx } from "./NeedsYouActions";
 import { ApprovalDialog } from "./NeedsYouActions";
-
-const input = "h-10 w-full min-w-0 rounded-md border border-line-strong bg-card px-3 text-body text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus disabled:bg-panel disabled:text-ink-2 aria-invalid:border-bad-ink";
 
 export type ConfigPhase =
   | { kind: "editing" }
@@ -69,17 +72,17 @@ function Field({ k, value, source, readOnly, onEdit }: { k: SchemaKey; value: st
   const disabled = readOnly || !k.editable;
   const control =
     kind === "toggle" ? (
-      <select id={id} className={input} value={value} disabled={disabled} onChange={(e) => onEdit?.(e.target.value)}><option value="true">On</option><option value="false">Off</option></select>
+      <NativeSelect id={id} value={value} disabled={disabled} onChange={(e) => onEdit?.(e.target.value)}><option value="true">On</option><option value="false">Off</option></NativeSelect>
     ) : kind === "select" ? (
-      <select id={id} className={input} value={value} disabled={disabled} onChange={(e) => onEdit?.(e.target.value)}>{k.enum!.map((o) => <option key={o} value={o}>{o}</option>)}</select>
+      <NativeSelect id={id} value={value} disabled={disabled} onChange={(e) => onEdit?.(e.target.value)}>{k.enum!.map((o) => <option key={o} value={o}>{o}</option>)}</NativeSelect>
     ) : (
-      <input id={id} className={cn(input, kind === "list" || kind === "text" ? "font-mono" : "")} inputMode={kind === "number" ? "numeric" : undefined} value={value} disabled={disabled}
+      <Input id={id} className={cn(kind === "list" || kind === "text" ? "font-mono" : "")} inputMode={kind === "number" ? "numeric" : undefined} value={value} disabled={disabled}
         aria-invalid={err ? true : undefined} aria-describedby={err ? `${id}-err` : undefined} placeholder={kind === "list" ? "a, b, c" : undefined} onChange={(e) => onEdit?.(e.target.value)} />
     );
   return (
     <li className="grid grid-cols-1 items-start gap-3 border-b border-line py-3 last:border-b-0 lg:grid-cols-12">
       <div className="flex min-w-0 flex-col gap-0.5 lg:col-span-5">
-        <label htmlFor={id} className="m-0 truncate font-mono text-label text-ink" title={k.key}>{k.key}</label>
+        <Label htmlFor={id} className="m-0 truncate font-mono text-label text-ink" title={k.key}>{k.key}</Label>
         {k.description && <p className="m-0 text-caption text-ink-2">{k.description}</p>}
       </div>
       <div className="flex min-w-0 flex-col gap-1 lg:col-span-4">
@@ -165,14 +168,12 @@ export function ConfigView(p: ConfigViewProps) {
   return (
     <>
       {header}
-      <div role="tablist" aria-label="Editor" className="flex w-fit gap-1 rounded-pill bg-panel p-1">
-        {(["form", "raw"] as const).map((t) => (
-          <button key={t} role="tab" type="button" aria-selected={p.tab === t} onClick={() => p.onTab?.(t)}
-            className={cn("rounded-pill px-4 py-1.5 text-label focus-visible:outline-2 focus-visible:outline-focus", p.tab === t ? "bg-card font-medium shadow-1" : "text-ink-2 hover:text-ink")}>
-            {t === "form" ? "Form" : "Raw YAML"}
-          </button>
-        ))}
-      </div>
+      <Tabs value={p.tab} onValueChange={(t) => p.onTab?.(t as "form" | "raw")}>
+        <TabsList aria-label="Editor">
+          <TabsTrigger value="form">Form</TabsTrigger>
+          <TabsTrigger value="raw">Raw YAML</TabsTrigger>
+        </TabsList>
+      </Tabs>
       {p.pendingDiff.length > 0 && <ApplyPending diff={p.pendingDiff} preexisting={p.preexisting ?? []} factoryId={p.factoryId} onApprove={p.onApprove} />}
       {p.phase.kind === "error" && <ErrorBanner error={p.phase.error} onReload={p.onReload} />}
       {p.phase.kind === "saved" && (
@@ -184,8 +185,8 @@ export function ConfigView(p: ConfigViewProps) {
       )}
       {p.tab === "raw" ? (
         <Panel title="Raw YAML" subtitle="Validated with a dry run before it is written. Comments are kept as you type them.">
-          <label htmlFor="cfg-raw" className="sr-only">efk.yaml</label>
-          <textarea id="cfg-raw" rows={24} className={cn(input, "h-auto py-2 font-mono")} value={p.raw ?? ""} disabled={busy} onChange={(e) => p.onRaw?.(e.target.value)} />
+          <Label htmlFor="cfg-raw" className="sr-only">efk.yaml</Label>
+          <Textarea id="cfg-raw" rows={24} className="font-mono" value={p.raw ?? ""} disabled={busy} onChange={(e) => p.onRaw?.(e.target.value)} />
         </Panel>
       ) : (
         groupKeys(editable).map((g) => {

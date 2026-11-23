@@ -173,3 +173,8 @@ export function lockScroll(doc: Lockable = document): () => void {
   doc.body.style.overflow = "hidden";
   return () => { doc.body.style.overflow = prev; };
 }
+
+/** Toggle groups cannot be emptied: Radix reports "" when the pressed item is clicked again; keep the previous value. */
+export function onlyNonEmpty(set: (v: string) => void): (v: string) => void {
+  return (v) => { if (v) set(v); };
+}
