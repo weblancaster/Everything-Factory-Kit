@@ -174,3 +174,12 @@ test("AC-8: toggle groups ignore the empty value so a pressed item cannot be cle
   change("HUMAN");
   expect(tier).toBe("HUMAN");
 });
+
+test("AC-9: invalid routine cron renders aria-invalid=\"true\"", () => {
+  const roles = ["engineer"];
+  const err = { field: "schedule" as const, message: "bad cron" };
+  const out = html(<RoutineSheetView mode="new" form={emptyForm(roles[0])} roles={roles} zone={ZONE} error={err} />);
+  expect(out).toMatch(/<input [^>]*id="routine-cron"[^>]*aria-invalid="true"/);
+  expect(out).toContain('aria-describedby="routine-cron-error"');
+  expect(out).toContain('id="routine-cron-error"');
+});

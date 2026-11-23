@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { coreTokens, read, themeTokens, UI_SRC } from "./css";
 import { checkCompiledCss, checkCoreRedefinition, reducedMotionGuard, scanFile, scanTree, type Rule } from "./drift";
@@ -88,8 +89,9 @@ test("clean tree passes T1-T12", async () => {
 // S-AC1: stock shadcn Button (added unedited via `bunx shadcn@latest add button`)
 // resolve to EFK token values when compiled with our theme.
 test("S-AC1 stock shadcn button + popover resolve to EFK tokens", async () => {
-  const sources = ["components/ui/button.tsx", "components/ui/popover.tsx"].map((p) => read(join(UI_SRC, p)));
-  const candidates = [...new Set(sources.join("\n").split(/[\s"'`{}()]+/).filter(Boolean))];
+  const uiFiles: string[] = readdirSync(join(UI_SRC, "components/ui")).filter((f: string) => f.endsWith(".tsx") && !f.endsWith(".test.tsx"));
+  const sources: string[] = uiFiles.map((p: string) => read(join(UI_SRC, "components/ui", p)));
+  const candidates: string[] = [...new Set(sources.join("\n").split(/[\s"'`{}()]+/).filter(Boolean))];
   const css = await compileCss(candidates);
   const theme = new Map([...coreTokens(), ...themeTokens()]);
   const rule = (cls: string) => {
