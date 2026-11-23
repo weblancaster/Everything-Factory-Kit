@@ -201,3 +201,19 @@ func TestPlanningGaps(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+func TestParseIntentWorkflows(t *testing.T) {
+	ok := "packs: [sdlc]\ngoals: [x]\nworkflows:\n  - id: a\n    name: A\n    trigger: on request\n    done_when: done\n    steps: [{do: one}]\n"
+	in, err := ParseIntent([]byte(ok))
+	if err != nil || len(in.Workflows) != 1 || in.Workflows[0].Steps[0].Do != "one" {
+		t.Fatalf("%v %+v", err, in)
+	}
+	dup := ok + "  - id: a\n    name: B\n    trigger: t\n    done_when: d\n    steps: [{do: two}]\n"
+	if _, err := ParseIntent([]byte(dup)); code(err) != "WORKFLOW_INVALID" {
+		t.Fatal(err)
+	}
+	unknown := strings.Replace(ok, "    done_when: done\n", "    done_when: done\n    role: writer\n", 1)
+	if _, err := ParseIntent([]byte(unknown)); code(err) != "INTENT_INVALID" {
+		t.Fatal(err)
+	}
+}

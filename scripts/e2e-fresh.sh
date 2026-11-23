@@ -44,7 +44,7 @@ git add -A && git commit -qm init && git push -q origin main
 git config "url.$W/remote.git.insteadOf" "git@github.com:acme/widget.git"
 git remote set-url origin git@github.com:acme/widget.git
 
-"$EFK" init | tee "$W/init.json"
+"$EFK" init --pack sdlc | tee "$W/init.json"
 grep -q '"repo":"acme/widget"' "$W/init.json"
 # A fake worker instead of a real harness: commit hello.txt on the task branch, write result.json.
 cat > "$W/bin/fake-worker" <<'FW'

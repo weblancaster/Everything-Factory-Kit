@@ -35,7 +35,16 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755)
 	_ = os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\n"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Dir(gitPath(t)))
-	c, out, e := run(t, nil, "init")
+	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_REQUIRED") {
+		t.Fatalf("bare init: %d %s", c, e)
+	}
+	if c, _, e := run(t, nil, "init", "--pack", "trading"); c == 0 || !strings.Contains(e, "USAGE") {
+		t.Fatalf("--pack only takes sdlc: %d %s", c, e)
+	}
+	if c, _, e := run(t, nil, "init", "--pack", "sdlc", "--from-intent", "x.yaml"); c == 0 || !strings.Contains(e, "USAGE") {
+		t.Fatal(e)
+	}
+	c, out, e := run(t, nil, "init", "--pack", "sdlc")
 	if c != 0 {
 		t.Fatal(e)
 	}
@@ -58,6 +67,13 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 		c2.Roles["reviewer"].Checks != "engineer" || c2.Roles["reviewer"].Harness != "codex" {
 		t.Fatalf("roles: %v\n%s", err, raw)
 	}
+	_ = os.WriteFile("wfi.yaml", []byte("packs: [sdlc]\ngoals: [x]\nworkflows: [{id: a, name: Ship a PR, trigger: on request, done_when: merged, steps: [{do: build}]}]\n"), 0o644)
+	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c != 0 {
+		t.Fatal(e)
+	}
+	if b, _ := os.ReadFile("wf/efk.yaml"); !strings.Contains(string(b), "# workflow: Ship a PR (on request)") {
+		t.Fatalf("%s", b)
+	}
 	// An intent for a pack that is not built yet names the pack and its milestone.
 	_ = os.WriteFile("trading.yaml", []byte("packs: [trading]\ngoals: [x]\n"), 0o644)
 	if c, _, e := run(t, nil, "init", "--dir", "other", "--from-intent", "trading.yaml"); c == 0 || !strings.Contains(e, "PACK_NOT_AVAILABLE") || !strings.Contains(e, "M8") {
@@ -69,7 +85,7 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	if _, err := config.Load(".factory/efk.yaml", (&cfgEnv{reg: reg}).opts()); err != nil {
 		t.Fatalf("scaffold does not validate: %v", err)
 	}
-	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "FACTORY_EXISTS") {
+	if c, _, e := run(t, nil, "init", "--pack", "sdlc"); c == 0 || !strings.Contains(e, "FACTORY_EXISTS") {
 		t.Fatalf("%d %s", c, e)
 	}
 }

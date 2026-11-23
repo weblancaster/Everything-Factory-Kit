@@ -249,6 +249,9 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	for _, m := range in.SuccessMetrics {
 		w("# success metric: %s", oneLine(m))
 	}
+	for _, wf := range in.Workflows {
+		w("# workflow: %s (%s)", oneLine(wf.Name), oneLine(wf.Trigger))
+	}
 	w("name: %s", quote(env.Name))
 	w("packs: [%s]", strings.Join(in.Packs, ", "))
 	w("roles:")
@@ -322,7 +325,7 @@ func quote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-// Defaults is the intent plain `efk init` compiles: the sdlc pack and nothing else.
+// Defaults is the intent `efk init --pack sdlc` compiles: the sdlc pack and nothing else.
 func Defaults() interview.Intent {
 	return interview.Intent{Packs: []string{"sdlc"}, Goals: []string{"ship changes to this repo through reviewed, gated pull requests"}}
 }

@@ -67,6 +67,28 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	if c, _, e := run(t, nil, "interview", "answer", "llm.1", "main"); c != 0 {
 		t.Fatal(e)
 	}
+	if c, _, e := run(t, nil, "interview", "done"); c == 0 || !strings.Contains(e, "INTERVIEW_NO_WORKFLOW") {
+		t.Fatal(e)
+	}
+	_ = os.WriteFile("wf.yaml", []byte("id: ship-pr\nname: Ship a PR\ntrigger: on request\ndone_when: PR merged\nsteps:\n  - do: write the change\n    human_decides: false\n  - do: approve merge\n    human_decides: true\n"), 0o644)
+	if c, out, e := run(t, nil, "interview", "workflow", "wf.yaml"); c != 0 || !strings.Contains(out, `"workflows":1`) {
+		t.Fatal(out, e)
+	}
+	_ = os.WriteFile("bad.yaml", []byte("id: X\n"), 0o644)
+	if c, _, e := run(t, nil, "interview", "workflow", "bad.yaml"); c == 0 || !strings.Contains(e, "WORKFLOW_INVALID") {
+		t.Fatal(e)
+	}
+	_ = os.WriteFile("two.yaml", append(append(must(os.ReadFile("wf.yaml")), []byte("---\n")...), must(os.ReadFile("wf.yaml"))...), 0o644)
+	if c, _, e := run(t, nil, "interview", "workflow", "two.yaml"); c == 0 || !strings.Contains(e, "exactly one workflow") {
+		t.Fatal(e)
+	}
+	_ = os.WriteFile("wrapped.yaml", []byte("workflows:\n  - id: x\n"), 0o644)
+	if c, _, e := run(t, nil, "interview", "workflow", "wrapped.yaml"); c == 0 || !strings.Contains(e, "ONE workflow object") {
+		t.Fatal(e)
+	}
+	if c, _, e := run(t, nil, "interview", "workflow", "missing.yaml"); c == 0 || !strings.Contains(e, "cannot read workflow file") {
+		t.Fatal(e)
+	}
 	c, out, e = run(t, nil, "interview", "done")
 	if c != 0 {
 		t.Fatal(e)
@@ -75,6 +97,9 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	in, err := interview.ParseIntent(b)
 	if err != nil || in.Packs[0] != "sdlc" || in.SuccessMetrics[0] != "PRs merged" || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" || len(in.Clarifications) != 1 {
 		t.Fatalf("%v %s", err, b)
+	}
+	if len(in.Workflows) != 1 || !in.Workflows[0].Steps[1].HumanDecides {
+		t.Fatalf("%s", b)
 	}
 	log, _ := os.ReadFile(".factory/events.jsonl")
 	if !strings.Contains(string(log), `"intent_recorded"`) {
@@ -86,4 +111,11 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "x"}, "interview", "next"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
 		t.Fatal(e)
 	}
+}
+
+func must(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
