@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,6 +138,34 @@ func TestDiscoverCache(t *testing.T) {
 	}
 }
 
+// discover reads each candidate skill from its repo's codeload archive (the injected Archive), the
+// source `kit add` installs from, so a skill in a plugins/ layout is offered.
+func TestDiscoverReadsSkillsFromArchive(t *testing.T) {
+	const archiveURL = "https://codeload.github.com/google-labs-code/stitch-skills/tar.gz/HEAD"
+	discSetup(t, &cliSrc{pages: map[string]string{
+		"https://www.skills.sh/official":             `<a href="/google-labs-code">g</a>`,
+		"https://www.skills.sh/api/search?q=testing": `{"skills":[{"id":"google-labs-code/stitch-skills/ui-testing","source":"google-labs-code/stitch-skills","skillId":"ui-testing","name":"ui-testing","installs":50}]}`,
+	}})
+	md := "---\nname: ui-testing\ndescription: Test screens.\n---\n# ui-testing\n"
+	arc := tarOf(t, []fileEnt{{name: "stitch-skills-" + sha40 + "/plugins/stitch-build/skills/ui-testing/SKILL.md", body: md}})
+	var asked []string
+	old := discoverArchive
+	discoverArchive = func(_ context.Context, u string) (io.ReadCloser, error) {
+		asked = append(asked, u)
+		return io.NopCloser(bytes.NewReader(arc)), nil
+	}
+	t.Cleanup(func() { discoverArchive = old })
+
+	d := discJSON(t)
+	found := false
+	for _, r := range d.Recommendations {
+		found = found || r.ID == "skill:google-labs-code/stitch-skills/ui-testing"
+	}
+	if !found || len(asked) != 1 || asked[0] != archiveURL {
+		t.Fatalf("recommended=%v archives=%v", found, asked)
+	}
+}
+
 func TestInterviewDoneNextDiscover(t *testing.T) {
 	t.Chdir(t.TempDir())
 	Register("interview", Interview)
@@ -159,6 +189,7 @@ func TestInterviewDoneNextDiscover(t *testing.T) {
 	if c, _, e = run(t, nil, "interview", "workflow", "wf.yaml"); c != 0 {
 		t.Fatal(e)
 	}
+	finishWorkflows(t, "a")
 	c, out, e = run(t, nil, "interview", "done")
 	if c != 0 || !strings.Contains(out, `"next":"efk discover"`) || !strings.Contains(out, `"planning":{"skill":"efk-plan","gaps":["constraints"]}`) {
 		t.Fatal(c, out, e)

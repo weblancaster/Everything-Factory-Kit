@@ -36,7 +36,7 @@ func TestAskPerKind(t *testing.T) {
 
 // Run fills the question and the decline command on every recommendation.
 func TestRunAsksEveryRecommendation(t *testing.T) {
-	res := Run(context.Background(), intentFor([]string{"sdlc"}), repoWith(t, "go.mod"), Env{Src: &fakeSrc{fail: true}}, nil)
+	res := Run(context.Background(), intentFor([]string{"sdlc"}), repoWith(t, "go.mod"), skillEnv(t, &fakeSrc{fail: true}, nil), nil)
 	if len(res.Recommendations) == 0 {
 		t.Fatal("no recommendations")
 	}

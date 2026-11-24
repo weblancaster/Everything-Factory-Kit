@@ -193,7 +193,8 @@ func TestReferenceDocsInterviewWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{"interview workflow", "--pack sdlc", "WORKFLOW_INVALID", "INTERVIEW_NO_WORKFLOW", "INTENT_REQUIRED"} {
+	for _, c := range []string{"interview workflow", "--pack sdlc", "WORKFLOW_INVALID", "INTERVIEW_NO_WORKFLOW", "INTENT_REQUIRED",
+		"Workflow gaps", "clarify --workflow", "INTERVIEW_WORKFLOW_UNPROBED"} {
 		if !strings.Contains(string(b), c) {
 			t.Errorf("docs/reference.md lacks %q", c)
 		}

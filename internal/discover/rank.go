@@ -26,6 +26,7 @@ type Rec struct {
 	Stage    string `json:"-"`
 	repo     string // skills: <owner>/<repo>
 	skillID  string
+	dir      string   // skills: the directory ResolveSkill picked in the repo ("." = the root)
 	requires []string // catalogue: what the item needs on the machine (cli:<bin>, oauth:<provider>)
 }
 

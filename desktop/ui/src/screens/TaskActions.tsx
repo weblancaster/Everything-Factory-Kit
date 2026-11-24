@@ -8,7 +8,6 @@ import {
   createReleaseFlow, createRunner, fmtStarted, normalizeError, planIdOf, planShowArgv, runUsageText, requeueArgv, taskActionsFor, taskLogArgv, taskShowArgv, unblockArgv,
   type ActionError, type ItemRef, type PlanShow, type TaskLog, type TaskShow,
 } from "@/actions";
-import { AutoApprove } from "./AutoApprove";
 import { recentStatus } from "./Overview";
 import type { DrawerSnapshot } from "./overviewLayout";
 import { CancelTask, ErrorLine, ItemActions, PlanDetails, QuickAction, ReleaseTask, hasItemActions, useStore, type ActionsCtx } from "./NeedsYouActions";
@@ -70,6 +69,7 @@ export function TaskDetailView({ taskId, show, log, onSelectRun, selectedRun }: 
   return (
     <div className="flex flex-col gap-4">
       <p className="m-0 text-label text-ink-2">{`${taskId} · ${st.label} · attempt ${t.attempt}`}</p>
+      {t.auto_approve?.enabled === true && <p className="m-0 text-label text-ink-2">{`Auto-approve: on, up to ${t.auto_approve.ceiling ?? "reversible"}`}</p>}
       {t.last_error && <p className="m-0 text-label text-bad-ink">{`Last error: ${t.last_error}`}</p>}
       <section aria-label="Runs" className="flex flex-col gap-2">
         <h3 className="m-0 text-label font-semibold text-ink">Runs</h3>
@@ -149,7 +149,6 @@ export function TaskDrawer({ ctx, taskId, status, onClose, snapshot }: { ctx: Ac
     <SlideOver title={`Task ${taskId}`} onClose={onClose} footer={hasActions ? <div className="flex flex-wrap items-center justify-end gap-2"><TaskActions ctx={ctx} taskId={taskId} status={liveStatus} /></div> : undefined}>
       {snapshot && <SnapshotSummary snap={snapshot} />}
       <TaskDetailView taskId={taskId} show={toLoad(show)} log={toLoad(log)} selectedRun={runId} onSelectRun={setRun} />
-      {show.data && <AutoApprove ctx={ctx} taskId={taskId} current={show.data.auto_approve} onChanged={() => show.refetch()} />}
     </SlideOver>
   );
 }

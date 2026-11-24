@@ -2,7 +2,9 @@ package interview
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -15,7 +17,7 @@ type Step struct {
 	Inputs       []string `yaml:"inputs,omitempty" json:"inputs,omitempty"`
 	Outputs      []string `yaml:"outputs,omitempty" json:"outputs,omitempty"`
 	Tool         string   `yaml:"tool,omitempty" json:"tool,omitempty"`
-	HumanDecides bool     `yaml:"human_decides,omitempty" json:"human_decides,omitempty"`
+	HumanDecides *bool    `yaml:"human_decides,omitempty" json:"human_decides,omitempty"`
 }
 
 // Workflow is one of the user's own workflows, recorded in the intent.
@@ -28,6 +30,8 @@ type Workflow struct {
 	DoneWhen  string   `yaml:"done_when" json:"done_when"`
 	ShipsTo   string   `yaml:"ships_to,omitempty" json:"ships_to,omitempty"`
 	Examples  []string `yaml:"examples,omitempty" json:"examples,omitempty"`
+	// Clarifications are "<question> → <answer>" follow-ups; filled by folding, never by a workflow file.
+	Clarifications []string `yaml:"clarifications,omitempty" json:"clarifications,omitempty"`
 }
 
 var workflowID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
@@ -55,6 +59,8 @@ func ValidateWorkflow(w Workflow) error {
 		return bad("at most 5 examples")
 	case !opt(w.CheckedBy, 120) || !opt(w.ShipsTo, 120):
 		return bad("checked_by and ships_to are ≤120 chars")
+	case len(w.Clarifications) > 20:
+		return bad("at most 20 clarifications")
 	}
 	for i, s := range w.Steps {
 		if !req(s.Do, 200) || !opt(s.Tool, 120) {
@@ -64,6 +70,11 @@ func ValidateWorkflow(w Workflow) error {
 			if !req(v, 120) {
 				return bad(fmt.Sprintf("step %d: inputs/outputs entries are 1–120 chars", i+1))
 			}
+		}
+	}
+	for _, c := range w.Clarifications {
+		if !req(c, 1200) {
+			return bad("clarifications are 1–1200 chars")
 		}
 	}
 	for _, e := range w.Examples {
@@ -95,10 +106,25 @@ func (s *State) PutWorkflow(w Workflow) error {
 	}
 	for i := range s.Workflows {
 		if s.Workflows[i].ID == w.ID {
+			if reflect.DeepEqual(s.Workflows[i], w) {
+				return nil // harness retries must not wipe answers
+			}
+			s.resetWorkflow(w.ID)
 			s.Workflows[i] = w
 			return nil
 		}
 	}
 	s.Workflows = append(s.Workflows, w)
 	return nil
+}
+
+// resetWorkflow forgets everything asked about workflow id (gaps, follow-ups, probe pass).
+func (s *State) resetWorkflow(id string) {
+	s.Probed = slices.DeleteFunc(s.Probed, func(p string) bool { return p == id })
+	s.Extra = slices.DeleteFunc(s.Extra, func(q Question) bool { return q.Field == "workflow:"+id })
+	for k := range s.Answers {
+		if strings.HasPrefix(k, "wf."+id+".") {
+			delete(s.Answers, k)
+		}
+	}
 }

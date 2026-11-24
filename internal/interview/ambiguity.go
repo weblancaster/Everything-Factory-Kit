@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 )
@@ -60,6 +62,37 @@ const MaxClarify = 5
 // fields, answers) is refused, so a model can add questions but can never write config or intent.
 // Questions get ids llm.<n> continuing after existing extras; answers land in Intent.Clarifications.
 func ParseClarify(b []byte, s *State) ([]Question, error) {
+	in, err := parseQuestions(b)
+	if err != nil {
+		return nil, err
+	}
+	// Drop repeats of existing intent-level questions, and number after the highest llm.N.
+	seen, top := map[string]bool{}, 0
+	for _, q := range s.Extra {
+		if q.Field == "clarifications" {
+			seen[q.Text] = true
+		}
+		if k, ok := strings.CutPrefix(q.ID, "llm."); ok {
+			var v int
+			if _, err := fmt.Sscanf(k, "%d", &v); err == nil && v > top {
+				top = v
+			}
+		}
+	}
+	in = slices.DeleteFunc(in, func(q clarifyQ) bool { d := seen[q.Text]; seen[q.Text] = true; return d })
+	var qs []Question
+	for _, q := range in {
+		top++
+		qs = append(qs, Question{ID: fmt.Sprintf("llm.%d", top), Pack: "generic", Kind: "text", Field: "clarifications",
+			Optional: true, Text: q.Text, Why: q.Why})
+	}
+	return qs, nil
+}
+
+type clarifyQ struct{ Text, Why string }
+
+// parseQuestions decodes and checks a {"questions":[{"text","why"}]} reply.
+func parseQuestions(b []byte) ([]clarifyQ, error) {
 	var out struct {
 		Questions []struct {
 			Text string `json:"text"`
@@ -77,21 +110,49 @@ func ParseClarify(b []byte, s *State) ([]Question, error) {
 	if len(out.Questions) > MaxClarify {
 		return nil, efkerr.New("INTERVIEW_CLARIFY_INVALID", fmt.Sprintf("%d questions; at most %d per pass", len(out.Questions), MaxClarify))
 	}
-	n := 0
-	for _, q := range s.Extra {
-		if strings.HasPrefix(q.ID, "llm.") {
-			n++
-		}
-	}
-	var qs []Question
+	var qs []clarifyQ
 	for _, q := range out.Questions {
 		t := strings.TrimSpace(q.Text)
-		if t == "" || len(t) > 500 || !strings.HasSuffix(t, "?") {
+		if t == "" || utf8.RuneCountInString(t) > 500 || !strings.HasSuffix(t, "?") {
 			return nil, efkerr.New("INTERVIEW_CLARIFY_INVALID", fmt.Sprintf("question %q must be a non-empty question (≤500 chars, ending in '?')", t))
 		}
-		n++
-		qs = append(qs, Question{ID: fmt.Sprintf("llm.%d", n), Pack: "generic", Kind: "text", Field: "clarifications",
-			Optional: true, Text: t, Why: strings.TrimSpace(q.Why)})
+		qs = append(qs, clarifyQ{t, strings.TrimSpace(q.Why)})
+	}
+	return qs, nil
+}
+
+// ParseWorkflowClarify validates a follow-up pass for one recorded workflow. Same shape and
+// limits as ParseClarify; questions get ids wf.<id>.ask.<n> and attach to that workflow.
+func ParseWorkflowClarify(b []byte, s *State, wfID string) ([]Question, error) {
+	if !slices.ContainsFunc(s.Workflows, func(w Workflow) bool { return w.ID == wfID }) {
+		return nil, efkerr.New("INTERVIEW_CLARIFY_INVALID", "no recorded workflow "+wfID)
+	}
+	in, err := parseQuestions(b)
+	if err != nil {
+		return nil, err
+	}
+	// Dedupe against this workflow's follow-ups BEFORE numbering and number past the highest
+	// ask.N, so ids never collide.
+	count, top, seen := 0, 0, map[string]bool{}
+	for _, q := range s.Extra {
+		if q.Field == "workflow:"+wfID {
+			count++
+			seen[q.Text] = true
+			var k int
+			if _, err := fmt.Sscanf(strings.TrimPrefix(q.ID, "wf."+wfID+".ask."), "%d", &k); err == nil && k > top {
+				top = k
+			}
+		}
+	}
+	in = slices.DeleteFunc(in, func(q clarifyQ) bool { d := seen[q.Text]; seen[q.Text] = true; return d })
+	if count+len(in) > 20 {
+		return nil, efkerr.New("INTERVIEW_CLARIFY_INVALID", fmt.Sprintf("workflow %s already has %d follow-up questions; max 20", wfID, count))
+	}
+	var qs []Question
+	for _, q := range in {
+		top++
+		qs = append(qs, Question{ID: fmt.Sprintf("wf.%s.ask.%d", wfID, top), Pack: "workflow", Kind: "text",
+			Field: "workflow:" + wfID, Optional: true, Text: q.Text, Why: q.Why})
 	}
 	return qs, nil
 }
@@ -102,7 +163,7 @@ func (s *State) AddExtra(qs []Question) int {
 	for _, q := range qs {
 		dup := false
 		for _, e := range s.Extra {
-			dup = dup || e.Text == q.Text
+			dup = dup || e.Field == q.Field && e.Text == q.Text
 		}
 		if !dup {
 			s.Extra = append(s.Extra, q)

@@ -17,8 +17,11 @@ func skillMD(name, desc string) string {
 
 func searchJSON(hits ...string) string { return `{"skills":[` + strings.Join(hits, ",") + `]}` }
 
-func hit(source, id string, installs int) string {
-	return fmt.Sprintf(`{"id":"%s/%s","source":"%s","skillId":"%s","name":"%s","installs":%d}`, source, id, source, id, id, installs)
+func hit(source, id string, installs int) string { return hitNamed(source, id, id, installs) }
+
+// hitNamed is a skills.sh search hit whose display name differs from its skillId.
+func hitNamed(source, id, name string, installs int) string {
+	return fmt.Sprintf(`{"id":"%s/%s","source":"%s","skillId":"%s","name":"%s","installs":%d}`, source, id, source, id, name, installs)
 }
 
 func repoWith(t *testing.T, files ...string) string {
@@ -57,11 +60,13 @@ func TestSkillsRequireToolchain(t *testing.T) {
 	f := &fakeSrc{pages: map[string]string{
 		skillsOfficialURL:      fixture(t, "official.html"),
 		skillsSearchURL + "go": searchJSON(hit("anthropics/skills", "docx", 220042), hit("anthropics/skills", "golang-testing", 100)),
-		rawBase + "anthropics/skills/HEAD/skills/docx/SKILL.md":           skillMD("docx", "Word documents"),
-		rawBase + "anthropics/skills/HEAD/skills/golang-testing/SKILL.md": skillMD("golang-testing", "Go tests"),
 	}}
+	arcs := &fakeArchives{pages: map[string][]byte{headURL("anthropics/skills"): repoTar(t, map[string]string{
+		"skills/docx/SKILL.md":           skillMD("docx", "Word documents"),
+		"skills/golang-testing/SKILL.md": skillMD("golang-testing", "Go tests"),
+	})}}
 	terms := Classified(intentFor(nil), repoWith(t, "go.mod"))
-	res := Skills(context.Background(), terms, Env{Src: f})
+	res := Skills(context.Background(), terms, skillEnv(t, f, arcs))
 	if len(res.Recs) != 1 || res.Recs[0].Name != "golang-testing" {
 		t.Fatalf("%+v", res)
 	}
@@ -71,11 +76,13 @@ func TestSkillDescriptionMatch(t *testing.T) {
 	f := &fakeSrc{pages: map[string]string{
 		skillsOfficialURL:      fixture(t, "official.html"),
 		skillsSearchURL + "go": searchJSON(hit("anthropics/skills", "lint-helper", 5), hit("github/x", "helper", 9)),
-		rawBase + "anthropics/skills/HEAD/skills/lint-helper/SKILL.md": skillMD("lint-helper", "Lints golang code"),
-		rawBase + "github/x/HEAD/skills/helper/SKILL.md":               skillMD("helper", "Helps with docs"),
+	}}
+	arcs := &fakeArchives{pages: map[string][]byte{
+		headURL("anthropics/skills"): repoTar(t, map[string]string{"skills/lint-helper/SKILL.md": skillMD("lint-helper", "Lints golang code")}),
+		headURL("github/x"):          repoTar(t, map[string]string{"skills/helper/SKILL.md": skillMD("helper", "Helps with docs")}),
 	}}
 	terms := Classified(intentFor(nil), repoWith(t, "go.mod", ".github/workflows/ci.yml"))
-	res := Skills(context.Background(), terms, Env{Src: f})
+	res := Skills(context.Background(), terms, skillEnv(t, f, arcs))
 	if len(res.Recs) != 1 || res.Recs[0].Name != "lint-helper" || !strings.Contains(res.Recs[0].Why, "matches: golang") {
 		t.Fatalf("%+v", res)
 	}
@@ -148,7 +155,7 @@ func TestScore(t *testing.T) {
 
 func TestCatalogueToolchainFilter(t *testing.T) {
 	ids := func(root string) string {
-		res := Run(context.Background(), intentFor([]string{"sdlc"}), root, Env{Src: &fakeSrc{fail: true}}, nil)
+		res := Run(context.Background(), intentFor([]string{"sdlc"}), root, skillEnv(t, &fakeSrc{fail: true}, nil), nil)
 		var o []string
 		for _, r := range res.Recommendations {
 			if r.Kind == "catalogue" {
@@ -169,7 +176,7 @@ func TestNoFiller(t *testing.T) {
 		skillsOfficialURL: fixture(t, "official.html"),
 		mcpREADME:         readme("- **[Weather](https://b.example)** — forecasts"),
 	}}
-	res := Run(context.Background(), intentFor([]string{"marketing"}), repoWith(t, "go.mod"), Env{Src: f}, nil)
+	res := Run(context.Background(), intentFor([]string{"marketing"}), repoWith(t, "go.mod"), skillEnv(t, f, nil), nil)
 	for _, r := range res.Recommendations {
 		if r.Kind == "skill" || r.Kind == "mcp" {
 			t.Fatalf("%+v", r)
@@ -179,25 +186,19 @@ func TestNoFiller(t *testing.T) {
 
 func TestSkillFetchCap(t *testing.T) {
 	f := &fakeSrc{pages: map[string]string{skillsOfficialURL: fixture(t, "official.html")}}
+	arcs := &fakeArchives{pages: map[string][]byte{}}
 	var hs []string
 	for i := 0; i < 20; i++ {
-		id := fmt.Sprintf("s%02d", i)
-		hs = append(hs, hit("anthropics/skills", id, 100-i))
-		f.pages[rawBase+"anthropics/skills/HEAD/skills/"+id+"/SKILL.md"] = skillMD(id, "unrelated")
+		id, repo := fmt.Sprintf("s%02d", i), fmt.Sprintf("anthropics/r%02d", i)
+		hs = append(hs, hit(repo, id, 100-i))
+		arcs.pages[headURL(repo)] = repoTar(t, map[string]string{"skills/" + id + "/SKILL.md": skillMD(id, "unrelated")})
 	}
 	f.pages[skillsSearchURL+"go"] = searchJSON(hs...)
-	res := Skills(context.Background(), Classified(intentFor(nil), repoWith(t, "go.mod")), Env{Src: f})
+	res := Skills(context.Background(), Classified(intentFor(nil), repoWith(t, "go.mod")), skillEnv(t, f, arcs))
 	if len(res.Recs) != 0 {
 		t.Fatalf("%+v", res)
 	}
-	gets, ids := 0, map[string]bool{}
-	for u, n := range f.calls {
-		if strings.HasPrefix(u, rawBase) {
-			gets += n
-			ids[strings.Split(u, "/")[7]] = true
-		}
-	}
-	if gets > 45 || len(ids) > 15 {
-		t.Fatal(gets, len(ids))
+	if n := arcs.total(); n > 15 {
+		t.Fatalf("%d archive requests for 20 repos, want at most 15", n)
 	}
 }

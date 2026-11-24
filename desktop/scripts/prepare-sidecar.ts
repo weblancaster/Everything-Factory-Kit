@@ -2,21 +2,27 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+// Keyed by Go's <GOOS>-<GOARCH>: the suffix of dist/efk-<key> that the Makefile, README and post-merge hook build.
 export const TARGET_TRIPLES: Record<string, { triple: string; exe: boolean }> = {
   "darwin-arm64": { triple: "aarch64-apple-darwin", exe: false },
-  "darwin-x64": { triple: "x86_64-apple-darwin", exe: false },
-  "linux-x64": { triple: "x86_64-unknown-linux-gnu", exe: false },
+  "darwin-amd64": { triple: "x86_64-apple-darwin", exe: false },
+  "linux-amd64": { triple: "x86_64-unknown-linux-gnu", exe: false },
   "linux-arm64": { triple: "aarch64-unknown-linux-gnu", exe: false },
-  "windows-x64": { triple: "x86_64-pc-windows-msvc", exe: true },
+  "windows-amd64": { triple: "x86_64-pc-windows-msvc", exe: true },
 };
 
 function repoRoot(): string {
   return resolve(import.meta.dir, "..", "..");
 }
 
+/**
+ * Go's `<GOOS>-<GOARCH>` key for a Node platform/arch, the suffix of dist/efk-<key>. Only win32 and x64 are named
+ * differently in Go; any other platform or arch passes through unchanged, so TARGET_TRIPLES has no entry for it.
+ */
 export function currentTargetKey(platform = process.platform, arch = process.arch): string {
-  const normalizedArch = arch === "x64" || arch === "arm64" ? arch : arch;
-  return `${platform}-${normalizedArch}`;
+  const goos = platform === "win32" ? "windows" : platform;
+  const goarch = arch === "x64" ? "amd64" : arch;
+  return `${goos}-${goarch}`;
 }
 
 /** argv/env that builds dist/efk-<key> from the current source, so the bundled sidecar is never stale. */
