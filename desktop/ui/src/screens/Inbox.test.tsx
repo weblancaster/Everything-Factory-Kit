@@ -524,3 +524,13 @@ test("plan: Approve and run autonomously… sits under Approve, gated like Appro
   expect(alt(running)).toContain('aria-busy="true"');
   for (const k of ["plan-blocked", "config", "effect", "task"]) expect(pane(k, { kind: "item" })).not.toContain("autonomously");
 });
+
+test("plan: a HUMAN-tier plan approves plainly but never runs autonomously", () => {
+  const b = planB("PASS");
+  if (b.status === "ready" && b.details.kind === "plan") b.details.show.plan.tier = "HUMAN";
+  const out = html(<DecisionPane item={it("plan")} details={{ kind: "plan", binding: b }} actions={acts} onClose={() => {}} />);
+  const alt = out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Approve and run autonomously…[\s\S]*?<\/button>/)?.[0] ?? "";
+  expect(primary(out)).not.toContain('disabled=""');
+  expect(alt).toContain('disabled=""');
+  expect(out).toContain("Tier HUMAN");
+});

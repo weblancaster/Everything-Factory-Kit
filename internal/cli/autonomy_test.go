@@ -344,3 +344,31 @@ func TestAskAutonomousIsRefused(t *testing.T) {
 		t.Fatal("a refused ask wrote events")
 	}
 }
+
+// AC-11: a plan its planner marked HUMAN never runs autonomously; a plain approval still works.
+func TestPlanApproveAutonomousRefusesHumanTier(t *testing.T) {
+	reviewedPlan(t, humanTierPlanner)
+	before := eventCount(t)
+	for _, args := range [][]string{
+		{"plan", "approve", "hello", "--autonomous"},
+		{"plan", "approve", "hello", "--autonomous", "--confirm", "deadbeef", "--via", "app"},
+	} {
+		if c, out, e := run(t, map[string]string{"EFK_RUN_ID": unset}, args...); c == 0 || !strings.Contains(out+e, "AUTONOMY_TIER_HUMAN") {
+			t.Fatalf("%v: exit %d, %s %s", args, c, out, e)
+		}
+	}
+	if n := eventCount(t); n != before {
+		t.Fatalf("a refused autonomous approval wrote %d events", n-before)
+	}
+	wantPlainApproval(t)
+}
+
+// humanTierPlanner writes plan hello at tier HUMAN with one task.
+const humanTierPlanner = `#!/bin/sh
+printf 'id: hello
+tier: HUMAN
+## a: Write out.txt
+Create out.txt.
+' > "$1/plan.md"
+echo '{"summary":"planned","artifacts":["plan.md"]}' > "$2/result.json"
+`

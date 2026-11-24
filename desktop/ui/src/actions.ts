@@ -331,6 +331,10 @@ export function canApproveDecision(b: Binding): boolean {
   return b.details.kind !== "plan" || b.details.show.review?.verdict === "PASS";
 }
 
+/** A plan its planner marked tier HUMAN is approved plainly only; efk refuses --autonomous (AUTONOMY_TIER_HUMAN). */
+export const isHumanTierPlan = (b: Binding): boolean =>
+  b.status === "ready" && b.details.kind === "plan" && b.details.show.plan?.tier?.toUpperCase() === "HUMAN";
+
 /** Approval modal controller: load (and reload) the binding, then approve with T1 exactly once. */
 export function createApproval(call: Call, factory: string, it: ItemRef, onSuccess: () => Promise<unknown> | void) {
   const binding = createStore<Binding>({ status: "loading" });

@@ -3,7 +3,7 @@ import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Panel } from "@/components/ds/Panel";
 import { Spinner } from "@/components/ds/Spinner";
-import { canApproveDecision, improveCommand, releaseTaskIdOf, type ActionError, type Binding, type TaskLog, type TaskShow, planIdOf } from "@/actions";
+import { canApproveDecision, improveCommand, isHumanTierPlan, releaseTaskIdOf, type ActionError, type Binding, type TaskLog, type TaskShow, planIdOf } from "@/actions";
 import { KIND_META, decisionKind, decisionLabel, isRevising, evidenceLines, planChipFor, planLabel, type ReleaseView } from "@/inbox";
 import type { Overview, OverviewItem } from "@/overview";
 import { SlideOver } from "@/components/shell/SlideOver";
@@ -38,14 +38,14 @@ export type DecisionActions = {
 
 const Loading = () => <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
 
-type Spec = { evidence: ReactNode; primary?: { label: string; destructive?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string; autonomous?: { disabled: boolean } };
+type Spec = { evidence: ReactNode; primary?: { label: string; destructive?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string; autonomous?: { disabled: boolean; reason?: string } };
 
 function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionActions, onOpenPlan: (id: string) => void): Spec | null {
   const reload = actions.onReload ?? (() => undefined);
   switch (decisionKind(item)) {
     case "plan": {
       const b = details.kind === "plan" ? details.binding : ({ status: "loading" } as Binding);
-      return { evidence: <BindingDetails b={b} onReload={reload} />, primary: { label: "Approve", disabled: !canApproveDecision(b) }, secondary: "Reject", autonomous: { disabled: !canApproveDecision(b) } };
+      return { evidence: <BindingDetails b={b} onReload={reload} />, primary: { label: "Approve", disabled: !canApproveDecision(b) }, secondary: "Reject", autonomous: isHumanTierPlan(b) ? { disabled: true, reason: "Tier HUMAN: the planner marked a step that needs you, so this plan can't run autonomously." } : { disabled: !canApproveDecision(b) } };
     }
     case "plan-blocked": {
       const b = details.kind === "plan" ? details.binding : ({ status: "loading" } as Binding);
@@ -164,7 +164,10 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
         )}
       </div>
       {s.autonomous && (
-        <Button variant="secondary" className="w-full" disabled={s.autonomous.disabled || actions.busy} loading={actions.autoBusy} onClick={actions.onAutonomous}>Approve and run autonomously…</Button>
+        <>
+          <Button variant="secondary" className="w-full" disabled={s.autonomous.disabled || actions.busy} loading={actions.autoBusy} onClick={actions.onAutonomous}>Approve and run autonomously…</Button>
+          {s.autonomous.reason && <p className="m-0 text-caption text-ink-2">{s.autonomous.reason}</p>}
+        </>
       )}
       <p className="m-0 text-center text-caption text-ink-2">Esc to close</p>
     </>

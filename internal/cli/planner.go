@@ -487,6 +487,19 @@ func autonomousPlanItem(plain pendingItem, id, ceiling, cfgSHA string) pendingIt
 	return pendingItem{ID: plain.ID, What: what, Token: approve.Token(c), content: c}
 }
 
+// refuseHumanTierAutonomy refuses --autonomous for a plan its planner marked tier HUMAN: such a plan
+// holds a step that must not run without the human, so only a plain approval is offered.
+func refuseHumanTierAutonomy(b board.Board, blobs eventlog.Blobs, id string) error {
+	p, err := LoadPlan(b, blobs, id)
+	if err != nil {
+		return err
+	}
+	if p.Tier == "HUMAN" {
+		return efkerr.New("AUTONOMY_TIER_HUMAN", "plan "+id+" is tier HUMAN, so it cannot run autonomously")
+	}
+	return nil
+}
+
 // decidePlan is `efk plan approve <id> --confirm T [--quote Q | --via app]` / `efk plan reject <id>`:
 // a human decision on a draft plan. Approval queues its tasks in the same write. With ceiling set
 // (`--autonomous [--up-to C]`) the approval also turns auto-approve on for every task it queues,
@@ -512,6 +525,9 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via, ceiling string, out i
 		}
 		plain, err := approvableItem(b, applied, id)
 		if err != nil {
+			return err
+		}
+		if err := refuseHumanTierAutonomy(b, e.blobs(), id); err != nil {
 			return err
 		}
 		item := autonomousPlanItem(plain, id, ceiling, cfgSHA)
@@ -547,6 +563,9 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via, ceiling string, out i
 			// applied in between, so autonomy is never granted under a config the human did not see.
 			if tx.Board.ConfigSHA256 != cfgSHA {
 				return efkerr.New("APPROVAL_STALE", "the applied config changed while approving; run the preview again")
+			}
+			if err := refuseHumanTierAutonomy(tx.Board, e.blobs(), id); err != nil {
+				return err
 			}
 			item = autonomousPlanItem(item, id, ceiling, cfgSHA)
 		}
