@@ -98,6 +98,7 @@ type SkillResult struct {
 	Skipped    []Skip
 	Failed     int // audit_failed
 	Unresolved int // audit_unresolved
+	Irrelevant int // skills_irrelevant
 }
 
 // Skills searches skills.sh for the first three toolchain/pack terms, keeps hits from official
@@ -105,8 +106,13 @@ type SkillResult struct {
 // A candidate is located the way `efk kit add` locates it: ResolveSkill over the SKILL.md files of
 // its repo's HEAD codeload archive, which is requested at most once per repo and run and cached
 // 24 h per repo. It is kept only if it resolves, passes the static scan and is anchored on a term;
-// one whose archive could not be fetched or read, or that ResolveSkill does not find (missing, or
+// one whose archive was not fetched or read, or that ResolveSkill does not find (missing, or
 // only under deprecated/), counts as Unresolved. A kept Rec records the winning directory in dir.
+// Before any fetch a candidate whose name and skill id hold no toolchain or pack term (intent
+// terms do not count; go, next and actions do, this being a name) counts as Irrelevant and its
+// repo is never requested; so does one that passes the scan but is not anchored. Irrelevant
+// candidates do not use up the maxAudits budget; candidates left when a cap is reached are not
+// counted.
 func Skills(ctx context.Context, terms []Term, env Env) SkillResult {
 	var res SkillResult
 	var queries []string
@@ -162,11 +168,21 @@ func Skills(ctx context.Context, terms []Term, env Env) SkillResult {
 		}
 		return a.ID < b.ID
 	})
+	var anchorTerms []string
+	for _, t := range terms {
+		if t.Class == classToolchain || t.Class == classPack {
+			anchorTerms = append(anchorTerms, t.Text)
+		}
+	}
 	repos := map[string]*repoSkills{} // this run's archive reads, by lowercase owner/repo
 	audited := 0
 	for _, r := range list {
 		if len(res.Recs) >= capPerKind || audited >= maxAudits {
 			break
+		}
+		if len(termHits(anchorTerms, r.Name+" "+r.skillID)) == 0 {
+			res.Irrelevant++
+			continue
 		}
 		audited++
 		ar, dir, desc := auditSkill(ctx, env, repos, r)
@@ -174,6 +190,7 @@ func Skills(ctx context.Context, terms []Term, env Env) SkillResult {
 		case auditOK:
 			matched, hits, anchored := scoreFields(terms, r.Name+" "+r.skillID, desc)
 			if !anchored {
+				res.Irrelevant++
 				continue
 			}
 			r.Hits = hits
@@ -230,7 +247,7 @@ type repoSkills struct {
 var skillRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 // skillFiles returns the SKILL.md files of repo, "<owner>/<repo>", or nil when they cannot be had:
-// a malformed name, or an archive that could not be fetched or read. It asks, in order: seen, this
+// a malformed name, or an archive that was not fetched or read. It asks, in order: seen, this
 // run's memo keyed by the lowercase repo (so a repo costs at most one request per run, a failed
 // one too); the 24 h cache file skills-repo-<16 hex digits of sha256 of the key>.json; the
 // codeload archive of HEAD through Env.Archive, read under readArchive's caps. A repo over a cap
@@ -279,7 +296,7 @@ func loadSkillFiles(ctx context.Context, env Env, repo, key string) *repoSkills 
 // auditSkill locates r in its repo's SKILL.md files (skillFiles) with ResolveSkill, the rule
 // `efk kit add` uses, and scans the winning SKILL.md with kit.ScanSkillText (`kit add` audits the
 // whole skill directory with kit.AuditSkill). It returns the verdict, the winning directory and
-// the SKILL.md description. A repo whose archive could not be fetched or read or is over a size
+// the SKILL.md description. A repo whose archive was not fetched or read or is over a size
 // cap, and a skill ResolveSkill does not find (missing, or only under deprecated/), are
 // auditUnresolved.
 func auditSkill(ctx context.Context, env Env, seen map[string]*repoSkills, r Rec) (auditResult, string, string) {

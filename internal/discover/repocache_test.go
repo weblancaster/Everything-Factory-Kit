@@ -27,12 +27,12 @@ func TestSkillRepoCache(t *testing.T) {
 	const repo = "anthropics/skills"
 	md := func(id string) string { return skillMD(id, "Code review for changes.") }
 	good := map[string]string{
-		"skills/code-review/SKILL.md":  md("code-review"),
-		"skills/code-testing/SKILL.md": md("code-testing"),
-		"README.md":                    "# skills\n",
+		"skills/code-review/SKILL.md":      md("code-review"),
+		"skills/code-review-lite/SKILL.md": md("code-review-lite"),
+		"README.md":                        "# skills\n",
 	}
 	// Two candidates in one repo; the second names it in another case.
-	two := searchJSON(hit(repo, "code-review", 900), hit("Anthropics/Skills", "code-testing", 100))
+	two := searchJSON(hit(repo, "code-review", 900), hit("Anthropics/Skills", "code-review-lite", 100))
 	one := searchJSON(hit(repo, "code-review", 900))
 	setup := func(t *testing.T, search string, body []byte) (*fakeArchives, Env) {
 		t.Helper()
@@ -81,7 +81,7 @@ func TestSkillRepoCache(t *testing.T) {
 			t.Fatalf("the second run asked again: %v", arcs.calls)
 		}
 		tooLarge, md, found := cacheFile(t, env)
-		if !found || tooLarge || len(md) != 2 || md["skills/code-review/SKILL.md"] == "" || md["skills/code-testing/SKILL.md"] == "" {
+		if !found || tooLarge || len(md) != 2 || md["skills/code-review/SKILL.md"] == "" || md["skills/code-review-lite/SKILL.md"] == "" {
 			t.Fatalf("cache file: found=%v too_large=%v skill_md=%v", found, tooLarge, md)
 		}
 		env.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
