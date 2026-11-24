@@ -132,6 +132,25 @@ func daemonService(args []string, out, errw io.Writer) error {
 	if efkBin != "" {
 		sp.Bin = efkBin
 	}
+	if err := writeService(sp); err != nil {
+		return err
+	}
+	if err := loadService(sp, false); err != nil {
+		return efkerr.New("SERVICE_FAILED", err.Error())
+	}
+	// Migrate only once the new service loaded (a failed load keeps the old one).
+	if err := migrateLegacy(sp); err != nil {
+		return err
+	}
+	// Register only after the service loaded, so a failure leaves no ghost entry.
+	if _, err := registry.Upsert(sp.Root); err != nil {
+		return err
+	}
+	return writeJSON(out, map[string]any{"installed": sp.File, "label": sp.Label, "log": sp.Log, "migrated": sp.Legacy})
+}
+
+// writeService renders sp's launchd plist or systemd unit and writes it to sp.File.
+func writeService(sp serviceSpec) error {
 	tmpl := systemdUnit
 	if serviceOS == "darwin" {
 		tmpl = launchdPlist
@@ -151,32 +170,39 @@ func daemonService(args []string, out, errw io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(sp.File), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(sp.File, buf.Bytes(), 0o644); err != nil {
-		return err
-	}
+	return os.WriteFile(sp.File, buf.Bytes(), 0o644)
+}
+
+// loadService loads the file writeService wrote into the service manager. `systemctl enable --now`
+// leaves an already running unit on its old process, so a rewritten unit that must exec its new
+// binary (restart) uses `enable` + `restart`; launchd's unload + load -w restarts either way.
+func loadService(sp serviceSpec, restart bool) error {
 	if serviceOS == "darwin" {
 		_ = serviceRunner("launchctl", "unload", sp.File)
-		err = serviceRunner("launchctl", "load", "-w", sp.File)
-	} else {
-		if err = serviceRunner("systemctl", "--user", "daemon-reload"); err == nil {
-			err = serviceRunner("systemctl", "--user", "enable", "--now", sp.Label+".service")
-		}
+		return serviceRunner("launchctl", "load", "-w", sp.File)
 	}
-	if err != nil {
-		return efkerr.New("SERVICE_FAILED", err.Error())
+	if err := serviceRunner("systemctl", "--user", "daemon-reload"); err != nil {
+		return err
 	}
-	// Migrate only once the new service loaded (a failed load keeps the old one): stop and
-	// remove older services for this factory; the new daemon takes the lock once they exit.
+	unit := sp.Label + ".service"
+	if !restart {
+		return serviceRunner("systemctl", "--user", "enable", "--now", unit)
+	}
+	if err := serviceRunner("systemctl", "--user", "enable", unit); err != nil {
+		return err
+	}
+	return serviceRunner("systemctl", "--user", "restart", unit)
+}
+
+// migrateLegacy stops and removes the older services of this factory; the new daemon takes the
+// lock once they exit. Call it only after the new service loaded.
+func migrateLegacy(sp serviceSpec) error {
 	for _, l := range sp.Legacy {
 		if err := stopUnit(l.Label, l.File); err != nil {
 			return efkerr.New("SERVICE_FAILED", "remove legacy service "+l.File+": "+err.Error())
 		}
 	}
-	// Register only after the service loaded, so a failure leaves no ghost entry.
-	if _, err := registry.Upsert(sp.Root); err != nil {
-		return err
-	}
-	return writeJSON(out, map[string]any{"installed": sp.File, "label": sp.Label, "log": sp.Log, "migrated": sp.Legacy})
+	return nil
 }
 
 // repoRoot is the repo a factory dir belongs to: its parent (<repo>/.factory), never the process
