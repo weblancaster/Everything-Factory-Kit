@@ -42,4 +42,4 @@ A sweep stopped by the 4 h limit or by `uninstall` marks the commit it was testi
 
 ## Reading a PR
 
-A PR is green when **either** the Actions `ci` check or the `local-ci` status is `success`. `local-ci` runs on the owner's machine, so it is as trustworthy as that machine; it does not replace hosted CI for public contributions. An EFK factory counts `local-ci` in place of a red `ci` only when its `.factory/efk.yaml` sets `sdlc.check_fallbacks: {ci: local-ci}`.
+The Actions workflow falls back to a self-hosted runner on its own ([ci.md](ci.md)), so the `ci` check is the one to read. `local-ci` is for when Actions cannot start any job, self-hosted included. It runs on the owner's machine, so it is as trustworthy as that machine; it does not replace hosted CI for public contributions. An EFK factory counts `local-ci` in place of a red `ci` only when its `.factory/efk.yaml` sets `sdlc.check_fallbacks: {ci: local-ci}`.

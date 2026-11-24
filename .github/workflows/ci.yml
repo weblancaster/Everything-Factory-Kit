@@ -12,12 +12,19 @@ concurrency:
 permissions:
   contents: read
 
+# GitHub-hosted first. When GitHub never starts ci-github (Actions minutes or spending limit hit,
+# failed payment, hosted outage), the `ci` job runs the same gates on the owner's self-hosted
+# runner, label efk-ms-a2. Read the `ci` check. See docs/ci.md; internal/ciworkflow pins this shape.
 jobs:
-  go:
-    name: ci
+  github:
+    name: ci-github
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      started: ${{ steps.started.outputs.started }}
     steps:
+      - id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
@@ -25,4 +32,33 @@ jobs:
       - name: Lint, test, build
         run: make lint test build docs-check
       - name: e2e-fresh (init → apply → plan → daemon --once → released, fake gh)
+        run: make e2e
+
+  ci:
+    name: ci
+    needs: github
+    if: ${{ always() }}
+    runs-on: ${{ needs.github.outputs.started == 'true' && 'ubuntu-latest' || 'efk-ms-a2' }}
+    timeout-minutes: 20
+    steps:
+      - id: route
+        name: Pass on hosted success, fall back only when ci-github never started
+        run: |
+          echo "ci-github started=${{ needs.github.outputs.started }} result=${{ needs.github.result }}"
+          case "${{ needs.github.outputs.started }}/${{ needs.github.result }}" in
+            true/success) ;;
+            /failure) echo "fallback=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: ${{ steps.route.outputs.fallback == 'true' }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: ${{ steps.route.outputs.fallback == 'true' }}
+        with:
+          go-version-file: go.mod
+      - name: Lint, test, build
+        if: ${{ steps.route.outputs.fallback == 'true' }}
+        run: make lint test build docs-check
+      - name: e2e-fresh (init → apply → plan → daemon --once → released, fake gh)
+        if: ${{ steps.route.outputs.fallback == 'true' }}
         run: make e2e
