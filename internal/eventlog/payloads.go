@@ -63,12 +63,12 @@ type PlanData struct {
 	FindingsSHA256 string `json:"findings_sha256,omitempty"`
 	BlockerCount   int    `json:"blocker_count,omitempty"`
 	Override       bool   `json:"override,omitempty"`
-	// Grant (plan_added only) is a human's ask-time autonomy grant: recorded on an ask-<id>
-	// planner plan by `efk ask --autonomous --confirm`, copied to the produced plan on ingest.
+	// Grant (plan_added only) is a legacy ask-time autonomy grant written by an older efk's
+	// `efk ask --autonomous --confirm`; folded for history, never written now.
 	Grant *RequestGrant `json:"grant,omitempty"`
 }
 
-// RequestGrant is an ask-time autonomy grant. Ceiling is reversible | irreversible | financial;
+// RequestGrant is a legacy ask-time autonomy grant. Ceiling is reversible | irreversible | financial;
 // ApprovalSHA256 is the sha256 of the approved token content; Approval is the human's proof.
 type RequestGrant struct {
 	Ceiling        string `json:"ceiling"`

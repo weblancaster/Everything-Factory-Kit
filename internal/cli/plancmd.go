@@ -24,7 +24,7 @@ import (
 // tasks propose are still gated by policy and approvals. Task ids are <plan>.<task>.
 func Plan(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk plan add <file.md|file.yaml> | show <plan_id> | check-review <review.json> [--plan <plan_id>] | approve <plan_id> --confirm <token> [--quote Q | --via app] | reject <plan_id> [--quote Q] | revise <plan_id> [--note N]  [--dir D]")
+		usage := efkerr.New("USAGE", "efk plan add <file.md|file.yaml> | show <plan_id> | check-review <review.json> [--plan <plan_id>] | approve <plan_id> [--autonomous [--up-to reversible|irreversible|financial]] --confirm <token> [--quote Q | --via app] | approve <plan_id> --autonomous [--up-to C] (preview: prints the token) | reject <plan_id> [--quote Q] | revise <plan_id> [--note N]  [--dir D]")
 		if len(args) < 2 {
 			return usage
 		}
@@ -36,12 +36,26 @@ func Plan(reg *effect.Registry) VerbFunc {
 		via := viaFlag(fs)
 		planFlag := fs.String("plan", "", "plan id the review is of (check-review; default: the run's plan)")
 		note := fs.String("note", "", "revise: the owner's note for the planner (1-500 characters)")
+		auto := fs.Bool("autonomous", false, "approve: also turn auto-approve on for every task the plan queues, up to --up-to (run it autonomously); without --confirm, print the token")
+		upTo := fs.String("up-to", "", "with approve --autonomous: reversible|irreversible|financial (default reversible)")
 		if err := fs.Parse(args[2:]); err != nil || fs.NArg() > 0 {
 			return usage
 		}
+		if (*upTo != "" && !*auto) || (*auto && args[0] != "approve") {
+			return usage
+		}
+		ceiling := ""
+		if *auto {
+			if ceiling = *upTo; ceiling == "" {
+				ceiling = board.CeilingReversible
+			}
+			if _, ok := board.CeilingRank(ceiling); !ok {
+				return efkerr.New("USAGE", fmt.Sprintf("--up-to must be reversible, irreversible or financial (got %q)", ceiling))
+			}
+		}
 		switch args[0] {
 		case "approve", "reject":
-			return e.decidePlan(args[0], args[1], *confirm, *quote, *via, out)
+			return e.decidePlan(args[0], args[1], *confirm, *quote, *via, ceiling, out)
 		case "add":
 			b, err := os.ReadFile(args[1])
 			if err != nil {
@@ -154,12 +168,6 @@ func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer, review bool) e
 // (plan_revised): the text must answer every blocker of its last review (checkResponses), the old
 // review moves to prior_review, and the plan review runs again. internal is true only for the `efk ask` planning task (the one PLAN-role task a plan may hold).
 func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, internal bool) error {
-	return e.addPlanGrant(name, body, out, review, internal, nil)
-}
-
-// addPlanGrant is addPlanAs; grant (when set) runs inside the write and returns the ask-time
-// autonomy grant recorded on the new plan's plan_added (the human approval happens there).
-func (e *cfgEnv) addPlanGrant(name string, body []byte, out io.Writer, review, internal bool, grant func(*store.Tx) (*eventlog.RequestGrant, error)) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot add plans; propose follow-up work in result.json summary")
 	}
@@ -219,14 +227,7 @@ func (e *cfgEnv) addPlanGrant(name string, body []byte, out io.Writer, review, i
 		if err := checkResponses(p, nil); err != nil {
 			return err
 		}
-		var g *eventlog.RequestGrant
-		if grant != nil {
-			var err error
-			if g, err = grant(tx); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha, Grant: g}); err != nil {
+		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha}); err != nil {
 			return err
 		}
 		if reviewer != "" {
@@ -351,9 +352,6 @@ func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 	addFindings(res, e.blobs(), b.Plans[id])
 	if rev := b.Plans[id].Revision; rev > 0 {
 		res["revision"] = rev
-	}
-	if g := b.Plans[id].RequestGrant; g != nil {
-		res["autonomous_request"] = map[string]any{"ceiling": g.Ceiling, "from": g.From}
 	}
 	return writeJSON(out, res)
 }

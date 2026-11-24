@@ -129,7 +129,7 @@ func taskAutoApproveView(t *board.Task) map[string]any {
 }
 
 // selfApproveApplied is what the applied config already lets agents self-approve, by
-// reversibility, and the kinds it pins to false (a task flag or request grant never widens those).
+// reversibility, and the kinds it pins to false (a task flag never widens those).
 func selfApproveApplied(applied *config.Config) (map[string]bool, []string) {
 	sa := map[string]bool{}
 	for _, r := range []string{"reversible", "irreversible", "financial"} {

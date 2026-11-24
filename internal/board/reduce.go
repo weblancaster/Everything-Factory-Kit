@@ -455,6 +455,11 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 			return fmt.Errorf("plan %s is %s; %s needs draft or reviewed", id, p.Status, typ)
 		}
 		if typ == "plan_approved" {
+			// Only a human approves a plan the planner wrote for a request. An older efk wrote review
+			// approvals of such plans only when they carried a request grant, so replay is unaffected.
+			if d.ApprovedVia == "plan_review" && p.Origin == "planner" && p.RequestGrant == nil && !imp {
+				return efkerr.New("PLAN_APPROVAL_HUMAN_ONLY", fmt.Sprintf("plan %s was written for a request; only a human approves it", id))
+			}
 			p.Status, p.Autonomous = "approved", d.Autonomous
 		} else {
 			p.Status = "rejected"
@@ -469,6 +474,7 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 // a human records it on an ask-<id> plan with an approval proof, or a planner ingest copies it
 // from the planner task's own ask-<id> plan to plan <id> (the copy is taken from the board, not
 // the payload).
+// Grants are written only by an older efk; nothing reads them for decisions.
 func acceptGrant(b *Board, e eventlog.Event, id string, d eventlog.PlanData) (*RequestGrant, error) {
 	bad := func(msg string) (*RequestGrant, error) {
 		return nil, efkerr.New("GRANT_INVALID", fmt.Sprintf("plan %s: %s", id, msg))

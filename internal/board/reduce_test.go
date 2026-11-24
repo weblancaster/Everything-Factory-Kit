@@ -794,3 +794,36 @@ func TestRequestGrantRecordedCopiedRevokedAndForgeryRefused(t *testing.T) {
 		}
 	}
 }
+
+// Only a human approves a plan the planner wrote for a request. An older efk wrote review approvals
+// of such plans only when they carried a request grant (#326 excluded planner plans; #456 added the
+// grant exception), so refusing the rest keeps every old log replayable.
+func TestReviewNeverApprovesPlannerPlanWithoutGrant(t *testing.T) {
+	pd := func(d eventlog.PlanData) eventlog.PlanData { d.PlanID = "p"; return d }
+	b, err := Reduce(New(), ev(1, "plan_added", pd(eventlog.PlanData{Reason: "planner:t"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reduce(b, ev(2, "plan_approved", pd(eventlog.PlanData{ApprovedVia: "plan_review"}))); err == nil || !strings.Contains(err.Error(), "PLAN_APPROVAL_HUMAN_ONLY") {
+		t.Fatalf("a review approved a request's plan: %v", err)
+	}
+	if nb, err := Reduce(b, ev(2, "plan_approved", pd(eventlog.PlanData{ApprovedVia: "app"}))); err != nil || nb.Plans["p"].Status != "approved" {
+		t.Fatalf("a human approval was refused: %v", err)
+	}
+	hb, _ := Reduce(New(), ev(1, "plan_added", pd(eventlog.PlanData{})))
+	if nb, err := Reduce(hb, ev(2, "plan_approved", pd(eventlog.PlanData{ApprovedVia: "plan_review"}))); err != nil || nb.Plans["p"].Status != "approved" {
+		t.Fatalf("a review approval of a human-added plan was refused: %v", err)
+	}
+	// Replay: an older efk's review approval of a granted planner plan still folds.
+	gb := New()
+	if err := Apply(&gb, grantEv(1, "ask-x", "", goodGrant(), "human")); err != nil {
+		t.Fatal(err)
+	}
+	gb.Tasks["ask-x.plan"] = &Task{TaskID: "ask-x.plan", PlanID: "ask-x", Status: StatusSubmitted}
+	if err := Apply(&gb, grantEv(2, "x", "planner:ask-x.plan", &eventlog.RequestGrant{Ceiling: "financial"}, "human")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(&gb, ev(3, "plan_approved", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: "x"}, ApprovedVia: "plan_review"})); err != nil || gb.Plans["x"].Status != "approved" {
+		t.Fatalf("an old log's granted review approval no longer replays: %v", err)
+	}
+}
