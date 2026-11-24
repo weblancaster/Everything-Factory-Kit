@@ -48,11 +48,11 @@ func TestDocsAskHumanAboutRecommendations(t *testing.T) {
 		text string
 		want []string
 	}{
-		"efk/SKILL.md":               {string(sk), []string{"efk kit decline <id>", "undecided", "KIT_UNDECIDED", "one at a time", "never decide for them"}},
+		"efk/SKILL.md":               {string(sk), []string{"efk plan add .factory/workflows", "efk kit decline <id>", "undecided", "KIT_UNDECIDED", "one at a time", "never decide for them"}},
 		"efk/references/operator.md": {string(op), []string{"efk kit decline <id>", "undecided", "KIT_UNDECIDED", "DISCOVER_REQUIRED"}},
 		"efk/references/errors.md":   {string(errs), []string{"| `KIT_UNDECIDED`", "| `DISCOVER_REQUIRED`"}},
 		"START-HERE.md":              {read("../START-HERE.md"), []string{"efk discover", "efk kit decline <id>", "KIT_UNDECIDED"}},
-		"docs/reference.md": {read("../docs/reference.md"), []string{"decline <id>", "| `DISCOVER_REQUIRED`", "| `KIT_UNDECIDED`",
+		"docs/reference.md": {read("../docs/reference.md"), []string{".factory/workflows/", "part<k>", "decline <id>", "| `DISCOVER_REQUIRED`", "| `KIT_UNDECIDED`",
 			"| `KIT_NOT_SUGGESTED`", "| `KIT_INSTALLED`", "discover.json", "kit_declined"}},
 	} {
 		for _, w := range c.want {
