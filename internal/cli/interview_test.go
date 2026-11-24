@@ -89,6 +89,10 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	if c, _, e := run(t, nil, "interview", "workflow", "missing.yaml"); c == 0 || !strings.Contains(e, "cannot read workflow file") {
 		t.Fatal(e)
 	}
+	if c, _, e := run(t, nil, "interview", "done"); c == 0 || !strings.Contains(e, "INTERVIEW_INCOMPLETE") {
+		t.Fatal("done must wait for workflow gaps", e)
+	}
+	finishWorkflows(t, "ship-pr")
 	c, out, e = run(t, nil, "interview", "done")
 	if c != 0 {
 		t.Fatal(e)
@@ -98,7 +102,7 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	if err != nil || in.Packs[0] != "sdlc" || in.SuccessMetrics[0] != "PRs merged" || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" || len(in.Clarifications) != 1 {
 		t.Fatalf("%v %s", err, b)
 	}
-	if len(in.Workflows) != 1 || !in.Workflows[0].Steps[1].HumanDecides {
+	if len(in.Workflows) != 1 || in.Workflows[0].Steps[1].HumanDecides == nil || !*in.Workflows[0].Steps[1].HumanDecides {
 		t.Fatalf("%s", b)
 	}
 	log, _ := os.ReadFile(".factory/events.jsonl")
@@ -118,4 +122,39 @@ func must(b []byte, err error) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// finishWorkflows answers every gap question with "none" (or "me" for who), then runs the
+// empty follow-up pass for each id.
+func finishWorkflows(t *testing.T, ids ...string) {
+	t.Helper()
+	for i := 0; i < 60; i++ {
+		c, out, e := run(t, nil, "interview", "next")
+		if c != 0 {
+			t.Fatal(e)
+		}
+		o := ivNext(t, out)
+		if o.Done {
+			break
+		}
+		a := "none"
+		if strings.HasSuffix(o.Question.ID, ".who") {
+			a = "me"
+		}
+		if c, _, e := run(t, nil, "interview", "answer", o.Question.ID, a); c != 0 {
+			t.Fatal(e)
+		}
+	}
+	if c, _, e := run(t, nil, "interview", "done"); c == 0 || !strings.Contains(e, "INTERVIEW_WORKFLOW_UNPROBED") {
+		t.Fatal("done must wait for the follow-up pass", e)
+	}
+	for _, id := range ids {
+		_ = os.WriteFile("none.json", []byte(`{"questions":[]}`), 0o644)
+		if c, out, e := run(t, nil, "interview", "clarify", "--workflow", id, "--prompt"); c != 0 || !strings.Contains(out, "ONE of their workflows") {
+			t.Fatal(out, e)
+		}
+		if c, _, e := run(t, nil, "interview", "clarify", "--workflow", id, "none.json"); c != 0 {
+			t.Fatal(e)
+		}
+	}
 }

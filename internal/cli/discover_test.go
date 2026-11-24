@@ -159,6 +159,7 @@ func TestInterviewDoneNextDiscover(t *testing.T) {
 	if c, _, e = run(t, nil, "interview", "workflow", "wf.yaml"); c != 0 {
 		t.Fatal(e)
 	}
+	finishWorkflows(t, "a")
 	c, out, e = run(t, nil, "interview", "done")
 	if c != 0 || !strings.Contains(out, `"next":"efk discover"`) || !strings.Contains(out, `"planning":{"skill":"efk-plan","gaps":["constraints"]}`) {
 		t.Fatal(c, out, e)

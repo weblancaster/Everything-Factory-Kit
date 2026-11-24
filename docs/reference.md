@@ -145,6 +145,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `INTERVIEW_EXISTS` | An interview is already in progress: continue with `efk interview next`, or delete .factory/interview/ to start over. |
 | `INTERVIEW_INCOMPLETE` | Keep asking: `efk interview next --json`, then `efk interview answer <id> "<words>"`. |
 | `INTERVIEW_NOT_STARTED` | Run `efk interview start` first. |
+| `INTERVIEW_WORKFLOW_UNPROBED` | Run the follow-up pass for each workflow: `efk interview clarify --workflow <id> --prompt`, ask your model, then `efk interview clarify --workflow <id> <file>` (an empty `{"questions":[]}` counts). |
 | `INTERVIEW_NO_WORKFLOW` | Record at least one workflow with `efk interview workflow <file>` before `efk interview done`. |
 | `INTERVIEW_QUESTION_UNKNOWN` | Answer the id `efk interview next --json` returned. |
 | `JUSTIFICATION_REUSED` | Write a justification specific to this effect; reusing one across effects in a run is refused. |
@@ -229,7 +230,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 
 ## Workflows
 
-`efk interview workflow <file|->` takes ONE workflow per file, YAML or JSON, with top-level keys and no `workflows:` wrapper. Unknown keys fail `WORKFLOW_INVALID`.
+`efk interview workflow <file|->` takes ONE workflow per file, YAML or JSON, with top-level keys and no `workflows:` wrapper. Unknown keys fail `WORKFLOW_INVALID`. After recording, `efk interview next` asks the human about whatever the workflow left out (step inputs, outputs, who does the step, checked_by, ships_to, one example). Then run one follow-up pass per workflow: `efk interview clarify --workflow <id> --prompt`, give the prompt to your model, and ingest `{"questions":[...]}` with `efk interview clarify --workflow <id> <file>` (`{"questions":[]}` is fine). `efk interview done` refuses until every gap is answered and every workflow had its pass (`INTERVIEW_WORKFLOW_UNPROBED`). Re-recording a changed workflow with the same id discards its answers.
 
 ```yaml
 id: ship-pr              # lowercase letters, digits, dashes

@@ -166,6 +166,7 @@ var remediations = map[string]string{
 	"DAEMON_INSTALLED":               "Run `efk daemon uninstall` in that factory first.",
 	"PORT_IN_USE":                    "Close some local listeners and retry.",
 	"WORKFLOW_INVALID":               "Fix the workflow: id (lowercase, digits, dashes), name, trigger, done_when and 1–20 steps each with `do` are required. See docs/reference.md#workflows.",
+	"INTERVIEW_WORKFLOW_UNPROBED":    "Run the follow-up pass for each workflow: `efk interview clarify --workflow <id> --prompt`, ask your model, then `efk interview clarify --workflow <id> <file>` (an empty `{\"questions\":[]}` counts).",
 	"INTERVIEW_NO_WORKFLOW":          "Record at least one workflow with `efk interview workflow <file>` before `efk interview done`.",
 	"INTENT_REQUIRED":                "Run `efk interview start` and finish it with `efk interview done`, run `efk discover` and get the human's accept or decline on each recommendation, then `efk init --from-intent .factory/intent.yaml`. For a plain code-shipping factory: `efk init --pack sdlc`.",
 	"NOT_A_FACTORY":                  "Run from a factory root or pass --dir; create one with `efk interview start` or `efk init --pack sdlc`.",
