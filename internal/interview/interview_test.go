@@ -102,6 +102,21 @@ func TestAmbiguityRules(t *testing.T) {
 	}
 }
 
+func TestParseClarifyIDCollision(t *testing.T) {
+	s := NewState()
+	// Simulate s.Extra having llm.2
+	s.Extra = []Question{
+		{ID: "llm.2", Pack: "generic", Kind: "text", Field: "clarifications", Text: "Question 2?", Why: "y"},
+	}
+	qs, err := ParseClarify([]byte(`{"questions":[{"text":"New question?","why":"x"}]}`), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(qs) != 1 || qs[0].ID != "llm.3" {
+		t.Fatalf("expected llm.3, got %v", qs)
+	}
+}
+
 func TestClarifyOnlyEmitsQuestions(t *testing.T) {
 	s := NewState()
 	for _, bad := range []string{

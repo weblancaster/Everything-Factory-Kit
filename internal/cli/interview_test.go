@@ -78,6 +78,10 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	if c, _, e := run(t, nil, "interview", "workflow", "bad.yaml"); c == 0 || !strings.Contains(e, "WORKFLOW_INVALID") {
 		t.Fatal(e)
 	}
+	_ = os.WriteFile("wf-clarify.yaml", []byte("id: ship-pr\nname: Ship a PR\ntrigger: on request\ndone_when: PR merged\nclarifications: [x]\nsteps:\n  - do: write the change\n"), 0o644)
+	if c, _, e := run(t, nil, "interview", "workflow", "wf-clarify.yaml"); c == 0 || !strings.Contains(e, "WORKFLOW_INVALID") {
+		t.Fatal("workflow file with clarifications must be refused", e)
+	}
 	_ = os.WriteFile("two.yaml", append(append(must(os.ReadFile("wf.yaml")), []byte("---\n")...), must(os.ReadFile("wf.yaml"))...), 0o644)
 	if c, _, e := run(t, nil, "interview", "workflow", "two.yaml"); c == 0 || !strings.Contains(e, "exactly one workflow") {
 		t.Fatal(e)
@@ -89,10 +93,57 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	if c, _, e := run(t, nil, "interview", "workflow", "missing.yaml"); c == 0 || !strings.Contains(e, "cannot read workflow file") {
 		t.Fatal(e)
 	}
-	if c, _, e := run(t, nil, "interview", "done"); c == 0 || !strings.Contains(e, "INTERVIEW_INCOMPLETE") {
-		t.Fatal("done must wait for workflow gaps", e)
+	if c, _, e := run(t, nil, "interview", "clarify", "--workflow", "ship-pr", "--prompt"); c == 0 || !strings.Contains(e, "INTERVIEW_INCOMPLETE") {
+		t.Fatal("clarify --workflow must wait for gaps to be answered", e)
 	}
-	finishWorkflows(t, "ship-pr")
+	// Recording a workflow re-opens the interview with its gaps.
+	if c, _, e := run(t, nil, "interview", "done"); c == 0 || !strings.Contains(e, "INTERVIEW_INCOMPLETE") || !strings.Contains(e, "wf.ship-pr.1.inputs") {
+		t.Fatal(e)
+	}
+	gaps := map[string]string{
+		"wf.ship-pr.1.inputs":   "issue",
+		"wf.ship-pr.1.outputs":  "branch",
+		"wf.ship-pr.2.inputs":   "PR",
+		"wf.ship-pr.2.outputs":  "none",
+		"wf.ship-pr.checked_by": "me",
+		"wf.ship-pr.ships_to":   "main",
+		"wf.ship-pr.example":    "none",
+	}
+	_, out, _ = run(t, nil, "interview", "next")
+	answered := 0
+	for ; ; answered++ {
+		o := ivNext(t, out)
+		if o.Done {
+			break
+		}
+		a, ok := gaps[o.Question.ID]
+		if !ok || answered > 10 {
+			t.Fatalf("unexpected %s", o.Question.ID)
+		}
+		if c, out, e = run(t, nil, "interview", "answer", o.Question.ID, a); c != 0 {
+			t.Fatal(e)
+		}
+	}
+	if answered != 7 {
+		t.Fatalf("answered %d gaps, want 7", answered)
+	}
+	// Before follow-up pass, done is refused.
+	if c, _, e := run(t, nil, "interview", "done"); c == 0 || !strings.Contains(e, "INTERVIEW_WORKFLOW_UNPROBED") {
+		t.Fatal(e)
+	}
+	if _, out, _ := run(t, nil, "interview", "next"); !strings.Contains(out, "clarify --workflow ship-pr --prompt") {
+		t.Fatal(out)
+	}
+	if c, out, e := run(t, nil, "interview", "clarify", "--workflow", "ship-pr", "--prompt"); c != 0 || !strings.Contains(out, "ONE of their workflows") {
+		t.Fatal(out, e)
+	}
+	_ = os.WriteFile("fu.json", []byte(`{"questions":[{"text":"What if CI is red?","why":"failure"}]}`), 0o644)
+	if c, out, e := run(t, nil, "interview", "clarify", "--workflow", "ship-pr", "fu.json"); c != 0 || !strings.Contains(out, `"added":1`) {
+		t.Fatal(out, e)
+	}
+	if c, _, e := run(t, nil, "interview", "answer", "wf.ship-pr.ask.1", "fix it first"); c != 0 {
+		t.Fatal(e)
+	}
 	c, out, e = run(t, nil, "interview", "done")
 	if c != 0 {
 		t.Fatal(e)
@@ -104,6 +155,12 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	}
 	if len(in.Workflows) != 1 || in.Workflows[0].Steps[1].HumanDecides == nil || !*in.Workflows[0].Steps[1].HumanDecides {
 		t.Fatalf("%s", b)
+	}
+	if in.Workflows[0].Steps[0].Inputs[0] != "issue" || in.Workflows[0].ShipsTo != "main" {
+		t.Fatalf("inputs/ships_to not folded: %s", b)
+	}
+	if len(in.Workflows[0].Clarifications) != 1 || in.Workflows[0].Clarifications[0] != "What if CI is red? → fix it first" {
+		t.Fatalf("clarifications not folded: %s", b)
 	}
 	log, _ := os.ReadFile(".factory/events.jsonl")
 	if !strings.Contains(string(log), `"intent_recorded"`) {
