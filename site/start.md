@@ -42,7 +42,8 @@ efk init  # needs a finished interview; refuses if .factory/efk.yaml exists
 
 Open `.factory/efk.yaml` with the human and set: the engineer role's `harness` and `model`, the
 test command under `gates.commands`, and the merge tier (`git.merge_pr.tier`: AUTO merges green
-PRs, REVIEWED/HUMAN wait for the human in `efk pending`).
+PRs, REVIEWED/HUMAN wait for the human in `efk pending`). **Setup ends here.** Do the steps below
+only when the human asks for them.
 
 ## 3) Approve the config
 
