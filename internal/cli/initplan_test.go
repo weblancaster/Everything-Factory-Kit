@@ -171,3 +171,17 @@ func TestAppendGitignoreSkipsAlreadyIgnored(t *testing.T) {
 		t.Fatalf("rewrote: %q", b)
 	}
 }
+
+func TestInitAfterResetNeedsInterview(t *testing.T) {
+	t.Chdir(t.TempDir())
+	gitT(t, "init", "-q", "-b", "main")
+	clearHarnessEnv(t)
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("init", Init(reg))
+	interviewDone(t, "")
+	_ = os.RemoveAll(".factory/blobs") // what `efk reset` does without --keep-log (teardown.go)
+	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
+		t.Fatalf("%d %s", c, e)
+	}
+}
