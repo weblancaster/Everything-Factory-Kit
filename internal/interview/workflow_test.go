@@ -1,6 +1,10 @@
 package interview
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func validWF() Workflow {
 	return Workflow{ID: "morning-watchlist", Name: "Morning watchlist scan", Trigger: "Every trading day at 08:30 ET",
@@ -55,5 +59,27 @@ func TestStateWorkflows(t *testing.T) {
 	}
 	if code(s.PutWorkflow(Workflow{ID: "BAD"})) != "WORKFLOW_INVALID" {
 		t.Fatal("invalid accepted")
+	}
+}
+
+func TestAtMostTenWorkflows(t *testing.T) {
+	s := NewState()
+	for i := 0; i < 10; i++ {
+		w := validWF()
+		w.ID = fmt.Sprintf("wf-%d", i)
+		if err := s.PutWorkflow(w); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	w := validWF()
+	w.ID = "one-too-many"
+	err := s.PutWorkflow(w)
+	if code(err) != "WORKFLOW_INVALID" || !strings.Contains(err.Error(), "max 10") {
+		t.Fatal(err)
+	}
+	w.ID = "wf-3"
+	w.Name = "Replaced"
+	if err := s.PutWorkflow(w); err != nil || len(s.Workflows) != 10 {
+		t.Fatal(err, len(s.Workflows))
 	}
 }

@@ -171,3 +171,51 @@ func TestCompileListsWorkflows(t *testing.T) {
 		t.Fatalf("%v %s", err, b)
 	}
 }
+
+func workflowEnv() Env {
+	return Env{Installed: []string{"sdlc"}, LookPath: fakePath("claude", "codex"), Root: "testdata/repo", Name: "widget",
+		Origin: "git@github.com:other/ignored.git", Base: "main"}
+}
+
+func TestWorkflowGolden(t *testing.T) {
+	got, err := Compile(intent(t, "workflow"), workflowEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gp := filepath.Join("testdata", "workflow.efk.yaml.golden")
+	if *update {
+		_ = os.WriteFile(gp, got, 0o644)
+	}
+	want, _ := os.ReadFile(gp)
+	if string(got) != string(want) {
+		t.Fatalf("golden mismatch (go test -update):\n%s", got)
+	}
+	c := validate(t, got)
+	for _, id := range []string{"wf-scan-s1", "wf-scan-s3"} {
+		if c.Roles[id].Stage != "PRODUCE" {
+			t.Fatalf("%s: %+v", id, c.Roles[id])
+		}
+	}
+	if _, ok := c.Roles["wf-scan-s2"]; ok {
+		t.Fatal("me step became a role")
+	}
+	ck, p := c.Roles["wf-scan-check"], c.Roles["wf-scan-s3"]
+	if ck.Stage != "VERIFY" || ck.Checks != "wf-scan-s3" || config.ModelFamily(ck.Model) == config.ModelFamily(p.Model) {
+		t.Fatalf("checker %+v producer %+v", ck, p)
+	}
+	for id := range c.Roles {
+		if strings.HasPrefix(id, "wf-review-") {
+			t.Fatalf("unexpected role %s", id)
+		}
+	}
+	for _, s := range []string{"# workflow: Weekly review: every step is yours; nothing for EFK to run", `you said nobody checks "Daily scan"`} {
+		if !strings.Contains(string(got), s) {
+			t.Fatalf("missing %q", s)
+		}
+	}
+	for _, id := range []string{"planner", "plan_reviewer", "engineer", "reviewer"} {
+		if _, ok := c.Roles[id]; !ok {
+			t.Fatalf("pack role %s missing", id)
+		}
+	}
+}

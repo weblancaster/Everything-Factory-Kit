@@ -251,6 +251,18 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	}
 	for _, wf := range in.Workflows {
 		w("# workflow: %s (%s)", oneLine(wf.Name), oneLine(wf.Trigger))
+		if wf.ShipsTo != "" {
+			w("#   ships to: %s", oneLine(wf.ShipsTo))
+		}
+		if len(wf.Examples) > 0 {
+			w("#   example: %s", oneLine(wf.Examples[0]))
+		}
+		for _, c := range wf.Clarifications {
+			w("#   clarified: %s", oneLine(c))
+		}
+		if !hasEFKStep(wf) {
+			w("# workflow: %s: every step is yours; nothing for EFK to run", oneLine(wf.Name))
+		}
 	}
 	w("name: %s", quote(env.Name))
 	w("packs: [%s]", strings.Join(in.Packs, ", "))
@@ -273,6 +285,36 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	writeRole("plan_reviewer", "PLAN_REVIEW", "", "PLAN_REVIEW: reviews each plan added with `efk plan add` (PASS queues it; BLOCK waits for a human). Remove this role to opt out.", rev)
 	writeRole("engineer", "PRODUCE", "", "PRODUCE: one harness run per task; commits on a branch, never pushes.", prod)
 	writeRole("reviewer", "VERIFY", "engineer", "VERIFY: checks the engineer's work with a model of another family.", rev)
+	for _, wf := range in.Workflows {
+		last := ""
+		for i, st := range wf.Steps {
+			if !isEFKStep(st) {
+				continue
+			}
+			id := fmt.Sprintf("wf-%s-s%d", wf.ID, i+1)
+			c := fmt.Sprintf("%s step %d: %s", oneLine(wf.Name), i+1, oneLine(st.Do))
+			if len(st.Inputs) > 0 {
+				c += "\n  # starts from: " + oneLine(strings.Join(st.Inputs, ", "))
+			}
+			if len(st.Outputs) > 0 {
+				c += "\n  # produces: " + oneLine(strings.Join(st.Outputs, ", "))
+			}
+			writeRole(id, "PRODUCE", "", c, prod)
+			last = id
+		}
+		if last == "" {
+			continue
+		}
+		chk := rev
+		if wf.CheckedBy == "" {
+			chk.note = joinNote(chk.note, fmt.Sprintf("you said nobody checks %q; EFK adds an AI checker of another model family anyway. Remove it to opt out.", oneLine(wf.Name)))
+		}
+		c := fmt.Sprintf("independent AI check of %q (done when: %s); used by shadow evals, does not block release", oneLine(wf.Name), oneLine(wf.DoneWhen))
+		if wf.CheckedBy != "" {
+			c += "\n  # you said it is checked by: " + oneLine(wf.CheckedBy)
+		}
+		writeRole("wf-"+wf.ID+"-check", "VERIFY", last, c, chk)
+	}
 	w("effects:")
 	w("  # Push + PR + merge are EFK effects run with your own `gh auth login` (no tokens).")
 	w("  gh.pr_create: {enabled: true}")
@@ -297,6 +339,18 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 		w("# Suggested tools (after `efk apply`): %s", suggestIDs(sug))
 	}
 	return []byte(b.String()), nil
+}
+
+// isEFKStep: only an explicit human_decides=false is EFK's; nil (unknown owner) fails safe to "me".
+func isEFKStep(st interview.Step) bool { return st.HumanDecides != nil && !*st.HumanDecides }
+
+func hasEFKStep(wf interview.Workflow) bool { return slices.ContainsFunc(wf.Steps, isEFKStep) }
+
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
 }
 
 func suggestIDs(s []kit.Suggestion) string {

@@ -1,0 +1,30 @@
+packs: [sdlc]
+goals: [ship small reviewed PRs, keep main green]
+never_without_me: [force-push]
+success_metrics: [PRs merged per week]
+cadence: on request
+harnesses: [claude-code]
+pack:
+  sdlc:
+    repo: acme/widget
+    merge_tier: HUMAN
+workflows:
+  - id: scan
+    name: Daily scan
+    trigger: every weekday 8am ET
+    done_when: shortlist saved
+    checked_by: ""
+    ships_to: journal.md
+    examples: ["Mon: 40 movers -> 5"]
+    clarifications: ["What if Finviz is down? → use Yahoo"]
+    steps:
+      - {do: pull movers, inputs: [finviz], outputs: [movers.csv], human_decides: false}
+      - {do: pick five, inputs: [movers.csv], outputs: [shortlist], human_decides: true}
+      - {do: write journal, inputs: [shortlist], outputs: [journal.md], human_decides: false}
+  - id: review
+    name: Weekly review
+    trigger: Fridays
+    done_when: notes written
+    checked_by: me
+    steps:
+      - {do: read journal, inputs: [journal.md], outputs: [notes], human_decides: true}
