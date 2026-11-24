@@ -14,7 +14,8 @@ var (
 	secretPlain = []*regexp.Regexp{
 		regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`),
 		regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
-		regexp.MustCompile(`\bghp_[A-Za-z0-9]{20,}`),
+		regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}`), // every GitHub token prefix: ghp_ gho_ ghu_ ghs_ ghr_
+		regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`),
 		regexp.MustCompile(`-----BEGIN.*`),
 		regexp.MustCompile(`\bxox[bp]-[A-Za-z0-9-]{10,}`),
 	}
