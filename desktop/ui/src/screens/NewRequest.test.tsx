@@ -3,7 +3,6 @@ import { renderToStaticMarkup as html } from "react-dom/server";
 import { NewRequestView, afterTyping, isSendChord, sendHint, settleSend, type NewRequestViewProps } from "./NewRequest";
 import { GetStartedPane } from "./Inbox";
 import { newRequestKey } from "@/inbox";
-import { autonomousNote } from "@/request";
 import { readDraft, writeDraft } from "@/draft";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
@@ -56,7 +55,6 @@ test("sheet: Discard draft only with text or plan id, ghost, no confirm dialog",
   expect(text(view({ text: "x" }))).toContain("Discard draft");
   expect(text(view({ planId: "p1" }))).toContain("Discard draft");
   expect(text(view({ text: "x", phase: { kind: "sending" } }))).not.toContain("Discard draft");
-  expect(text(view({ text: "x", phase: { kind: "confirm", what: "w", token: "t" } }))).not.toContain("Discard draft");
 });
 
 test("sheet: send hint and chord", () => {
@@ -69,35 +67,20 @@ test("sheet: send hint and chord", () => {
   expect(isSendChord({ key: "a", metaKey: true, ctrlKey: false })).toBe(false);
 });
 
-const checked = (out: string, label: string) => out.match(new RegExp(`aria-checked="(true|false)"[^>]*>[^<]*${label}<`))?.[1];
-
-test("run mode: two options, review selected by default, copy follows the selection", () => {
-  expect(view({ text: "x" })).not.toContain('aria-label="Run mode"');
-  expect(text(view({ text: "x" }))).not.toContain("Run autonomously");
-  const rev = view({ text: "x", autonomyOption: true });
-  expect(rev).toContain('aria-label="Run mode"');
-  expect(checked(rev, "Review plan first")).toBe("true");
-  expect(checked(rev, "Run autonomously")).toBe("false");
-  expect((rev.match(/data-slot="toggle-group-item"/g) ?? []).length).toBe(2);
-  expect(text(rev)).toContain("Review plan first");
-  expect(text(rev)).toContain("Run autonomously");
-  expect(text(rev)).toContain("Nothing is built until you approve it in your Inbox.");
-  const auto = view({ text: "x", autonomyOption: true, autonomous: true });
-  expect(checked(auto, "Run autonomously")).toBe("true");
-  expect(checked(auto, "Review plan first")).toBe("false");
-  expect(text(auto)).toContain(autonomousNote());
-  expect(text(auto)).not.toContain("Nothing is built until you approve it");
-  // a restored autonomous draft without the option offered is sent (and shown) as review
-  const hidden = view({ text: "x", autonomous: true });
-  expect(text(hidden)).toContain("Nothing is built until you approve it");
+test("no run mode: every request's plan waits for approval in the Inbox", () => {
+  for (const out of [view({ text: "x" }), view({ text: "x", phase: { kind: "error", error: { code: "E", message: "m" } } })]) {
+    expect(out).not.toContain('aria-label="Run mode"');
+    expect(out).not.toContain("toggle-group");
+    expect(text(out)).not.toContain("Run autonomously");
+    expect(text(out)).toContain("Nothing is built until you approve it in your Inbox, where you can also run it autonomously.");
+  }
 });
 
 test("lifecycle: success resets the fields; the sheet shows Sent with View in Pipeline and Done", () => {
-  const f = { text: "first", planId: "p1", autonomous: true, phase: { kind: "sending" } as const };
-  const ok = settleSend(f, { ok: true, planId: "first" }, true);
+  const f = { text: "first", planId: "p1", phase: { kind: "sending" } as const };
+  const ok = settleSend(f, { ok: true, planId: "first" });
   expect(ok.text).toBe("");
   expect(ok.planId).toBe("");
-  expect(ok.autonomous).toBe(false);
   expect(ok.phase.kind).toBe("success");
   const out = view({ ...ok, hasPlanRole: true });
   expect(out).toContain('role="status"');
@@ -117,16 +100,15 @@ test("lifecycle: success resets the fields; the sheet shows Sent with View in Pi
   expect(settleSend({ ...f, text: "second", phase: { kind: "sending" } }, { ok: true, planId: "second" }).phase).toMatchObject({ kind: "success", planId: "second" });
 });
 
-test("lifecycle: error keeps text and options and stays editable", () => {
-  const f = { text: "keep", planId: "p1", autonomous: true, phase: { kind: "sending" } as const };
+test("lifecycle: error keeps text and plan id and stays editable", () => {
+  const f = { text: "keep", planId: "p1", phase: { kind: "sending" } as const };
   const bad = settleSend(f, { ok: false, error: { code: "PLAN_EXISTS", message: "m" } });
-  expect(bad).toMatchObject({ text: "keep", planId: "p1", autonomous: true, phase: { kind: "error" } });
-  const out = view({ ...bad, hasPlanRole: true, autonomyOption: true });
+  expect(bad).toMatchObject({ text: "keep", planId: "p1", phase: { kind: "error" } });
+  const out = view({ ...bad, hasPlanRole: true });
   expect(out).not.toMatch(/<textarea[^>]*\sdisabled=""/);
   expect(out).toContain(">keep</textarea>");
   expect(sendBtn(out)).toContain("Try again");
   expect(afterTyping(bad.phase)).toEqual({ kind: "editing" });
-  expect(afterTyping({ kind: "confirm", what: "w", token: "t" }).kind).toBe("confirm");
 });
 
 test("AC-8 invalid: whitespace, over 64 KB, bad id show inline errors and disable Send", () => {
@@ -154,16 +136,6 @@ test("AC-8 error: code + copy, text preserved, Try again", () => {
   expect(sendBtn(out)).toContain("Try again");
   expect(out).toMatch(/role="alert"[^>]*data-note="bad"|data-note="bad"[^>]*role="alert"/);
   expect(out.indexOf("data-note=\"bad\"")).toBeLessThan(out.indexOf("<textarea"));
-});
-
-test("confirm: note keeps what; Back and Confirm and send sit in the footer", () => {
-  const out = view({ text: "x", autonomyOption: true, autonomous: true, phase: { kind: "confirm", what: "run request x autonomously: agents will approve", token: "t" } });
-  expect(text(out)).toContain("agents will approve");
-  const footer = out.slice(out.indexOf("<footer"));
-  expect(footer).toContain("Back");
-  expect(footer).toContain("Confirm and send");
-  expect(out.slice(0, out.indexOf("<footer"))).not.toContain("Confirm and send");
-  expect(footer).not.toContain("Send request");
 });
 
 test("AC-8 success: Sent note, View in Pipeline (planning); daemon-stopped warning", () => {
@@ -206,23 +178,23 @@ test("empty factory copy points at New request", () => {
   expect(out).not.toContain("Ask your AI session");
 });
 
-test("autonomy: confirm and success copy", () => {
-  const ok = view({ text: "x", phase: { kind: "success", planId: "hello", autonomous: true } });
-  expect(text(ok)).toContain("It will run without approvals up to reversible");
-  expect(view({ text: "x", autonomyOption: true, autonomous: true })).not.toContain("<select");
+test("success copy always points at the Inbox", () => {
+  const ok = view({ text: "x", phase: { kind: "success", planId: "hello" } });
+  expect(text(ok)).toContain("Its draft plan appears in your Inbox for approval.");
+  expect(text(ok)).not.toContain("without approvals");
 });
 
 test("draft follows settleSend: success clears it, error keeps it", () => {
   const m = new Map<string, string>();
   const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
-  const f = { text: "keep me", planId: "p1", autonomous: true, phase: { kind: "sending" } as const };
+  const f = { text: "keep me", planId: "p1", phase: { kind: "sending" } as const };
   writeDraft("f1", f, store);
   const bad = settleSend(f, { ok: false, error: { code: "PLAN_EXISTS", message: "m" } });
-  expect(bad).toMatchObject({ text: "keep me", planId: "p1", autonomous: true });
+  expect(bad).toMatchObject({ text: "keep me", planId: "p1" });
   writeDraft("f1", bad, store);
-  expect(readDraft("f1", store)).toEqual({ text: "keep me", planId: "p1", autonomous: true });
+  expect(readDraft("f1", store)).toEqual({ text: "keep me", planId: "p1" });
   const ok = settleSend(f, { ok: true, planId: "p1" });
-  expect(ok).toMatchObject({ text: "", planId: "", autonomous: false });
+  expect(ok).toMatchObject({ text: "", planId: "" });
   writeDraft("f1", ok, store);
   expect(m.size).toBe(0);
 });

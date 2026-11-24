@@ -301,22 +301,22 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
       <AppShell factories={factories} current={id} views={views} view={kind} controls={controls}>{body.main}</AppShell>
       {body.overlay}
       {state === "slideauto" && inbox.item && <AutonomousApproveDialog title="Billing rework" what="approve plan billing and run it autonomously: its tasks are queued now and agents approve their own effects up to reversible without asking you; kinds pinned to a human still wait for you" pending={false} onConfirm={() => undefined} onClose={() => go("#inbox?state=slidedecision")} />}
-      {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched autonomyOption autonomous={nr.autonomous} onClose={() => setSheet(false)} />}
+      {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched onClose={() => setSheet(false)} />}
     </>
   );
 }
 
 const NR_TEXT = "Add a /healthz endpoint that returns 200 and the build sha.\n\nIt must not need auth. Cover it with a test.";
 
-type NrPreview = { text: string; phase: NewRequestPhase; role: boolean; open: boolean; draft: boolean; autonomous: boolean };
+type NrPreview = { text: string; phase: NewRequestPhase; role: boolean; open: boolean; draft: boolean };
 
 /**
- * Browser preview of the New request sheet: `#inbox?state=nrheader|nrempty|nrsheet|nrsending|nrerror|nrnorole|nrsuccess|nrdraft|nrauto`.
+ * Browser preview of the New request sheet: `#inbox?state=nrheader|nrempty|nrsheet|nrsending|nrerror|nrnorole|nrsuccess|nrdraft`.
  * Every state opens the sheet except `nrheader` (button only) and `nrempty` (empty Inbox CTA).
- * `nrdraft` shows the header as "Resume draft" (sheet closed); `nrauto` opens with Run autonomously selected.
+ * `nrdraft` shows the header as "Resume draft" (sheet closed).
  */
 export function previewNewRequest(state: string): NrPreview | null {
-  const base = { text: NR_TEXT, phase: { kind: "editing" } as NewRequestPhase, role: true, open: true, draft: false, autonomous: false };
+  const base = { text: NR_TEXT, phase: { kind: "editing" } as NewRequestPhase, role: true, open: true, draft: false };
   switch (state) {
     case "nrheader": return { ...base, text: "", open: false };
     case "nrempty": return { ...base, text: "", open: false };
@@ -326,7 +326,6 @@ export function previewNewRequest(state: string): NrPreview | null {
     case "nrnorole": return { ...base, role: false };
     case "nrsuccess": return { ...base, phase: { kind: "success", planId: "add-a-healthz-endpoint" } };
     case "nrdraft": return { ...base, open: false, draft: true };
-    case "nrauto": return { ...base, autonomous: true };
     default: return null;
   }
 }
