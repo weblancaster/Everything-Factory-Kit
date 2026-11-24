@@ -189,7 +189,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: PR #%d mergeability is still being computed", effectID, pr))
 			}
 			if pend := info.PendingWith(fallbacks); len(pend) > 0 {
-				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: checks still running: %s", effectID, strings.Join(pend, ", ")))
+				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: checks still running or waiting for their configured fallback check to appear: %s", effectID, strings.Join(pend, ", ")))
 			}
 		}
 		if *confirm != "" {
