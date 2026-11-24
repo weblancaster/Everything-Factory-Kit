@@ -190,7 +190,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
-    loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, plan: toLoad(plan), rows: rowActions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), composer: <NewRequestComposer ctx={inner} daemon={controls.daemon} />, call: ctx.call,
+    loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, plan: toLoad(plan), rows: rowActions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), composer: <NewRequestComposer key={route.id} ctx={inner} daemon={controls.daemon} />, call: ctx.call,
   });
   return (
     <>
