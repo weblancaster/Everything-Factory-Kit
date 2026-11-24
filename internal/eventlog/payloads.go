@@ -108,6 +108,12 @@ type RunData struct {
 	MergeClean     *bool    `json:"merge_clean,omitempty"`
 	ChangedFiles   []string `json:"changed_files,omitempty"`
 	MergeCheckedAt string   `json:"merge_checked_at,omitempty"`
+	// Gate receipt (verified_pass / verified_fail; the baseline's on a BASELINE_RED blocked):
+	// GateLogSHA256 names the blob holding the last 1 MiB of that gate run's redacted output,
+	// GateCodes is every gate's exit code, GateLogTruncated is true when output was dropped.
+	GateLogSHA256    string         `json:"gate_log_sha256,omitempty"`
+	GateCodes        map[string]int `json:"gate_codes,omitempty"`
+	GateLogTruncated bool           `json:"gate_log_truncated,omitempty"`
 }
 
 // UsageData is the payload of run_usage: one per run, written after the worker process exits.
