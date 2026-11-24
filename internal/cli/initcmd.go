@@ -63,6 +63,8 @@ func Init(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
+		caller := callerHarness()
+		in.Harnesses = preferCaller(in.Harnesses, caller)
 		root, _ := filepath.Abs(".")
 		env := compile.Env{Installed: installedPacks(reg), LookPath: exec.LookPath, Root: root, Name: filepath.Base(root),
 			Origin: gitOut("config", "--get", "remote.origin.url"), Base: detectBase(), Test: *test, ListModels: listModels}
@@ -81,13 +83,17 @@ func Init(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
+		picked := compile.DetectHarnesses(in.Harnesses, env.LookPath)
 		res := map[string]any{"config": cfg, "repo": compile.Repo(env.Origin), "base": env.Base, "gitignore_added": added,
-			"harnesses": compile.DetectHarnesses(in.Harnesses, env.LookPath), "gates": compile.DetectGates(root),
-			"next": "review " + cfg + ", then: efk apply; efk plan add <plan.md>; efk daemon --once"}
+			"harnesses": picked, "detected_harness": caller, "gates": compile.DetectGates(root),
+			"next": "review " + cfg + " with the human; setup ends here. Apply, plans and the daemon only when the human asks."}
 		if len(paths) > 0 {
 			res["workflow_plans"] = paths
-			res["next"] = "review " + cfg + ", then: efk apply; efk plan add " + paths[0] +
-				"; later parts after your step (see each file's context); efk daemon --once"
+			res["next"] = "review " + cfg + " with the human; setup ends here. When the human asks: efk apply; efk plan add " + paths[0] +
+				"; later parts only after the human finished their step (see each file's context); efk daemon --once"
+		}
+		if caller != "" && len(picked) > 0 && !slices.Contains(picked, caller) {
+			res["harness_note"] = caller + " detected but not on PATH; using " + picked[0]
 		}
 		if in.Pack["sdlc"]["repo"] != "" {
 			res["repo"] = in.Pack["sdlc"]["repo"]
