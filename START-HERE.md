@@ -15,86 +15,75 @@ make build                 # Go 1.27+; produces dist/efk (static, no runtime dep
 ```
 
 Check: `efk --version`. Also needed: `git`, `gh` (logged in: `gh auth status`), and the agent
-CLI the factory will use (e.g. `claude`, `codex`, `pi`).
+CLI the factory will use (e.g. `claude`, `codex`, `pi`, `hermes`). EFK defaults to the one you are running in.
 
-## 2) Interview the human (optional, recommended)
+## 2) Interview the human (required)
 
-Ask the questions EFK gives you, one at a time, in plain words; record the human's exact answer:
+`efk init` refuses to run without a finished interview. Ask EFK's questions one at a time, in
+plain words, and record the human's exact answer. Never answer for them.
 
 ```sh
-efk interview start              # prints the first question as JSON
-efk interview answer <id> "<the human's words>"   # prints the next one; repeat until done
-efk interview done               # writes .factory/intent.yaml
+efk interview start              # first question; also prints "detected_harness"
+efk interview answer <id> "<the human's words>"   # repeat until "done": true
+```
+
+`detected_harness` is the agent CLI you are running in (for example `hermes`). When the harness
+question comes up, tell the human EFK will use it unless they name another.
+
+For each workflow the human describes, write ONE workflow per file (top-level id, name, trigger,
+steps, done_when) and record it; `efk interview next` then asks about its gaps, so ask the human
+those too. Then run one follow-up pass per workflow and ask the human its questions:
+
+```sh
+efk interview workflow <file>                      # one per workflow
+efk interview clarify --workflow <id> --prompt     # run that prompt yourself, save the reply
+efk interview clarify --workflow <id> reply.json   # {"questions":[]} is fine
+efk interview done                                 # writes .factory/intent.yaml
 ```
 
 You may add follow-up questions (never answers or config): `efk interview clarify --prompt`,
 run that prompt yourself, then `efk interview clarify reply.json`.
 
-## 2a) Ask the human about recommended tools and skills
+## 3) Ask the human about recommended tools and skills
 
 ```sh
-efk discover --json              # after efk interview done: recommended skills, MCP servers and kit items
+efk discover --json              # recommended skills, MCP servers and kit items
 ```
 
 The human has not seen these yet, and each one is their call. Show every recommendation's `ask`
 (what it is, why, its source), one at a time, and wait for the answer: on an explicit yes run its
 `install` command; on a no or a maybe run `efk kit decline <id>`. Never decide for them. Rerun
-`efk discover` until its `undecided` list is empty; `efk init --from-intent` refuses with
-`KIT_UNDECIDED` until then.
+`efk discover` until its `undecided` list is empty; `efk init` refuses with `KIT_UNDECIDED`
+until then.
 
-## 2b) Set up the repo
-
-To improve a role: write `{"role":"engineer","prompt":"..."}` to a file, then `efk improve propose <file>` and `efk improve run`.
-Winners are promoted automatically (`improve.auto_promote`, `improve.min_wins`). Undo with `efk improve revert <id>`.
-
-
-To let the planner write the plan: `efk ask "<request>"`, run `efk daemon --once` twice, check `efk plan show <id>`,
-then get the human's yes with `efk pending` → `efk plan approve <id> --confirm <token>`.
-
+## 4) Draft the config, then stop
 
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh
-efk init --from-intent .factory/intent.yaml   # or: efk init --pack sdlc; refuses if .factory/efk.yaml exists
+efk init                         # compiles .factory/efk.yaml from the interview
 ```
 
-Open `.factory/efk.yaml` with the human and set: the engineer role's `harness` and `model`, the
-test command under `gates.commands`, and the merge tier (`git.merge_pr.tier`: AUTO merges green
-PRs, REVIEWED/HUMAN wait for the human in `efk pending`; at REVIEWED, tasks from autonomous
-requests you granted still merge on their own).
+Walk the human through `.factory/efk.yaml`: each role's `harness` and `model`, the test command
+under `gates.commands`, and the merge tier (`git.merge_pr.tier`: AUTO merges green PRs,
+REVIEWED/HUMAN wait for the human in `efk pending`; at REVIEWED, tasks from autonomous
+requests you granted still merge on their own). **Setup ends here.** Don't approve the
+config, add plans, start the daemon or add tools unless the human asks for that step.
 
-## 3) Approve the config
+## When the human asks for more
 
-```sh
-efk pending                      # shows {"id":"config", "token": ...}
-```
-
-Ask the human to run `efk apply --confirm <token>` **in their terminal**. Never run it for them
-without their explicit yes; when you relay a yes, pass their exact words with `--quote`.
-
-## 4) Give it work
-
-Write a plan with the human — one `## <task-id>: <title>` heading per task, the body is the task
-description — then:
-
-```sh
-efk plan add plan.md             # or: efk task add <id> "<description>"
-efk daemon --once                # one step per task; repeat, or run `efk daemon`
-efk board                        # status of every task
-efk pending                      # anything waiting on the human
-```
-
-For always-on: `efk daemon install` (launchd / systemd --user). `efk daemon status`, `efk daemon uninstall`.
-
-## 5) Add tools
-
-```sh
-efk kit suggest                  # ranked for this factory's packs and stages
-efk kit add <id>
-```
+- Approve the config: `efk pending` shows a token; the human runs `efk apply --confirm <token>`
+  in their own terminal. When you relay a yes, pass their exact words with `--quote`.
+- Give it work: `efk plan add plan.md` (one `## <task-id>: <title>` heading per task), then
+  `efk daemon --once` and `efk board`.
+- Let the planner write the plan: `efk ask "<request>"`, `efk daemon --once` twice,
+  `efk plan show <id>`, then the human approves via `efk pending`.
+- Always-on: `efk daemon install`. Tools: `efk kit suggest`, `efk kit add <id>`.
+  Role tuning: `efk improve propose <file>`, `efk improve run`.
 
 ## Rules
 
 - Never edit `.factory/` by hand except `.factory/efk.yaml`, and changes there apply only after `efk apply`.
+- Never run `efk init` before the interview is done, and never write `.factory/intent.yaml` yourself.
 - Never approve on the human's behalf. Silence or "maybe" is a no.
 - No tokens: never put `GH_TOKEN` or similar in env or config; EFK uses the human's `gh` login.

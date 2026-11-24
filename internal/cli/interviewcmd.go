@@ -162,8 +162,15 @@ func (f ivFiles) next(out io.Writer) error {
 		}
 		return writeJSON(out, map[string]any{"done": true, "next": next})
 	}
-	return writeJSON(out, map[string]any{"done": false, "question": q,
-		"answer_with": fmt.Sprintf("efk interview answer %s \"<the human's words>\"", q.ID)})
+	res := map[string]any{"done": false, "question": q,
+		"answer_with": fmt.Sprintf("efk interview answer %s \"<the human's words>\"", q.ID)}
+	if h := callerHarness(); h != "" {
+		res["detected_harness"] = h
+		if q.ID == "harness" {
+			res["hint"] = "You are running in " + h + ". Tell the human: if they leave this empty, efk init uses " + h + "."
+		}
+	}
+	return writeJSON(out, res)
 }
 
 func (f ivFiles) clarify(src string, out io.Writer) error {

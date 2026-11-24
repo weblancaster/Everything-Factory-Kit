@@ -15,19 +15,35 @@ make build                 # Go 1.27+; produces dist/efk (static, no runtime dep
 ```
 
 Check: `efk --version`. Also needed: `git`, `gh` (logged in: `gh auth status`), and the agent
-CLI the factory will use (e.g. `claude`, `codex`, `pi`).
+CLI the factory will use (e.g. `claude`, `codex`, `pi`, `hermes`). EFK defaults to the one you are running in.
 
-## 2) Set up the repo
+## 2) Interview the human (required)
+
+`efk init` refuses to run without a finished interview. Ask EFK's questions one at a time, in
+plain words, and record the human's exact answer. Never answer for them.
+
+```sh
+efk interview start              # first question; also prints "detected_harness"
+efk interview answer <id> "<the human's words>"   # repeat until "done": true
+efk interview workflow <file>    # one per workflow the human describes; answer its gap questions too
+efk interview clarify --workflow <id> --prompt   # follow-up pass per workflow, then ingest the reply
+efk interview done               # writes .factory/intent.yaml
+efk discover --json              # ask the human about each recommendation; install or decline
+```
+
+`detected_harness` is the agent CLI you are running in (for example `hermes`). When the harness
+question comes up, tell the human EFK will use it unless they name another.
 
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh
-efk init --pack sdlc  # or --from-intent after efk interview; refuses if .factory/ already exists
+efk init  # needs a finished interview; refuses if .factory/efk.yaml exists
 ```
 
 Open `.factory/efk.yaml` with the human and set: the engineer role's `harness` and `model`, the
 test command under `gates.commands`, and the merge tier (`git.merge_pr.tier`: AUTO merges green
-PRs, REVIEWED/HUMAN wait for the human in `efk pending`).
+PRs, REVIEWED/HUMAN wait for the human in `efk pending`). **Setup ends here.** Do the steps below
+only when the human asks for them.
 
 ## 3) Approve the config
 

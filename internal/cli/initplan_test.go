@@ -34,17 +34,29 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	bin := t.TempDir()
 	_ = os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755)
 	_ = os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\n"), 0o755)
+	_ = os.WriteFile(filepath.Join(bin, "hermes"), []byte("#!/bin/sh\n"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Dir(gitPath(t)))
+	clearHarnessEnv(t)
+	t.Setenv("HERMES_HOME", "/tmp/h")
 	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_REQUIRED") {
 		t.Fatalf("bare init: %d %s", c, e)
 	}
-	if c, _, e := run(t, nil, "init", "--pack", "trading"); c == 0 || !strings.Contains(e, "USAGE") {
-		t.Fatalf("--pack only takes sdlc: %d %s", c, e)
+	if c, _, e := run(t, nil, "init", "--pack", "sdlc"); c == 0 || !strings.Contains(e, "USAGE") {
+		t.Fatalf("--pack must be gone: %d %s", c, e)
 	}
-	if c, _, e := run(t, nil, "init", "--pack", "sdlc", "--from-intent", "x.yaml"); c == 0 || !strings.Contains(e, "USAGE") {
-		t.Fatal(e)
+	_ = os.MkdirAll(".factory", 0o755)
+	_ = os.WriteFile(".factory/intent.yaml", []byte("packs: [sdlc]\ngoals: [x]\n"), 0o644)
+	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
+		t.Fatalf("hand-written intent: %d %s", c, e)
 	}
-	c, out, e := run(t, nil, "init", "--pack", "sdlc")
+	if _, err := os.Stat(".factory/efk.yaml"); err == nil {
+		t.Fatal("efk.yaml written without an interview")
+	}
+	_ = os.Remove(".factory/intent.yaml")
+	interviewDone(t, "")
+	offlineDiscover(t)
+	declineAll(t, ".factory")
+	c, out, e := run(t, nil, "init")
 	if c != 0 {
 		t.Fatal(e)
 	}
@@ -56,6 +68,9 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	if res.Repo != "acme/widget" || res.Base != "trunk" || len(res.Added) != 1 || res.Added[0] != ".worktrees/" {
 		t.Fatalf("%s", out)
 	}
+	if !strings.Contains(out, `"detected_harness":"hermes"`) || strings.Contains(out, "harness_note") {
+		t.Fatalf("%s", out)
+	}
 	raw, _ := os.ReadFile(".factory/efk.yaml")
 	for _, want := range []string{"repos: [acme/widget]", "base_branches: [trunk]", `test: "go test ./..."`} {
 		if !strings.Contains(string(raw), want) {
@@ -63,19 +78,25 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 		}
 	}
 	c2, err := config.Parse("x", raw, config.Options{})
-	if err != nil || c2.Roles["planner"].Stage != "PLAN" || c2.Roles["engineer"].Harness != "pi" ||
-		c2.Roles["reviewer"].Checks != "engineer" || c2.Roles["reviewer"].Harness != "codex" {
+	if err != nil || c2.Roles["planner"].Stage != "PLAN" || c2.Roles["engineer"].Harness != "hermes" ||
+		c2.Roles["reviewer"].Checks != "engineer" || c2.Roles["reviewer"].Harness == "hermes" {
 		t.Fatalf("roles: %v\n%s", err, raw)
 	}
 	_ = os.WriteFile("wfi.yaml", []byte("packs: [sdlc]\ngoals: [x]\nworkflows: [{id: a, name: Ship a PR, trigger: on request, done_when: merged, steps: [{do: build}]}]\n"), 0o644)
-	// --from-intent compiles only after the human decided each efk discover recommendation.
-	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
+	// --from-intent takes only bytes `efk interview done` recorded in that factory dir.
+	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
 		t.Fatal(c, e)
 	}
 	wfi, _ := os.ReadFile("wfi.yaml")
 	_ = os.MkdirAll("wf", 0o755)
+	if _, err := recordIntent("wf", wfi); err != nil {
+		t.Fatal(err)
+	}
+	// --from-intent compiles only after the human decided each efk discover recommendation.
+	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
+		t.Fatal(c, e)
+	}
 	_ = os.WriteFile("wf/intent.yaml", wfi, 0o644)
-	offlineDiscover(t)
 	declineAll(t, "wf")
 	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c != 0 {
 		t.Fatal(e)
@@ -83,18 +104,13 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	if b, _ := os.ReadFile("wf/efk.yaml"); !strings.Contains(string(b), "# workflow: Ship a PR (on request)") {
 		t.Fatalf("%s", b)
 	}
-	// An intent for a pack that is not built yet names the pack and its milestone.
-	_ = os.WriteFile("trading.yaml", []byte("packs: [trading]\ngoals: [x]\n"), 0o644)
-	if c, _, e := run(t, nil, "init", "--dir", "other", "--from-intent", "trading.yaml"); c == 0 || !strings.Contains(e, "PACK_NOT_AVAILABLE") || !strings.Contains(e, "M8") {
-		t.Fatal(e)
-	}
 	if strings.Contains(string(raw), "TOKEN") {
 		t.Fatal("template mentions a token")
 	}
 	if _, err := config.Load(".factory/efk.yaml", (&cfgEnv{reg: reg}).opts()); err != nil {
 		t.Fatalf("scaffold does not validate: %v", err)
 	}
-	if c, _, e := run(t, nil, "init", "--pack", "sdlc"); c == 0 || !strings.Contains(e, "FACTORY_EXISTS") {
+	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "FACTORY_EXISTS") {
 		t.Fatalf("%d %s", c, e)
 	}
 }
@@ -158,5 +174,84 @@ func TestAppendGitignoreSkipsAlreadyIgnored(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(".gitignore"); string(b) != ".factory/*\n!.factory/config/\n.worktrees/\n" {
 		t.Fatalf("rewrote: %q", b)
+	}
+}
+
+func TestInitAfterResetNeedsInterview(t *testing.T) {
+	t.Chdir(t.TempDir())
+	gitT(t, "init", "-q", "-b", "main")
+	clearHarnessEnv(t)
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("init", Init(reg))
+	interviewDone(t, "")
+	_ = os.RemoveAll(".factory/blobs") // what `efk reset` does without --keep-log (teardown.go)
+	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
+		t.Fatalf("%d %s", c, e)
+	}
+}
+
+// initFixture is a git checkout with a GitHub origin, go.mod, the sdlc pack and fake harness
+// binaries on PATH, inside a caller that looks like Hermes.
+func initFixture(t *testing.T, bins ...string) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	gitT(t, "init", "-q", "-b", "main")
+	gitT(t, "remote", "add", "origin", "git@github.com:acme/widget.git")
+	_ = os.WriteFile("go.mod", []byte("module x\n"), 0o644)
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("init", Init(reg))
+	bin := t.TempDir()
+	for _, b := range bins {
+		_ = os.WriteFile(filepath.Join(bin, b), []byte("#!/bin/sh\n"), 0o755)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Dir(gitPath(t)))
+	clearHarnessEnv(t)
+	t.Setenv("HERMES_HOME", "/tmp/h")
+	offlineDiscover(t)
+}
+
+// initEngineer runs init and returns its output and the compiled engineer harness.
+func initEngineer(t *testing.T) (string, string) {
+	t.Helper()
+	declineAll(t, ".factory")
+	c, out, e := run(t, nil, "init")
+	if c != 0 {
+		t.Fatal(e)
+	}
+	raw, _ := os.ReadFile(".factory/efk.yaml")
+	cfg, err := config.Parse("x", raw, config.Options{})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	return out, cfg.Roles["engineer"].Harness
+}
+
+func TestInitCallerHarnessNotOnPath(t *testing.T) {
+	initFixture(t, "pi", "codex")
+	interviewDone(t, "")
+	out, eng := initEngineer(t)
+	if eng != "pi" || !strings.Contains(out, `"harness_note":"hermes detected but not on PATH; using pi"`) {
+		t.Fatalf("engineer %s: %s", eng, out)
+	}
+}
+
+// With no supported harness on PATH at all, init still says the detected one was not used.
+func TestInitCallerHarnessNoneOnPath(t *testing.T) {
+	initFixture(t)
+	interviewDone(t, "")
+	out, _ := initEngineer(t)
+	if !strings.Contains(out, `"harness_note":"hermes detected but not on PATH; `) {
+		t.Fatalf("no harness_note: %s", out)
+	}
+}
+
+func TestInitExplicitHarnessWins(t *testing.T) {
+	initFixture(t, "hermes", "codex")
+	interviewDone(t, "codex")
+	out, eng := initEngineer(t)
+	if eng != "codex" || strings.Contains(out, "harness_note") {
+		t.Fatalf("engineer %s: %s", eng, out)
 	}
 }

@@ -16,14 +16,16 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/compile"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
 )
 
 // GitignoreLines are what `efk init` appends: runtime state stays out of git.
 var GitignoreLines = []string{".factory/", ".worktrees/"}
 
-// Init implements `efk init [--dir D] [--test CMD] (--from-intent F | --pack sdlc)`: compile <dir>/efk.yaml
-// from an intent (or the sdlc pack default with --pack sdlc) plus what it detects — harnesses on PATH (planner,
+// Init implements `efk init [--dir D] [--test CMD] [--from-intent F]`: compile <dir>/efk.yaml
+// from the intent written by `efk interview done` (default <dir>/intent.yaml; refused with
+// INTENT_UNRECORDED unless <dir>/blobs holds those exact bytes) plus what it detects — harnesses on PATH (planner,
 // engineer, an independent reviewer), gates from Makefile/package.json/go.mod, the GitHub repo
 // from origin — and add the runtime dirs to .gitignore. Only installed packs compile; others
 // fail with PACK_NOT_AVAILABLE. Refuses when <dir>/efk.yaml already exists.
@@ -33,13 +35,9 @@ func Init(reg *effect.Registry) VerbFunc {
 		fs.SetOutput(errw)
 		dir := dirFlag(fs)
 		test := fs.String("test", "", "test gate command (default: detected from Makefile | package.json | go.mod)")
-		from := fs.String("from-intent", "", "compile this intent.yaml (from `efk interview done`)")
-		pack := fs.String("pack", "", "skip the interview: compile the built-in default for this pack (only: sdlc)")
-		if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*pack != "" && *from != "") || (*pack != "" && *pack != "sdlc") {
-			return efkerr.New("USAGE", "efk init [--dir D] [--test CMD] (--from-intent FILE | --pack sdlc)")
-		}
-		if *pack == "" && *from == "" {
-			return efkerr.New("INTENT_REQUIRED", "efk init needs an intent: run the interview, or pass --pack sdlc")
+		from := fs.String("from-intent", "", "intent written by efk interview done (default <dir>/intent.yaml)")
+		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+			return efkerr.New("USAGE", "efk init [--dir D] [--test CMD] [--from-intent FILE]  (run `efk interview` first)")
 		}
 		d := filepath.Clean(*dir)
 		cfg := filepath.Join(d, "efk.yaml")
@@ -48,18 +46,25 @@ func Init(reg *effect.Registry) VerbFunc {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		in := compile.Defaults()
-		var intent []byte
-		if *from != "" {
-			b, err := os.ReadFile(*from)
-			if err != nil {
-				return efkerr.New("INTENT_INVALID", err.Error())
-			}
-			if in, err = interview.ParseIntent(b); err != nil {
-				return err
-			}
-			intent = b
+		src := *from
+		if src == "" {
+			src = filepath.Join(d, "intent.yaml")
 		}
+		intent, err := os.ReadFile(src)
+		if errors.Is(err, os.ErrNotExist) {
+			return efkerr.New("INTENT_REQUIRED", "no "+src+": interview the human first (efk interview start … efk interview done)")
+		} else if err != nil {
+			return efkerr.New("INTENT_INVALID", err.Error())
+		}
+		if _, err := (eventlog.Blobs{Dir: filepath.Join(d, "blobs", "sha256")}).Get(sha256Hex(intent)); err != nil {
+			return efkerr.New("INTENT_UNRECORDED", src+" was not written by `efk interview done` in "+d)
+		}
+		in, err := interview.ParseIntent(intent)
+		if err != nil {
+			return err
+		}
+		caller := callerHarness()
+		in.Harnesses = preferCaller(in.Harnesses, caller)
 		root, _ := filepath.Abs(".")
 		env := compile.Env{Installed: installedPacks(reg), LookPath: exec.LookPath, Root: root, Name: filepath.Base(root),
 			Origin: gitOut("config", "--get", "remote.origin.url"), Base: detectBase(), Test: *test, ListModels: listModels}
@@ -67,10 +72,8 @@ func Init(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
-		if intent != nil {
-			if err := kitGate(d, intent); err != nil {
-				return err
-			}
+		if err := kitGate(d, intent); err != nil {
+			return err
 		}
 		paths, err := writeFactory(d, cfg, body, compile.WorkflowPlans(in))
 		if err != nil {
@@ -80,13 +83,21 @@ func Init(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
+		picked := compile.DetectHarnesses(in.Harnesses, env.LookPath)
 		res := map[string]any{"config": cfg, "repo": compile.Repo(env.Origin), "base": env.Base, "gitignore_added": added,
-			"harnesses": compile.DetectHarnesses(in.Harnesses, env.LookPath), "gates": compile.DetectGates(root),
-			"next": "review " + cfg + ", then: efk apply; efk plan add <plan.md>; efk daemon --once"}
+			"harnesses": picked, "detected_harness": caller, "gates": compile.DetectGates(root),
+			"next": "review " + cfg + " with the human; setup ends here. Apply, plans and the daemon only when the human asks."}
 		if len(paths) > 0 {
 			res["workflow_plans"] = paths
-			res["next"] = "review " + cfg + ", then: efk apply; efk plan add " + paths[0] +
-				"; later parts after your step (see each file's context); efk daemon --once"
+			res["next"] = "review " + cfg + " with the human; setup ends here. When the human asks: efk apply; efk plan add " + paths[0] +
+				"; later parts only after the human finished their step (see each file's context); efk daemon --once"
+		}
+		if caller != "" && !slices.Contains(picked, caller) {
+			using := "no supported harness on PATH, see " + cfg
+			if len(picked) > 0 {
+				using = "using " + picked[0]
+			}
+			res["harness_note"] = caller + " detected but not on PATH; " + using
 		}
 		if in.Pack["sdlc"]["repo"] != "" {
 			res["repo"] = in.Pack["sdlc"]["repo"]

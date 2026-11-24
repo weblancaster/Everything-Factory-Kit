@@ -64,7 +64,7 @@ func TestDocsAskHumanAboutRecommendations(t *testing.T) {
 	// Discover needs the interview's intent, and init needs discover: the walkthroughs keep that order.
 	for _, p := range []string{"../START-HERE.md", "../docs/getting-started.md"} {
 		s := read(p)
-		a, d, i := strings.Index(s, "efk interview start"), strings.Index(s, "efk discover"), strings.Index(s, "efk init --from-intent")
+		a, d, i := strings.Index(s, "efk interview start"), strings.Index(s, "efk discover"), strings.Index(s, "\nefk init")
 		if a < 0 || d < 0 || i < 0 || !(a < d && d < i) {
 			t.Errorf("%s order: interview=%d discover=%d init=%d", p, a, d, i)
 		}
@@ -193,7 +193,7 @@ func TestReferenceDocsInterviewWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []string{"interview workflow", "--pack sdlc", "WORKFLOW_INVALID", "INTERVIEW_NO_WORKFLOW", "INTENT_REQUIRED",
+	for _, c := range []string{"interview workflow", "INTENT_UNRECORDED", "WORKFLOW_INVALID", "INTERVIEW_NO_WORKFLOW", "INTENT_REQUIRED",
 		"Workflow gaps", "clarify --workflow", "INTERVIEW_WORKFLOW_UNPROBED"} {
 		if !strings.Contains(string(b), c) {
 			t.Errorf("docs/reference.md lacks %q", c)

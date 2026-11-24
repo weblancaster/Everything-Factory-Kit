@@ -25,7 +25,7 @@ import { ApprovalDialog, ErrorLine, QuickAction, remediationFor, type ActionsCtx
 
 const REMEDIATION: Record<string, string> = {
   NOT_INSTALLED: EFK_UPDATE_COPY.notInstalled,
-  NOT_A_FACTORY: "Run `efk init --pack sdlc` in this folder.",
+  NOT_A_FACTORY: "Run `efk interview start` in this folder, then `efk init`.",
 };
 
 export const ROUTINES_COPY = {

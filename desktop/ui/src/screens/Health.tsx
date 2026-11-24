@@ -11,7 +11,7 @@ import { minutesDelta, minutesPerTask, minutesSeries } from "./overviewLayout";
 
 export const REMEDIATION: Record<string, string> = {
   NOT_INSTALLED: EFK_UPDATE_COPY.notInstalled,
-  NOT_A_FACTORY: "Run `efk init --pack sdlc` in the project folder, or pick another factory.",
+  NOT_A_FACTORY: "Run `efk interview start` in the project folder, then `efk init`, or pick another factory.",
   FACTORY_UNKNOWN: "Pick a factory from the list, or register one with `efk factories add`.",
   FACTORY_INVALID: "The factory folder is missing or invalid. Re-register it.",
 };
