@@ -399,7 +399,6 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 	revise := reviseIDRe.MatchString(t.PlanID)
 	var revision int
 	var reviewTask string
-	granted := false
 	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 		if revise {
 			// A revise planner may only rewrite the plan it was asked to revise, still draft/reviewed.
@@ -420,15 +419,6 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 			_, err = tx.Emit("verified_pass", eventlog.RunData{TaskRef: ref})
 			return err
 		}
-		// The grant follows the planner task's own ask plan (t.PlanID), never a name match.
-		var grant *eventlog.RequestGrant
-		if ap := tx.Board.Plans[t.PlanID]; strings.HasPrefix(t.PlanID, "ask-") && ap != nil && ap.RequestGrant != nil {
-			if want := strings.TrimPrefix(t.PlanID, "ask-"); p.ID != want {
-				return efkerr.New("PLAN_ID_MISMATCH", "the autonomous request asked for plan "+want+" but the planner wrote id "+p.ID)
-			}
-			granted = true
-			grant = &eventlog.RequestGrant{Ceiling: ap.RequestGrant.Ceiling} // marker; the reducer copies the board's grant
-		}
 		if tx.Board.Plans[p.ID] != nil {
 			return efkerr.New("PLAN_EXISTS", "plan "+p.ID+" already exists")
 		}
@@ -436,7 +426,7 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 			return err
 		}
 		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: eventlog.TaskRef{PlanID: p.ID, Tier: p.Tier}, PlanSHA256: sha,
-			Reason: "planner:" + t.TaskID, Grant: grant}); err != nil {
+			Reason: "planner:" + t.TaskID}); err != nil {
 			return err
 		}
 		if reviewer != "" {
@@ -452,7 +442,7 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		return err
 	})
 	var ee *efkerr.Error
-	if errors.As(err, &ee) && (ee.Code == "PLAN_EXISTS" || ee.Code == "PLAN_INVALID" || ee.Code == "PLAN_ID_MISMATCH" ||
+	if errors.As(err, &ee) && (ee.Code == "PLAN_EXISTS" || ee.Code == "PLAN_INVALID" ||
 		(revise && (ee.Code == "PLAN_RESPONSES_INCOMPLETE" || ee.Code == "PLAN_NOT_BLOCKED" || strings.HasPrefix(ee.Code, "DEPENDENCY_")))) {
 		return fail(ee.Code, ee.Message)
 	}
@@ -467,9 +457,6 @@ func ingestPlan(e *cfgEnv, t *board.Task) (map[string]any, error) {
 		return res, nil
 	}
 	next := "efk plan show " + p.ID + "; efk pending; efk plan approve " + p.ID + " --confirm <token>"
-	if granted {
-		next = "efk plan show " + p.ID + "; the plan review approves it (autonomous request); a BLOCK waits for you"
-	}
 	return map[string]any{"task_id": t.TaskID, "status": board.StatusVerifiedPass, "draft_plan": p.ID, "plan_sha256": sha, "next": next}, nil
 }
 
@@ -593,7 +580,7 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 		ref.Tier = p.Tier
 		override := pl.Review != nil && pl.Review.Verdict == "BLOCK"
 		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: pl.PlanSHA256, ApprovedVia: proof.ApprovedVia,
-			Quote: proof.Quote, QuoteSHA256: proof.QuoteSHA256, Override: override, Autonomous: grantAutonomous(pl)}); err != nil {
+			Quote: proof.Quote, QuoteSHA256: proof.QuoteSHA256, Override: override}); err != nil {
 			return err
 		}
 		for _, t := range p.Tasks {
@@ -606,9 +593,6 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 				return efkerr.New("PLAN_EXISTS", "task "+tid+" already exists")
 			}
 			if _, err := tx.Emit("task_queued", planTaskRef(p, t, r.Stage)); err != nil {
-				return err
-			}
-			if err := grantTask(tx, pl, tid); err != nil {
 				return err
 			}
 			ids = append(ids, tid)
@@ -639,22 +623,4 @@ func noteSet(fs *flag.FlagSet) bool {
 	set := false
 	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "note" })
 	return set
-}
-
-// grantAutonomous is plan_approved.Autonomous for a plan carrying an ask-time grant: only a
-// financial ceiling makes the plan autonomous (financial effects then need no yes).
-func grantAutonomous(pl *board.Plan) bool {
-	return pl != nil && pl.RequestGrant != nil && pl.RequestGrant.Ceiling == board.CeilingFinancial
-}
-
-// grantTask turns auto-approve on for task tid, queued in this write from plan pl, when pl carries
-// an ask-time grant. The proof is the human's ask-time approval (approved_via ask_autonomous).
-func grantTask(tx *store.Tx, pl *board.Plan, tid string) error {
-	g := pl.RequestGrant
-	if g == nil {
-		return nil
-	}
-	_, err := tx.Emit("task_auto_approve_set", eventlog.AutoApproveData{TaskRef: eventlog.TaskRef{TaskID: tid}, Enabled: true, Ceiling: g.Ceiling,
-		Approval: eventlog.Approval{ApprovedVia: "ask_autonomous", Confirm: g.ApprovalSHA256}})
-	return err
 }

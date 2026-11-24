@@ -352,9 +352,6 @@ func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 	if rev := b.Plans[id].Revision; rev > 0 {
 		res["revision"] = rev
 	}
-	if g := b.Plans[id].RequestGrant; g != nil {
-		res["autonomous_request"] = map[string]any{"ceiling": g.Ceiling, "from": g.From}
-	}
 	return writeJSON(out, res)
 }
 

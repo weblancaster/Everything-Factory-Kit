@@ -142,7 +142,6 @@ var remediations = map[string]string{
 	"INTERVIEW_CLARIFY_INVALID":      "The ambiguity pass may only return {\"questions\":[{\"text\":\"...?\",\"why\":\"...\"}]}; re-run the planner with `efk interview clarify --prompt`.",
 	"ASK_INVALID":                    "The request is read with --file <path|->: at most 64 KB of UTF-8 text. Shorten it or fix the encoding, then `efk ask --file <path>`.",
 	"GRANT_INVALID":                  "An autonomy grant is recorded only by a human's `efk ask --autonomous --confirm <token>` on its ask-<id> plan, and copied only to the plan that ask produces; it is never read from plan text.",
-	"PLAN_ID_MISMATCH":               "An autonomous ask must produce the plan id it was asked for: the planner's plan.md must start `id: <id>`. Ask again with another --id, or approve a hand-written plan.",
 	"AUTONOMY_NEEDS_REVIEW":          "An autonomous request is approved by the plan review; add a role with stage: PLAN_REVIEW and `efk apply`, or ask without --autonomous.",
 	"PLAN_ROLE_MISSING":              "Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`.",
 	"PLAN_MISSING":                   "The planner must write plan.md in its artifacts dir; `efk requeue <task>` to try again.",
