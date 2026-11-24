@@ -43,7 +43,7 @@ func TestDiagnosticsSandboxMaskingOn(t *testing.T) {
 	diagFactory(t)
 	diagApplyCfg(t, maskOn)
 	diagMaskPrefix = func() ([]string, error) {
-		return []string{"/usr/bin/bwrap", "--die-with-parent", "--bind", "/", "/", "--tmpfs", "/h/.ssh", "--tmpfs", "/run/user/1000",
+		return []string{"/usr/bin/bwrap", "--die-with-parent", "--unshare-pid", "--bind", "/", "/", "--tmpfs", "/h/.ssh", "--tmpfs", "/run/user/1000",
 			"--ro-bind", "/dev/null", "/h/.netrc", "--unsetenv", "SSH_AUTH_SOCK", "--"}, nil
 	}
 	if c := want(t, mustReport(t), "sandbox", diagOK); c.Detail != "masking 3 locations" {

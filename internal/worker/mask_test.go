@@ -18,7 +18,7 @@ func fakeFS(m map[string]bool) func(string) (bool, bool) {
 
 func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
-var maskBase = []string{"--die-with-parent", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc"}
+var maskBase = []string{"--die-with-parent", "--unshare-pid", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc"}
 
 func unsetArgs() []string {
 	var a []string

@@ -192,7 +192,7 @@ func TestSandboxNextRunsWorkerMasked(t *testing.T) {
 		t.Fatalf("want probe then worker: %q", calls)
 	}
 	for _, c := range calls {
-		if !strings.HasPrefix(c, "--die-with-parent --bind / / --dev /dev --proc /proc ") || !strings.Contains(c, "--unsetenv SSH_AUTH_SOCK") {
+		if !strings.HasPrefix(c, "--die-with-parent --unshare-pid --bind / / --dev /dev --proc /proc ") || !strings.Contains(c, "--unsetenv SSH_AUTH_SOCK") {
 			t.Fatalf("not the mask args: %q", c)
 		}
 	}

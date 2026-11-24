@@ -87,7 +87,7 @@ func CurrentLocations() MaskLocations { return Locations(os.Getenv("HOME"), os.G
 // directory, /dev/null bound read-only over each existing file, and the masked env unset. Paths
 // that do not exist are skipped, never created.
 func maskArgs(home string, uid int, env func(string) string, exists func(string) (isDir, ok bool)) []string {
-	args := []string{"--die-with-parent", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc"}
+	args := []string{"--die-with-parent", "--unshare-pid", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc"}
 	for _, p := range Locations(home, uid, env).All() {
 		switch isDir, ok := exists(p); {
 		case !ok:

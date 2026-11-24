@@ -112,7 +112,9 @@ its own `HOME`, uid, `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` (`internal/worker/mas
 the result once with `true`. Anything that fails stops the run before it changes state:
 `efk next` claims nothing, `efk verify` runs no gate, `efk improve run` creates no shadow worktree,
 all with `SANDBOX_UNAVAILABLE`. The processes then run as
-`bwrap --die-with-parent --bind / / --dev /dev --proc /proc … -- <command>`:
+`bwrap --die-with-parent --unshare-pid --bind / / --dev /dev --proc /proc … -- <command>`. Each run gets
+its own PID namespace and `/proc`, so it sees only its own processes and cannot reach another
+process's `/proc/<pid>/root` (an unmasked view of the files) or `/proc/<pid>/environ`:
 
 | Masked | How |
 | :-- | :-- |
@@ -137,9 +139,6 @@ Not covered, beyond the list in [SECURITY.md](../SECURITY.md#credential-masking-
 - The paths come from EFK's own environment. ssh reads `~/.ssh` from the passwd entry, not from
   `HOME`: run EFK with `HOME` set to your real home directory (the systemd unit and a login shell
   do), or a worker's ssh reads the unmasked keys.
-- A masked process shares EFK's PID namespace. On Ubuntu the bwrap AppArmor profile stops it from
-  reading other processes' `/proc/<pid>/root` and `/proc/<pid>/environ`; a host that runs bwrap
-  without such a policy may not.
 - The self-hosted CI runner. `.github/workflows/ci.yml` falls back to the runner labelled
   `efk-ms-a2` (user unit `efk-actions-runner.service`, running as your user) whenever hosted CI
   does not start, and runs `make lint test build docs-check` and `make e2e` from the PR checkout:

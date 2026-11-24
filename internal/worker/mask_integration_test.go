@@ -40,6 +40,30 @@ func TestMaskIntegrationWorkerReadsNoCredential(t *testing.T) {
 	t.Logf("unmasked: %v", exposed)
 }
 
+// Under the mask a run has its own PID namespace: this test process (and so the EFK daemon, its
+// worktrees' unmasked view via /proc/<pid>/root, and its environment) is invisible to it.
+func TestMaskIntegrationHidesOtherProcesses(t *testing.T) {
+	prefix := masktest.PrefixOrSkip(t, MaskPrefix)
+	self := strconv.Itoa(os.Getpid())
+	script := "if [ -e /proc/" + self + "/root ]; then echo self=visible; else echo self=hidden; fi; " +
+		"n=0; for d in /proc/[0-9]*; do n=$((n+1)); done; echo pids=$n"
+	var log strings.Builder
+	res, err := Run(context.Background(), Spec{Prefix: prefix, Shell: script, Dir: t.TempDir(),
+		Env: []string{"PATH=" + os.Getenv("PATH")}, Log: &log, Timeout: time.Minute})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("probe: %v %+v\n%s", err, res, log.String())
+	}
+	out := log.String()
+	if !strings.Contains(out, "self=hidden") {
+		t.Fatalf("the masked run can see this process (pid %s):\n%s", self, out)
+	}
+	var n int
+	if _, err := fmt.Sscanf(out[strings.Index(out, "pids=")+len("pids="):], "%d", &n); err != nil || n > 10 {
+		t.Fatalf("the masked run sees %d processes (want only its own, <= 10):\n%s", n, out)
+	}
+	t.Logf("masked run: %s", strings.TrimSpace(out))
+}
+
 // Timeout and cancel under the mask leave nothing behind: no process in the run's group and no
 // bwrap child of this process.
 func TestMaskIntegrationTeardown(t *testing.T) {
