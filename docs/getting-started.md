@@ -50,6 +50,8 @@ efk daemon status
 efk daemon uninstall
 ```
 
+On Linux the service keeps the PATH of the shell that installed it; see [linux.md](linux.md).
+
 ## Troubleshooting
 
 - `GH_AUTH_MISSING` → `gh auth login`.
