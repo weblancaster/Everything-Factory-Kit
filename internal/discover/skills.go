@@ -289,7 +289,7 @@ func auditSkill(ctx context.Context, env Env, seen map[string]*repoSkills, r Rec
 	}
 	files := fstest.MapFS{}
 	for p, body := range rs.SkillMD {
-		if fs.ValidPath(p) {
+		if fs.ValidPath(p) { // a damaged cache file can hold keys like "a//b"; fs.WalkDir over them never ends
 			files[p] = &fstest.MapFile{Data: []byte(body)}
 		}
 	}
