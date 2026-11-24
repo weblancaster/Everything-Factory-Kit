@@ -18,6 +18,62 @@ Workers never receive `GH_*`/`GITHUB_TOKEN` (dropped even if a role allowlists t
 
 **Trade-off:** the effects act with the user's full GitHub identity rather than a narrowly scoped
 token, so EFK's approval gates (policy tiers, `pr-gates`, `--match-head-commit`) are the only
-guard on what is pushed/merged. Workers are not an OS sandbox: a worker running as the same OS user
-could still read the user's keyring or `~/.config/gh` directly. Run untrusted harnesses under a
-separate OS user or container if that matters to you.
+guard on what is pushed/merged. Workers and gates run as your OS user, so without masking they can
+read what you can: SSH private keys in `~/.ssh` (a key without a passphrase pushes to GitHub as
+you), the `gh` hosts file `~/.config/gh/hosts.yml` (an OAuth token), stored Git credentials, and the
+agent sockets (`SSH_AUTH_SOCK`; the keyring, gcr and gnupg sockets under `/run/user/<uid>`).
+`efk diagnostics` (row `sandbox`) lists which of these exist on your machine.
+
+### Credential masking (`sandbox.mask_credentials`, Linux)
+
+With `sandbox.mask_credentials: true` applied (`efk apply`), EFK starts every worker (`efk next`),
+gate (`efk verify`, including `gates.fingerprint`) and `efk improve` shadow run under bubblewrap
+with these locations masked: `~/.ssh`, `~/.config/gh`, `$GH_CONFIG_DIR` and `$XDG_CONFIG_HOME/gh`
+(when set in EFK's environment), `~/.cache/git/credential`, `~/.git-credential-cache` and
+`/run/user/<uid>` are empty; `~/.git-credentials`, `~/.config/git/credentials` and `~/.netrc` read as
+empty; `SSH_AUTH_SOCK`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
+`GITHUB_ENTERPRISE_TOKEN`, `GIT_ASKPASS` and `SSH_ASKPASS` are unset. When bubblewrap cannot run,
+EFK claims nothing and runs no gate (`SANDBOX_UNAVAILABLE`). Setup and side effects:
+[docs/linux.md](docs/linux.md#credential-masking). The key is off by default because masked gates
+cannot fetch private dependencies over SSH.
+
+**It masks; it is not a sandbox.** The promise is exactly the locations above. Not covered:
+
+- keys and tokens stored anywhere else: `ssh -i <path outside ~/.ssh>`, env files in your home,
+  cloud CLI credentials (`~/.aws`, `~/.config/gcloud`, …), harness logins;
+- credential helpers with custom stores (`store --file`, Git Credential Manager, `pass`);
+  `efk diagnostics` warns about a global one;
+- network access;
+- Git hooks and config a worker writes into the repository's `.git` (shared by every worktree):
+  EFK's own git commands, such as the `git push` of `gh.pr_create`, run them unmasked with your login;
+- anything that runs worker-written code outside EFK. This repository's CI fallback
+  (`.github/workflows/ci.yml`) runs `make lint test build docs-check` and `make e2e` from the PR
+  checkout on the self-hosted runner labelled `efk-ms-a2` (user unit `efk-actions-runner.service`,
+  running as the owner's OS user) whenever hosted CI does not start; `sandbox.mask_credentials`
+  does not cover it ([docs/ci.md](docs/ci.md#security)). Choose one remedy: run the runner as a
+  separate OS user without access to your SSH keys or `gh` login, or remove the `pull_request`
+  fallback.
+
+Run untrusted harnesses under a separate OS user or a container if you need more than this.
+
+### Recommended `main` ruleset
+
+Make the base branch refuse direct pushes, so a leaked credential cannot land code without a pull
+request: a branch ruleset on the default branch with a `pull_request` rule (0 approvals is enough
+for EFK's own merges), `non_fast_forward` and `deletion`, enforcement `active` and no bypass
+actors. EFK's merges go through the PR path (`gh pr merge --match-head-commit`), so they keep
+working. `efk diagnostics` (row `base_branch`) is ok only when such a ruleset applies and reports
+`current_user_can_bypass: "never"` for your account, or classic branch protection requires pull
+request reviews and includes administrators.
+
+```sh
+gh api -X POST repos/<owner>/<repo>/rulesets --input - <<'EOF'
+{"name": "main: changes via pull request", "target": "branch", "enforcement": "active",
+ "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+ "bypass_actors": [],
+ "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
+           {"type": "pull_request", "parameters": {"required_approving_review_count": 0,
+             "dismiss_stale_reviews_on_push": false, "require_code_owner_review": false,
+             "require_last_push_approval": false, "required_review_thread_resolution": false}}]}
+EOF
+```

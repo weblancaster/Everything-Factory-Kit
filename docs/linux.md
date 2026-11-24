@@ -55,8 +55,8 @@ What reaches the processes EFK starts:
 
 | Process | Environment |
 | :-- | :-- |
-| Worker (harness run) | `roles.<id>.env_allow` (`efk init` writes `[PATH, HOME]`), EFK's own variables and an empty `GH_CONFIG_DIR` (`internal/worker/env.go`) |
-| Gate command | `PATH`, `HOME`, `TMPDIR` and `LANG` of the process running `efk` (`gateEnv` in `internal/cli/work.go`) |
+| Worker (harness run) | `roles.<id>.env_allow` (`efk init` writes `[PATH, HOME]`), EFK's own variables and an empty `GH_CONFIG_DIR` (`internal/worker/env.go`); under bubblewrap with [credential masking](#credential-masking) on |
+| Gate command | `PATH`, `HOME`, `TMPDIR` and `LANG` of the process running `efk` (`gateEnv` in `internal/cli/work.go`); under bubblewrap with [credential masking](#credential-masking) on |
 | Daemon service | The PATH of the shell that ran `efk daemon install` |
 
 An agent's tool shell often carries its own PATH entries, a private `TMPDIR` and harness
@@ -71,6 +71,90 @@ env -i HOME="$HOME" USER="$USER" LANG=C.UTF-8 \
 
 Add your toolchain directories to that PATH. `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`
 let `systemctl --user` reach your user manager for `efk daemon install` and `uninstall`.
+
+## Credential masking
+
+`sandbox.mask_credentials: true` (a safety key, off by default) runs every worker (`efk next`),
+gate (`efk verify`, including the `gates.fingerprint` command) and `efk improve` shadow run under
+bubblewrap with the standard Git/GitHub credential locations masked. It masks; it is not a
+sandbox: what it does not cover is listed in [SECURITY.md](../SECURITY.md#credential-masking-sandboxmask_credentials-linux)
+and below.
+
+Install bubblewrap and check that it runs as your user:
+
+```sh
+sudo apt install bubblewrap                                   # Ubuntu/Debian
+command -v bwrap                                              # /usr/bin/bwrap
+bwrap --bind / / --dev /dev --proc /proc -- true && echo ok   # EFK probes its full mask the same way
+```
+
+Ubuntu restricts unprivileged user namespaces with AppArmor
+(`sysctl kernel.apparmor_restrict_unprivileged_userns` prints 1). The distro's bubblewrap still
+works on Ubuntu 24.04+: the `apparmor` package ships the profile
+`/etc/apparmor.d/bwrap-userns-restrict` for `/usr/bin/bwrap`. A `bwrap` copied or built elsewhere
+lacks it and fails the check. Masking is Linux-only: on any other OS the key fails closed.
+
+Turn it on, then have a human apply it:
+
+```yaml
+sandbox:
+  mask_credentials: true
+```
+
+```sh
+efk pending                         # the config item and its token
+efk apply --confirm <token>         # typed by the human
+efk diagnostics                     # row sandbox: ok "masking <n> locations"
+```
+
+For each claim, verify and improve run EFK resolves `bwrap` on its PATH, builds the arguments from
+its own `HOME`, uid, `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` (`internal/worker/mask.go`), and runs
+the result once with `true`. Anything that fails stops the run before it changes state:
+`efk next` claims nothing, `efk verify` runs no gate, `efk improve run` creates no shadow worktree,
+all with `SANDBOX_UNAVAILABLE`. The processes then run as
+`bwrap --die-with-parent --bind / / --dev /dev --proc /proc … -- <command>`:
+
+| Masked | How |
+| :-- | :-- |
+| `~/.ssh`, `~/.config/gh`, `$GH_CONFIG_DIR`, `$XDG_CONFIG_HOME/gh` (when set for EFK), `~/.cache/git/credential`, `~/.git-credential-cache`, `/run/user/<uid>` | an empty tmpfs over each existing directory |
+| `~/.git-credentials`, `~/.config/git/credentials`, `~/.netrc` | `/dev/null` bound read-only over each existing file |
+| `SSH_AUTH_SOCK`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GIT_ASKPASS`, `SSH_ASKPASS` | unset |
+
+Missing paths are skipped, never created. Everything else of the host stays as it is: the rest of
+your home (harness logins included), `/tmp`, the repository and the network.
+
+Side effects inside workers and gates:
+
+- ssh is unusable: no keys and no agent, and root-owned files such as `/etc/ssh/ssh_config` show
+  as owned by `nobody`, so ssh refuses to start. Gates that fetch private dependencies over SSH
+  fail; keep the key off for such repos.
+- Every root-owned file shows as `nobody`; `sudo` does not work.
+- `/run/user/<uid>` is empty: no session D-Bus, keyring, `systemctl --user` or desktop sockets.
+- `/dev` is a minimal fresh one (no GPU or other devices).
+
+Not covered, beyond the list in [SECURITY.md](../SECURITY.md#credential-masking-sandboxmask_credentials-linux):
+
+- The paths come from EFK's own environment. ssh reads `~/.ssh` from the passwd entry, not from
+  `HOME`: run EFK with `HOME` set to your real home directory (the systemd unit and a login shell
+  do), or a worker's ssh reads the unmasked keys.
+- A masked process shares EFK's PID namespace. On Ubuntu the bwrap AppArmor profile stops it from
+  reading other processes' `/proc/<pid>/root` and `/proc/<pid>/environ`; a host that runs bwrap
+  without such a policy may not.
+- The self-hosted CI runner. `.github/workflows/ci.yml` falls back to the runner labelled
+  `efk-ms-a2` (user unit `efk-actions-runner.service`, running as your user) whenever hosted CI
+  does not start, and runs `make lint test build docs-check` and `make e2e` from the PR checkout:
+  worker-written code, as you, outside EFK. Masking does not reach it. Choose one remedy: run the
+  runner as a separate OS user without access to your SSH keys or `gh` login, or remove the
+  `pull_request` fallback ([ci.md](ci.md#security)).
+
+Tests of the mask on this host (they skip, with the reason, where bubblewrap cannot run;
+`EFK_REQUIRE_MASK_TESTS=1` makes them fail instead):
+
+```sh
+EFK_REQUIRE_MASK_TESTS=1 go test ./internal/worker ./internal/gate ./internal/cli -run 'Mask|Sandbox' -v
+# run any command under the production mask (EFK_MASK_SMOKE_DIR sets its directory)
+EFK_MASK_SMOKE_CMD='hermes -z "Reply with the single word OK"' go test ./internal/worker -run TestMaskSmoke -v
+```
 
 ## Desktop app
 
