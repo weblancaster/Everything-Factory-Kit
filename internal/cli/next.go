@@ -91,6 +91,13 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 				return efkerr.New("DISK_LOW", fmt.Sprintf("%d MB free under %s, limits.min_free_disk_mb is %d", free, e.dir, min))
 			}
 		}
+		// sandbox.mask_credentials: no claim unless the worker can run masked (SANDBOX_UNAVAILABLE).
+		var prefix []string
+		if eff.MaskCredentials() {
+			if prefix, err = worker.MaskPrefix(); err != nil {
+				return err
+			}
+		}
 		if *wsFlag == "" {
 			*wsFlag = "."
 		}
@@ -159,7 +166,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		if r.Stage == "" || r.Stage == "PRODUCE" {
 			checks = gateChecks(eff)
 		}
-		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, kitIDs, runID, runDir, artDir, root, tok, *timeout)
+		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout)
 		if err != nil {
 			return err
 		}
@@ -282,8 +289,9 @@ func newRunID() string {
 }
 
 // spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,
-// interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN.
-func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, checks []string, prior *worker.PriorAttempt, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration, efkDir ...string) (worker.Result, error) {
+// interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN. A
+// non-nil prefix (worker.MaskPrefix) wraps the process.
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, checks []string, prior *worker.PriorAttempt, prefix, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration, efkDir ...string) (worker.Result, error) {
 	factory := e.absDir()
 	if len(efkDir) == 1 {
 		factory = efkDir[0] // shadow runs: a throwaway EFK_DIR, so `efk` inside reaches no real board
@@ -324,7 +332,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	if err != nil {
 		return worker.Result{}, err
 	}
-	spec := worker.Spec{Dir: root, Env: env, Timeout: timeout}
+	spec := worker.Spec{Dir: root, Env: env, Timeout: timeout, Prefix: prefix}
 	if r.Harness != "" {
 		a, err := harness.Get(r.Harness)
 		if err != nil {

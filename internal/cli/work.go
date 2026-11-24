@@ -239,6 +239,13 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if len(eff.Gates.Commands) == 0 {
 			return efkerr.New("GATES_EMPTY", "no gates.commands in the applied config; refusing to verify with nothing to run")
 		}
+		// sandbox.mask_credentials: no gate runs (and no verdict) unless gates can run masked.
+		var prefix []string
+		if eff.MaskCredentials() {
+			if prefix, err = worker.MaskPrefix(); err != nil {
+				return err
+			}
+		}
 		ws := t.Workspace
 		if ws == "" {
 			ws, _ = filepath.Abs(".")
@@ -272,10 +279,10 @@ func Verify(reg *effect.Registry) VerbFunc {
 			}
 			return efkerr.New("BASE_CONFLICT_UNRESOLVED", msg)
 		}
-		spec := gate.Spec{Commands: eff.Gates.Commands, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
+		spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
 			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
 		if eff.Gates.Cache == "on" {
-			if fp := gateFingerprint(ctx, ws, eff.Gates.Fingerprint); fp != "" {
+			if fp := gateFingerprint(ctx, ws, eff.Gates.Fingerprint, prefix); fp != "" {
 				tree := gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
 				spec.Cache = &gate.Cache{Dir: gateCacheDir(e.dir), Tree: tree, Fingerprint: fp, RunID: t.RunID}
 			}
@@ -531,12 +538,14 @@ func gateChecks(eff *config.Config) []string {
 	return out
 }
 
-// gateFingerprint runs the factory's gates.fingerprint command; empty (cache off) when unset or failing.
-func gateFingerprint(ctx context.Context, ws, command string) string {
+// gateFingerprint runs the factory's gates.fingerprint command in ws (under prefix, the gates'
+// mask, when set); empty (cache off) when unset or failing.
+func gateFingerprint(ctx context.Context, ws, command string, prefix []string) string {
 	if strings.TrimSpace(command) == "" {
 		return ""
 	}
-	c := exec.CommandContext(ctx, "sh", "-c", command)
+	argv := append(append([]string(nil), prefix...), "sh", "-c", command)
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	c.Dir, c.Env = ws, gateEnv()
 	b, err := c.Output()
 	if err != nil {
