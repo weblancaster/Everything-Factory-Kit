@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { currentTargetKey } from "./prepare-sidecar";
 import { runPublisher } from "./publish-local";
 
 const createdTempDirs: string[] = [];
@@ -203,7 +204,7 @@ test("sidecar is the Go efk built for the host, not the removed Bun CLI", () => 
   expect(cmds.some((c) => c.includes("install --frozen-lockfile") && !c.includes("desktop"))).toBe(false);
   const go = state.calls.find((c) => c.cmd[0] === "go" && c.cmd[1] === "build")!;
   expect(go.cmd).toContain("./cmd/efk");
-  expect(go.cmd.join(" ")).toContain(`dist/efk-${process.platform}-${process.arch}`);
+  expect(go.cmd.join(" ")).toContain(`dist/efk-${currentTargetKey()}`);
   expect(go.env).toMatchObject({ CGO_ENABLED: "0", GOOS: "", GOARCH: "" });
   const order = cmds.findIndex((c) => c.startsWith("go build")) < cmds.findIndex((c) => c.includes("tauri:build"));
   expect(order).toBe(true);

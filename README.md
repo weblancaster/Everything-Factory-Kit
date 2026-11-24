@@ -66,6 +66,7 @@ scans a skill before you use it.
 - Config keys: [docs/reference-config.md](docs/reference-config.md) (generated: `efk config docs`)
 - Walkthrough: [docs/getting-started.md](docs/getting-started.md)
 - How EFK builds itself: [docs/dogfood.md](docs/dogfood.md)
+- Linux hosts (systemd daemon, PATH, desktop package): [docs/linux.md](docs/linux.md)
 
 The desktop app in `desktop/` targets the old TypeScript CLI and is broken until ported to the Go binary.
 

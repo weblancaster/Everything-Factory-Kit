@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import { currentTargetKey } from "./prepare-sidecar";
 
 type CmdResult = { status: number; stdout: string; stderr: string };
 
@@ -168,9 +169,9 @@ export function runPublisher(args: string[], injected?: Partial<Deps>): number {
       }
     }
 
-    const key = `${process.platform}-${process.arch}`;
+    const key = currentTargetKey();
     const ext = process.platform === "win32" ? ".exe" : "";
-    // The efk CLI is Go; tauri:build's prepare:sidecar copies dist/efk-<platform>-<arch> into the bundle.
+    // The efk CLI is Go; tauri:build's prepare:sidecar copies dist/efk-<GOOS>-<GOARCH> into the bundle.
     runOrThrow(deps, "build_sidecar", ["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", `dist/efk-${key}${ext}`, "./cmd/efk"], cloneDir, { CGO_ENABLED: "0", GOOS: "", GOARCH: "" });
 
     const desktopDir = join(cloneDir, "desktop");
