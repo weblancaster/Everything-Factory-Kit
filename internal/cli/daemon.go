@@ -40,7 +40,10 @@ import (
 //	                    yes (tier or applied effects.<kind>.tier floor) is logged once as `waiting` and released
 //	                    on the first tick after `efk approve`; no GitHub call while it waits
 //
-// The daemon approves nothing except firings of a routine a human approved. One daemon per factory (locks/daemon.lock).
+// The daemon never writes a yes on the human's behalf, except firings of a routine a human
+// approved. A merge it executes with no recorded yes is a policy execution (the attempting
+// effect_approved records approved_via "policy" and its basis), and its events carry
+// actor.session "daemon:<pid>". One daemon per factory (locks/daemon.lock).
 //
 // limits.max_workers (operational, read every tick) caps how many queued steps (worker runs) run
 // at once. At 1 a queued step runs inline in the tick, exactly as before. Above 1 each queued
@@ -78,6 +81,10 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			return efkerr.New("DAEMON_RUNNING", "another efk daemon holds "+filepath.Join(e.dir, "locks", "daemon.lock"))
 		}
 		defer func() { _ = l.Release() }()
+		// Events this loop writes (its own and those of the verbs it runs in-process) carry
+		// actor.session daemon:<pid>. Reset after in-flight runs settle (defers run last-in first-out).
+		daemonSession = fmt.Sprintf("daemon:%d", os.Getpid())
+		defer func() { daemonSession = "" }()
 		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
 		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
 		// Heartbeat for `efk daemon status`, best effort. It runs beside the loop so a long synchronous

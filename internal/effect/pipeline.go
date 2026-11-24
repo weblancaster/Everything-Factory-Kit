@@ -195,7 +195,12 @@ func Execute(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 		if ef.Status == board.EffectProposed && v.NeedsYes {
 			return efkerr.New("APPROVAL_REQUIRED", effectID+" needs approval")
 		}
-		_, err = tx.Emit("effect_approved", eventlog.EffectData{EffectID: effectID, Attempting: true})
+		d := eventlog.EffectData{EffectID: effectID, Attempting: true}
+		if ef.Status == board.EffectProposed {
+			// No yes was recorded: policy lets it run. The log says so, and why (tier or task_grant).
+			d.Approval, d.Basis = eventlog.Approval{ApprovedVia: "policy"}, v.Basis
+		}
+		_, err = tx.Emit("effect_approved", d)
 		wrote = err == nil
 		return err
 	})

@@ -229,9 +229,27 @@ func TestReleaseFloorApproveThenMerge(t *testing.T) {
 		t.Fatalf("approved effect still in needs_you: %v", ids)
 	}
 	wantMerged(t, rec)
+	// The yes was the human's: the execution record is written exactly as before (no policy fields).
+	if _, d := attemptOf(t, mergeA1); d.ApprovedVia != "" || d.Basis != "" {
+		t.Fatalf("attempting effect_approved after a human yes: %+v", d)
+	}
 }
 
-// (c) AC3: a human-set grant made before the merge is proposed waives a REVIEWED floor.
+// attemptOf is the attempting effect_approved (the execution record) of effect id.
+func attemptOf(t *testing.T, id string) (eventlog.Event, eventlog.EffectData) {
+	t.Helper()
+	for _, ev := range events(t) {
+		var d eventlog.EffectData
+		if ev.Type == "effect_approved" && json.Unmarshal(ev.Data, &d) == nil && d.EffectID == id && d.Attempting {
+			return ev, d
+		}
+	}
+	t.Fatalf("no attempting effect_approved for %s", id)
+	return eventlog.Event{}, eventlog.EffectData{}
+}
+
+// (c) AC3, AC7: a human-set grant made before the merge is proposed waives a REVIEWED floor; the
+// execution is recorded as a policy approval on the task's grant.
 func TestReleaseFloorGrantBeforeProposal(t *testing.T) {
 	_, rec := floorRig(t, "REVIEWED", "REVIEWED")
 	grantAutoApprove(t, "p.a")
@@ -241,6 +259,9 @@ func TestReleaseFloorGrantBeforeProposal(t *testing.T) {
 		if ev.Type == "effect_approved" && json.Unmarshal(ev.Data, &d) == nil && d.EffectID == mergeA1 && !d.Attempting {
 			t.Fatalf("a yes was recorded: %s", ev.Data)
 		}
+	}
+	if _, d := attemptOf(t, mergeA1); d.ApprovedVia != "policy" || d.Basis != policy.BasisTaskGrant {
+		t.Fatalf("attempting effect_approved: %+v", d)
 	}
 }
 
@@ -260,10 +281,14 @@ func TestReleaseFloorHumanIgnoresGrant(t *testing.T) {
 	}
 }
 
-// (e) AC3: an AUTO floor adds nothing: a green PR merges.
+// (e) AC3, AC7: an AUTO floor adds nothing: a green PR merges, recorded as a policy approval on
+// the tier.
 func TestReleaseFloorAutoMerges(t *testing.T) {
 	_, rec := floorRig(t, "REVIEWED", "AUTO")
 	wantMerged(t, rec)
+	if _, d := attemptOf(t, mergeA1); d.ApprovedVia != "policy" || d.Basis != policy.BasisTier {
+		t.Fatalf("attempting effect_approved: %+v", d)
+	}
 }
 
 // (f) AC3, D2: a merge an older binary proposed with no floor (it waited on CI) needs a yes once
