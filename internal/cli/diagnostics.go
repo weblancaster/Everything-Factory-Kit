@@ -470,13 +470,19 @@ func diagSandbox(eff *config.Config) DiagCheck {
 		c.Status, c.Detail = diagOK, fmt.Sprintf("masking %d locations", n)
 		return c
 	}
-	hits, checked := credentialHits()
+	hits, checked, incomplete := credentialHits()
 	off := "sandbox.mask_credentials is off"
 	if eff == nil {
 		off = "masking state unknown (applied config unreadable)"
 	}
 	if len(hits) > 0 {
 		c.Status, c.Detail, c.Fix = diagWarn, off+"; workers and gates can read credentials at: "+diagList(hits), diagMaskOnFix
+		return c
+	}
+	if len(incomplete) > 0 {
+		// An incomplete scan is never reported as clean.
+		c.Status, c.Detail = diagWarn, off+"; could not check every location fully: "+diagList(incomplete)
+		c.Fix = "Make these locations readable by your user (or remove what is unreadable), then rerun efk diagnostics; or " + diagMaskOnFix
 		return c
 	}
 	c.Status, c.Detail = diagOK, fmt.Sprintf("%s; checked %d locations; none holds a credential (%s)", off, len(checked), strings.Join(checked, ", "))
@@ -544,18 +550,26 @@ func helperCovered(v string) bool {
 // credential dirs holding a file or socket other than ssh's public ones, non-empty credential
 // files, SSH_AUTH_SOCK, and sockets under the runtime dir's keyring, gcr and gnupg dirs. It
 // returns the hits and the names of what it checked.
-func credentialHits() (hits, checked []string) {
+func credentialHits() (hits, checked, incomplete []string) {
 	loc := worker.CurrentLocations()
 	for _, d := range loc.Dirs {
 		checked = append(checked, diagShort(d))
-		for _, p := range credentialEntries(d) {
+		found, problem := credentialEntries(d)
+		for _, p := range found {
 			hits = append(hits, diagShort(p))
+		}
+		if problem != "" {
+			incomplete = append(incomplete, diagShort(d)+": "+problem)
 		}
 	}
 	for _, f := range loc.Files {
 		checked = append(checked, diagShort(f))
-		if st, err := os.Stat(f); err == nil && !st.IsDir() && st.Size() > 0 {
+		st, err := os.Stat(f)
+		switch {
+		case err == nil && !st.IsDir() && st.Size() > 0:
 			hits = append(hits, diagShort(f))
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			incomplete = append(incomplete, diagShort(f)+": "+err.Error())
 		}
 	}
 	checked = append(checked, "SSH_AUTH_SOCK")
@@ -566,49 +580,75 @@ func credentialHits() (hits, checked []string) {
 	for _, sub := range []string{"keyring", "gcr", "gnupg"} {
 		d := filepath.Join(rt, sub)
 		checked = append(checked, d)
-		for _, p := range credentialEntries(d) {
+		found, problem := credentialEntries(d)
+		for _, p := range found {
 			if st, err := os.Stat(p); err == nil && st.Mode()&fs.ModeSocket != 0 {
 				hits = append(hits, p+" (socket)")
 			}
 		}
+		if problem != "" {
+			incomplete = append(incomplete, d+": "+problem)
+		}
 	}
-	return hits, checked
+	return hits, checked, incomplete
 }
 
-// credentialEntries lists the regular files and sockets under dir (symlinks resolved, at most 4
-// levels and 2000 entries) except ssh's public files: known_hosts*, config, authorized_keys, *.pub.
-func credentialEntries(dir string) []string {
+// credentialEntryLimit bounds one location's scan; a location with more entries is reported as
+// not fully checked, never as clean.
+const credentialEntryLimit = 5000
+
+// credentialEntries lists the regular files and sockets under dir (symlinks resolved, every
+// depth) except ssh's public files: known_hosts*, config, authorized_keys, *.pub. A missing dir
+// is clean. problem is non-empty when the scan could not cover everything (unreadable entry, or
+// more than credentialEntryLimit entries): the caller then never reports the location as clean.
+func credentialEntries(dir string) (out []string, problem string) {
 	root, err := filepath.EvalSymlinks(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ""
+	}
 	if err != nil {
-		return nil
+		return nil, err.Error()
 	}
-	if st, err := os.Stat(root); err != nil || !st.IsDir() {
-		return nil
+	st, err := os.Stat(root)
+	if err != nil {
+		return nil, err.Error()
 	}
-	var out []string
+	if !st.IsDir() {
+		return nil, ""
+	}
 	seen := 0
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if seen++; err != nil || seen > 2000 {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, p)
-		if d.IsDir() {
-			if rel != "." && strings.Count(rel, string(filepath.Separator)) >= 3 {
+		if err != nil {
+			if problem == "" {
+				problem = "cannot read " + p + ": " + err.Error()
+			}
+			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		if seen++; seen > credentialEntryLimit {
+			problem = fmt.Sprintf("more than %d entries", credentialEntryLimit)
+			return fs.SkipAll
+		}
+		if d.IsDir() {
 			return nil
 		}
 		n := d.Name()
 		if strings.HasPrefix(n, "known_hosts") || n == "config" || n == "authorized_keys" || strings.HasSuffix(n, ".pub") {
 			return nil
 		}
+		rel, _ := filepath.Rel(root, p)
 		st, err := os.Stat(p)
-		if err == nil && (st.Mode().IsRegular() || st.Mode()&fs.ModeSocket != 0) {
+		switch {
+		case err == nil && (st.Mode().IsRegular() || st.Mode()&fs.ModeSocket != 0):
 			out = append(out, filepath.Join(dir, rel))
+		case err != nil && !errors.Is(err, fs.ErrNotExist) && problem == "":
+			problem = "cannot stat " + p + ": " + err.Error()
 		}
 		return nil
 	})
-	return out
+	return out, problem
 }
 
 // ghAPI runs `gh api <path>` with a 10 s limit: stdout (gh prints the response body even for an

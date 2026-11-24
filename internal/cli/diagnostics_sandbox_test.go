@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -303,5 +304,63 @@ func TestDiagnosticsBaseBranch(t *testing.T) {
 	c, _ := diagRow(t, "base_branch")
 	if c.Status != diagWarn || c.Detail != "o-x/r.y release/v 1: no pull_request rule" || len(*calls) != 4 {
 		t.Fatalf("%+v %q", c, *calls)
+	}
+}
+
+// The masking-off scan never reports a location as clean when it could not cover it: a deeply
+// nested key is found, an unreadable directory or an over-limit location makes the row warn.
+func TestDiagnosticsSandboxScanNeverFailsOpen(t *testing.T) {
+	diagFactory(t)
+	home := os.Getenv("HOME")
+	ssh := filepath.Join(home, ".ssh")
+	deep := filepath.Join(ssh, "a", "b", "c", "d", "e", "f")
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep, "key"), []byte("s3cret-sentinel"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, out := diagRow(t, "sandbox")
+	if c.Status != diagWarn || !strings.Contains(c.Detail, "~/.ssh/a/b/c/d/e/f/key") {
+		t.Fatalf("deep key not reported: %+v\n%s", c, out)
+	}
+	if strings.Contains(out, "s3cret-sentinel") {
+		t.Fatalf("diagnostics printed a credential's contents: %s", out)
+	}
+	if err := os.RemoveAll(filepath.Join(ssh, "a")); err != nil {
+		t.Fatal(err)
+	}
+
+	if os.Geteuid() != 0 { // root reads through mode 000
+		locked := filepath.Join(ssh, "locked")
+		if err := os.MkdirAll(locked, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		c, out = diagRow(t, "sandbox")
+		if c.Status != diagWarn || !strings.Contains(c.Detail, "could not check every location fully") || !strings.Contains(c.Detail, "~/.ssh") {
+			t.Fatalf("unreadable dir reported as clean: %+v\n%s", c, out)
+		}
+		_ = os.Chmod(locked, 0o700)
+		if err := os.RemoveAll(locked); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	many := filepath.Join(home, ".config", "gh")
+	if err := os.MkdirAll(many, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= credentialEntryLimit; i++ { // public files only: no hit, but too many to cover
+		if err := os.WriteFile(filepath.Join(many, fmt.Sprintf("k%05d.pub", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, out = diagRow(t, "sandbox")
+	if c.Status != diagWarn || !strings.Contains(c.Detail, fmt.Sprintf("more than %d entries", credentialEntryLimit)) {
+		t.Fatalf("over-limit location reported as clean: %+v\n%s", c, out)
 	}
 }
