@@ -1,0 +1,193 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+)
+
+// maskedEnv are the variables unset inside the mask: the ssh agent socket, GitHub tokens and
+// askpass helpers.
+var maskedEnv = []string{"SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GIT_ASKPASS", "SSH_ASKPASS"}
+
+// MaskedEnv lists the variables credential masking unsets.
+func MaskedEnv() []string { return slices.Clone(maskedEnv) }
+
+// MaskLocations are the credential locations masking covers. The promise is exactly these.
+type MaskLocations struct {
+	Dirs    []string // ~/.ssh, ~/.config/gh, $GH_CONFIG_DIR, $XDG_CONFIG_HOME/gh, git credential-cache dirs
+	Runtime string   // /run/user/<uid>: agent and keyring sockets, the session bus
+	Files   []string // ~/.git-credentials, ~/.config/git/credentials, ~/.netrc
+}
+
+// All is every location in mask order (Dirs, Runtime, Files), each once.
+func (l MaskLocations) All() []string {
+	var out []string
+	for _, p := range append(append(append([]string(nil), l.Dirs...), l.Runtime), l.Files...) {
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Locations lists the masked locations for home, uid and env (GH_CONFIG_DIR, XDG_CONFIG_HOME are
+// read through it; unset means not listed). Relative paths are dropped (a mount target must be
+// absolute) and duplicates keep their first place. The paths may not exist.
+func Locations(home string, uid int, env func(string) string) MaskLocations {
+	seen := map[string]bool{}
+	keep := func(out []string, p string) []string {
+		if p = filepath.Clean(p); !filepath.IsAbs(p) || seen[p] {
+			return out
+		}
+		seen[p] = true
+		return append(out, p)
+	}
+	underHome := func(rel ...string) string {
+		if home == "" {
+			return ""
+		}
+		return filepath.Join(append([]string{home}, rel...)...)
+	}
+	var l MaskLocations
+	l.Dirs = keep(l.Dirs, underHome(".ssh"))
+	l.Dirs = keep(l.Dirs, underHome(".config", "gh"))
+	if d := env("GH_CONFIG_DIR"); d != "" {
+		l.Dirs = keep(l.Dirs, d)
+	}
+	if d := env("XDG_CONFIG_HOME"); d != "" {
+		l.Dirs = keep(l.Dirs, filepath.Join(d, "gh"))
+	}
+	l.Dirs = keep(l.Dirs, underHome(".cache", "git", "credential"))
+	l.Dirs = keep(l.Dirs, underHome(".git-credential-cache"))
+	l.Runtime = "/run/user/" + strconv.Itoa(uid)
+	l.Files = keep(l.Files, underHome(".git-credentials"))
+	l.Files = keep(l.Files, underHome(".config", "git", "credentials"))
+	l.Files = keep(l.Files, underHome(".netrc"))
+	return l
+}
+
+// CurrentLocations is Locations for this process: $HOME, its uid, and GH_CONFIG_DIR /
+// XDG_CONFIG_HOME as absolute paths. MaskPrefix masks the ones that exist.
+func CurrentLocations() MaskLocations { return Locations(os.Getenv("HOME"), os.Getuid(), absEnv) }
+
+// maskArgs returns the bwrap arguments that mask the credential locations, in a fixed order: the
+// host root shared read-write with fresh /dev and /proc, an empty tmpfs over each existing
+// directory, /dev/null bound read-only over each existing file, and the masked env unset. Paths
+// that do not exist are skipped, never created.
+func maskArgs(home string, uid int, env func(string) string, exists func(string) (isDir, ok bool)) []string {
+	args := []string{"--die-with-parent", "--unshare-pid", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc"}
+	for _, p := range Locations(home, uid, env).All() {
+		switch isDir, ok := exists(p); {
+		case !ok:
+		case isDir:
+			args = append(args, "--tmpfs", p)
+		default:
+			args = append(args, "--ro-bind", "/dev/null", p)
+		}
+	}
+	for _, k := range maskedEnv {
+		args = append(args, "--unsetenv", k)
+	}
+	return args
+}
+
+// MaskPrefix's seams; tests swap them.
+var (
+	goos     = runtime.GOOS
+	lookPath = exec.LookPath
+	probe    = probeMask
+)
+
+// MaskPrefix returns the argv prefix that runs a command with the credential locations masked:
+// [bwrap (absolute), args..., "--"]. Nothing is cached: every call resolves bwrap, reads HOME,
+// the uid, GH_CONFIG_DIR and XDG_CONFIG_HOME, checks which paths exist now, and runs the prefix
+// once with `true`. Any failure is SANDBOX_UNAVAILABLE; callers refuse to start the process.
+func MaskPrefix() ([]string, error) {
+	if goos != "linux" {
+		return nil, unavailable("credential masking needs Linux with bubblewrap; this host runs " + goos)
+	}
+	home := os.Getenv("HOME")
+	if !filepath.IsAbs(home) {
+		return nil, unavailable(fmt.Sprintf("HOME (%q) is not an absolute path, so the credential locations under it cannot be masked", home))
+	}
+	bin, err := lookPath("bwrap")
+	if err != nil {
+		return nil, unavailable("bwrap not found: " + err.Error())
+	}
+	if !filepath.IsAbs(bin) {
+		return nil, unavailable("bwrap resolved to a relative path: " + bin)
+	}
+	prefix := append([]string{bin}, maskArgs(home, os.Getuid(), absEnv, statPath)...)
+	prefix = append(prefix, "--")
+	if err := probe(append(slices.Clone(prefix), "true")); err != nil {
+		return nil, unavailable("the bwrap probe failed: " + err.Error())
+	}
+	return prefix, nil
+}
+
+func unavailable(msg string) error { return efkerr.New("SANDBOX_UNAVAILABLE", msg) }
+
+// absEnv reads an env var as an absolute path (relative values resolve against the cwd, as the
+// tools reading them would from here).
+func absEnv(k string) string {
+	v := os.Getenv(k)
+	if v == "" || filepath.IsAbs(v) {
+		return v
+	}
+	if a, err := filepath.Abs(v); err == nil {
+		return a
+	}
+	return v
+}
+
+// statPath reports whether p exists (following symlinks, as a mount does) and is a directory.
+func statPath(p string) (isDir, ok bool) {
+	st, err := os.Stat(p)
+	if err != nil {
+		return false, false
+	}
+	return st.IsDir(), true
+}
+
+// probeMask runs argv (a mask prefix plus `true`) with a 10 s limit. The error carries the tail of
+// what bwrap printed.
+func probeMask(argv []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errors.New("timed out after 10s")
+	}
+	if err == nil {
+		return nil
+	}
+	if tail := tailText(out.String(), 400); tail != "" {
+		return fmt.Errorf("%v: %s", err, tail)
+	}
+	return err
+}
+
+// tailText is the last n bytes of s (valid UTF-8), trimmed, on one line.
+func tailText(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) > n {
+		s = "…" + strings.ToValidUTF8(s[len(s)-n:], "")
+	}
+	return strings.Join(strings.Fields(s), " ")
+}

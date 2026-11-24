@@ -40,6 +40,33 @@ func TestEffective(t *testing.T) {
 	}
 }
 
+func TestEffectiveMaskCredentials(t *testing.T) {
+	on := mustParse(t, "sandbox:\n  mask_credentials: true\n")
+	off := mustParse(t, "sandbox:\n  mask_credentials: false\n")
+	for _, c := range []struct {
+		name          string
+		file, applied *Config
+		want          bool
+	}{
+		{"default", mustParse(t, ""), nil, false},
+		{"file only", on, nil, false},
+		{"applied", on, on, true},
+		{"file reverted", off, on, true},
+		{"applied off", on, off, false},
+	} {
+		eff, src, err := Effective(c.file, c.applied, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if eff.MaskCredentials() != c.want {
+			t.Errorf("%s: got %v want %v (source %s)", c.name, eff.MaskCredentials(), c.want, src["sandbox.mask_credentials"])
+		}
+	}
+	if (*Config)(nil).MaskCredentials() {
+		t.Fatal("nil config must be off")
+	}
+}
+
 func TestOverrides(t *testing.T) {
 	c := mustParse(t, good)
 	ov, err := ParseOverrides([]string{"limits.lock_wait_ms=5000"}, []string{"EFK_SET_ROLES__ENGINEER__MODEL=x", "HOME=/h"}, c)

@@ -418,7 +418,7 @@ func (d *daemon) tick(ctx context.Context) error {
 			continue
 		}
 		d.finish(step, id, "", err, res)
-		if err != nil && !isChecksPending(err) && !isDiskLow(err) {
+		if err != nil && !isChecksPending(err) && !isDiskLow(err) && !isReceiptWriteFailed(err) {
 			d.markSkip(t)
 		}
 	}
@@ -430,7 +430,8 @@ const diskLogEvery = 10 * time.Minute
 
 // finish logs a step's outcome and records skip. DISK_LOW is transient: never skipped (retried
 // next tick), logged at most once per task per diskLogEvery; the first success after a refusal
-// logs one disk_ok. Callers hold no lock.
+// logs one disk_ok. RECEIPT_WRITE_FAILED is transient too: logged once per task until a verify
+// succeeds. Callers hold no lock.
 func (d *daemon) finish(step, id, skipAs string, err error, res map[string]any) {
 	if isDiskLow(err) {
 		d.mu.Lock()
@@ -452,8 +453,26 @@ func (d *daemon) finish(step, id, skipAs string, err error, res map[string]any) 
 		}
 		return
 	}
+	if isReceiptWriteFailed(err) {
+		// Transient like DISK_LOW: verify recorded no verdict, the task stays submitted and the
+		// next tick verifies again. One line per task until a verify succeeds (this process).
+		d.mu.Lock()
+		if d.waiting == nil {
+			d.waiting = map[string]bool{}
+		}
+		first := !d.waiting["receipt:"+id]
+		d.waiting["receipt:"+id] = true
+		d.mu.Unlock()
+		if first {
+			d.log(step, id, err, res)
+		}
+		return
+	}
 	d.log(step, id, err, res)
 	d.mu.Lock()
+	if err == nil && step == "verify" {
+		delete(d.waiting, "receipt:"+id) // a later receipt failure is logged again
+	}
 	recovered := err == nil && d.diskRefused[id]
 	if recovered {
 		delete(d.diskRefused, id)
@@ -471,6 +490,12 @@ func (d *daemon) finish(step, id, skipAs string, err error, res map[string]any) 
 func isDiskLow(err error) bool {
 	var e *efkerr.Error
 	return errors.As(err, &e) && e.Code == "DISK_LOW"
+}
+
+// isReceiptWriteFailed: verify could not store its gate receipt and recorded no verdict; retried next tick.
+func isReceiptWriteFailed(err error) bool {
+	var e *efkerr.Error
+	return errors.As(err, &e) && e.Code == "RECEIPT_WRITE_FAILED"
 }
 
 // produce gives the task its own worktree on branch efk/<task> (reused across attempts) and runs

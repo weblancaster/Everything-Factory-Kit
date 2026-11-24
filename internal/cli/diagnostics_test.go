@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
-var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "killswitch", "claims", "harnesses", "gh", "disk", "env"}
+var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "killswitch", "claims", "harnesses", "gh", "disk", "env", "sandbox", "base_branch"}
 
 // diagFactory is an applied factory in a temp cwd with every external fact stubbed healthy.
 func diagFactory(t *testing.T) {
@@ -28,6 +29,21 @@ func diagFactory(t *testing.T) {
 	for k := range envNames() {
 		t.Setenv(k, "")
 		_ = os.Unsetenv(k)
+	}
+	// sandbox and base_branch: a clean HOME and runtime dir, no git helper, no GitHub calls.
+	t.Setenv("HOME", t.TempDir())
+	for _, k := range []string{"SSH_AUTH_SOCK", "GH_CONFIG_DIR", "XDG_CONFIG_HOME"} {
+		unsetEnv(t, k)
+	}
+	oldMask, oldRT, oldGit, oldAPI := diagMaskPrefix, diagRuntimeDir, diagGitConfig, diagGHAPI
+	t.Cleanup(func() { diagMaskPrefix, diagRuntimeDir, diagGitConfig, diagGHAPI = oldMask, oldRT, oldGit, oldAPI })
+	rt := t.TempDir()
+	diagRuntimeDir = func() string { return rt }
+	diagGitConfig = func(...string) string { return "" }
+	diagMaskPrefix = func() ([]string, error) { return nil, errors.New("diagMaskPrefix not stubbed") }
+	diagGHAPI = func(path string) ([]byte, string, error) {
+		t.Errorf("unexpected gh api %s", path)
+		return nil, "", errors.New("not stubbed")
 	}
 }
 
@@ -116,6 +132,8 @@ func TestDiagnosticsOrderShapeAndExit(t *testing.T) {
 	want(t, r, "gh", diagOK)
 	want(t, r, "disk", diagOK)
 	want(t, r, "env", diagOK)
+	want(t, r, "sandbox", diagOK)
+	want(t, r, "base_branch", diagOK)
 }
 
 func TestDiagnosticsConfig(t *testing.T) {

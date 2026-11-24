@@ -47,4 +47,6 @@ Work (read code, run commands) in /clients/acme. Write the files under Deliver a
 - If your tool shows token usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
 - `title` is the PR title: Conventional Commits (`feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert`, optional scope, optional `!`), one line, at most 72 characters. `summary` briefly says what changed and why.
 - Notes go in progress.md (never shown to the verifier).
-- Checks that will run: length, links
+- Checks that will run:
+  - length
+  - links

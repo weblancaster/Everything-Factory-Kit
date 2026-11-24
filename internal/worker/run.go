@@ -14,6 +14,7 @@ import (
 type Spec struct {
 	Argv    []string
 	Shell   string
+	Prefix  []string // put in front of the command's argv (MaskPrefix's bwrap … --); nil = none
 	Dir     string
 	Env     []string // full env; nil = empty env (never the parent's)
 	Log     io.Writer
@@ -36,6 +37,9 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	argv := s.Argv
 	if len(argv) == 0 {
 		argv = shellArgv(s.Shell)
+	}
+	if len(s.Prefix) > 0 {
+		argv = append(append([]string(nil), s.Prefix...), argv...)
 	}
 	if s.Grace <= 0 {
 		s.Grace = 5 * time.Second

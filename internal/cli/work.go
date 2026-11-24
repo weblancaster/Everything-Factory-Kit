@@ -239,6 +239,13 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if len(eff.Gates.Commands) == 0 {
 			return efkerr.New("GATES_EMPTY", "no gates.commands in the applied config; refusing to verify with nothing to run")
 		}
+		// sandbox.mask_credentials: no gate runs (and no verdict) unless gates can run masked.
+		var prefix []string
+		if eff.MaskCredentials() {
+			if prefix, err = worker.MaskPrefix(); err != nil {
+				return err
+			}
+		}
 		ws := t.Workspace
 		if ws == "" {
 			ws, _ = filepath.Abs(".")
@@ -272,10 +279,10 @@ func Verify(reg *effect.Registry) VerbFunc {
 			}
 			return efkerr.New("BASE_CONFLICT_UNRESOLVED", msg)
 		}
-		spec := gate.Spec{Commands: eff.Gates.Commands, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
+		spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
 			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
 		if eff.Gates.Cache == "on" {
-			if fp := gateFingerprint(ctx, ws, eff.Gates.Fingerprint); fp != "" {
+			if fp := gateFingerprint(ctx, ws, eff.Gates.Fingerprint, prefix); fp != "" {
 				tree := gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
 				spec.Cache = &gate.Cache{Dir: gateCacheDir(e.dir), Tree: tree, Fingerprint: fp, RunID: t.RunID}
 			}
@@ -286,13 +293,21 @@ func Verify(reg *effect.Registry) VerbFunc {
 			if spec.Cache != nil {
 				spec.Cache.Tree = gitOutIn(*baseDir, "rev-parse", "--verify", "HEAD^{tree}")
 			}
+			// The baseline and the task run each keep their own output tail: a task receipt never
+			// holds baseline output. The tail comes first so a failing errw cannot starve it.
+			baseTail := gate.NewTail(gate.ReceiptBytes)
+			spec.Log = io.MultiWriter(baseTail, errw)
 			br, err := gate.Run(ctx, spec)
 			if err != nil {
 				return err
 			}
 			if !br.OK() {
 				if eff.Gates.BaselineRed != "allow" {
-					if err := emit("blocked", eventlog.RunData{TaskRef: ref, ErrorCode: "BASELINE_RED", GateStatus: "baseline_red"}); err != nil {
+					d := eventlog.RunData{TaskRef: ref, ErrorCode: "BASELINE_RED", GateStatus: "baseline_red"}
+					if err := e.gateReceipt(baseTail, br.Codes, &d); err != nil {
+						return err
+					}
+					if err := emit("blocked", d); err != nil {
 						return err
 					}
 					return efkerr.New("BASELINE_RED", "gates already fail on the base: "+strings.Join(br.Failed, ", "))
@@ -307,6 +322,8 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if spec.Cache != nil && *baseDir != "" {
 			spec.Cache.Tree = gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
 		}
+		taskTail := gate.NewTail(gate.ReceiptBytes)
+		spec.Log = io.MultiWriter(taskTail, errw)
 		r, err := gate.Run(ctx, spec)
 		if err != nil {
 			return err
@@ -325,16 +342,40 @@ func Verify(reg *effect.Registry) VerbFunc {
 			}
 			d := eventlog.RunData{TaskRef: ref, GateStatus: gs, VerifiedSHA: head, GateCached: r.Cached}
 			e.mergeEvidence(ctx, reg, b, t, eff, pr, ws, head, &d, errw)
+			if err := e.gateReceipt(taskTail, r.Codes, &d); err != nil {
+				return err
+			}
 			if err := emit("verified_pass", d); err != nil {
 				return err
 			}
 		} else {
-			if err := emit("verified_fail", eventlog.RunData{TaskRef: ref, GateStatus: "fail", ErrorCode: "GATE_FAILED", MaxAttempts: eff.Retries.MaxAttempts}); err != nil {
+			d := eventlog.RunData{TaskRef: ref, GateStatus: "fail", ErrorCode: "GATE_FAILED", MaxAttempts: eff.Retries.MaxAttempts}
+			if err := e.gateReceipt(taskTail, r.Codes, &d); err != nil {
+				return err
+			}
+			if err := emit("verified_fail", d); err != nil {
 				return err
 			}
 		}
 		return writeJSON(out, map[string]any{"task_id": id, "failed": r.Failed, "skipped": r.Skipped, "codes": r.Codes})
 	}
+}
+
+// gateReceipt stores one gate run's output tail (already redacted by worker.Run) as a blob and
+// records it on d with every gate's exit code. An empty tail records nothing. It is called only
+// for the event that will reference the receipt. A failed write is RECEIPT_WRITE_FAILED: the
+// caller then emits no verdict, so the task stays submitted and verify can run again.
+func (e *cfgEnv) gateReceipt(tail *gate.Tail, codes map[string]int, d *eventlog.RunData) error {
+	body := tail.Bytes()
+	if len(body) == 0 {
+		return nil
+	}
+	h, err := e.blobs().Put(body)
+	if err != nil {
+		return efkerr.New("RECEIPT_WRITE_FAILED", "gate output receipt not stored, so no verdict was recorded: "+err.Error())
+	}
+	d.GateLogSHA256, d.GateCodes, d.GateLogTruncated = h, codes, tail.Truncated()
+	return nil
 }
 
 // recordVerdict appends a verify verdict only if the task is still submitted under the same run.
@@ -483,12 +524,28 @@ func Board(args []string, out, errw io.Writer) error {
 
 func gateCacheDir(dir string) string { return filepath.Join(filepath.Clean(dir), "cache", "gates") }
 
-// gateFingerprint runs the factory's gates.fingerprint command; empty (cache off) when unset or failing.
-func gateFingerprint(ctx context.Context, ws, command string) string {
+// gateChecks lists the applied gates as sorted "name: command" lines, for PRODUCE capsules.
+func gateChecks(eff *config.Config) []string {
+	names := make([]string, 0, len(eff.Gates.Commands))
+	for n := range eff.Gates.Commands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		out = append(out, n+": "+eff.Gates.Commands[n])
+	}
+	return out
+}
+
+// gateFingerprint runs the factory's gates.fingerprint command in ws (under prefix, the gates'
+// mask, when set); empty (cache off) when unset or failing.
+func gateFingerprint(ctx context.Context, ws, command string, prefix []string) string {
 	if strings.TrimSpace(command) == "" {
 		return ""
 	}
-	c := exec.CommandContext(ctx, "sh", "-c", command)
+	argv := append(append([]string(nil), prefix...), "sh", "-c", command)
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	c.Dir, c.Env = ws, gateEnv()
 	b, err := c.Output()
 	if err != nil {
