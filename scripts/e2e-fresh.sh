@@ -31,6 +31,8 @@ chmod +x "$W/bin/gh"
 # Fake harnesses so init compiles the same roles on any machine (CI has none installed).
 for h in pi hermes; do printf '#!/bin/sh\nexit 0\n' > "$W/bin/$h"; chmod +x "$W/bin/$h"; done
 export PATH="$W/bin:$PATH" E2E_GH_LOG="$W/gh.log"
+# The harness running e2e must not pick the factory's harness (efk init prefers the caller's).
+unset CLAUDECODE HERMES_HOME PI_MODEL PI_CODING_AGENT AI_AGENT || true
 
 git init -q --bare "$W/remote.git"
 git init -q -b main "$W/repo"
@@ -44,7 +46,8 @@ git add -A && git commit -qm init && git push -q origin main
 git config "url.$W/remote.git.insteadOf" "git@github.com:acme/widget.git"
 git remote set-url origin git@github.com:acme/widget.git
 
-"$EFK" init --pack sdlc | tee "$W/init.json"
+"$ROOT/scripts/interview-defaults.sh" "$EFK" "$W/iv.json"
+"$EFK" init | tee "$W/init.json"
 grep -q '"repo":"acme/widget"' "$W/init.json"
 # A fake worker instead of a real harness: commit hello.txt on the task branch, write result.json.
 cat > "$W/bin/fake-worker" <<'FW'
