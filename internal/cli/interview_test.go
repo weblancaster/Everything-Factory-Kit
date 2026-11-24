@@ -25,11 +25,16 @@ func ivNext(t *testing.T, out string) ivOut {
 
 func TestInterviewDrivenByHarness(t *testing.T) {
 	t.Chdir(t.TempDir())
+	clearHarnessEnv(t)
+	t.Setenv("HERMES_HOME", "/tmp/h")
 	Register("interview", Interview)
 	Register("verify-log", VerifyLog)
 	c, out, e := run(t, nil, "interview", "start")
 	if c != 0 {
 		t.Fatal(e)
+	}
+	if !strings.Contains(out, `"detected_harness":"hermes"`) {
+		t.Fatalf("no detected_harness: %s", out)
 	}
 	ans := map[string]string{"packs": "sdlc", "goals": "ship small PRs", "constraints": "none", "never": "force-push",
 		"metrics": "", "amb.metrics": "PRs merged", "cadence": "on request", "harness": "", "sdlc.repo": "", "sdlc.merge": "REVIEWED"}
@@ -44,6 +49,9 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 		a, ok := ans[o.Question.ID]
 		if !ok {
 			t.Fatalf("unexpected %s", o.Question.ID)
+		}
+		if o.Question.ID == "harness" && !strings.Contains(out, `"hint":"You are running in hermes`) {
+			t.Fatalf("harness question has no hint: %s", out)
 		}
 		if c, out, e = run(t, nil, "interview", "answer", o.Question.ID, a); c != 0 {
 			t.Fatal(e)
