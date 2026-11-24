@@ -8,7 +8,7 @@
 #   scripts/local-ci.sh sweep                 run for every open PR + main whose head
 #                                             has no "local-ci" status and whose
 #                                             Actions CI is not passed or running
-#   scripts/local-ci.sh install|uninstall     launchd agent running `sweep` every 10 min
+#   scripts/local-ci.sh install|uninstall     run `sweep` every 10 min (launchd on macOS, systemd --user timer on Linux)
 set -euo pipefail
 
 CONTEXT="local-ci"
@@ -93,11 +93,10 @@ sweep() {
 }
 
 plist="$HOME/Library/LaunchAgents/$LABEL.plist"
-case "${1:-}" in
-  run) run_one "${2:?usage: local-ci.sh run <pr|sha>}" ;;
-  sweep) sweep ;;
-  install)
-    cat >"$plist" <<EOF
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+
+launchd_install() {
+  cat >"$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -110,11 +109,66 @@ case "${1:-}" in
   <key>StandardErrorPath</key><string>$STATE/sweep.log</string>
 </dict></plist>
 EOF
-    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$plist"
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$plist"
+}
+
+launchd_uninstall() {
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  rm -f "$plist"
+}
+
+# Linux: oneshot service + timer in the user manager. Keeps running while logged out only with
+# lingering (`loginctl enable-linger`). A sweep stopped by the 4 h cap or by `uninstall` gets
+# SIGTERM, so run_one's trap marks the commit under test "error".
+systemd_install() {
+  mkdir -p "$units"
+  cat >"$units/$LABEL.service" <<EOF
+[Unit]
+Description=EFK local-ci sweep (scripts/local-ci.sh posts the $CONTEXT commit status)
+
+[Service]
+Type=oneshot
+ExecStart="$ROOT/scripts/local-ci.sh" sweep
+Environment="PATH=$PATH" "LOCAL_CI_REPO=$REPO"
+StandardOutput=append:$STATE/sweep.log
+StandardError=append:$STATE/sweep.log
+Nice=10
+TimeoutStartSec=4h
+EOF
+  cat >"$units/$LABEL.timer" <<EOF
+[Unit]
+Description=Run $LABEL.service every 10 min
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl --user daemon-reload
+  systemctl --user enable "$LABEL.timer"
+  # OnBootSec is already past after boot, so (re)starting the timer sweeps now, like RunAtLoad.
+  systemctl --user restart "$LABEL.timer"
+}
+
+systemd_uninstall() {
+  systemctl --user disable --now "$LABEL.timer" 2>/dev/null || true
+  systemctl --user stop "$LABEL.service" 2>/dev/null || true
+  systemctl --user reset-failed "$LABEL.service" "$LABEL.timer" 2>/dev/null || true
+  rm -f "$units/$LABEL.service" "$units/$LABEL.timer"
+  systemctl --user daemon-reload 2>/dev/null || true
+}
+
+case "${1:-}" in
+  run) run_one "${2:?usage: local-ci.sh run <pr|sha>}" ;;
+  sweep) sweep ;;
+  install)
+    if [ "$(uname -s)" = Darwin ]; then launchd_install; else systemd_install; fi
     echo "installed $LABEL (sweep every 10 min, log $STATE/sweep.log)" ;;
   uninstall)
-    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-    rm -f "$plist"; echo "uninstalled $LABEL" ;;
+    if [ "$(uname -s)" = Darwin ]; then launchd_uninstall; else systemd_uninstall; fi
+    echo "uninstalled $LABEL" ;;
   *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
