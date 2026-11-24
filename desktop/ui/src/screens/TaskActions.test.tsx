@@ -74,3 +74,28 @@ test("quick decisions stay centered and scroll as one dialog", () => {
   const out = wrap(<TaskActions ctx={ctx} taskId="p.a" status="verified_pass" />);
   expect(out).not.toContain("data-slideover");
 });
+
+const showWith = (auto_approve?: { enabled: boolean; ceiling?: string }) =>
+  ({ status: "ready", data: { status: "running", attempt: 1, runs: [], last_error: "", auto_approve } }) as never;
+const detail = (auto_approve?: { enabled: boolean; ceiling?: string }) =>
+  html(<TaskDetailView taskId="p.a" show={showWith(auto_approve)} log={{ status: "loading" }} />);
+
+test("task detail offers no auto-approve control", () => {
+  const out = wrap(<TaskDrawer ctx={ctx} taskId="p.a" status="running" onClose={noop} />);
+  for (const t of ["Auto-approve " + "this task", "Turn on", "Turn off", "Auto-approve ceiling"]) expect(out).not.toContain(t);
+  for (const t of ["Auto-approve " + "this task", "Turn on", "Auto-approve ceiling"]) expect(detail({ enabled: false })).not.toContain(t);
+});
+
+test("enabled auto-approve shows as read-only text", () => {
+  const out = detail({ enabled: true, ceiling: "irreversible" });
+  expect(out).toContain("Auto-approve: on, up to irreversible");
+  expect(out).not.toContain("Turn off");
+  expect(out).not.toContain("<select");
+  expect(out).not.toMatch(/<button[^>]*>[^<]*Auto-approve/);
+  expect(detail({ enabled: true })).toContain("Auto-approve: on, up to reversible");
+});
+
+test("disabled or absent auto-approve shows nothing", () => {
+  expect(detail({ enabled: false })).not.toContain("Auto-approve");
+  expect(detail()).not.toContain("Auto-approve");
+});
