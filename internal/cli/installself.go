@@ -12,9 +12,12 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/skills"
 )
 
-// InstallSelf implements `efk install-self [--to DIR] [--skills SPEC] [--json]`: copy the running
-// binary to DIR/efk (default ~/.local/bin) atomically, mode 0755, then install EFK's agent skills
-// into the detected/present harnesses. Skill failures are reported, never change the exit code.
+// InstallSelf implements `efk install-self [--to DIR] [--skills SPEC] [--json] [--restart-daemons]`:
+// copy the running binary to DIR/efk (default ~/.local/bin) atomically, mode 0755, then install
+// EFK's agent skills into the detected/present harnesses. Skill failures are reported, never change
+// the exit code. With --restart-daemons every registered factory's installed daemon service is
+// then restarted on DIR/efk (busy ones deferred), as the desktop app does after its startup sync;
+// workers cannot (WORKER_FORBIDDEN, checked before anything is written).
 func InstallSelf(args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("install-self", flag.ContinueOnError)
 	fs.SetOutput(errw)
@@ -22,8 +25,12 @@ func InstallSelf(args []string, out, errw io.Writer) error {
 	to := fs.String("to", filepath.Join(home, ".local", "bin"), "install directory")
 	_ = fs.Bool("json", false, "accepted for the desktop app; output is always JSON")
 	skillsSpec := fs.String("skills", "auto", "agent skills: auto (detected harness plus installed harnesses) | none | comma list of harness ids")
+	restart := fs.Bool("restart-daemons", false, "restart every registered factory's daemon service on the installed efk, deferring busy ones")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-		return efkerr.New("USAGE", "efk install-self [--to DIR] [--skills auto|none|ID,...] [--json]")
+		return efkerr.New("USAGE", "efk install-self [--to DIR] [--skills auto|none|ID,...] [--json] [--restart-daemons]")
+	}
+	if *restart && isWorker() {
+		return efkerr.New("WORKER_FORBIDDEN", "workers cannot restart daemon services")
 	}
 	report := upgradeCheck()
 	if bad := report.blocking(); len(bad) > 0 {
@@ -91,6 +98,13 @@ func InstallSelf(args []string, out, errw io.Writer) error {
 	} else {
 		res["skills"] = []skills.Result{}
 		res["skills_hint"] = "no agent harness detected; run efk skills install --harness <id>"
+	}
+	if *restart { // only now: DIR/efk is written
+		bin, err := filepath.Abs(dst)
+		if err != nil {
+			return err
+		}
+		res["daemons"] = restartDaemons(bin)
 	}
 	return writeJSON(out, res)
 }
