@@ -1,0 +1,11 @@
+id: wf-scan-p2
+tier: REVIEWED
+tasks:
+    - id: s3
+      role: wf-scan-s3
+      description: 'write journal. Starts from: shortlist. Produces: journal.md.'
+context: |
+    Add this part only after you finished step 2: pick five. Its output (shortlist) is the input for step 3.
+    Workflow "Daily scan", triggered every weekday 8am ET. Done when: shortlist saved.
+    Clarified: What if Finviz is down? → use Yahoo
+title: Daily scan — part 2
