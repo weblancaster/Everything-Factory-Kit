@@ -4,14 +4,19 @@ import "sort"
 
 const capPerKind = 5
 
-// Rec is one recommendation.
+// Rec is one recommendation. The human decides each one: Install is the command for a yes,
+// Decline the command for a no, and Ask the question that puts it to them.
 type Rec struct {
-	ID      string  `json:"id"`
-	Kind    string  `json:"kind"` // skill | mcp | catalogue
-	Name    string  `json:"name"`
-	Source  string  `json:"source"`
-	Why     string  `json:"why"`
-	Install *string `json:"install"`
+	ID     string `json:"id"`
+	Kind   string `json:"kind"` // skill | mcp | catalogue
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	Why    string `json:"why"`
+	// Decision is the human's answer so far: undecided | accepted | declined (set by the CLI).
+	Decision string  `json:"decision,omitempty"`
+	Ask      string  `json:"ask"`
+	Install  *string `json:"install"`
+	Decline  string  `json:"decline"`
 
 	// Not in the JSON output: ranking inputs and the event payload.
 	Hits     int    `json:"-"`
@@ -21,6 +26,7 @@ type Rec struct {
 	Stage    string `json:"-"`
 	repo     string // skills: <owner>/<repo>
 	skillID  string
+	requires []string // catalogue: what the item needs on the machine (cli:<bin>, oauth:<provider>)
 }
 
 var kindOrder = map[string]int{"catalogue": 0, "skill": 1, "mcp": 2}

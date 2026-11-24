@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -161,6 +162,54 @@ func TestInterviewDoneNextDiscover(t *testing.T) {
 	c, out, e = run(t, nil, "interview", "done")
 	if c != 0 || !strings.Contains(out, `"next":"efk discover"`) || !strings.Contains(out, `"planning":{"skill":"efk-plan","gaps":["constraints"]}`) {
 		t.Fatal(c, out, e)
+	}
+}
+
+type discRec struct {
+	ID, Kind, Name, Source, Why, Decision, Ask, Decline string
+	Install                                             *string
+}
+
+type discOut struct {
+	Recommendations []discRec `json:"recommendations"`
+	Undecided       []string  `json:"undecided"`
+	Next            string    `json:"next"`
+}
+
+func discJSON(t *testing.T, args ...string) discOut {
+	t.Helper()
+	c, out, e := run(t, nil, append([]string{"discover", "--json"}, args...)...)
+	if c != 0 {
+		t.Fatal(e)
+	}
+	var d discOut
+	if err := json.Unmarshal([]byte(out), &d); err != nil {
+		t.Fatal(err, out)
+	}
+	return d
+}
+
+// The human has not seen the recommendations: discover marks each undecided, carries the question
+// for the human and both answers' commands, and tells the operator to ask before efk init.
+func TestDiscoverAsksHumanPerRecommendation(t *testing.T) {
+	discSetup(t, &cliSrc{fail: true})
+	d := discJSON(t)
+	if len(d.Recommendations) == 0 {
+		t.Fatal("no recommendations")
+	}
+	var ids []string
+	for _, r := range d.Recommendations {
+		ids = append(ids, r.ID)
+		if r.Decision != "undecided" || r.Install == nil || r.Decline != "efk kit decline "+r.ID ||
+			!strings.Contains(r.Ask, r.Why) || !strings.Contains(r.Ask, r.Source) || !strings.HasSuffix(r.Ask, "Accept or decline?") {
+			t.Fatalf("%+v", r)
+		}
+	}
+	if strings.Join(d.Undecided, ",") != strings.Join(ids, ",") {
+		t.Fatalf("undecided %v, want %v", d.Undecided, ids)
+	}
+	if !strings.HasPrefix(d.Next, "ask the human") || !strings.HasSuffix(d.Next, "then: efk init --from-intent .factory/intent.yaml") {
+		t.Fatal(d.Next)
 	}
 }
 

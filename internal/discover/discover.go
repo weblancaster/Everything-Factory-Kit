@@ -17,11 +17,16 @@ type Result struct {
 	AuditUnresolved int      `json:"audit_unresolved"`
 	// Planning is set by the CLI, not Run: the built-in planning skill and the intent's gaps.
 	Planning *interview.PlanningHint `json:"planning,omitempty"`
+	// Undecided (the ids still waiting for the human's accept or decline) and Next are set by
+	// the CLI, not Run.
+	Undecided []string `json:"undecided"`
+	Next      string   `json:"next,omitempty"`
 }
 
 // Run derives terms, queries every source (a failed source is skipped, never fatal), merges the
 // embedded catalogue suggestions and returns the ranked result. installed are the kit ids
-// already on the board.
+// already on the board. Every recommendation carries the question for the human (Ask) and the
+// commands for a yes (Install) and a no (Decline).
 func Run(ctx context.Context, in interview.Intent, repoRoot string, env Env, installed []string) Result {
 	terms := Classified(in, repoRoot)
 	res := Result{Terms: termTexts(terms), Skipped: []Skip{}}
@@ -42,7 +47,7 @@ func Run(ctx context.Context, in interview.Intent, repoRoot string, env Env, ins
 		}
 		cmd := "efk kit add " + e.ID
 		recs = append(recs, Rec{ID: e.ID, Kind: "catalogue", Name: e.ID, Source: e.Source, Why: s.Why,
-			Install: &cmd, Hits: s.Score, Type: e.Type, Trust: e.Trust, Stage: s.Stage})
+			Install: &cmd, Hits: s.Score, Type: e.Type, Trust: e.Trust, Stage: s.Stage, requires: e.Requires})
 	}
 	sk := Skills(ctx, terms, env)
 	recs = append(recs, sk.Recs...)
@@ -54,6 +59,10 @@ func Run(ctx context.Context, in interview.Intent, repoRoot string, env Env, ins
 	res.Recommendations = Rank(recs)
 	if res.Recommendations == nil {
 		res.Recommendations = []Rec{}
+	}
+	for i := range res.Recommendations {
+		r := &res.Recommendations[i]
+		r.Ask, r.Decline = askFor(*r), "efk kit decline "+r.ID
 	}
 	return res
 }

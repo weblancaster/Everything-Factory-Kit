@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,8 +21,11 @@ import (
 var discoverSrc discover.Source = discover.HTTPSource{}
 
 // Discover implements `efk discover [--json] [--dir D]`: recommend official skills, official MCP
-// servers and catalogue items for the recorded intent, and log one kit_suggested per new
-// recommendation. It installs nothing and writes only under the factory dir.
+// servers and catalogue items for the recorded intent and log one kit_suggested per new
+// recommendation. Each one shows the human's decision so far (undecided | accepted | declined),
+// the question to put to them and the commands for a yes and a no; `next` tells the operator to
+// ask while any is undecided. The list for this intent is kept in <dir>/discover.json, which
+// `efk init --from-intent` checks. It installs nothing and writes only under the factory dir.
 func Discover(args []string, out, errw io.Writer) error {
 	usage := efkerr.New("USAGE", "efk discover [--json] [--dir D]")
 	fs := flag.NewFlagSet("discover", flag.ContinueOnError)
@@ -55,18 +56,20 @@ func Discover(args []string, out, errw io.Writer) error {
 	ctx := context.Background()
 	s := store.Open(d, store.Options{})
 	defer func() { _ = s.Close(ctx) }()
-	board, err := s.Board(ctx)
+	bd, err := s.Board(ctx)
 	if err != nil {
 		return err
 	}
-	res := discover.Run(ctx, in, root, discover.Env{Src: discoverSrc, CacheDir: filepath.Join(d, "cache")}, installedKit(board))
+	res := discover.Run(ctx, in, root, discover.Env{Src: discoverSrc, CacheDir: filepath.Join(d, "cache")}, installedKit(bd))
 	hint := interview.PlanningHintFor(in)
 	res.Planning = &hint
 
-	suggested := suggestedIDs(filepath.Join(d, "events.jsonl"))
+	intentSHA := sha256Hex(b)
+	res.Recommendations = mergeDiscovered(d, intentSHA, res.Recommendations)
+	kl := readKitLog(filepath.Join(d, "events.jsonl"))
 	var fresh []discover.Rec
 	for _, r := range res.Recommendations {
-		if !suggested[r.ID] {
+		if _, ok := kl.suggested[r.ID]; !ok {
 			fresh = append(fresh, r)
 		}
 	}
@@ -83,15 +86,32 @@ func Discover(args []string, out, errw io.Writer) error {
 			return err
 		}
 	}
+	res.Undecided = []string{}
+	for i := range res.Recommendations {
+		r := &res.Recommendations[i]
+		r.Decision = kl.decision(r.ID, bd)
+		if r.Decision == decisionUndecided {
+			res.Undecided = append(res.Undecided, r.ID)
+		}
+	}
+	res.Next = discoverNext(d, len(res.Undecided))
+	if err := saveDiscovered(d, intentSHA, res.Recommendations); err != nil {
+		return err
+	}
 	if *asJSON {
 		return writeJSON(out, res)
 	}
 	_, _ = fmt.Fprintf(out, "terms: %s\n", strings.Join(res.Terms, ", "))
 	for _, r := range res.Recommendations {
-		_, _ = fmt.Fprintln(out, r.Summary())
+		_, _ = fmt.Fprintf(out, "%s [%s]\n", r.Summary(), r.Decision)
+		if r.Decision != decisionUndecided {
+			continue
+		}
+		_, _ = fmt.Fprintln(out, "    ask: "+r.Ask)
 		if r.Install != nil {
 			_, _ = fmt.Fprintln(out, "    install: "+*r.Install)
 		}
+		_, _ = fmt.Fprintln(out, "    decline: "+r.Decline)
 	}
 	for _, k := range res.Skipped {
 		_, _ = fmt.Fprintf(out, "skipped %s: %s\n", k.Source, k.Reason)
@@ -104,29 +124,11 @@ func Discover(args []string, out, errw io.Writer) error {
 	if res.AuditFailed+res.AuditUnresolved > 0 {
 		_, _ = fmt.Fprintf(out, "skills dropped: %d failed the audit, %d could not be fetched\n", res.AuditFailed, res.AuditUnresolved)
 	}
+	if len(res.Undecided) > 0 {
+		_, _ = fmt.Fprintf(out, "undecided: %s\n", strings.Join(res.Undecided, ", "))
+	}
+	if res.Next != "" {
+		_, _ = fmt.Fprintf(out, "next: %s\n", res.Next)
+	}
 	return nil
-}
-
-// suggestedIDs returns the item ids already recorded by kit_suggested events.
-func suggestedIDs(path string) map[string]bool {
-	ids := map[string]bool{}
-	f, err := os.Open(path)
-	if err != nil {
-		return ids
-	}
-	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	for sc.Scan() {
-		var e struct {
-			Event string `json:"event"`
-			Data  struct {
-				ItemID string `json:"item_id"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Event == "kit_suggested" {
-			ids[e.Data.ItemID] = true
-		}
-	}
-	return ids
 }

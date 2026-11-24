@@ -30,6 +30,47 @@ func TestShippedSkillNamesDiscover(t *testing.T) {
 	}
 }
 
+// The human must see every recommended tool and skill: the operator skill, its references, the
+// setup guides and the reference all say to ask, how to record a no, and that init waits.
+func TestDocsAskHumanAboutRecommendations(t *testing.T) {
+	read := func(p string) string {
+		t.Helper()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	sk, _ := fs.ReadFile(FS, "efk/SKILL.md")
+	op, _ := fs.ReadFile(FS, "efk/references/operator.md")
+	errs, _ := fs.ReadFile(FS, "efk/references/errors.md")
+	for name, c := range map[string]struct {
+		text string
+		want []string
+	}{
+		"efk/SKILL.md":               {string(sk), []string{"efk kit decline <id>", "undecided", "KIT_UNDECIDED", "one at a time", "never decide for them"}},
+		"efk/references/operator.md": {string(op), []string{"efk kit decline <id>", "undecided", "KIT_UNDECIDED", "DISCOVER_REQUIRED"}},
+		"efk/references/errors.md":   {string(errs), []string{"| `KIT_UNDECIDED`", "| `DISCOVER_REQUIRED`"}},
+		"START-HERE.md":              {read("../START-HERE.md"), []string{"efk discover", "efk kit decline <id>", "KIT_UNDECIDED"}},
+		"docs/reference.md": {read("../docs/reference.md"), []string{"decline <id>", "| `DISCOVER_REQUIRED`", "| `KIT_UNDECIDED`",
+			"| `KIT_NOT_SUGGESTED`", "| `KIT_INSTALLED`", "discover.json", "kit_declined"}},
+	} {
+		for _, w := range c.want {
+			if !strings.Contains(c.text, w) {
+				t.Errorf("%s lacks %q", name, w)
+			}
+		}
+	}
+	// Discover needs the interview's intent, and init needs discover: the walkthroughs keep that order.
+	for _, p := range []string{"../START-HERE.md", "../docs/getting-started.md"} {
+		s := read(p)
+		a, d, i := strings.Index(s, "efk interview start"), strings.Index(s, "efk discover"), strings.Index(s, "efk init --from-intent")
+		if a < 0 || d < 0 || i < 0 || !(a < d && d < i) {
+			t.Errorf("%s order: interview=%d discover=%d init=%d", p, a, d, i)
+		}
+	}
+}
+
 func TestReferenceDocsDiscover(t *testing.T) {
 	b, err := os.ReadFile("../docs/reference.md")
 	if err != nil {

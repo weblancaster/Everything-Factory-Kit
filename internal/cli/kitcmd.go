@@ -17,12 +17,13 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
-// Kit implements `efk kit list | suggest | add <id> | remove <id> | audit-skill <dir>`.
-// add/remove are human-only (refused under EFK_WORKER_TOKEN) and recorded as kit_installed /
-// kit_removed; the next run wires the item's worker-side MCP server, never its kernel side.
+// Kit implements `efk kit list | suggest | add <id> | remove <id> | decline <id> | audit-skill <dir>`.
+// add/remove/decline are human-only (refused under EFK_WORKER_TOKEN) and recorded as kit_installed /
+// kit_removed / kit_declined; the next run wires the item's worker-side MCP server, never its kernel side.
+// add and decline are the human's answers to an `efk discover` recommendation.
 func Kit(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk kit list | suggest | add <id> | remove <id> | audit-skill <dir>  [--dir D]  (add mcp:<slug> --command <bin> [--arg a]...; add skill:<id> --accept-warnings)")
+		usage := efkerr.New("USAGE", "efk kit list | suggest | add <id> | remove <id> | decline <id> | audit-skill <dir>  [--dir D]  (add mcp:<slug> --command <bin> [--arg a]...; add skill:<id> --accept-warnings)")
 		if len(args) == 0 {
 			return usage
 		}
@@ -36,7 +37,7 @@ func Kit(reg *effect.Registry) VerbFunc {
 		fs.Var(&mcpArgs, "arg", "MCP server argument (repeatable; add mcp:<slug> only)")
 		rest := args[1:]
 		var id string
-		if args[0] == "add" || args[0] == "remove" || args[0] == "audit-skill" {
+		if args[0] == "add" || args[0] == "remove" || args[0] == "decline" || args[0] == "audit-skill" {
 			if len(rest) == 0 {
 				return usage
 			}
@@ -69,6 +70,8 @@ func Kit(reg *effect.Registry) VerbFunc {
 			return e.kitSuggest(out)
 		case "add", "remove":
 			return e.kitChange(args[0], id, *command, given, mcpArgs, *acceptWarnings, out)
+		case "decline":
+			return e.kitDecline(id, out)
 		}
 		return usage
 	}

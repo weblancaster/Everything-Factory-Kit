@@ -20,9 +20,9 @@ make build                 # Go 1.27+; produces dist/efk (static, no runtime dep
 ```sh
 cd your-repo                 # a git repo whose origin is on GitHub
 gh auth login                # once; EFK pushes, opens and merges PRs as you. No tokens.
-efk discover                 # after `efk interview done`: recommended skills, MCP servers and kit items
 efk interview start            # answer, record each workflow, then efk interview done
-efk init --from-intent .factory/intent.yaml   # or: efk init --pack sdlc
+efk discover                 # recommended skills, MCP servers and kit items: accept (its install command) or decline (efk kit decline <id>) each
+efk init --from-intent .factory/intent.yaml   # or: efk init --pack sdlc (--from-intent waits until each recommendation is decided)
 $EDITOR .factory/efk.yaml    # roles, harness, model, test command
 efk pending                  # shows the config approval and its token
 efk apply --confirm <token>  # in your terminal: you are the approver
