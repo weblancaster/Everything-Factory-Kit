@@ -229,7 +229,8 @@ func TestDiscoverTextAsksHuman(t *testing.T) {
 	}
 }
 
-// wfInitSetup is initRepo with the compile package's workflow intent, discovered and fully declined.
+// wfInitSetup is initRepo with the compile package's workflow intent, recorded as `efk interview
+// done` records it, discovered and fully declined.
 func wfInitSetup(t *testing.T) {
 	t.Helper()
 	intent, err := os.ReadFile("../compile/testdata/workflow.intent.yaml")
@@ -240,6 +241,9 @@ func wfInitSetup(t *testing.T) {
 	Register("kit", Kit(effect.NewRegistry()))
 	initRepo(t)
 	if err := os.WriteFile(".factory/intent.yaml", intent, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recordIntent(".factory", intent); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range discJSON(t).Undecided {
@@ -263,7 +267,8 @@ func TestInitWritesWorkflowPlans(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		t.Fatal(err, out)
 	}
-	if !slices.Equal(res.Plans, []string{p1, p2}) || !strings.Contains(res.Next, "efk plan add "+p1) {
+	if !slices.Equal(res.Plans, []string{p1, p2}) || !strings.Contains(res.Next, "efk plan add "+p1) ||
+		!strings.Contains(res.Next, "setup ends here. When the human asks: efk apply") {
 		t.Fatalf("%+v", res)
 	}
 	for _, p := range []string{p1, p2, ".factory/efk.yaml"} {
@@ -276,14 +281,26 @@ func TestInitWritesWorkflowPlans(t *testing.T) {
 	}
 }
 
-func TestInitPackWritesNoWorkflowPlans(t *testing.T) {
+// A recorded intent with no workflows writes no plan templates, and init's next step stops at the
+// config review.
+func TestInitNoWorkflowsWritesNoWorkflowPlans(t *testing.T) {
 	discSetup(t, &cliSrc{fail: true})
+	Register("kit", Kit(effect.NewRegistry()))
 	initRepo(t)
-	c, out, e := run(t, nil, "init", "--pack", "sdlc")
+	if _, err := recordIntent(".factory", []byte(discIntent)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range discJSON(t).Undecided {
+		if c, _, e := run(t, nil, "kit", "decline", id); c != 0 {
+			t.Fatal(e)
+		}
+	}
+	c, out, e := run(t, nil, "init")
 	if c != 0 {
 		t.Fatal(c, out, e)
 	}
-	if exists(".factory/workflows") || strings.Contains(out, "workflow_plans") {
+	if exists(".factory/workflows") || strings.Contains(out, "workflow_plans") || strings.Contains(out, "plan add") ||
+		!strings.Contains(out, "setup ends here") {
 		t.Fatal(out)
 	}
 }
@@ -312,7 +329,7 @@ func TestInitWorkflowsPathIsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _, e := run(t, nil, "init", "--from-intent", ".factory/intent.yaml")
-	if c == 0 || exists(".factory/efk.yaml") {
+	if c == 0 || exists(".factory/efk.yaml") || strings.Contains(e, "INTENT_") { // refused by the path, not the intent gate
 		t.Fatal(c, e)
 	}
 	if b, _ := os.ReadFile(".factory/workflows"); string(b) != "x" {
