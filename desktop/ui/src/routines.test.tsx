@@ -82,7 +82,7 @@ test("AC-14: empty, loading and error states", () => {
   expect(html(<RoutinesView loading zone={ZONE} />)).toContain('aria-busy="true"');
   const err = html(<RoutinesView error={{ code: "NOT_A_FACTORY", message: "x" }} zone={ZONE} />);
   expect(text(err)).toContain("Couldn't read the routines. NOT_A_FACTORY");
-  expect(text(err)).toContain("Run `efk init --pack sdlc` in this folder.");
+  expect(text(err)).toContain("Run `efk interview start` in this folder, then `efk init`.");
   expect(text(html(<RoutinesView rows={ROWS} stale staleMinutes={3} zone={ZONE} />))).toContain("Stale · updated 3 min ago");
 });
 

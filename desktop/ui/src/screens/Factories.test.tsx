@@ -19,7 +19,7 @@ test("loading registry: 3 skeleton rows, aria-busy", () => {
 test("empty registry copy", () => {
   const out = html(<FactoriesView rows={[]} />);
   expect(out).toContain("No factories yet");
-  expect(out).toContain(esc("Open a repo in a terminal and run `efk interview start` (or `efk init --pack sdlc`), then `efk daemon install` to register it here."));
+  expect(out).toContain(esc("Open a repo in a terminal and run `efk interview start`, then `efk daemon install` to register it here."));
   expect(out).toContain("0 registered");
 });
 

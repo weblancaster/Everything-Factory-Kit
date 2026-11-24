@@ -9,7 +9,7 @@ export const COPY = {
   title: "All factories",
   registered: (n: number) => `${n} registered`,
   emptyTitle: "No factories yet",
-  emptyBody: "Open a repo in a terminal and run `efk interview start` (or `efk init --pack sdlc`), then `efk daemon install` to register it here.",
+  emptyBody: "Open a repo in a terminal and run `efk interview start`, then `efk daemon install` to register it here.",
   errorTitle: (code: string) => `Couldn't read the factory list. ${code}`,
   notice: "That factory isn't registered any more.",
 } as const;

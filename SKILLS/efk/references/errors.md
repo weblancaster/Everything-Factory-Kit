@@ -5,6 +5,8 @@ Errors are JSON on stderr: `{"error_code","message","remediation"}`.
 | Code | What to do |
 |---|---|
 | `NOT_INITIALIZED` | Nothing to remove: no factory dir here. Pass --dir if it lives elsewhere. |
+| `INTENT_REQUIRED` | Run `efk interview start` with the human and finish it with `efk interview done`, run `efk discover` and get the human's accept or decline on each recommendation, then `efk init`. |
+| `INTENT_UNRECORDED` | Run the interview with the human (`efk interview start` … `efk interview done`), then `efk discover` and `efk init`. Never hand-write intent.yaml. After `efk reset`, run the interview again. |
 | `DISCOVER_REQUIRED` | Run `efk discover` (it reads .factory/intent.yaml) and ask the human to accept or decline each recommendation, then rerun `efk init --from-intent .factory/intent.yaml`. |
 | `KIT_UNDECIDED` | The human has not decided these yet. Ask them about each one, one at a time (`efk discover` shows its ask): on a yes run its install command, on a no `efk kit decline <id>`. Never decide for them; then rerun `efk init`. |
 | `FACTORY_EXISTS` | This repo already has a factory; edit .factory/efk.yaml and run `efk apply` (or remove .factory/ to start over). |

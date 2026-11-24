@@ -55,7 +55,7 @@ export function previewProps(state: string) {
     case "loading": return { loading: true };
     case "stale": return { data: FULL, stale: true, staleMinutes: 3 };
     case "error": return { error: { code: "NOT_INSTALLED", message: "efk not found" } };
-    case "notfactory": return { error: { code: "NOT_A_FACTORY", message: "not a factory", remediation: "Run `efk init --pack sdlc` in this folder." } };
+    case "notfactory": return { error: { code: "NOT_A_FACTORY", message: "not a factory", remediation: "Run `efk interview start` in this folder, then `efk init`." } };
     case "slideclosed": case "slidetask": case "slidedecision": case "slideplan": return { data: FULL };
     case "nrempty": return { data: EMPTY };
     case "revise": case "reviseinbox": case "revising": return { data: reviseFixture(state) };
