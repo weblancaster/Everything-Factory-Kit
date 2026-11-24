@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 )
@@ -226,5 +229,119 @@ func TestDiscoverTextAsksHuman(t *testing.T) {
 	}
 	if strings.Contains(out, "ask: "+a.Ask) {
 		t.Fatalf("decided item still asked:\n%s", out)
+	}
+}
+
+// wfInitSetup is initRepo with the compile package's workflow intent, discovered and fully declined.
+func wfInitSetup(t *testing.T) {
+	t.Helper()
+	intent, err := os.ReadFile("../compile/testdata/workflow.intent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	discSetup(t, &cliSrc{fail: true})
+	Register("kit", Kit(effect.NewRegistry()))
+	initRepo(t)
+	if err := os.WriteFile(".factory/intent.yaml", intent, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range discJSON(t).Undecided {
+		if c, _, e := run(t, nil, "kit", "decline", id); c != 0 {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestInitWritesWorkflowPlans(t *testing.T) {
+	wfInitSetup(t)
+	c, out, e := run(t, nil, "init", "--from-intent", ".factory/intent.yaml")
+	if c != 0 {
+		t.Fatal(c, out, e)
+	}
+	p1, p2 := ".factory/workflows/scan.part1.plan.yaml", ".factory/workflows/scan.part2.plan.yaml"
+	var res struct {
+		Plans []string `json:"workflow_plans"`
+		Next  string   `json:"next"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err, out)
+	}
+	if !slices.Equal(res.Plans, []string{p1, p2}) || !strings.Contains(res.Next, "efk plan add "+p1) {
+		t.Fatalf("%+v", res)
+	}
+	for _, p := range []string{p1, p2, ".factory/efk.yaml"} {
+		if !exists(p) {
+			t.Fatal("missing", p)
+		}
+	}
+	if m, _ := filepath.Glob(".factory/workflows/.*"); len(m) != 0 {
+		t.Fatal("temp files left", m)
+	}
+}
+
+func TestInitPackWritesNoWorkflowPlans(t *testing.T) {
+	discSetup(t, &cliSrc{fail: true})
+	initRepo(t)
+	c, out, e := run(t, nil, "init", "--pack", "sdlc")
+	if c != 0 {
+		t.Fatal(c, out, e)
+	}
+	if exists(".factory/workflows") || strings.Contains(out, "workflow_plans") {
+		t.Fatal(out)
+	}
+}
+
+func TestInitRefusesExistingWorkflowPlan(t *testing.T) {
+	wfInitSetup(t)
+	if err := os.MkdirAll(".factory/workflows", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := ".factory/workflows/scan.part1.plan.yaml"
+	if err := os.WriteFile(p, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, _, e := run(t, nil, "init", "--from-intent", ".factory/intent.yaml")
+	if c == 0 || !strings.Contains(e, "FACTORY_EXISTS") || !strings.Contains(e, p) {
+		t.Fatal(c, e)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "mine\n" || exists(".factory/efk.yaml") || exists(".factory/workflows/scan.part2.plan.yaml") {
+		t.Fatalf("%q", b)
+	}
+}
+
+func TestInitWorkflowsPathIsFile(t *testing.T) {
+	wfInitSetup(t)
+	if err := os.WriteFile(".factory/workflows", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, _, e := run(t, nil, "init", "--from-intent", ".factory/intent.yaml")
+	if c == 0 || exists(".factory/efk.yaml") {
+		t.Fatal(c, e)
+	}
+	if b, _ := os.ReadFile(".factory/workflows"); string(b) != "x" {
+		t.Fatal("overwritten")
+	}
+}
+
+func TestProduceRoleSkipsWorkflowRoles(t *testing.T) {
+	mk := func(roles map[string]string) *config.Config {
+		c := &config.Config{Roles: map[string]config.Role{}}
+		for id, st := range roles {
+			c.Roles[id] = config.Role{Stage: st}
+		}
+		return c
+	}
+	for _, tc := range []struct {
+		roles map[string]string
+		want  string
+	}{
+		{map[string]string{"engineer": "PRODUCE", "wf-alpha-s1": "PRODUCE", "wf-alpha-check": "VERIFY"}, "engineer"},
+		{map[string]string{"wf-alpha-s1": "PRODUCE", "zeta": "PRODUCE"}, "zeta"},
+		{map[string]string{"wf-alpha-s1": "PRODUCE"}, ""},
+		{map[string]string{"wf-alpha-s1": "PRODUCE", "beta-s1": "PRODUCE"}, "beta-s1"},
+	} {
+		if got := produceRole(mk(tc.roles)); got != tc.want {
+			t.Errorf("%v: got %q want %q", tc.roles, got, tc.want)
+		}
 	}
 }

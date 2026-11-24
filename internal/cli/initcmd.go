@@ -72,10 +72,8 @@ func Init(reg *effect.Registry) VerbFunc {
 				return err
 			}
 		}
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(cfg, body, 0o644); err != nil {
+		paths, err := writeFactory(d, cfg, body, compile.WorkflowPlans(in))
+		if err != nil {
 			return err
 		}
 		added, err := appendGitignore(".gitignore", GitignoreLines)
@@ -85,11 +83,71 @@ func Init(reg *effect.Registry) VerbFunc {
 		res := map[string]any{"config": cfg, "repo": compile.Repo(env.Origin), "base": env.Base, "gitignore_added": added,
 			"harnesses": compile.DetectHarnesses(in.Harnesses, env.LookPath), "gates": compile.DetectGates(root),
 			"next": "review " + cfg + ", then: efk apply; efk plan add <plan.md>; efk daemon --once"}
+		if len(paths) > 0 {
+			res["workflow_plans"] = paths
+			res["next"] = "review " + cfg + ", then: efk apply; efk plan add " + paths[0] +
+				"; later parts after your step (see each file's context); efk daemon --once"
+		}
 		if in.Pack["sdlc"]["repo"] != "" {
 			res["repo"] = in.Pack["sdlc"]["repo"]
 		}
 		return writeJSON(out, res)
 	}
+}
+
+// writeFactory writes the workflow plan templates, then efk.yaml last. It refuses (FACTORY_EXISTS)
+// before touching anything when a template destination exists; on any later error it removes
+// every file this run created. It returns the template paths, sorted.
+func writeFactory(d, cfg string, body []byte, plans map[string][]byte) ([]string, error) {
+	wd := filepath.Join(d, "workflows")
+	names := make([]string, 0, len(plans))
+	for n := range plans {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		p := filepath.Join(wd, n)
+		if _, err := os.Lstat(p); err == nil {
+			return nil, efkerr.New("FACTORY_EXISTS", p+" already exists; edit or delete it, then rerun")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return nil, err
+	}
+	var made []string
+	fail := func(err error) ([]string, error) {
+		for _, p := range made {
+			_ = os.Remove(p)
+		}
+		return nil, err
+	}
+	var paths []string
+	if len(names) > 0 {
+		if err := os.MkdirAll(wd, 0o755); err != nil {
+			return fail(err)
+		}
+		for _, n := range names {
+			tmp := filepath.Join(wd, "."+n+".tmp")
+			made = append(made, tmp)
+			if err := os.WriteFile(tmp, plans[n], 0o644); err != nil {
+				return fail(err)
+			}
+		}
+		for _, n := range names {
+			p := filepath.Join(wd, n)
+			if err := os.Rename(filepath.Join(wd, "."+n+".tmp"), p); err != nil {
+				return fail(err)
+			}
+			made = append(made, p)
+			paths = append(paths, p)
+		}
+	}
+	if err := os.WriteFile(cfg, body, 0o644); err != nil {
+		return fail(err)
+	}
+	return paths, nil
 }
 
 // installedPacks lists the packs that registered effect kinds.
