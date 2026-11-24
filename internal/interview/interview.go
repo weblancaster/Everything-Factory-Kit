@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -32,6 +33,11 @@ type Question struct {
 	Choices  []string `yaml:"choices,omitempty" json:"choices,omitempty"`
 	Optional bool     `yaml:"optional,omitempty" json:"optional,omitempty"`
 	Why      string   `yaml:"-" json:"why,omitempty"`
+
+	// Routing for workflow gap questions; not serialised (gap questions are recomputed).
+	wf   string // workflow id
+	step int    // 1-based step, 0 = workflow-level
+	slot string // inputs|outputs|who|checked_by|ships_to|example
 }
 
 // Set is the question set of one pack ("generic" is asked first, always).
@@ -131,6 +137,8 @@ type State struct {
 	Extra []Question `json:"extra,omitempty"`
 	// Workflows are the user's workflows recorded with `efk interview workflow`.
 	Workflows []Workflow `json:"workflows,omitempty"`
+	// Probed are workflow ids that had a follow-up pass.
+	Probed []string `json:"probed,omitempty"`
 }
 
 // NewState is an empty interview.
@@ -144,6 +152,7 @@ func (s *State) Questions() []Question {
 		qs = append(qs, sets[p].Questions...)
 	}
 	qs = append(qs, s.ambiguities(qs)...)
+	qs = append(qs, s.workflowGaps()...)
 	return append(qs, s.Extra...)
 }
 
@@ -185,7 +194,21 @@ func (s *State) Answer(id, text string) error {
 			return efkerr.New("INTERVIEW_ANSWER_INVALID", fmt.Sprintf("%s: %q is not one of %s", id, v, strings.Join(q.Choices, ", ")))
 		}
 	}
+	if strings.HasPrefix(q.Field, "workflow:") && utf8.RuneCountInString(text) > 600 {
+		return efkerr.New("INTERVIEW_ANSWER_INVALID", id+": answer is over 600 characters")
+	}
+	prev, had := s.Answers[id]
 	s.Answers[id] = text
+	if q.wf != "" || strings.HasPrefix(q.Field, "workflow:") {
+		if err := validateWorkflows(s.foldWorkflows()); err != nil {
+			if had {
+				s.Answers[id] = prev
+			} else {
+				delete(s.Answers, id)
+			}
+			return err
+		}
+	}
 	return nil
 }
 
@@ -217,7 +240,7 @@ func (s *State) Intent() Intent {
 		}
 		set(&in, q, a)
 	}
-	in.Workflows = slices.Clone(s.Workflows)
+	in.Workflows = s.foldWorkflows()
 	return in
 }
 
@@ -242,6 +265,8 @@ func set(in *Intent, q Question, a string) {
 		}
 	}
 	switch f := q.Field; {
+	case strings.HasPrefix(f, "workflow"):
+		return
 	case f == "packs":
 		in.Packs = appendNew(in.Packs, list...)
 	case f == "goals":
