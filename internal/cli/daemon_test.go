@@ -1,16 +1,21 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 )
 
 // workerScript is a fake worker: it commits a file on its branch, writes result.json, and lets
@@ -169,5 +174,198 @@ func TestDaemonServiceInstall(t *testing.T) {
 	serviceOS = "plan9"
 	if c, _, e := run(t, nil, "daemon", "install"); c == 0 || !strings.Contains(e, "SERVICE_UNSUPPORTED") {
 		t.Fatal(e)
+	}
+}
+
+// floorDaemon builds one daemon instance the way the Daemon verb does, logging to buf.
+func floorDaemon(reg *effect.Registry, buf *bytes.Buffer) *daemon {
+	return &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, checks: []policy.Check{sdlc.PRGates{}}, out: buf,
+		timeout: time.Minute, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
+}
+
+// tickLines runs one tick of d and returns the log lines it wrote.
+func tickLines(t *testing.T, d *daemon, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	buf.Reset()
+	if err := d.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return logLines(t, buf.String())
+}
+
+// onlyWaiting fails unless lines is exactly one `waiting` line for p.a naming effect:<id>.
+func onlyWaiting(t *testing.T, lines []map[string]any, id string) {
+	t.Helper()
+	if len(lines) != 1 || lines[0]["step"] != "waiting" || lines[0]["task_id"] != "p.a" {
+		t.Fatalf("want one waiting line: %v", lines)
+	}
+	if on, _ := lines[0]["waiting_on"].([]any); len(on) != 1 || on[0] != "effect:"+id {
+		t.Fatalf("waiting_on: %v", lines[0])
+	}
+}
+
+func notSkipped(t *testing.T, d *daemon) {
+	t.Helper()
+	if s := d.skip["p.a"]; s != "" {
+		t.Fatalf("task skipped: %q", s)
+	}
+}
+
+// AC5: one daemon instance proposes the merge on tick 1 and logs one `waiting` line (no failed
+// release), stays quiet with no GitHub call on tick 2, and merges on the first tick after the
+// human's approval. The task is never skipped.
+func TestDaemonWaitsForMergeApproval(t *testing.T) {
+	reg, rec := floorRig(t, "REVIEWED", "REVIEWED")
+	var buf bytes.Buffer
+	d := floorDaemon(reg, &buf)
+	onlyWaiting(t, tickLines(t, d, &buf), mergeA1)
+	notSkipped(t, d)
+	if ef := floorEffect(t, mergeA1); ef.Status != board.EffectProposed || !ef.RequiresHuman {
+		t.Fatalf("%+v", ef)
+	}
+	before := ghLog(t, rec)
+	if lines := tickLines(t, d, &buf); len(lines) != 0 {
+		t.Fatalf("tick 2 logged %v", lines)
+	}
+	if ghLog(t, rec) != before {
+		t.Fatalf("tick 2 called gh: %s", strings.TrimPrefix(ghLog(t, rec), before))
+	}
+	notSkipped(t, d)
+	// A restarted daemon logs the wait again, still without calling gh.
+	var buf2 bytes.Buffer
+	onlyWaiting(t, tickLines(t, floorDaemon(reg, &buf2), &buf2), mergeA1)
+	if ghLog(t, rec) != before {
+		t.Fatal("a restarted daemon called gh while waiting")
+	}
+	approveEffect(t, mergeA1)
+	lines := tickLines(t, d, &buf)
+	if len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error"] != nil {
+		t.Fatalf("tick 3: %v", lines)
+	}
+	if !strings.Contains(ghLog(t, rec), ghMerge1) || task(t, "p.a").Status != board.StatusReleased {
+		t.Fatalf("not merged: %+v %s", task(t, "p.a"), ghLog(t, rec))
+	}
+	notSkipped(t, d)
+}
+
+// AC5: CHECKS_PENDING keeps today's handling: a release line on every tick, never skipped.
+func TestDaemonChecksPendingLoggedEachTick(t *testing.T) {
+	reg, _ := floorRig(t, "REVIEWED", "AUTO")
+	fakeGHBin(t, checksPendingGH)
+	var buf bytes.Buffer
+	d := floorDaemon(reg, &buf)
+	for i := 0; i < 3; i++ {
+		lines := tickLines(t, d, &buf)
+		if len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error_code"] != "CHECKS_PENDING" {
+			t.Fatalf("tick %d: %v", i+1, lines)
+		}
+		notSkipped(t, d)
+	}
+	if tk := task(t, "p.a"); tk.Status != board.StatusVerifiedPass {
+		t.Fatalf("%+v", tk)
+	}
+}
+
+// AC5: a proposed merge whose params blob is gone fails closed: the tick waits, gh is not called.
+func TestDaemonWaitsOnUnreadableMergeParams(t *testing.T) {
+	reg, _ := floorRig(t, "REVIEWED", "AUTO")
+	fakeGHBin(t, checksPendingGH)
+	if c, _, e := releaseTask(t); c == 0 || !strings.Contains(e, "CHECKS_PENDING") {
+		t.Fatalf("%d %s", c, e)
+	}
+	ef := floorEffect(t, mergeA1)
+	if ef.NeedsYes {
+		t.Fatalf("%+v", ef)
+	}
+	if err := os.Remove(filepath.Join(".factory", "blobs", "sha256", ef.ParamsSHA256)); err != nil {
+		t.Fatal(err)
+	}
+	rec := fakeGHBin(t, floorGH)
+	var buf bytes.Buffer
+	d := floorDaemon(reg, &buf)
+	onlyWaiting(t, tickLines(t, d, &buf), mergeA1)
+	if l := ghLog(t, rec); l != "" {
+		t.Fatalf("gh called: %s", l)
+	}
+	notSkipped(t, d)
+}
+
+// Revision 5: a daemon tick in a fresh process (reg.Blobs never bound) reads params from the
+// factory's blobs: a proposed merge that needs no yes is released, not waited on.
+func TestDaemonFreshRegistryReleasesMergeWithoutYes(t *testing.T) {
+	floorRig(t, "AUTO", "")
+	fakeGHBin(t, checksPendingGH)
+	if c, _, e := releaseTask(t); c == 0 || !strings.Contains(e, "CHECKS_PENDING") {
+		t.Fatalf("%d %s", c, e)
+	}
+	rec := fakeGHBin(t, floorGH)
+	fresh := effect.NewRegistry()
+	if err := sdlc.Register(fresh, nil); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	d := floorDaemon(fresh, &buf)
+	lines := tickLines(t, d, &buf)
+	if len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error"] != nil {
+		t.Fatalf("%v", lines)
+	}
+	if !strings.Contains(ghLog(t, rec), ghMerge1) || task(t, "p.a").Status != board.StatusReleased {
+		t.Fatalf("not released: %+v %s", task(t, "p.a"), ghLog(t, rec))
+	}
+}
+
+// Revision 5: a gh.pr_create floor waits the same way, on the PR effect release proposes first.
+func TestDaemonWaitsForPRCreateApproval(t *testing.T) {
+	reg, rec := floorRig(t, "REVIEWED", "")
+	cfg, _ := os.ReadFile(".factory/efk.yaml")
+	if !strings.Contains(string(cfg), "gh.pr_create: {enabled: true}") {
+		t.Fatal(string(cfg))
+	}
+	_ = os.WriteFile(".factory/efk.yaml", []byte(strings.Replace(string(cfg), "gh.pr_create: {enabled: true}", "gh.pr_create: {enabled: true, tier: REVIEWED}", 1)), 0o644)
+	if c, _, e := run(t, human, "apply", "--confirm", token(t, "config"), "--quote", "apply it"); c != 0 {
+		t.Fatal(e)
+	}
+	const pr = "pr-p.a-a1"
+	var buf bytes.Buffer
+	d := floorDaemon(reg, &buf)
+	onlyWaiting(t, tickLines(t, d, &buf), pr)
+	if strings.Contains(ghLog(t, rec), "pr\ncreate\n") {
+		t.Fatal("PR opened without a yes")
+	}
+	before := ghLog(t, rec)
+	if lines := tickLines(t, d, &buf); len(lines) != 0 || ghLog(t, rec) != before {
+		t.Fatalf("tick 2: %v", lines)
+	}
+	approveEffect(t, pr)
+	if lines := tickLines(t, d, &buf); len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error"] != nil {
+		t.Fatalf("tick 3: %v", lines)
+	}
+	if l := ghLog(t, rec); !strings.Contains(l, "pr\ncreate\n") || !strings.Contains(l, ghMerge1) || task(t, "p.a").Status != board.StatusReleased {
+		t.Fatalf("%+v %s", task(t, "p.a"), l)
+	}
+	notSkipped(t, d)
+}
+
+// Revision 5: APPROVAL_REQUIRED with nothing proposed that waits for a yes keeps today's
+// handling: the release line is logged and the task is skipped.
+func TestDaemonApprovalRequiredWithoutWaitingEffectSkips(t *testing.T) {
+	reg, _ := floorRig(t, "REVIEWED", "")
+	var buf bytes.Buffer
+	d := floorDaemon(reg, &buf)
+	calls := 0
+	d.release = func([]string, io.Writer, io.Writer) error {
+		calls++
+		return efkerr.New("APPROVAL_REQUIRED", "stub: nothing proposed")
+	}
+	lines := tickLines(t, d, &buf)
+	if len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error_code"] != "APPROVAL_REQUIRED" {
+		t.Fatalf("%v", lines)
+	}
+	tk := task(t, "p.a")
+	if d.skip["p.a"] != skipKey(tk.Status, tk.Attempt) {
+		t.Fatalf("not skipped: %v", d.skip)
+	}
+	if lines := tickLines(t, d, &buf); len(lines) != 0 || calls != 1 {
+		t.Fatalf("skipped task ran again: %d %v", calls, lines)
 	}
 }
