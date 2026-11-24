@@ -51,6 +51,37 @@ func jobs(t *testing.T) map[string]job {
 	return w.Jobs
 }
 
+// rawJobs is ci.yml's jobs with every key kept, so a comparison cannot miss a field the typed
+// structs above do not declare (continue-on-error, env, shell, timeout-minutes, ...).
+func rawJobs(t *testing.T) map[string]map[string]any {
+	t.Helper()
+	b, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]map[string]any `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &w); err != nil {
+		t.Fatal(err)
+	}
+	return w.Jobs
+}
+
+func rawSteps(t *testing.T, j map[string]any) []map[string]any {
+	t.Helper()
+	ss, _ := j["steps"].([]any)
+	out := make([]map[string]any, 0, len(ss))
+	for _, s := range ss {
+		m, ok := s.(map[string]any)
+		if !ok {
+			t.Fatalf("step is not a mapping: %v", s)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 func TestJobsAndCheckNames(t *testing.T) {
 	js := jobs(t)
 	ids := make([]string, 0, len(js))
@@ -61,7 +92,7 @@ func TestJobsAndCheckNames(t *testing.T) {
 	if want := []string{"ci", "github"}; !reflect.DeepEqual(ids, want) {
 		t.Fatalf("job ids = %v, want %v", ids, want)
 	}
-	// EFK (sdlc.check_fallbacks {ci-github: ci}) and the README badge match these names exactly.
+	// EFK (sdlc.check_fallbacks {ci-github: ci}) matches these check names exactly.
 	for id, name := range map[string]string{"github": "ci-github", "ci": "ci"} {
 		if got := js[id].Name; got != name {
 			t.Errorf("jobs.%s.name = %q, want %q", id, got, name)
@@ -119,6 +150,27 @@ func TestFallbackRunsTheSameGatesAsHosted(t *testing.T) {
 	if !reflect.DeepEqual(hosted, fb) {
 		t.Fatalf("jobs.ci gate steps must equal jobs.github steps minus the started marker\nhosted:   %+v\nfallback: %+v", hosted, fb)
 	}
+	// Every other step key (env, continue-on-error, shell, timeout-minutes, ...) must match too.
+	rj := rawJobs(t)
+	rh, rf := rawSteps(t, rj["github"]), rawSteps(t, rj["ci"])
+	if len(rh) > 0 {
+		rh = rh[1:]
+	}
+	if len(rf) > 0 {
+		rf = rf[1:]
+	}
+	for i := range rf {
+		c := map[string]any{}
+		for k, v := range rf[i] {
+			if k != "if" {
+				c[k] = v
+			}
+		}
+		rf[i] = c
+	}
+	if !reflect.DeepEqual(rh, rf) {
+		t.Fatalf("jobs.ci gate steps (all keys but if) must equal jobs.github steps minus the started marker\nhosted:   %v\nfallback: %v", rh, rf)
+	}
 	var runs []string
 	for _, s := range fb {
 		runs = append(runs, s.Run)
@@ -127,6 +179,24 @@ func TestFallbackRunsTheSameGatesAsHosted(t *testing.T) {
 	for _, gate := range []string{"make lint test build docs-check", "make e2e"} {
 		if !strings.Contains(all, gate) {
 			t.Errorf("gates do not run %q", gate)
+		}
+	}
+}
+
+// TestNoFailureIsIgnored: continue-on-error on either job or on any step would turn a red gate
+// (or a red route) into a green ci-github/ci, and both jobs need a timeout so a hung gate ends red.
+func TestNoFailureIsIgnored(t *testing.T) {
+	for id, j := range rawJobs(t) {
+		if _, ok := j["continue-on-error"]; ok {
+			t.Errorf("jobs.%s sets continue-on-error", id)
+		}
+		if n, ok := j["timeout-minutes"].(int); !ok || n <= 0 {
+			t.Errorf("jobs.%s.timeout-minutes = %v, want a positive number", id, j["timeout-minutes"])
+		}
+		for i, s := range rawSteps(t, j) {
+			if _, ok := s["continue-on-error"]; ok {
+				t.Errorf("jobs.%s.steps[%d] sets continue-on-error", id, i)
+			}
 		}
 	}
 }
