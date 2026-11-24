@@ -477,3 +477,34 @@ test("killswitch row Turn off and banner are destructive", () => {
   expect(out).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
   expect(rowOf(out, "killswitch")).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
 });
+
+const btnLabels = (out: string) => [...out.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+
+test("New request: header button, Resume draft with a dot, CTA in the empty Inbox, nothing without onNewRequest", () => {
+  const plain = html(<InboxView {...p} data={FULL} onNewRequest={() => {}} />);
+  expect(btnLabels(plain)).toContain("New request");
+  expect(btnLabels(plain)).not.toContain("Resume draft");
+  expect(plain).not.toContain("data-draft-dot");
+  expect(plain).toMatch(/<\/h1>[\s\S]*?<\/header>/);
+  expect(plain.match(/<header[\s\S]*?<\/header>/)?.[0]).toContain("New request");
+  expect(plain).toContain('data-variant="primary"');
+  const draft = html(<InboxView {...p} data={FULL} onNewRequest={() => {}} hasDraft />);
+  expect(btnLabels(draft)).toContain("Resume draft");
+  expect(btnLabels(draft)).not.toContain("New request");
+  expect(draft).toMatch(/data-draft-dot="" aria-hidden="true"/);
+  const none = html(<InboxView {...p} data={FULL} />);
+  expect(btnLabels(none)).not.toContain("New request");
+  expect(btnLabels(html(<InboxView {...p} data={EMPTY} />))).not.toContain("New request");
+  expect(none).not.toContain("data-composer");
+  expect(draft).not.toContain("data-composer");
+});
+
+test("New request: empty Inbox CTA and copy", () => {
+  const out = html(<InboxView {...p} data={EMPTY} onNewRequest={() => {}} />);
+  expect(out).toContain("Nothing to decide yet");
+  expect(out).toContain("Send a request; the planner drafts a plan and it lands here for your approval.");
+  expect(btnLabels(out).filter((l) => l === "New request").length).toBe(2);
+  const draft = html(<InboxView {...p} data={EMPTY} onNewRequest={() => {}} hasDraft />);
+  expect(btnLabels(draft).filter((l) => l === "Resume draft").length).toBe(2);
+  expect(draft).not.toContain("data-composer");
+});
