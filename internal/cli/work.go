@@ -286,6 +286,10 @@ func Verify(reg *effect.Registry) VerbFunc {
 			if spec.Cache != nil {
 				spec.Cache.Tree = gitOutIn(*baseDir, "rev-parse", "--verify", "HEAD^{tree}")
 			}
+			// The baseline and the task run each keep their own output tail: a task receipt never
+			// holds baseline output. The tail comes first so a failing errw cannot starve it.
+			baseTail := gate.NewTail(gate.ReceiptBytes)
+			spec.Log = io.MultiWriter(baseTail, errw)
 			br, err := gate.Run(ctx, spec)
 			if err != nil {
 				return err
@@ -307,6 +311,8 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if spec.Cache != nil && *baseDir != "" {
 			spec.Cache.Tree = gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
 		}
+		taskTail := gate.NewTail(gate.ReceiptBytes)
+		spec.Log = io.MultiWriter(taskTail, errw)
 		r, err := gate.Run(ctx, spec)
 		if err != nil {
 			return err
