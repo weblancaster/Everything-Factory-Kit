@@ -219,6 +219,7 @@ No tokens. `gh.pr_create` and `git.merge_pr` run `git push` / `gh` as the user r
 | `RESULT_NO_PR` | The worker must push its branch, open the PR and record pr {repo, number, head_sha} in result.json; requeue the task. |
 | `ROLE_NOT_FOUND` | Use a role id from roles: in .factory/efk.yaml (`efk config show --effective`). |
 | `RUN_NOT_FOUND` | Check the run id; only runs claimed with a config record (M4+) can be shown. |
+| `SANDBOX_UNAVAILABLE` | `sandbox.mask_credentials` is on but credential masking cannot run (not Linux, `bwrap` missing, or its probe failed); `efk next` claims nothing and `efk verify` runs no gate. Install bubblewrap (for example `sudo apt install bubblewrap` on Ubuntu/Debian) and check that `bwrap --bind / / --dev /dev --proc /proc -- true` runs as this user, or set sandbox.mask_credentials: false and run efk apply. |
 | `SECRET_NOT_FOUND` | Store it with `security add-generic-password -s efk -a <name> -w` (macOS) or `secret-tool store --label efk service efk name <name>` (Linux), or set it in the daemon's env. |
 | `SELF_APPROVE_DISABLED` | Ask a human to approve it (`efk pending`, then `efk approve effect:<id> --confirm <token>`), or have a human enable self-approval for this kind with `efk apply`. |
 | `SERVICE_FAILED` | Check launchctl/systemctl output; run `efk daemon` in a terminal to see the error directly. |

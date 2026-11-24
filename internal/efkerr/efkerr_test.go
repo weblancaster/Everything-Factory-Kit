@@ -99,3 +99,21 @@ func TestFormatNewerHasRemediation(t *testing.T) {
 		t.Fatal("missing remediation")
 	}
 }
+
+// SANDBOX_UNAVAILABLE tells how to make masking work or how to turn it off, and docs/reference.md
+// carries the same remediation.
+func TestSandboxUnavailableRemediation(t *testing.T) {
+	r := remediations["SANDBOX_UNAVAILABLE"]
+	for _, want := range []string{"bubblewrap", "bwrap --bind / / --dev /dev --proc /proc -- true", "sandbox.mask_credentials: false", "efk apply"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("remediation lacks %q: %s", want, r)
+		}
+	}
+	doc, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "| `SANDBOX_UNAVAILABLE` |") || !strings.Contains(string(doc), r+" |") {
+		t.Fatal("docs/reference.md error table lacks the SANDBOX_UNAVAILABLE row with its remediation")
+	}
+}
