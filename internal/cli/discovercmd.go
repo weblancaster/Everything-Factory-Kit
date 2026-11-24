@@ -60,7 +60,7 @@ func Discover(args []string, out, errw io.Writer) error {
 	if err != nil {
 		return err
 	}
-	res := discover.Run(ctx, in, root, discover.Env{Src: discoverSrc, CacheDir: filepath.Join(d, "cache")}, installedKit(bd))
+	res := discover.Run(ctx, in, root, discover.Env{Src: discoverSrc, CacheDir: filepath.Join(d, "cache"), LsRemote: discoverLsRemote, Archive: discoverArchive}, installedKit(bd))
 	hint := interview.PlanningHintFor(in)
 	res.Planning = &hint
 

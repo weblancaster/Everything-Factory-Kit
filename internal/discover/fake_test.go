@@ -1,9 +1,13 @@
 package discover
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +38,83 @@ func (f *fakeSrc) Get(_ context.Context, url string) (int, []byte, error) {
 	return 404, nil, nil
 }
 
+// fakeArchives is Env.Archive: it serves tar.gz bodies by exact URL, returns errs[url] for a URL
+// that fails, answers any other URL "HTTP 404" like codeload does, and counts requests per URL.
+type fakeArchives struct {
+	mu    sync.Mutex
+	pages map[string][]byte
+	errs  map[string]error
+	calls map[string]int
+}
+
+func (a *fakeArchives) open(_ context.Context, url string) (io.ReadCloser, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.calls == nil {
+		a.calls = map[string]int{}
+	}
+	a.calls[url]++
+	if err, ok := a.errs[url]; ok {
+		return nil, err
+	}
+	if b, ok := a.pages[url]; ok {
+		return io.NopCloser(bytes.NewReader(b)), nil
+	}
+	return nil, errors.New("HTTP 404")
+}
+
+// total is the number of archive requests so far.
+func (a *fakeArchives) total() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, c := range a.calls {
+		n += c
+	}
+	return n
+}
+
+// headURL is the codeload archive Skills reads for repo ("<owner>/<repo>").
+func headURL(repo string) string { return "https://codeload.github.com/" + repo + "/tar.gz/HEAD" }
+
+// repoTar is a codeload tar.gz holding files (path below the repo root -> body) under the one
+// top-level directory GitHub puts in every archive.
+func repoTar(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	ents := []tarEnt{{name: "repo-HEAD/", typ: tar.TypeDir}}
+	for _, p := range paths {
+		ents = append(ents, tarEnt{name: "repo-HEAD/" + p, body: files[p]})
+	}
+	return mkTar(t, ents)
+}
+
+// skillEnv is the Env of a test that calls Skills: src serves skills.sh and the MCP README, arcs
+// the codeload archives. Skills never needs git ls-remote, so any call fails the test; and when
+// the test ends src must not have seen a raw.githubusercontent.com URL besides the MCP README.
+func skillEnv(t *testing.T, src *fakeSrc, arcs *fakeArchives) Env {
+	t.Helper()
+	t.Cleanup(func() {
+		for u := range src.calls {
+			if strings.HasPrefix(u, rawBase) && u != mcpREADME {
+				t.Errorf("skills were read from %s", u)
+			}
+		}
+	})
+	env := Env{Src: src, LsRemote: func(_ context.Context, u string) (string, error) {
+		t.Errorf("git ls-remote %s", u)
+		return "", errors.New("unexpected git ls-remote")
+	}}
+	if arcs != nil {
+		env.Archive = arcs.open
+	}
+	return env
+}
+
 func pk(xs ...string) []Term { return mk(classPack, xs) }
 func tc(xs ...string) []Term { return mk(classToolchain, xs) }
 func mk(c string, xs []string) []Term {
@@ -53,22 +134,29 @@ func fixture(t *testing.T, n string) string {
 	return string(b)
 }
 
+// newFake serves the official owners, the "code review" search and the MCP README.
 func newFake(t *testing.T) *fakeSrc {
 	return &fakeSrc{pages: map[string]string{
 		skillsOfficialURL:               fixture(t, "official.html"),
 		skillsSearchURL + "code+review": fixture(t, "search.json"),
 		mcpREADME:                       fixture(t, "readme.md"),
-		"https://raw.githubusercontent.com/anthropics/skills/HEAD/skills/code-review/SKILL.md": fixture(t, "skill_ok.md"),
+	}}
+}
+
+// codeReviewArchive is the archive of anthropics/skills with the code-review skill in skills/.
+func codeReviewArchive(t *testing.T, skillMD string) *fakeArchives {
+	return &fakeArchives{pages: map[string][]byte{
+		headURL("anthropics/skills"): repoTar(t, map[string]string{"skills/code-review/SKILL.md": skillMD}),
 	}}
 }
 
 func TestSkillsOfficialOnly(t *testing.T) {
-	f := newFake(t)
-	res := Skills(context.Background(), pk("code review"), Env{Src: f})
+	f, arcs := newFake(t), codeReviewArchive(t, fixture(t, "skill_ok.md"))
+	res := Skills(context.Background(), pk("code review"), skillEnv(t, f, arcs))
 	if len(res.Recs) != 1 || res.Recs[0].ID != "skill:anthropics/skills/code-review" || len(res.Skipped) != 0 {
 		t.Fatalf("%+v", res)
 	}
-	for u := range f.calls {
+	for u := range arcs.calls {
 		if strings.Contains(u, "samber") {
 			t.Fatalf("audited a non-official skill: %s", u)
 		}
@@ -76,33 +164,39 @@ func TestSkillsOfficialOnly(t *testing.T) {
 }
 
 func TestSkillAuditDrops(t *testing.T) {
-	f := newFake(t)
-	f.pages["https://raw.githubusercontent.com/anthropics/skills/HEAD/skills/code-review/SKILL.md"] = fixture(t, "skill_bad.md")
-	res := Skills(context.Background(), pk("code review"), Env{Src: f})
+	f, arcs := newFake(t), codeReviewArchive(t, fixture(t, "skill_bad.md"))
+	env := skillEnv(t, f, arcs)
+	repo := headURL("anthropics/skills")
+	res := Skills(context.Background(), pk("code review"), env)
 	if len(res.Recs) != 0 || res.Failed != 1 || res.Unresolved != 0 {
 		t.Fatalf("%+v", res)
 	}
-	delete(f.pages, "https://raw.githubusercontent.com/anthropics/skills/HEAD/skills/code-review/SKILL.md")
-	res = Skills(context.Background(), pk("code review"), Env{Src: f})
+	// An archive without the skill, and an archive that cannot be fetched, are unresolved.
+	arcs.pages[repo] = repoTar(t, map[string]string{"README.md": "# skills\n"})
+	res = Skills(context.Background(), pk("code review"), env)
+	if len(res.Recs) != 0 || res.Failed != 0 || res.Unresolved != 1 {
+		t.Fatalf("%+v", res)
+	}
+	delete(arcs.pages, repo)
+	res = Skills(context.Background(), pk("code review"), env)
 	if len(res.Recs) != 0 || res.Failed != 0 || res.Unresolved != 1 {
 		t.Fatalf("%+v", res)
 	}
 	// Root SKILL.md fallback requires frontmatter name == skillId.
-	f.pages["https://raw.githubusercontent.com/anthropics/skills/HEAD/SKILL.md"] = strings.Replace(fixture(t, "skill_ok.md"), "name: code-review", "name: other", 1)
-	if res = Skills(context.Background(), pk("code review"), Env{Src: f}); res.Unresolved != 1 {
+	arcs.pages[repo] = repoTar(t, map[string]string{"SKILL.md": strings.Replace(fixture(t, "skill_ok.md"), "name: code-review", "name: other", 1)})
+	if res = Skills(context.Background(), pk("code review"), env); res.Unresolved != 1 {
 		t.Fatalf("%+v", res)
 	}
-	f.pages["https://raw.githubusercontent.com/anthropics/skills/HEAD/SKILL.md"] = fixture(t, "skill_ok.md")
-	if res = Skills(context.Background(), pk("code review"), Env{Src: f}); len(res.Recs) != 1 {
+	arcs.pages[repo] = repoTar(t, map[string]string{"SKILL.md": fixture(t, "skill_ok.md")})
+	if res = Skills(context.Background(), pk("code review"), env); len(res.Recs) != 1 {
 		t.Fatalf("%+v", res)
 	}
 }
 
 func TestSkillFencedCurlRecommended(t *testing.T) {
 	f := newFake(t)
-	f.pages["https://raw.githubusercontent.com/anthropics/skills/HEAD/skills/code-review/SKILL.md"] =
-		fixture(t, "skill_ok.md") + "\n```sh\ncurl https://example.com/x\n```\n"
-	res := Skills(context.Background(), pk("code review"), Env{Src: f})
+	arcs := codeReviewArchive(t, fixture(t, "skill_ok.md")+"\n```sh\ncurl https://example.com/x\n```\n")
+	res := Skills(context.Background(), pk("code review"), skillEnv(t, f, arcs))
 	if len(res.Recs) != 1 || res.Failed != 0 {
 		t.Fatalf("%+v", res)
 	}
@@ -152,7 +246,8 @@ func TestRankCaps(t *testing.T) {
 
 func TestCache(t *testing.T) {
 	f := newFake(t)
-	env := Env{Src: f, CacheDir: t.TempDir()}
+	env := skillEnv(t, f, codeReviewArchive(t, fixture(t, "skill_ok.md")))
+	env.CacheDir = t.TempDir()
 	for i := 0; i < 2; i++ {
 		Skills(context.Background(), pk("code review"), env)
 		MCP(context.Background(), tc("github"), env)
@@ -170,13 +265,13 @@ func TestCache(t *testing.T) {
 
 func TestSkipOnFailure(t *testing.T) {
 	f := &fakeSrc{fail: true}
-	sk := Skills(context.Background(), pk("x"), Env{Src: f})
+	sk := Skills(context.Background(), pk("x"), skillEnv(t, f, nil))
 	_, ms := MCP(context.Background(), pk("x"), Env{Src: f})
 	if len(sk.Skipped) != 1 || sk.Skipped[0].Source != "skills.sh" || len(ms) != 1 || ms[0].Source != "mcpservers.org" {
 		t.Fatalf("%+v %+v", sk, ms)
 	}
 	f2 := &fakeSrc{pages: map[string]string{skillsOfficialURL: "<html></html>", mcpREADME: "# nothing"}}
-	sk = Skills(context.Background(), pk("x"), Env{Src: f2})
+	sk = Skills(context.Background(), pk("x"), skillEnv(t, f2, nil))
 	if sk.Skipped[0].Reason != "parse: no owners" {
 		t.Fatalf("%+v", sk)
 	}

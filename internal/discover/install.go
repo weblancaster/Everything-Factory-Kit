@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -30,6 +31,16 @@ const (
 
 var sha40 = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+var (
+	// errArchiveTooLarge is what readArchive returns for every size-cap failure (gzip bytes, tar
+	// bytes, entries, files), so callers can tell a repo that is over a cap from a failed download.
+	errArchiveTooLarge = fetchFailed("archive too large")
+	// ResolveSkill's two refusals: no SKILL.md is named after the skill, or only SKILL.md files
+	// under a deprecated/ directory are.
+	errSkillMissing    = errors.New("skill not found")
+	errSkillDeprecated = errors.New("skill only under deprecated/")
+)
+
 // SkillBundle is a fetched, pinned skill: its files (relative to Dir) and the audit verdict.
 type SkillBundle struct {
 	Sha    string
@@ -43,39 +54,63 @@ func fetchFailed(format string, a ...any) error {
 	return efkerr.New("KIT_FETCH_FAILED", fmt.Sprintf(format, a...))
 }
 
-// ResolveSkill finds the directory of skillID in files (paths relative to the repo root).
-// Candidates in order: skills/<id>, <id>, the root, then every other dir at depth <= 3 holding
-// SKILL.md in byte-sorted order. A candidate wins only if its SKILL.md frontmatter name equals skillID.
-func ResolveSkill(files fs.FS, skillID string) (string, bool) {
-	if d, ok := resolveFixed(files, skillID); ok {
-		return d, true
+// ResolveSkill finds the directory of skillID in files (paths relative to the repo root; "." is
+// the root). It is the one rule `efk discover` and `efk kit add` locate a skill with. Candidates in
+// order: skills/<id>, <id>, the root, then every other directory holding a SKILL.md at any depth,
+// fewest path segments first, then in byte order. A candidate wins only if its SKILL.md
+// frontmatter name equals skillID and no parent directory is named deprecated (any case; the
+// skill directory's own name does not count). It returns errSkillDeprecated when only such
+// directories match and errSkillMissing when none does.
+func ResolveSkill(files fs.FS, skillID string) (string, error) {
+	deprecated := false
+	wins := func(dir string) bool {
+		if !skillNamed(files, dir, skillID) {
+			return false
+		}
+		if underDeprecated(dir) {
+			deprecated = true
+			return false
+		}
+		return true
+	}
+	for _, d := range []string{"skills/" + skillID, skillID, "."} {
+		if wins(d) {
+			return d, nil
+		}
 	}
 	var dirs []string
 	_ = fs.WalkDir(files, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() || p == "." {
-			return nil
-		}
-		if strings.Count(p, "/")+1 <= 3 {
-			dirs = append(dirs, p)
+		if err == nil && !d.IsDir() && path.Base(p) == "SKILL.md" {
+			dirs = append(dirs, path.Dir(p))
 		}
 		return nil
 	})
-	sort.Strings(dirs)
+	sort.Slice(dirs, func(i, j int) bool {
+		if a, b := strings.Count(dirs[i], "/"), strings.Count(dirs[j], "/"); a != b {
+			return a < b
+		}
+		return dirs[i] < dirs[j]
+	})
 	for _, d := range dirs {
-		if skillNamed(files, d, skillID) {
-			return d, true
+		if wins(d) {
+			return d, nil
 		}
 	}
-	return "", false
+	if deprecated {
+		return "", errSkillDeprecated
+	}
+	return "", errSkillMissing
 }
 
-func resolveFixed(files fs.FS, skillID string) (string, bool) {
-	for _, d := range []string{"skills/" + skillID, skillID, "."} {
-		if skillNamed(files, d, skillID) {
-			return d, true
+// underDeprecated reports whether a parent directory of dir is named deprecated (any case).
+func underDeprecated(dir string) bool {
+	segs := strings.Split(dir, "/")
+	for _, s := range segs[:len(segs)-1] {
+		if strings.EqualFold(s, "deprecated") {
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
 func joinDir(dir, name string) string {
@@ -107,7 +142,7 @@ func readArchive(r io.Reader) (*archive, error) {
 		return nil, fetchFailed("archive download: %v", err)
 	}
 	if len(gz) > maxArchiveGz {
-		return nil, fetchFailed("archive too large")
+		return nil, errArchiveTooLarge
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(gz))
 	if err != nil {
@@ -124,7 +159,7 @@ func readArchive(r io.Reader) (*archive, error) {
 		}
 		if err != nil {
 			if lim.N <= 0 {
-				return nil, fetchFailed("archive too large")
+				return nil, errArchiveTooLarge
 			}
 			return nil, fetchFailed("archive: %v", err)
 		}
@@ -137,7 +172,7 @@ func readArchive(r io.Reader) (*archive, error) {
 		}
 		entries++
 		if entries > maxEntries {
-			return nil, fetchFailed("archive too large")
+			return nil, errArchiveTooLarge
 		}
 		name, ok := stripName(h.Name)
 		if !ok {
@@ -148,12 +183,12 @@ func readArchive(r io.Reader) (*archive, error) {
 		case tar.TypeReg:
 			regular++
 			if regular > maxRegular {
-				return nil, fetchFailed("archive too large")
+				return nil, errArchiveTooLarge
 			}
 			b, err := io.ReadAll(tr)
 			if err != nil {
 				if lim.N <= 0 {
-					return nil, fetchFailed("archive too large")
+					return nil, errArchiveTooLarge
 				}
 				return nil, fetchFailed("archive: %v", err)
 			}
@@ -168,7 +203,7 @@ func readArchive(r io.Reader) (*archive, error) {
 		}
 	}
 	if lim.N <= 0 {
-		return nil, fetchFailed("archive too large")
+		return nil, errArchiveTooLarge
 	}
 	return a, nil
 }
@@ -194,9 +229,28 @@ func stripName(raw string) (string, bool) {
 	return rest, true
 }
 
+// fetchArchive downloads the tar.gz at url through env.archive and reads it under the size caps,
+// all within archiveTimeout. what names the archive in a download error.
+func fetchArchive(ctx context.Context, env Env, url, what string) (*archive, error) {
+	ctx, cancel := context.WithTimeout(ctx, archiveTimeout)
+	defer cancel()
+	rc, err := env.archive(ctx, url)
+	if err != nil {
+		return nil, fetchFailed("archive %s: %v", what, err)
+	}
+	defer func() { _ = rc.Close() }()
+	return readArchive(rc)
+}
+
+// codeloadURL is the tar.gz archive of ref (a commit sha or HEAD) of repo, "<owner>/<repo>".
+func codeloadURL(repo, ref string) string {
+	return "https://codeload.github.com/" + repo + "/tar.gz/" + ref
+}
+
 // FetchSkill pins owner/repo HEAD with `git ls-remote`, downloads the archive of that sha,
-// locates the skill, and audits exactly its subtree. Nothing is written to disk. Failures to
-// reach or read the source are KIT_FETCH_FAILED; an audit failure is reported in Audit.
+// locates the skill with ResolveSkill, and audits exactly its subtree. Nothing is written to
+// disk. Failures to reach or read the source, a skill that is not in the repo and a skill found
+// only under deprecated/ are KIT_FETCH_FAILED; an audit failure is reported in Audit.
 func FetchSkill(ctx context.Context, env Env, owner, repo, skillID string) (SkillBundle, error) {
 	repoURL := "https://github.com/" + owner + "/" + repo
 	lctx, cancel := context.WithTimeout(ctx, lsRemoteTimeout)
@@ -212,19 +266,15 @@ func FetchSkill(ctx context.Context, env Env, owner, repo, skillID string) (Skil
 	if !sha40.MatchString(sha) {
 		return SkillBundle{}, fetchFailed("git ls-remote %s/%s: no commit sha for HEAD", owner, repo)
 	}
-	actx, cancel := context.WithTimeout(ctx, archiveTimeout)
-	defer cancel()
-	rc, err := env.archive(actx, "https://codeload.github.com/"+owner+"/"+repo+"/tar.gz/"+sha)
-	if err != nil {
-		return SkillBundle{}, fetchFailed("archive %s/%s@%s: %v", owner, repo, sha[:7], err)
-	}
-	defer func() { _ = rc.Close() }()
-	a, err := readArchive(rc)
+	a, err := fetchArchive(ctx, env, codeloadURL(owner+"/"+repo, sha), fmt.Sprintf("%s/%s@%s", owner, repo, sha[:7]))
 	if err != nil {
 		return SkillBundle{}, err
 	}
-	dir, ok := ResolveSkill(a.files, skillID)
-	if !ok {
+	dir, err := ResolveSkill(a.files, skillID)
+	if errors.Is(err, errSkillDeprecated) {
+		return SkillBundle{}, fetchFailed("skill %s is only under deprecated/ in %s@%s", skillID, repo, sha[:7])
+	}
+	if err != nil { // errSkillMissing
 		return SkillBundle{}, fetchFailed("skill %s not found in %s@%s", skillID, repo, sha[:7])
 	}
 	prefix := ""

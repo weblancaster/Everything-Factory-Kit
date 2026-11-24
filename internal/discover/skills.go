@@ -2,10 +2,14 @@ package discover
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -96,9 +100,13 @@ type SkillResult struct {
 	Unresolved int // audit_unresolved
 }
 
-// Skills searches skills.sh for the first three toolchain/pack terms, keeps hits from official owners, audits
-// the best candidates (ranked first, so at most the 5 kept plus the dropped ones are fetched)
-// and returns at most 5.
+// Skills searches skills.sh for the first three toolchain/pack terms, keeps hits from official
+// owners, audits the best candidates in rank order (at most maxAudits) and returns at most 5.
+// A candidate is located the way `efk kit add` locates it: ResolveSkill over the SKILL.md files of
+// its repo's HEAD codeload archive, which is requested at most once per repo and run and cached
+// 24 h per repo. It is kept only if it resolves, passes the static scan and is anchored on a term;
+// one whose archive could not be fetched or read, or that ResolveSkill does not find (missing, or
+// only under deprecated/), counts as Unresolved. A kept Rec records the winning directory in dir.
 func Skills(ctx context.Context, terms []Term, env Env) SkillResult {
 	var res SkillResult
 	var queries []string
@@ -154,13 +162,14 @@ func Skills(ctx context.Context, terms []Term, env Env) SkillResult {
 		}
 		return a.ID < b.ID
 	})
+	repos := map[string]*repoSkills{} // this run's archive reads, by lowercase owner/repo
 	audited := 0
 	for _, r := range list {
 		if len(res.Recs) >= capPerKind || audited >= maxAudits {
 			break
 		}
 		audited++
-		ar, desc := auditSkill(ctx, env, r)
+		ar, dir, desc := auditSkill(ctx, env, repos, r)
 		switch ar {
 		case auditOK:
 			matched, hits, anchored := scoreFields(terms, r.Name+" "+r.skillID, desc)
@@ -169,6 +178,7 @@ func Skills(ctx context.Context, terms []Term, env Env) SkillResult {
 			}
 			r.Hits = hits
 			r.Why = skillWhy(r, matched)
+			r.dir = dir
 			res.Recs = append(res.Recs, r)
 		case auditFailed:
 			res.Failed++
@@ -209,48 +219,94 @@ const (
 	auditUnresolved
 )
 
-// rawFS lazily fetches paths from raw.githubusercontent.com (static host, no GitHub API). It
-// serves only files; directory walks find nothing, so ResolveSkill uses its three fixed candidates.
-type rawFS struct {
-	ctx  context.Context
-	env  Env
-	base string
-	got  map[string][]byte
+// repoSkills is what discover keeps of a repo's HEAD archive: the bodies of its SKILL.md files by
+// path, or that the archive is over a size cap. It is also the JSON of the repo's cache file.
+type repoSkills struct {
+	TooLarge bool              `json:"too_large"`
+	SkillMD  map[string]string `json:"skill_md"`
 }
 
-func (r *rawFS) Open(name string) (fs.File, error) {
-	if !fs.ValidPath(name) || name == "." {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+// skillRepoRe is the shape of a skills.sh source, <owner>/<repo>, as `efk kit add` accepts it.
+var skillRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// skillFiles returns the SKILL.md files of repo, "<owner>/<repo>", or nil when they cannot be had:
+// a malformed name, or an archive that could not be fetched or read. It asks, in order: seen, this
+// run's memo keyed by the lowercase repo (so a repo costs at most one request per run, a failed
+// one too); the 24 h cache file skills-repo-<16 hex digits of sha256 of the key>.json; the
+// codeload archive of HEAD through Env.Archive, read under readArchive's caps. A repo over a cap
+// is cached as too large; network, HTTP and gzip/tar errors are not cached.
+func skillFiles(ctx context.Context, env Env, seen map[string]*repoSkills, repo string) *repoSkills {
+	key := strings.ToLower(repo)
+	if rs, ok := seen[key]; ok {
+		return rs
 	}
-	b, ok := r.got[name]
-	if !ok {
-		st, body, err := r.env.Src.Get(r.ctx, r.base+name)
-		if err != nil || st != 200 {
-			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	rs := loadSkillFiles(ctx, env, repo, key)
+	seen[key] = rs
+	return rs
+}
+
+func loadSkillFiles(ctx context.Context, env Env, repo, key string) *repoSkills {
+	if !skillRepoRe.MatchString(repo) {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(key))
+	cache := "skills-repo-" + hex.EncodeToString(sum[:8]) + ".json"
+	if b, ok := env.cached(cache); ok {
+		var rs repoSkills
+		if json.Unmarshal(b, &rs) == nil {
+			return &rs
 		}
-		r.got[name], b = body, body
 	}
-	return fstest.MapFS{name: {Data: b}}.Open(name)
+	a, err := fetchArchive(ctx, env, codeloadURL(repo, "HEAD"), repo)
+	rs := &repoSkills{SkillMD: map[string]string{}}
+	switch {
+	case errors.Is(err, errArchiveTooLarge):
+		rs.TooLarge = true
+	case err != nil:
+		return nil
+	default:
+		for p, f := range a.files {
+			if path.Base(p) == "SKILL.md" {
+				rs.SkillMD[p] = string(f.Data)
+			}
+		}
+	}
+	enc, _ := json.Marshal(rs)
+	env.store(cache, enc)
+	return rs
 }
 
-// auditSkill resolves the skill's SKILL.md over raw.githubusercontent.com with the shared
-// resolver (fixed candidates only) and scans it with the same static scan as `efk kit audit-skill`.
-func auditSkill(ctx context.Context, env Env, r Rec) (auditResult, string) {
-	files := &rawFS{ctx: ctx, env: env, base: "https://raw.githubusercontent.com/" + r.repo + "/HEAD/", got: map[string][]byte{}}
-	dir, ok := resolveFixed(files, r.skillID)
-	if !ok {
-		return auditUnresolved, ""
+// auditSkill locates r in its repo's SKILL.md files (skillFiles) with ResolveSkill, the rule
+// `efk kit add` uses, and scans the winning SKILL.md with kit.ScanSkillText (`kit add` audits the
+// whole skill directory with kit.AuditSkill). It returns the verdict, the winning directory and
+// the SKILL.md description. A repo whose archive could not be fetched or read or is over a size
+// cap, and a skill ResolveSkill does not find (missing, or only under deprecated/), are
+// auditUnresolved.
+func auditSkill(ctx context.Context, env Env, seen map[string]*repoSkills, r Rec) (auditResult, string, string) {
+	rs := skillFiles(ctx, env, seen, r.repo)
+	if rs == nil || rs.TooLarge {
+		return auditUnresolved, "", ""
+	}
+	files := fstest.MapFS{}
+	for p, body := range rs.SkillMD {
+		if fs.ValidPath(p) { // a damaged cache file can hold keys like "a//b"; fs.WalkDir over them never ends
+			files[p] = &fstest.MapFile{Data: []byte(body)}
+		}
+	}
+	dir, err := ResolveSkill(files, r.skillID)
+	if err != nil {
+		return auditUnresolved, "", ""
 	}
 	b, err := fs.ReadFile(files, joinDir(dir, "SKILL.md"))
 	if err != nil {
-		return auditUnresolved, ""
+		return auditUnresolved, "", ""
 	}
 	body := string(b)
 	if len(kit.ScanSkillText(body)) > 0 {
-		return auditFailed, ""
+		return auditFailed, dir, ""
 	}
 	_, desc := kit.Frontmatter(body)
-	return auditOK, desc
+	return auditOK, dir, desc
 }
 
 func strp(s string) *string { return &s }
