@@ -77,6 +77,11 @@ func actor(ctx context.Context, s store.Store) eventlog.Actor {
 	return a
 }
 
+// daemonSession is "daemon:<pid>" while the daemon verb's loop runs, else "". The daemon calls
+// verbs in-process as the user, so its events are human-kind; this session marker tells them
+// apart from the human's own (CLI) events. Set and reset only by the Daemon verb.
+var daemonSession string
+
 func baseActor(ctx context.Context, s store.Store) eventlog.Actor {
 	if tok := os.Getenv("EFK_WORKER_TOKEN"); tok != "" {
 		a := eventlog.Actor{Kind: "agent", ID: "unknown-worker"}
@@ -97,7 +102,7 @@ func baseActor(ctx context.Context, s store.Store) eventlog.Actor {
 	if u == "" {
 		u = "human"
 	}
-	return eventlog.Actor{Kind: "human", ID: u}
+	return eventlog.Actor{Kind: "human", ID: u, Session: daemonSession}
 }
 
 // killswitchUsage states plainly what the switch stops (review #295-8).

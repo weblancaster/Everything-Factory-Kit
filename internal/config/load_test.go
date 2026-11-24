@@ -143,3 +143,22 @@ func TestLoadCheckFallbacksValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// effects.<kind>.tier is an approval floor: only AUTO, REVIEWED or HUMAN load (`efk config
+// check` reports anything else as CONFIG_INVALID instead of failing closed at release).
+func TestLoadEffectTierEnum(t *testing.T) {
+	kinds := Options{Kinds: map[string][]string{"git.merge_pr": nil}}
+	_, err := Parse("efk.yaml", []byte("effects:\n  git.merge_pr: {enabled: true, tier: REVIEW}\n"), kinds)
+	if err == nil {
+		t.Fatal("tier: REVIEW accepted")
+	}
+	if c, msg := code(t, err); c != "CONFIG_INVALID" || !strings.Contains(msg, "effects.git.merge_pr.tier") {
+		t.Fatalf("%s %s", c, msg)
+	}
+	for _, tier := range []string{"AUTO", "REVIEWED", "HUMAN"} {
+		c, err := Parse("efk.yaml", []byte("effects:\n  git.merge_pr: {enabled: true, tier: "+tier+"}\n"), kinds)
+		if err != nil || c.Effects["git.merge_pr"].Tier != tier {
+			t.Fatalf("%s: %v", tier, err)
+		}
+	}
+}

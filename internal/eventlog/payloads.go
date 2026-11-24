@@ -39,6 +39,12 @@ type EffectData struct {
 	Attempting   bool            `json:"attempting,omitempty"`
 	// Base (effect_proposed of a merge) is the branch the PR targets: where the task will merge.
 	Base string `json:"base,omitempty"`
+	// RequiresHuman (effect_proposed) is set when the kind's applied floor (effects.<kind>.tier)
+	// demands the yes: only a human approval satisfies it, never an agent's self-approval.
+	RequiresHuman bool `json:"requires_human,omitempty"`
+	// Basis (the attempting effect_approved of an execution with no recorded yes, approved_via
+	// "policy") says why policy needed none: "tier" or "task_grant" (a human-set auto-approve).
+	Basis string `json:"basis,omitempty"`
 	Approval
 }
 
@@ -152,10 +158,11 @@ type KillswitchData struct {
 }
 
 // Approval is the proof carried by events that needed a yes (approve package).
-// ApprovedVia "tty"/"chat" is a human yes; "self" is an agent approving its own effect with a
-// written justification (allowed only where the applied config permits it).
+// ApprovedVia "tty"/"chat"/"app" is a human yes; "self" is an agent approving its own effect with
+// a written justification (allowed only where the applied config permits it); "policy" marks an
+// execution that needed no yes (the attempting effect_approved, with EffectData.Basis).
 type Approval struct {
-	ApprovedVia string `json:"approved_via,omitempty"` // "chat" | "tty" | "app" | "self"
+	ApprovedVia string `json:"approved_via,omitempty"` // "chat" | "tty" | "app" | "self" | "policy"
 	Quote       string `json:"quote,omitempty"`
 	QuoteSHA256 string `json:"quote_sha256,omitempty"`
 	Confirm     string `json:"confirm,omitempty"`

@@ -337,7 +337,7 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 			return fmt.Errorf("effect %s already %s", id, ef.Status)
 		}
 		b.Effects[id] = &Effect{EffectID: id, Kind: d.Kind, TaskID: d.TaskID, Status: EffectProposed,
-			NeedsYes: d.NeedsYes, ParamsSHA256: d.ParamsSHA256, Reasons: d.Reasons, Base: d.Base}
+			NeedsYes: d.NeedsYes, ParamsSHA256: d.ParamsSHA256, Reasons: d.Reasons, Base: d.Base, RequiresHuman: d.RequiresHuman}
 		return nil
 	}
 	if ef == nil {
@@ -361,6 +361,10 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 			case e.Actor.Kind == "agent" && self:
 			default:
 				return fmt.Errorf("effect %s: approval via %q from %s actor", id, d.ApprovedVia, e.Actor.Kind)
+			}
+			// A yes the kind's floor demanded is a human yes (recorded at proposal).
+			if self && ef.RequiresHuman {
+				return fmt.Errorf("effect %s: human approval required", id)
 			}
 		}
 		switch {
