@@ -20,6 +20,7 @@ func TestClass(t *testing.T) {
 		"policies.trade.max_usd":     Safety,
 		"effects.git.merge_pr":       Safety,
 		"tools.gh":                   Safety, // review #296-4
+		"sandbox.mask_credentials":   Safety,
 		"nope.key":                   Safety,
 		"limits.lock_wait_ms.nested": Safety, // review #296-6
 	} {

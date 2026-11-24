@@ -121,6 +121,14 @@
         "gh": {"type": "string", "default": "gh", "description": "Path to the gh CLI. Safety: it runs effects with their secrets.", "x-efk-class": "safety"}
       }
     },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How EFK runs worker and gate processes.",
+      "properties": {
+        "mask_credentials": {"type": "boolean", "default": false, "description": "Linux only, off by default: run every worker and gate process under bubblewrap with the standard Git/GitHub credential locations masked (`~/.ssh`, `~/.config/gh`, `$GH_CONFIG_DIR`, `$XDG_CONFIG_HOME/gh`, `~/.cache/git/credential`, `~/.git-credential-cache`, `/run/user/<uid>`, `~/.git-credentials`, `~/.config/git/credentials`, `~/.netrc`) and SSH_AUTH_SOCK, GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN, GIT_ASKPASS and SSH_ASKPASS unset. When bubblewrap cannot run, efk refuses to claim work or run gates (SANDBOX_UNAVAILABLE). It masks; it is not a sandbox: other key and token locations and the network stay reachable (SECURITY.md, docs/linux.md).", "x-efk-class": "safety"}
+      }
+    },
     "improve": {
       "type": "object",
       "additionalProperties": false,

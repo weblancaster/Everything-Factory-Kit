@@ -293,6 +293,14 @@ func (e *cfgEnv) shadow(ctx context.Context, eff *config.Config, b board.Board, 
 	if err != nil {
 		return efkerr.New("IMPROVE_SHADOW_FAILED", "not in a git repo: "+err.Error())
 	}
+	// sandbox.mask_credentials: shadow workers, the judge and their gates run masked, or nothing
+	// runs (SANDBOX_UNAVAILABLE) and no shadow worktree is created.
+	var prefix []string
+	if eff.MaskCredentials() {
+		if prefix, err = worker.MaskPrefix(); err != nil {
+			return err
+		}
+	}
 	for _, t := range replayTasks(b, c.TargetID, n) {
 		desc := taskDescription(b, e.blobs(), t)
 		swap := improve.Swap(c.CandidateID, t.TaskID)
@@ -313,7 +321,7 @@ func (e *cfgEnv) shadow(ctx context.Context, eff *config.Config, b board.Board, 
 		fails := map[string]int{}
 		var report strings.Builder
 		for _, side := range []string{"A", "B"} {
-			diff, failed, err := e.shadowSide(ctx, eff, role, repo, runs, side, t.Role, desc, bodies[side], timeout, errw)
+			diff, failed, err := e.shadowSide(ctx, eff, role, prefix, repo, runs, side, t.Role, desc, bodies[side], timeout, errw)
 			if err != nil {
 				return err
 			}
@@ -349,7 +357,7 @@ func (e *cfgEnv) shadow(ctx context.Context, eff *config.Config, b board.Board, 
 			return err
 		}
 		js := &board.Task{TaskID: "shadow-judge", Role: rid}
-		_, err = spawn(ctx, e, eff.Roles[rid], js, judgeDesc, "", nil, nil, nil, "shadow", jrun, filepath.Join(jrun, "artifacts"), jws, tok, timeout, jfactory)
+		_, err = spawn(ctx, e, eff.Roles[rid], js, judgeDesc, "", nil, nil, prefix, nil, "shadow", jrun, filepath.Join(jrun, "artifacts"), jws, tok, timeout, jfactory)
 		_ = os.RemoveAll(jws)
 		_ = os.RemoveAll(jfactory)
 		if err != nil {
@@ -381,9 +389,10 @@ func (e *cfgEnv) shadow(ctx context.Context, eff *config.Config, b board.Board, 
 }
 
 // shadowSide runs one side of an A/B in a throwaway detached worktree outside the repo and the
-// factory dir (removed before returning), with its run dir under runs/<side>. It returns the
-// staged patch and the failure count (no result, red gates).
-func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config.Role, repo, runs, side, roleID, desc, body string, timeout time.Duration, errw io.Writer) (string, int, error) {
+// factory dir (removed before returning), with its run dir under runs/<side>, its worker and gates
+// under prefix (the shadow run's mask, nil when off). It returns the staged patch and the failure
+// count (no result, red gates).
+func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config.Role, prefix []string, repo, runs, side, roleID, desc, body string, timeout time.Duration, errw io.Writer) (string, int, error) {
 	parent, err := os.MkdirTemp("", "efk-shadow-")
 	if err != nil {
 		return "", 0, err
@@ -407,7 +416,7 @@ func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config
 	}
 	run := filepath.Join(runs, side)
 	st := &board.Task{TaskID: "shadow-" + side, Role: roleID}
-	if _, err := spawn(ctx, e, role, st, desc, body, nil, nil, nil, "shadow", run, filepath.Join(run, "artifacts"), ws, tok, timeout, factory); err != nil {
+	if _, err := spawn(ctx, e, role, st, desc, body, nil, nil, prefix, nil, "shadow", run, filepath.Join(run, "artifacts"), ws, tok, timeout, factory); err != nil {
 		return "", 0, err
 	}
 	fails := 0
@@ -415,7 +424,7 @@ func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config
 		fails++
 	}
 	if len(eff.Gates.Commands) > 0 {
-		gr, err := gate.Run(ctx, gate.Spec{Commands: eff.Gates.Commands, Env: gateEnv(), Dir: ws, Slots: eff.Limits.MaxConcurrentGates,
+		gr, err := gate.Run(ctx, gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Dir: ws, Slots: eff.Limits.MaxConcurrentGates,
 			LockDir: filepath.Join(e.absDir(), "locks"), Log: errw})
 		if err != nil || !gr.OK() {
 			fails++

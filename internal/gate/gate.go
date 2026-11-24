@@ -19,6 +19,7 @@ import (
 type Spec struct {
 	Commands map[string]string // name → shell command
 	Skip     []string          // names not run (baseline_red: allow)
+	Prefix   []string          // argv prefix for every command (worker.MaskPrefix); nil = none
 	Dir      string
 	Env      []string
 	Slots    int // max concurrent gate runs across processes; <1 = 1
@@ -80,7 +81,7 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 				continue
 			}
 		}
-		r, err := worker.Run(ctx, worker.Spec{Shell: s.Commands[n], Dir: s.Dir, Env: s.Env, Log: s.Log, Timeout: to,
+		r, err := worker.Run(ctx, worker.Spec{Shell: s.Commands[n], Prefix: s.Prefix, Dir: s.Dir, Env: s.Env, Log: s.Log, Timeout: to,
 			OnStart: func(pg int) { _ = os.WriteFile(pgFile, worker.PgidRecord(pg), 0o600) }})
 		_ = os.Remove(pgFile)
 		if err != nil {
