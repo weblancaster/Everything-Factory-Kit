@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
@@ -24,6 +25,14 @@ type taskRun struct {
 	Outcome   string `json:"outcome"`
 	// GateCached is copied from the run's verified_pass event: gate name -> source run id.
 	GateCached map[string]string `json:"gate_cached,omitempty"`
+	// ErrorCode and the gate receipt are copied from the run's verdict: its verified_pass,
+	// verified_fail or blocked event (the last one). verdict is that event's type: Outcome moves
+	// on (the daemon requeues a failed run), the verdict stays.
+	ErrorCode        string         `json:"error_code,omitempty"`
+	GateLogSHA256    string         `json:"gate_log_sha256,omitempty"`
+	GateCodes        map[string]int `json:"gate_codes,omitempty"`
+	GateLogTruncated bool           `json:"gate_log_truncated,omitempty"`
+	verdict          string
 	// Usage fields are copied from the run's run_usage event; all absent without one.
 	Model            string   `json:"model,omitempty"`
 	ModelSource      string   `json:"model_source,omitempty"`
@@ -75,6 +84,11 @@ func taskRuns(ctx context.Context, s store.Store, id string) (found bool, status
 			if ev.Type == "verified_pass" && len(d.GateCached) > 0 {
 				runs[i].GateCached = d.GateCached
 			}
+			if ev.Type == "verified_pass" || ev.Type == "verified_fail" || ev.Type == "blocked" {
+				r := &runs[i]
+				r.verdict, r.ErrorCode = ev.Type, d.ErrorCode
+				r.GateLogSHA256, r.GateCodes, r.GateLogTruncated = d.GateLogSHA256, d.GateCodes, d.GateLogTruncated
+			}
 		}
 		return nil
 	})
@@ -118,7 +132,7 @@ func taskShow(args []string, out, errw io.Writer) error {
 }
 
 // taskLog implements `efk task log <task> [--run R] [--dir D]` (read-only): the last 256 KB of
-// the run's worker.log plus its result.json. The run must belong to the task.
+// the run's worker.log plus its result.json and its gate receipt. The run must belong to the task.
 func taskLog(args []string, out, errw io.Writer) error {
 	usage := efkerr.New("USAGE", "efk task log <task_id> [--run R] [--dir D]")
 	fs := flag.NewFlagSet("task log", flag.ContinueOnError)
@@ -147,7 +161,9 @@ func taskLog(args []string, out, errw io.Writer) error {
 	case runID == "" && len(runs) > 0:
 		runID = runs[len(runs)-1].RunID
 	case runID == "":
-		return writeJSON(out, map[string]any{"run_id": "", "worker_log": "", "result": nil, "truncated": false})
+		res := map[string]any{"run_id": "", "worker_log": "", "result": nil, "truncated": false}
+		addGateLog(res, eventlog.Blobs{}, taskRun{})
+		return writeJSON(out, res)
 	default:
 		ok := false
 		for _, r := range runs {
@@ -171,7 +187,35 @@ func taskLog(args []string, out, errw io.Writer) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return writeJSON(out, map[string]any{"run_id": runID, "worker_log": logText, "result": result, "truncated": truncated})
+	res := map[string]any{"run_id": runID, "worker_log": logText, "result": result, "truncated": truncated}
+	for _, r := range runs {
+		if r.RunID == runID {
+			addGateLog(res, eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}, r)
+		}
+	}
+	return writeJSON(out, res)
+}
+
+// addGateLog adds run r's gate receipt to a task log. gate_log is the last MaxTaskLogBytes of the
+// receipt blob as valid UTF-8 (gate_log_display_truncated says whether that cut applied), or null
+// when the run has no receipt or its blob cannot be read (gate_log_error then says why, e.g. a
+// blob that no longer matches its hash). gate_log_truncated is the capture flag from the event.
+func addGateLog(res map[string]any, blobs eventlog.Blobs, r taskRun) {
+	res["gate_log"], res["gate_log_sha256"], res["gate_codes"] = nil, nil, nil
+	res["gate_log_truncated"], res["gate_log_display_truncated"] = r.GateLogTruncated, false
+	if r.GateLogSHA256 == "" {
+		return
+	}
+	res["gate_log_sha256"], res["gate_codes"] = r.GateLogSHA256, r.GateCodes
+	body, err := blobs.Get(r.GateLogSHA256)
+	if err != nil {
+		res["gate_log_error"] = err.Error()
+		return
+	}
+	if len(body) > MaxTaskLogBytes {
+		body, res["gate_log_display_truncated"] = body[len(body)-MaxTaskLogBytes:], true
+	}
+	res["gate_log"] = strings.ToValidUTF8(string(body), "\uFFFD")
 }
 
 // tailFile returns the last max bytes of path ("" when it does not exist).
