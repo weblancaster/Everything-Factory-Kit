@@ -521,6 +521,7 @@ test("plan: Approve and run autonomously… sits under Approve, gated like Appro
   expect(alt(html(<DecisionPane item={it("plan")} details={{ kind: "plan", binding: { status: "loading" } }} actions={acts} onClose={() => {}} />))).toContain('disabled=""');
   const running = html(<DecisionPane item={it("plan")} details={{ kind: "plan", binding: planB("PASS") }} actions={{ busy: true, autoBusy: true }} onClose={() => {}} />);
   expect(primary(running)).not.toContain("aria-busy");
+  expect(primary(running)).toContain('disabled=""');
   expect(alt(running)).toContain('aria-busy="true"');
   for (const k of ["plan-blocked", "config", "effect", "task"]) expect(pane(k, { kind: "item" })).not.toContain("autonomously");
 });

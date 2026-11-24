@@ -113,6 +113,7 @@ each sdlc base branch refuses direct pushes (row `base_branch`).
 | `APPROVAL_STALE` | The item changed since it was shown. Re-run `efk pending`, show the human the new item, and ask again. |
 | `ASK_AUTONOMY_MOVED` | A request's plan always waits for your approval, so `efk ask` takes no `--autonomous`. Send the request without it; when its plan is in `efk pending`, run `efk plan approve <id> --autonomous [--up-to reversible\|irreversible\|financial]` for the token, then the same command with `--confirm <token>`. |
 | `AUTONOMY_TIER_HUMAN` | The planner marked this plan tier HUMAN: a step in it must not run without you. Approve it without `--autonomous` (`efk plan approve <id> --confirm <token>`); each step that needs you then waits in `efk pending`. |
+| `PLAN_APPROVAL_HUMAN_ONLY` | A plan the planner wrote for a request is approved only by a human: run `efk pending`, then `efk plan approve <id> --confirm <token>`. If the event log carries such an approval, restore .factory/events.jsonl from backup. |
 | `BASELINE_RED` | The gates fail on the base branch already. Fix main first, then `efk unblock <task>`; or have a human set gates.baseline_red: allow via efk apply. |
 | `BASE_NOT_ALLOWED` | Retarget the PR to an allowed base, or add the branch to sdlc.base_branches via efk apply. |
 | `BOARD_LOCKED` | Wait and retry; the lock is released automatically when the holder exits. |

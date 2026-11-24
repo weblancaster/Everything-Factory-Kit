@@ -154,7 +154,7 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
     <>
       <div className="flex gap-2">
         {s.primary && (
-          <Button primaryAction variant={s.primary.destructive ? "destructive" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy && !actions.autoBusy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
+          <Button primaryAction variant={s.primary.destructive ? "destructive" : "primary"} className="flex-1" disabled={s.primary.disabled || Boolean(actions.autoBusy)} loading={actions.busy && !actions.autoBusy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
             {s.primary.label}
           </Button>
         )}

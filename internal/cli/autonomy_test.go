@@ -372,3 +372,26 @@ Create out.txt.
 ' > "$1/plan.md"
 echo '{"summary":"planned","artifacts":["plan.md"]}' > "$2/result.json"
 `
+
+// The in-write check: a config applied after decidePlan loaded the config, but before it writes,
+// makes the autonomous approval stale, although the token matched the config it loaded.
+func TestPlanApproveAutonomousConfigAppliedMidApproval(t *testing.T) {
+	reviewedPlan(t, "")
+	rev := autoPreview(t)["token"].(string)
+	cfg, _ := os.ReadFile(".factory/efk.yaml")
+	_ = os.WriteFile(".factory/efk.yaml", []byte(strings.Replace(string(cfg), "roles:\n", "roles:\n  extra: {command: \"true\"}\n", 1)), 0o644)
+	cfgTok := token(t, "config")
+	t.Cleanup(func() { afterDecideLoad = nil })
+	afterDecideLoad = func() {
+		afterDecideLoad = nil
+		if c, _, e := run(t, nil, "apply", "--confirm", cfgTok); c != 0 {
+			t.Errorf("apply: %s", e)
+		}
+	}
+	if c, _, e := run(t, nil, "plan", "approve", "hello", "--autonomous", "--confirm", rev, "--via", "app"); c == 0 || !strings.Contains(e, "APPROVAL_STALE") {
+		t.Fatalf("config applied mid-approval: %d %s", c, e)
+	}
+	if b := boardOf(t); b.Plans["hello"].Status != "reviewed" || countTasks(b, "hello") != 0 {
+		t.Fatalf("approved under a config the human never saw: %+v", b.Plans["hello"])
+	}
+}

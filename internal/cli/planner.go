@@ -500,6 +500,10 @@ func refuseHumanTierAutonomy(b board.Board, blobs eventlog.Blobs, id string) err
 	return nil
 }
 
+// afterDecideLoad runs between decidePlan's config load and its write, so a test can apply a config
+// in that window (the one the in-write ConfigSHA256 check closes). Always nil outside tests.
+var afterDecideLoad func()
+
 // decidePlan is `efk plan approve <id> --confirm T [--quote Q | --via app]` / `efk plan reject <id>`:
 // a human decision on a draft plan. Approval queues its tasks in the same write. With ceiling set
 // (`--autonomous [--up-to C]`) the approval also turns auto-approve on for every task it queues,
@@ -515,6 +519,9 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via, ceiling string, out i
 	}
 	if applied == nil {
 		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
+	}
+	if afterDecideLoad != nil {
+		afterDecideLoad()
 	}
 	s := e.store()
 	defer func() { _ = s.Close(ctx) }()
