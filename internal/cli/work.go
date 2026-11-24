@@ -517,6 +517,20 @@ func Board(args []string, out, errw io.Writer) error {
 
 func gateCacheDir(dir string) string { return filepath.Join(filepath.Clean(dir), "cache", "gates") }
 
+// gateChecks lists the applied gates as sorted "name: command" lines, for PRODUCE capsules.
+func gateChecks(eff *config.Config) []string {
+	names := make([]string, 0, len(eff.Gates.Commands))
+	for n := range eff.Gates.Commands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		out = append(out, n+": "+eff.Gates.Commands[n])
+	}
+	return out
+}
+
 // gateFingerprint runs the factory's gates.fingerprint command; empty (cache off) when unset or failing.
 func gateFingerprint(ctx context.Context, ws, command string) string {
 	if strings.TrimSpace(command) == "" {

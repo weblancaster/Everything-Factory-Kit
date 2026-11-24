@@ -349,7 +349,7 @@ func (e *cfgEnv) shadow(ctx context.Context, eff *config.Config, b board.Board, 
 			return err
 		}
 		js := &board.Task{TaskID: "shadow-judge", Role: rid}
-		_, err = spawn(ctx, e, eff.Roles[rid], js, judgeDesc, "", nil, nil, "shadow", jrun, filepath.Join(jrun, "artifacts"), jws, tok, timeout, jfactory)
+		_, err = spawn(ctx, e, eff.Roles[rid], js, judgeDesc, "", nil, nil, nil, "shadow", jrun, filepath.Join(jrun, "artifacts"), jws, tok, timeout, jfactory)
 		_ = os.RemoveAll(jws)
 		_ = os.RemoveAll(jfactory)
 		if err != nil {
@@ -407,7 +407,7 @@ func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config
 	}
 	run := filepath.Join(runs, side)
 	st := &board.Task{TaskID: "shadow-" + side, Role: roleID}
-	if _, err := spawn(ctx, e, role, st, desc, body, nil, nil, "shadow", run, filepath.Join(run, "artifacts"), ws, tok, timeout, factory); err != nil {
+	if _, err := spawn(ctx, e, role, st, desc, body, nil, nil, nil, "shadow", run, filepath.Join(run, "artifacts"), ws, tok, timeout, factory); err != nil {
 		return "", 0, err
 	}
 	fails := 0
