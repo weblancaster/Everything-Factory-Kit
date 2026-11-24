@@ -46,6 +46,10 @@ test("Routines: form Cancel neutral, Remove task outline", () => {
 test("Config Discard is destructive-outline", () => {
   expect(variantOf(html(<ConfigView factoryId="f1" {...previewConfig("edit")} />), "Discard")).toBe("destructive-outline");
 });
+test("NewRequest Discard draft is ghost, never destructive", () => {
+  const out = html(<NewRequestView factoryId="f1" text="x" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" />);
+  expect(variantOf(out, "Discard draft")).toBe("ghost");
+});
 test("NewRequest Back and sync Dismiss stay neutral", () => {
   expect(variantOf(html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "confirm", what: "w", token: "t" }} hasPlanRole daemon="running" />), "Back")).toBe("secondary");
   expect(variantOf(html(<EfkSyncNoticeView sync={{ state: "failed", code: "X", message: "m" }} />), "Dismiss")).toBe("ghost");
