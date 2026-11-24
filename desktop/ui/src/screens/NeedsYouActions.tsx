@@ -225,6 +225,19 @@ export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: 
   );
 }
 
+/** "Approve and run autonomously": shows what the CLI says autonomy grants; No is the default focus. */
+export function AutonomousApproveDialog({ title, what, pending, onConfirm, onClose }: { title: string; what: string; pending: boolean; onConfirm: () => void; onClose: () => void }) {
+  return (
+    <Modal title={`Approve “${title}” and run it autonomously?`} onClose={onClose}>
+      <p className="m-0 text-body text-ink">{what}</p>
+      <div className="flex justify-end gap-2">
+        <UiButton size="sm" data-default-focus disabled={pending} onClick={onClose}>No</UiButton>
+        <Button size="sm" variant="primary" loading={pending} onClick={onConfirm}>Approve and run autonomously</Button>
+      </div>
+    </Modal>
+  );
+}
+
 /** Plain confirm (no codes): runs once on the primary button. */
 /** tone: "destructive" (default) for confirms that destroy, abandon or remove; "neutral" otherwise. */
 export function ConfirmDialog({ title, confirmLabel, run, state, onClose, tone = "destructive" }: { title: string; confirmLabel: string; run: () => void; state: RunState; onClose: () => void; tone?: "destructive" | "neutral" }) {

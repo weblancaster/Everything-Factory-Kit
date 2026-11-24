@@ -350,8 +350,81 @@ export function createApproval(call: Call, factory: string, it: ItemRef, onSucce
   return { binding, runner, load, approve };
 }
 
-// ---- per-task auto-approve: shown read-only in task detail; set only via the CLI (`efk task auto-approve`) or an autonomous request ----
+// ---- per-task auto-approve: shown read-only in task detail; set only via the CLI (`efk task auto-approve`) or by approving a plan autonomously ----
 
 export const CEILINGS = ["reversible", "irreversible", "financial"] as const;
 export type Ceiling = (typeof CEILINGS)[number];
 export type TaskAutoApprove = { enabled: boolean; ceiling?: string; set_by?: string; set_at?: string; closed?: boolean };
+
+// ---- approve a plan and run it autonomously (`plan approve <id> --autonomous`; Rust adds --via app) ----
+
+/** The desktop app always approves autonomously at this ceiling; there is no picker (the CLI takes --up-to). */
+export const AUTONOMOUS_CEILING: Ceiling = "reversible";
+
+/** `plan approve <id> --autonomous --up-to <c>`: the read-only preview, or with `token` the approval. */
+export const autonomousApproveArgv = (planId: string, ceiling: Ceiling, token?: string): string[] => {
+  const base = ["plan", "approve", planId, "--autonomous", "--up-to", ceiling];
+  return token ? [...base, "--confirm", token] : base;
+};
+
+export type AutoApproveState =
+  | { status: "idle" }
+  | { status: "previewing" }
+  | { status: "confirm"; what: string; token: string }
+  | { status: "pending"; what: string }
+  | { status: "success" }
+  | { status: "error"; error: ActionError };
+
+/**
+ * "Approve and run autonomously": preview (writes nothing), the human reads `what` and confirms,
+ * then approve with the preview's token. `start` takes the `plan:<id>` token the plan details were
+ * loaded with; a preview whose `plan_token` differs means the plan changed, so nothing is offered.
+ */
+export function createAutonomousApproval(call: Call, factory: string, planId: string, onSuccess: () => Promise<unknown> | void) {
+  const store = createStore<AutoApproveState>({ status: "idle" });
+  let inflight = false;
+  async function start(planToken: string): Promise<void> {
+    if (inflight) return;
+    inflight = true;
+    store.set({ status: "previewing" });
+    try {
+      const out = ((await runAction(call, factory, autonomousApproveArgv(planId, AUTONOMOUS_CEILING))) ?? {}) as { what?: unknown; token?: unknown; plan_token?: unknown };
+      if (typeof out.what !== "string" || typeof out.token !== "string") {
+        store.set({ status: "error", error: { code: "USAGE", message: "efk returned no confirmation token", remediation: "Update efk, then try again." } });
+      } else if (out.plan_token !== planToken) {
+        store.set({ status: "error", error: { code: "APPROVAL_STALE", message: "This plan changed while you were reading it." } });
+      } else {
+        store.set({ status: "confirm", what: out.what, token: out.token });
+      }
+    } catch (err) {
+      store.set({ status: "error", error: normalizeError(err) });
+    } finally {
+      inflight = false;
+    }
+  }
+  async function confirm(): Promise<void> {
+    const s = store.get();
+    if (inflight || s.status !== "confirm") return;
+    inflight = true;
+    store.set({ status: "pending", what: s.what });
+    try {
+      await runAction(call, factory, autonomousApproveArgv(planId, AUTONOMOUS_CEILING, s.token));
+    } catch (err) {
+      inflight = false;
+      store.set({ status: "error", error: normalizeError(err) });
+      return;
+    }
+    inflight = false;
+    store.set({ status: "success" });
+    try { await onSuccess(); } catch { /* the next poll refetches */ }
+  }
+  return {
+    store,
+    start,
+    confirm,
+    /** No / Escape: back to idle; nothing runs. */
+    dismiss() { if (store.get().status === "confirm") store.set({ status: "idle" }); },
+    /** Reload: clear a finished preview or error so the pane shows fresh state; never interrupts a running step. */
+    reset() { if (!inflight) store.set({ status: "idle" }); },
+  };
+}

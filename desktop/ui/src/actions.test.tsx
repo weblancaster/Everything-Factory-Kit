@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { approveArgv, canApprove, cancelArgv, createApproval, createRunner, loadBinding, normalizeError, type Call, type PlanShow } from "./actions";
-import { ConfigDiff, ErrorLine, ItemActions, PlanDetails } from "./screens/NeedsYouActions";
+import { approveArgv, AUTONOMOUS_CEILING, autonomousApproveArgv, canApprove, cancelArgv, createApproval, createAutonomousApproval, createRunner, loadBinding, normalizeError, type Call, type PlanShow } from "./actions";
+import { AutonomousApproveDialog, ConfigDiff, ErrorLine, ItemActions, PlanDetails } from "./screens/NeedsYouActions";
 import { FULL } from "./screens/overview.fixtures";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/\s+/g, " ");
@@ -385,4 +385,52 @@ test("release row: actionKind is release; Release runs `release <task>` and APPR
   await f.start();
   expect(calls[0]).toEqual(["release", "p.a"]);
   expect(f.store.get().status).toBe("approval");
+});
+
+test("autonomous approval: preview, the human confirms what, then approve with the preview's token (never --via)", async () => {
+  const calls: string[][] = [];
+  const call: Call = async (_c, args) => {
+    const argv = (args as { argv: string[] }).argv;
+    calls.push(argv);
+    return argv.includes("--confirm") ? { plan_id: "billing", status: "approved" } : { what: "approve plan billing and run it autonomously", token: "cccc3333", plan_token: "aaaa1111" };
+  };
+  const done: number[] = [];
+  const f = createAutonomousApproval(call, "f", "billing", () => { done.push(1); });
+  expect(AUTONOMOUS_CEILING).toBe("reversible");
+  expect(autonomousApproveArgv("billing", "reversible")).toEqual(["plan", "approve", "billing", "--autonomous", "--up-to", "reversible"]);
+  await f.start("aaaa1111");
+  expect(f.store.get()).toEqual({ status: "confirm", what: "approve plan billing and run it autonomously", token: "cccc3333" });
+  expect(calls).toEqual([["plan", "approve", "billing", "--autonomous", "--up-to", "reversible"]]);
+  await f.confirm();
+  expect(calls[1]).toEqual(["plan", "approve", "billing", "--autonomous", "--up-to", "reversible", "--confirm", "cccc3333"]);
+  expect(f.store.get()).toEqual({ status: "success" });
+  expect(done).toEqual([1]);
+  for (const a of calls) expect(a).not.toContain("--via");
+});
+
+test("autonomous approval: a changed plan or a refused preview never approves; No runs nothing", async () => {
+  const calls: string[][] = [];
+  const call: Call = async (_c, args) => { calls.push((args as { argv: string[] }).argv); return { what: "w", token: "cccc3333", plan_token: "bbbb2222" }; };
+  const f = createAutonomousApproval(call, "f", "billing", () => undefined);
+  await f.start("aaaa1111"); // the human read the plan at aaaa1111; it is now bbbb2222
+  expect(f.store.get()).toMatchObject({ status: "error", error: { code: "APPROVAL_STALE" } });
+  await f.confirm();
+  expect(calls.length).toBe(1);
+  const g = createAutonomousApproval(async () => { throw { error_code: "REVIEW_NOT_PASSED", message: "m" }; }, "f", "billing", () => undefined);
+  await g.start("aaaa1111");
+  expect(g.store.get()).toMatchObject({ status: "error", error: { code: "REVIEW_NOT_PASSED" } });
+  g.reset();
+  expect(g.store.get()).toEqual({ status: "idle" });
+  const h = createAutonomousApproval(async () => ({ what: "w", token: "t", plan_token: "aaaa1111" }), "f", "billing", () => undefined);
+  await h.start("aaaa1111");
+  h.dismiss();
+  expect(h.store.get()).toEqual({ status: "idle" });
+});
+
+test("autonomous approval dialog: what, No first with default focus, primary confirm", () => {
+  const out = html(<AutonomousApproveDialog title="Billing rework" what="approve plan billing and run it autonomously: its tasks are queued now" pending={false} onConfirm={() => {}} onClose={() => {}} />);
+  expect(text(out)).toContain("Approve “Billing rework” and run it autonomously?");
+  expect(text(out)).toContain("approve plan billing and run it autonomously: its tasks are queued now");
+  expect(out).toMatch(/data-default-focus[^>]*>No</);
+  expect(out.indexOf(">No<")).toBeLessThan(out.indexOf("Approve and run autonomously<"));
 });
