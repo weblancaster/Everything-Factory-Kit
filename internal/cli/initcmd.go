@@ -49,6 +49,7 @@ func Init(reg *effect.Registry) VerbFunc {
 			return err
 		}
 		in := compile.Defaults()
+		var intent []byte
 		if *from != "" {
 			b, err := os.ReadFile(*from)
 			if err != nil {
@@ -57,6 +58,7 @@ func Init(reg *effect.Registry) VerbFunc {
 			if in, err = interview.ParseIntent(b); err != nil {
 				return err
 			}
+			intent = b
 		}
 		root, _ := filepath.Abs(".")
 		env := compile.Env{Installed: installedPacks(reg), LookPath: exec.LookPath, Root: root, Name: filepath.Base(root),
@@ -64,6 +66,11 @@ func Init(reg *effect.Registry) VerbFunc {
 		body, err := compile.Compile(in, env)
 		if err != nil {
 			return err
+		}
+		if intent != nil {
+			if err := kitGate(d, intent); err != nil {
+				return err
+			}
 		}
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err

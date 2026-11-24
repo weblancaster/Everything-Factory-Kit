@@ -1,0 +1,104 @@
+# Linux
+
+Running EFK on a Linux host: the CLI on PATH, the daemon as a systemd user service, the
+environment its gates and workers get, and the desktop app package. Verbs and error codes:
+[reference.md](reference.md). Building the desktop bundles: [desktop/README.md](../desktop/README.md).
+
+## CLI
+
+```sh
+make build && ./dist/efk install-self   # copies dist/efk to ~/.local/bin/efk
+command -v efk                          # expect ~/.local/bin/efk
+```
+
+Put `~/.local/bin` on PATH in your login profile. Ubuntu's default `~/.profile` adds it at login
+when the directory exists, so log out and back in after the first install.
+
+## Daemon
+
+```sh
+efk daemon install                 # write, enable and start the systemd user unit
+efk daemon status                  # installed, running, last_tick_at, in_flight, file
+systemctl --user status 'dev.efk.daemon.*'
+tail -f .factory/daemon.log        # the unit appends stdout and stderr here
+loginctl enable-linger "$USER"     # start at boot, keep running after logout
+loginctl show-user "$USER" -p Linger
+```
+
+The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.service`
+(`internal/cli/daemon_service.go`), with `Restart=on-failure` and `WantedBy=default.target`.
+
+- `efk daemon install` writes the PATH of the shell that runs it into the unit
+  (`Environment=PATH=`). The systemd user manager does not read shell profiles, so this copy is
+  the PATH every gate and worker of the factory gets. Run it from a login shell in which `git`,
+  `gh`, the gate toolchain and every role's harness CLI resolve.
+- Re-run `efk daemon install` after installing or moving a toolchain. With a version manager,
+  put its shims directory on PATH, not one version's `bin`.
+- Check the unit's PATH; list your gate toolchain and each role's harness CLI in the loop:
+
+  ```sh
+  unit=$(efk daemon status | sed -n 's/.*"file":"\([^"]*\)".*/\1/p')
+  p=$(sed -n 's/^Environment=PATH=//p' "$unit")
+  for b in git gh make go hermes; do
+    env -i PATH="$p" sh -c "command -v $b" >/dev/null || echo "missing: $b"
+  done
+  ```
+
+- One daemon per factory: while the service runs, `efk daemon --once` fails with
+  `DAEMON_RUNNING`. Watch with `efk board` and `efk pending`, or run `efk daemon uninstall` first.
+- The service name comes from the folder name and its real path. Run `efk daemon uninstall`
+  before moving or renaming the repo and `efk daemon install` after.
+
+## Running efk from an agent's shell
+
+What reaches the processes EFK starts:
+
+| Process | Environment |
+| :-- | :-- |
+| Worker (harness run) | `roles.<id>.env_allow` (`efk init` writes `[PATH, HOME]`), EFK's own variables and an empty `GH_CONFIG_DIR` (`internal/worker/env.go`) |
+| Gate command | `PATH`, `HOME`, `TMPDIR` and `LANG` of the process running `efk` (`gateEnv` in `internal/cli/work.go`) |
+| Daemon service | The PATH of the shell that ran `efk daemon install` |
+
+An agent's tool shell often carries its own PATH entries, a private `TMPDIR` and harness
+variables (`efk diagnostics` warns when any `HERMES_*` is set). From an agent, run efk with a
+clean environment and an explicit PATH:
+
+```sh
+env -i HOME="$HOME" USER="$USER" LANG=C.UTF-8 \
+  XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+  PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" efk diagnostics
+```
+
+Add your toolchain directories to that PATH. `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`
+let `systemctl --user` reach your user manager for `efk daemon install` and `uninstall`.
+
+## Desktop app
+
+Build the bundles per [desktop/README.md](../desktop/README.md), then install the Debian package:
+
+```sh
+sudo apt install ./desktop/src-tauri/target/release/bundle/deb/EFK_<version>_amd64.deb
+```
+
+- Package `efk` installs `/usr/bin/efk-desktop`, `/usr/bin/efk` (the bundled CLI),
+  `/usr/share/applications/EFK.desktop` and icons, and depends on `libwebkit2gtk-4.1-0` and
+  `libgtk-3-0`. `~/.local/bin/efk` still comes first on a login PATH.
+- Local rebuilds keep the version in `desktop/src-tauri/tauri.conf.json`, so apt sees a rebuild
+  as already installed: `sudo apt install --reinstall ./EFK_<version>_amd64.deb`. Remove with
+  `sudo apt remove efk`.
+
+When its bundled CLI differs from `~/.efk/bin/efk`, the app copies it there
+(`install-self --to ~/.efk/bin`) and reinstalls each registered factory's daemon with
+`--efk-bin ~/.efk/bin/efk`, unless that daemon has work in flight and a fresh tick
+(`desktop/src-tauri/src/efksync.rs`). The reinstalled unit's PATH is `~/.efk/bin` followed by what
+`$SHELL -lc 'printf %s "$PATH"'` prints from the app (`desktop/src-tauri/src/paths.rs`): your
+login profile applied on top of the app's own PATH.
+
+- Launched from the GNOME app grid, the app's own PATH is the session default (no `~/.local/bin`,
+  no version-manager shims). Keep toolchain PATH lines where a login shell reads them
+  (`~/.profile`, or `~/.bash_profile` if it exists; `~/.zprofile` for zsh); `~/.bashrc` lines
+  below its interactive guard are skipped.
+- Launched from a terminal, the app passes that terminal's PATH on to the daemons it reinstalls.
+- After the app updates, rerun the PATH check above and `efk diagnostics`.
+- Sync log: `~/.local/share/io.everythingfactory.efk/logs/efk-sync.log`. Factory registry:
+  `~/.config/efk/factories.json` (`efk factories --json`).

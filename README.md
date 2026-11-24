@@ -40,6 +40,7 @@ make build                 # Go 1.27+; produces dist/efk (static, no runtime dep
 cd your-repo                 # a git repo whose origin is on GitHub
 gh auth login                # once; EFK pushes, opens and merges PRs as you. No tokens.
 efk interview start            # answer, record each workflow, then efk interview done
+efk discover                 # recommended tools and skills: accept (its install command) or decline (efk kit decline <id>) each
 efk init --from-intent .factory/intent.yaml   # or: efk init --pack sdlc
 $EDITOR .factory/efk.yaml    # roles, harness, model, test command
 efk pending                  # shows the config approval and its token
@@ -65,6 +66,7 @@ scans a skill before you use it.
 - Config keys: [docs/reference-config.md](docs/reference-config.md) (generated: `efk config docs`)
 - Walkthrough: [docs/getting-started.md](docs/getting-started.md)
 - How EFK builds itself: [docs/dogfood.md](docs/dogfood.md)
+- Linux hosts (systemd daemon, PATH, desktop package): [docs/linux.md](docs/linux.md)
 
 The desktop app in `desktop/` targets the old TypeScript CLI and is broken until ported to the Go binary.
 
