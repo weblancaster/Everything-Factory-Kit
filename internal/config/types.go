@@ -18,6 +18,18 @@ type Config struct {
 	Tools     Tools                     `yaml:"tools,omitempty" json:"tools,omitempty"`
 	Improve   Improve                   `yaml:"improve,omitempty" json:"improve,omitempty"`
 	Paths     Paths                     `yaml:"paths,omitempty" json:"paths,omitempty"`
+	Sandbox   Sandbox                   `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+}
+
+// Sandbox controls how EFK runs worker and gate processes. A nil pointer is the schema default.
+type Sandbox struct {
+	MaskCredentials *bool `yaml:"mask_credentials,omitempty" json:"mask_credentials,omitempty"`
+}
+
+// MaskCredentials reports sandbox.mask_credentials (unset = false). Read it from the effective
+// config: it is a safety key, so only `efk apply` changes it.
+func (c *Config) MaskCredentials() bool {
+	return c != nil && c.Sandbox.MaskCredentials != nil && *c.Sandbox.MaskCredentials
 }
 
 type Role struct {
