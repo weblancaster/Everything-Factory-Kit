@@ -469,6 +469,7 @@ func applyPlan(b *Board, e eventlog.Event, d eventlog.PlanData) error {
 // a human records it on an ask-<id> plan with an approval proof, or a planner ingest copies it
 // from the planner task's own ask-<id> plan to plan <id> (the copy is taken from the board, not
 // the payload).
+// Grants are written only by an older efk; nothing reads them for decisions.
 func acceptGrant(b *Board, e eventlog.Event, id string, d eventlog.PlanData) (*RequestGrant, error) {
 	bad := func(msg string) (*RequestGrant, error) {
 		return nil, efkerr.New("GRANT_INVALID", fmt.Sprintf("plan %s: %s", id, msg))

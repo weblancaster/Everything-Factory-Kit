@@ -66,8 +66,8 @@ efk init                         # compiles .factory/efk.yaml from the interview
 
 Walk the human through `.factory/efk.yaml`: each role's `harness` and `model`, the test command
 under `gates.commands`, and the merge tier (`git.merge_pr.tier`: AUTO merges green PRs,
-REVIEWED/HUMAN wait for the human in `efk pending`; at REVIEWED, tasks from autonomous
-requests you granted still merge on their own). **Setup ends here.** Don't approve the
+REVIEWED/HUMAN wait for the human in `efk pending`; at REVIEWED, tasks of a plan you
+approved with `--autonomous` still merge on their own). **Setup ends here.** Don't approve the
 config, add plans, start the daemon or add tools unless the human asks for that step.
 
 ## When the human asks for more
