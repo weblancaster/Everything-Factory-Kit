@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
@@ -145,4 +147,176 @@ func TestLegacyGrantedDraftWaitsForHuman(t *testing.T) {
 		t.Fatalf("plan show still reports the legacy grant: %s", out)
 	}
 	wantPlainApproval(t)
+}
+
+// reviewedPlan leaves request plan hello reviewed (PASS) and waiting for the human. planner, when
+// set, replaces the fake planner harness before the request is sent.
+func reviewedPlan(t *testing.T, planner string) {
+	t.Helper()
+	reviewerSetup(t, passJSON, "")
+	if planner != "" {
+		_ = os.WriteFile("planner.sh", []byte(planner), 0o755)
+	}
+	if c, out, e := run(t, nil, "ask", "add a hello file", "--id", "hello"); c != 0 {
+		t.Fatal(out, e)
+	}
+	daemonTicks(t, 5)
+	if p := boardOf(t).Plans["hello"]; p == nil || p.Status != "reviewed" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// twoTaskPlanner writes plan hello with tasks a and b, b depending on a.
+const twoTaskPlanner = `#!/bin/sh
+printf 'id: hello
+## a: Write out.txt
+Create out.txt.
+## b: Check out.txt
+depends_on: a
+Check that out.txt exists.
+' > "$1/plan.md"
+echo '{"summary":"planned","artifacts":["plan.md"]}' > "$2/result.json"
+`
+
+// autoPreview runs `efk plan approve hello --autonomous <args>` without --confirm and decodes it.
+func autoPreview(t *testing.T, args ...string) map[string]any {
+	t.Helper()
+	c, out, e := run(t, map[string]string{"EFK_RUN_ID": unset}, append([]string{"plan", "approve", "hello", "--autonomous"}, args...)...)
+	if c != 0 {
+		t.Fatalf("preview %v: %d %s", args, c, e)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatal(err, out)
+	}
+	return m
+}
+
+func TestPlanApproveAutonomousPreview(t *testing.T) { // AC-4
+	reviewedPlan(t, "")
+	before := eventCount(t)
+	m := autoPreview(t)
+	tok, _ := m["token"].(string)
+	what, _ := m["what"].(string)
+	if m["plan_id"] != "hello" || m["ceiling"] != "reversible" || tok == "" || tok == m["plan_token"] ||
+		m["plan_token"] != token(t, "plan:hello") || !strings.Contains(what, "run it autonomously") {
+		t.Fatalf("%v", m)
+	}
+	for _, k := range []string{"self_approve_applied", "kinds_forced_false", "next"} {
+		if _, ok := m[k]; !ok {
+			t.Fatalf("missing %s: %v", k, m)
+		}
+	}
+	if ir := autoPreview(t, "--up-to", "irreversible", "--via", "app"); ir["ceiling"] != "irreversible" || ir["token"] == tok || ir["plan_token"] != m["plan_token"] {
+		t.Fatalf("the token must bind the ceiling: %v", ir)
+	}
+	if eventCount(t) != before {
+		t.Fatal("a preview wrote events")
+	}
+}
+
+func TestPlanApproveAutonomousGrantsEveryTask(t *testing.T) { // AC-5
+	reviewedPlan(t, twoTaskPlanner)
+	tok := autoPreview(t, "--up-to", "irreversible")["token"].(string)
+	c, out, e := run(t, nil, "plan", "approve", "hello", "--autonomous", "--up-to", "irreversible", "--confirm", tok, "--via", "app")
+	if c != 0 || !strings.Contains(out, `"auto_approve_ceiling":"irreversible"`) || !strings.Contains(out, "hello.a") || !strings.Contains(out, "hello.b") {
+		t.Fatal(out, e)
+	}
+	b := boardOf(t)
+	if p := b.Plans["hello"]; p.Status != "approved" || p.Autonomous {
+		t.Fatalf("%+v", p)
+	}
+	for _, id := range []string{"hello.a", "hello.b"} {
+		if tk := b.Tasks[id]; tk == nil || !tk.AutoApprove.Enabled || tk.AutoApprove.Ceiling != "irreversible" {
+			t.Fatalf("%s: %+v", id, tk)
+		}
+	}
+	tk := b.Tasks["hello.a"]
+	via, grants := "", map[string]string{}
+	_ = eventlog.ReadFrom(context.Background(), ".factory/events.jsonl", 0, "", 0, func(ev eventlog.Event, _ int64) error {
+		switch ev.Type {
+		case "plan_approved":
+			var d eventlog.PlanData
+			if json.Unmarshal(ev.Data, &d) == nil && d.PlanID == "hello" {
+				via = d.ApprovedVia
+			}
+		case "task_auto_approve_set":
+			var d eventlog.AutoApproveData
+			if json.Unmarshal(ev.Data, &d) == nil {
+				grants[d.TaskID] = d.ApprovedVia + ":" + d.Confirm + ":" + d.Ceiling + ":" + ev.Actor.Kind
+			}
+		}
+		return nil
+	})
+	want := "app:" + tok + ":irreversible:human"
+	if via != "app" || len(grants) != 2 || grants["hello.a"] != want || grants["hello.b"] != want {
+		t.Fatalf("plan_approved via %q, grants %v", via, grants)
+	}
+	cs := store.Open(".factory", store.Options{})
+	defer func() { _ = cs.Close(context.Background()) }()
+	applied, _, _ := config.Applied(context.Background(), cs, (&cfgEnv{dir: ".factory"}).blobs())
+	ov := config.TaskOverride{Enabled: tk.AutoApprove.Enabled, Ceiling: tk.AutoApprove.Ceiling}
+	if ok, reason := config.SelfApproveDecision(applied, "k", "irreversible", ov); !ok || reason != config.SelfApproveReasonTaskOverride {
+		t.Fatalf("%v %s", ok, reason)
+	}
+	if ok, _ := config.SelfApproveDecision(applied, "k", "financial", ov); ok {
+		t.Fatal("above the ceiling allowed")
+	}
+}
+
+func TestPlanApproveAutonomousFinancial(t *testing.T) { // AC-5
+	reviewedPlan(t, "")
+	tok := autoPreview(t, "--up-to", "financial")["token"].(string)
+	if c, out, e := run(t, nil, "plan", "approve", "hello", "--autonomous", "--up-to", "financial", "--confirm", tok, "--quote", "run it on its own"); c != 0 {
+		t.Fatal(out, e)
+	}
+	if p := boardOf(t).Plans["hello"]; p.Status != "approved" || !p.Autonomous {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestPlanApproveAutonomousRefusals(t *testing.T) { // AC-6
+	reviewedPlan(t, "")
+	plain := token(t, "plan:hello")
+	rev := autoPreview(t)["token"].(string)
+	before := eventCount(t)
+	for _, args := range [][]string{
+		{"plan", "approve", "hello", "--up-to", "financial", "--confirm", plain},
+		{"plan", "approve", "hello", "--autonomous", "--up-to", "bogus"},
+		{"plan", "reject", "hello", "--autonomous"},
+		{"plan", "show", "hello", "--autonomous"},
+	} {
+		if c, _, e := run(t, nil, args...); c != 2 || !strings.Contains(e, "USAGE") {
+			t.Fatalf("%v: %d %s", args, c, e)
+		}
+	}
+	for _, args := range [][]string{
+		{"plan", "approve", "hello", "--autonomous", "--confirm", plain, "--via", "app"},                       // the plain token never approves autonomously
+		{"plan", "approve", "hello", "--confirm", rev, "--via", "app"},                                         // the autonomous token never approves plainly
+		{"plan", "approve", "hello", "--autonomous", "--up-to", "financial", "--confirm", rev, "--via", "app"}, // another ceiling
+	} {
+		if c, _, e := run(t, nil, args...); c == 0 || !strings.Contains(e, "APPROVAL_STALE") {
+			t.Fatalf("%v: %d %s", args, c, e)
+		}
+	}
+	// t.Setenv keeps EFK_RUN_ID=r1 for later calls; token() below resets it (it passes unset).
+	if c, _, e := run(t, map[string]string{"EFK_RUN_ID": "r1"}, "plan", "approve", "hello", "--autonomous", "--confirm", rev, "--via", "app"); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
+		t.Fatalf("worker: %d %s", c, e)
+	}
+	// The allowlist now lets the app send `plan approve <id>` without --confirm: efk must refuse it.
+	if c, _, e := run(t, map[string]string{"EFK_RUN_ID": unset}, "plan", "approve", "hello", "--via", "app"); c == 0 || !strings.Contains(e, "APPROVAL_CONFIRM_REQUIRED") {
+		t.Fatalf("no --confirm: %d %s", c, e)
+	}
+	if eventCount(t) != before {
+		t.Fatal("a refusal wrote events")
+	}
+	// An applied config change makes the autonomous token stale.
+	cfg, _ := os.ReadFile(".factory/efk.yaml")
+	_ = os.WriteFile(".factory/efk.yaml", []byte(strings.Replace(string(cfg), "roles:\n", "roles:\n  extra: {command: \"true\"}\n", 1)), 0o644)
+	if c, _, e := run(t, nil, "apply", "--confirm", token(t, "config")); c != 0 {
+		t.Fatal(e)
+	}
+	if c, _, e := run(t, nil, "plan", "approve", "hello", "--autonomous", "--confirm", rev, "--via", "app"); c == 0 || !strings.Contains(e, "APPROVAL_STALE") {
+		t.Fatalf("config change: %d %s", c, e)
+	}
 }

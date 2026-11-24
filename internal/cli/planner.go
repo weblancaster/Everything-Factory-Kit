@@ -520,14 +520,39 @@ func draftPlanItems(b board.Board, applied *config.Config) []pendingItem {
 	return items
 }
 
-// approvePlan is `efk plan approve <id> --confirm T [--quote Q]` / `efk plan reject <id>`:
-// a human decision on a draft plan. Approval queues its tasks in the same write.
-func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer) error {
+// approvableItem is the `plan:<id>` pending item a human approves, or the refusal approve returns.
+func approvableItem(b board.Board, applied *config.Config, id string) (pendingItem, error) {
+	pl := b.Plans[id]
+	if pl != nil && (pl.Status == "draft" || pl.Status == "reviewed") && reviewRole(applied) != "" && !reviewPassedAtSHA(pl) {
+		return pendingItem{}, efkerr.New("REVIEW_NOT_PASSED", "plan "+id+" cannot be approved: its review is "+reviewState(pl)+" (needs PASS at the current plan text)")
+	}
+	for _, it := range draftPlanItems(b, applied) {
+		if it.ID == "plan:"+id {
+			return it, nil
+		}
+	}
+	return pendingItem{}, efkerr.New("PLAN_NOT_FOUND", "no draft plan "+id+" awaiting a decision")
+}
+
+// autonomousPlanItem is the item for approving plan id and running it autonomously up to ceiling.
+// Its token binds the plain item (plan text and verdict), the ceiling and the applied config, so a
+// plain token, another ceiling, a changed plan or a changed config is APPROVAL_STALE.
+func autonomousPlanItem(plain pendingItem, id, ceiling, cfgSHA string) pendingItem {
+	c := []byte(string(plain.content) + ":autonomous:" + ceiling + ":" + cfgSHA)
+	what := fmt.Sprintf("approve plan %s and run it autonomously: its tasks are queued now and agents approve their own effects up to %s without asking you; kinds pinned to a human still wait for you", id, ceiling)
+	return pendingItem{ID: plain.ID, What: what, Token: approve.Token(c), content: c}
+}
+
+// decidePlan is `efk plan approve <id> --confirm T [--quote Q | --via app]` / `efk plan reject <id>`:
+// a human decision on a draft plan. Approval queues its tasks in the same write. With ceiling set
+// (`--autonomous [--up-to C]`) the approval also turns auto-approve on for every task it queues,
+// up to ceiling, carrying the human's approval; without --confirm that is a read-only preview.
+func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via, ceiling string, out io.Writer) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot approve or reject plans")
 	}
 	ctx := context.Background()
-	_, applied, _, err := e.load(ctx)
+	_, applied, cfgSHA, err := e.load(ctx)
 	if err != nil {
 		return err
 	}
@@ -536,18 +561,24 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 	}
 	s := e.store()
 	defer func() { _ = s.Close(ctx) }()
+	if ceiling != "" && confirm == "" {
+		b, err := s.Board(ctx)
+		if err != nil {
+			return err
+		}
+		plain, err := approvableItem(b, applied, id)
+		if err != nil {
+			return err
+		}
+		item := autonomousPlanItem(plain, id, ceiling, cfgSHA)
+		sa, forced := selfApproveApplied(applied)
+		return writeJSON(out, map[string]any{"plan_id": id, "ceiling": ceiling, "what": item.What, "token": item.Token, "plan_token": plain.Token,
+			"self_approve_applied": sa, "kinds_forced_false": forced,
+			"next": fmt.Sprintf("a human runs: efk plan approve %s --autonomous --up-to %s --confirm %s [--quote \"<your words>\" | --via app]", id, ceiling, item.Token)})
+	}
 	var ids []string
 	err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
-		var item *pendingItem
-		for _, it := range draftPlanItems(tx.Board, applied) {
-			if it.ID == "plan:"+id {
-				item = &it
-			}
-		}
 		pl := tx.Board.Plans[id]
-		if verb != "reject" && pl != nil && (pl.Status == "draft" || pl.Status == "reviewed") && reviewRole(applied) != "" && !reviewPassedAtSHA(pl) {
-			return efkerr.New("REVIEW_NOT_PASSED", "plan "+id+" cannot be approved: its review is "+reviewState(pl)+" (needs PASS at the current plan text)")
-		}
 		ref := eventlog.TaskRef{PlanID: id}
 		if verb == "reject" {
 			// Looked up directly: a plan whose review is still running is hidden from pending but can be rejected.
@@ -563,8 +594,17 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 			}
 			return nil
 		}
-		if item == nil {
-			return efkerr.New("PLAN_NOT_FOUND", "no draft plan "+id+" awaiting a decision")
+		item, err := approvableItem(tx.Board, applied, id)
+		if err != nil {
+			return err
+		}
+		if ceiling != "" {
+			// The token binds cfgSHA, read before this write took the lock: refuse if a config was
+			// applied in between, so autonomy is never granted under a config the human did not see.
+			if tx.Board.ConfigSHA256 != cfgSHA {
+				return efkerr.New("APPROVAL_STALE", "the applied config changed while approving; run the preview again")
+			}
+			item = autonomousPlanItem(item, id, ceiling, cfgSHA)
 		}
 		proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: confirm, Quote: quote, Via: via})
 		if err != nil {
@@ -580,7 +620,7 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 		ref.Tier = p.Tier
 		override := pl.Review != nil && pl.Review.Verdict == "BLOCK"
 		if _, err := tx.Emit("plan_approved", eventlog.PlanData{TaskRef: ref, PlanSHA256: pl.PlanSHA256, ApprovedVia: proof.ApprovedVia,
-			Quote: proof.Quote, QuoteSHA256: proof.QuoteSHA256, Override: override}); err != nil {
+			Quote: proof.Quote, QuoteSHA256: proof.QuoteSHA256, Override: override, Autonomous: ceiling == board.CeilingFinancial}); err != nil {
 			return err
 		}
 		for _, t := range p.Tasks {
@@ -595,6 +635,11 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 			if _, err := tx.Emit("task_queued", planTaskRef(p, t, r.Stage)); err != nil {
 				return err
 			}
+			if ceiling != "" {
+				if _, err := tx.Emit("task_auto_approve_set", eventlog.AutoApproveData{TaskRef: eventlog.TaskRef{TaskID: tid}, Enabled: true, Ceiling: ceiling, Approval: proof}); err != nil {
+					return err
+				}
+			}
 			ids = append(ids, tid)
 		}
 		return nil
@@ -605,7 +650,11 @@ func (e *cfgEnv) decidePlan(verb, id, confirm, quote, via string, out io.Writer)
 	if verb == "reject" {
 		return writeJSON(out, map[string]any{"plan_id": id, "status": "rejected"})
 	}
-	return writeJSON(out, map[string]any{"plan_id": id, "status": "approved", "queued": ids, "ts": time.Now().UTC().Format(time.RFC3339)})
+	res := map[string]any{"plan_id": id, "status": "approved", "queued": ids, "ts": time.Now().UTC().Format(time.RFC3339)}
+	if ceiling != "" {
+		res["auto_approve_ceiling"] = ceiling
+	}
+	return writeJSON(out, res)
 }
 
 func reviewState(p *board.Plan) string {

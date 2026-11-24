@@ -24,7 +24,7 @@ import (
 // tasks propose are still gated by policy and approvals. Task ids are <plan>.<task>.
 func Plan(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk plan add <file.md|file.yaml> | show <plan_id> | check-review <review.json> [--plan <plan_id>] | approve <plan_id> --confirm <token> [--quote Q | --via app] | reject <plan_id> [--quote Q] | revise <plan_id> [--note N]  [--dir D]")
+		usage := efkerr.New("USAGE", "efk plan add <file.md|file.yaml> | show <plan_id> | check-review <review.json> [--plan <plan_id>] | approve <plan_id> [--autonomous [--up-to reversible|irreversible|financial]] --confirm <token> [--quote Q | --via app] | approve <plan_id> --autonomous [--up-to C] (preview: prints the token) | reject <plan_id> [--quote Q] | revise <plan_id> [--note N]  [--dir D]")
 		if len(args) < 2 {
 			return usage
 		}
@@ -36,12 +36,26 @@ func Plan(reg *effect.Registry) VerbFunc {
 		via := viaFlag(fs)
 		planFlag := fs.String("plan", "", "plan id the review is of (check-review; default: the run's plan)")
 		note := fs.String("note", "", "revise: the owner's note for the planner (1-500 characters)")
+		auto := fs.Bool("autonomous", false, "approve: also turn auto-approve on for every task the plan queues, up to --up-to (run it autonomously); without --confirm, print the token")
+		upTo := fs.String("up-to", "", "with approve --autonomous: reversible|irreversible|financial (default reversible)")
 		if err := fs.Parse(args[2:]); err != nil || fs.NArg() > 0 {
 			return usage
 		}
+		if (*upTo != "" && !*auto) || (*auto && args[0] != "approve") {
+			return usage
+		}
+		ceiling := ""
+		if *auto {
+			if ceiling = *upTo; ceiling == "" {
+				ceiling = board.CeilingReversible
+			}
+			if _, ok := board.CeilingRank(ceiling); !ok {
+				return efkerr.New("USAGE", fmt.Sprintf("--up-to must be reversible, irreversible or financial (got %q)", ceiling))
+			}
+		}
 		switch args[0] {
 		case "approve", "reject":
-			return e.decidePlan(args[0], args[1], *confirm, *quote, *via, out)
+			return e.decidePlan(args[0], args[1], *confirm, *quote, *via, ceiling, out)
 		case "add":
 			b, err := os.ReadFile(args[1])
 			if err != nil {
