@@ -151,7 +151,11 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			return writeJSON(out, map[string]any{"claimed": nil})
 		}
 		desc = conflictPreamble(ctx, root, syncBase, errw) + desc
-		res, err := spawn(ctx, e, r, task, desc, roleBody, kitIDs, runID, runDir, artDir, root, tok, *timeout)
+		var prior *worker.PriorAttempt // a retry after a gate failure is told why (Previous attempt)
+		if (r.Stage == "" || r.Stage == "PRODUCE") && task.Attempt >= 1 {
+			prior = e.priorAttempt(ctx, task, runID)
+		}
+		res, err := spawn(ctx, e, r, task, desc, roleBody, prior, kitIDs, runID, runDir, artDir, root, tok, *timeout)
 		if err != nil {
 			return err
 		}
@@ -275,7 +279,7 @@ func newRunID() string {
 
 // spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,
 // interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN.
-func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration, efkDir ...string) (worker.Result, error) {
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, prior *worker.PriorAttempt, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration, efkDir ...string) (worker.Result, error) {
 	factory := e.absDir()
 	if len(efkDir) == 1 {
 		factory = efkDir[0] // shadow runs: a throwaway EFK_DIR, so `efk` inside reaches no real board
@@ -292,7 +296,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role, RoleBody: roleBody,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
 		Branch: branchFor(r, root), Review: r.Stage == "PLAN_REVIEW", Skills: installedSkills(e, kitIDs, r.Stage, runDir),
-		Intent: intentFor(r.Stage, e.absDir())}.Render()
+		Intent: intentFor(r.Stage, e.absDir()), Prior: prior}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}
