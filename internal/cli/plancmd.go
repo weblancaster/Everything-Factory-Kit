@@ -121,10 +121,13 @@ func TaskAdd(reg *effect.Registry) VerbFunc {
 }
 
 // produceRole is the default role for plan tasks: the first (sorted) PRODUCE role, else the
-// first role that names no stage.
+// first role that names no stage. Ids starting with wf- (compiled workflow roles) never qualify.
 func produceRole(c *config.Config) string {
 	var ids, unstaged []string
 	for id, r := range c.Roles {
+		if strings.HasPrefix(id, "wf-") { // reserved for compiled workflow roles
+			continue
+		}
 		if r.Stage == "PRODUCE" {
 			ids = append(ids, id)
 		} else if r.Stage == "" {

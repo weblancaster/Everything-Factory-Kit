@@ -1,35 +1,98 @@
-import type { ReactNode } from "react";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { NewRequestView, afterTyping, settleSend, type NewRequestViewProps } from "./NewRequest";
-import { InboxView, GetStartedPane } from "./Inbox";
-import { CLEAR, EMPTY, FULL } from "./overview.fixtures";
+import { NewRequestView, afterTyping, isSendChord, sendHint, settleSend, type NewRequestViewProps } from "./NewRequest";
+import { GetStartedPane } from "./Inbox";
 import { newRequestKey } from "@/inbox";
+import { autonomousNote } from "@/request";
 import { readDraft, writeDraft } from "@/draft";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const view = (p: Partial<NewRequestViewProps>) => html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" {...p} />);
 const sendBtn = (out: string) => out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?(Send request|Try again)[\s\S]*?<\/button>/)?.[0] ?? "";
 
-test("inline composer: controls row hidden when empty, slides in once there is text", () => {
-  const idle = view({});
-  expect(idle).toContain("data-composer");
-  expect(idle).not.toContain("data-slideover");
-  expect(idle).not.toContain("data-controls");
-  expect(text(idle)).not.toContain("Send request");
-  const out = view({ text: "build a hello page" });
-  expect(out).toContain("data-controls");
-  expect(out).toContain("slide-in-from-top");
-  expect(out).toContain("motion-reduce:animate-none");
-  expect(out).toContain("flex-wrap");
-  expect(text(out)).toContain("0 B / 64 KB".replace("0 B", "18 B"));
+test("sheet: right-edge slide-over with every field present when empty; Send disabled", () => {
+  const out = view({});
+  expect(out).toContain("data-slideover");
+  expect(out).toContain('id="new-request-title"');
+  expect(out).toContain("data-composer");
+  expect(text(out)).toContain("New request Describe what you want built. The planner turns it into a plan.");
+  expect(out).toMatch(/<label[^>]*for="new-request-text"[^>]*>Request</);
+  expect(out).toMatch(/<textarea[^>]*data-default-focus[^>]*rows="10"/);
+  expect(out).toContain("resize-y");
+  expect(out).toMatch(/<label[^>]*for="new-request-id"/);
+  expect(out).toContain("font-mono");
+  expect(out).toContain('placeholder="from the request"');
+  expect(text(out)).toContain("Generated from your request");
+  expect(text(out)).toContain("0 B / 64 KB");
   expect(text(out)).toContain("Nothing is built until you approve it");
-  expect(sendBtn(out)).not.toContain('disabled=""');
-  expect(out).toContain('placeholder="build-a-hello-page"');
-  expect(sendBtn(view({ text: "   " }))).toContain('disabled=""');
+  expect(text(out)).toContain("Cancel");
+  expect(sendBtn(out)).toContain('disabled=""');
+  expect(out).not.toContain("data-controls");
+  expect(out).not.toContain("slide-in-from-top");
+  expect(text(out)).not.toContain("Dismiss");
 });
 
-test("lifecycle: success resets to an empty editable composer with a dismissable note; second send works", () => {
+test("sheet: text enables Send; plan id helper shows the suggested id", () => {
+  const out = view({ text: "build a hello page" });
+  expect(sendBtn(out)).not.toContain('disabled=""');
+  expect(out).toContain('placeholder="build-a-hello-page"');
+  expect(text(out)).toContain("Leave empty to use build-a-hello-page");
+  expect(text(out)).toContain("18 B / 64 KB");
+  expect(sendBtn(view({ text: "   " }))).toContain('disabled=""');
+  expect(text(out)).toContain(sendHint());
+});
+
+test("sheet: Draft saved hint only with text, in editing or error", () => {
+  expect(view({})).not.toContain("data-draft-saved");
+  expect(view({ text: "   " })).not.toContain("data-draft-saved");
+  expect(view({ text: "x" })).toContain("data-draft-saved");
+  expect(text(view({ text: "x" }))).toContain("Draft saved");
+  expect(view({ text: "x", phase: { kind: "error", error: { code: "E", message: "m" } } })).toContain("data-draft-saved");
+  expect(view({ text: "x", phase: { kind: "sending" } })).not.toContain("data-draft-saved");
+});
+
+test("sheet: Discard draft only with text or plan id, ghost, no confirm dialog", () => {
+  expect(text(view({}))).not.toContain("Discard draft");
+  expect(text(view({ text: "x" }))).toContain("Discard draft");
+  expect(text(view({ planId: "p1" }))).toContain("Discard draft");
+  expect(text(view({ text: "x", phase: { kind: "sending" } }))).not.toContain("Discard draft");
+  expect(text(view({ text: "x", phase: { kind: "confirm", what: "w", token: "t" } }))).not.toContain("Discard draft");
+});
+
+test("sheet: send hint and chord", () => {
+  expect(sendHint("MacIntel")).toBe("⌘↵ to send");
+  expect(sendHint("Linux x86_64")).toBe("Ctrl+↵ to send");
+  expect(sendHint(undefined)).toBe("Ctrl+↵ to send");
+  expect(isSendChord({ key: "Enter", metaKey: true, ctrlKey: false })).toBe(true);
+  expect(isSendChord({ key: "Enter", metaKey: false, ctrlKey: true })).toBe(true);
+  expect(isSendChord({ key: "Enter", metaKey: false, ctrlKey: false })).toBe(false);
+  expect(isSendChord({ key: "a", metaKey: true, ctrlKey: false })).toBe(false);
+});
+
+const checked = (out: string, label: string) => out.match(new RegExp(`aria-checked="(true|false)"[^>]*>[^<]*${label}<`))?.[1];
+
+test("run mode: two options, review selected by default, copy follows the selection", () => {
+  expect(view({ text: "x" })).not.toContain('aria-label="Run mode"');
+  expect(text(view({ text: "x" }))).not.toContain("Run autonomously");
+  const rev = view({ text: "x", autonomyOption: true });
+  expect(rev).toContain('aria-label="Run mode"');
+  expect(checked(rev, "Review plan first")).toBe("true");
+  expect(checked(rev, "Run autonomously")).toBe("false");
+  expect((rev.match(/data-slot="toggle-group-item"/g) ?? []).length).toBe(2);
+  expect(text(rev)).toContain("Review plan first");
+  expect(text(rev)).toContain("Run autonomously");
+  expect(text(rev)).toContain("Nothing is built until you approve it in your Inbox.");
+  const auto = view({ text: "x", autonomyOption: true, autonomous: true });
+  expect(checked(auto, "Run autonomously")).toBe("true");
+  expect(checked(auto, "Review plan first")).toBe("false");
+  expect(text(auto)).toContain(autonomousNote());
+  expect(text(auto)).not.toContain("Nothing is built until you approve it");
+  // a restored autonomous draft without the option offered is sent (and shown) as review
+  const hidden = view({ text: "x", autonomous: true });
+  expect(text(hidden)).toContain("Nothing is built until you approve it");
+});
+
+test("lifecycle: success resets the fields; the sheet shows Sent with View in Pipeline and Done", () => {
   const f = { text: "first", planId: "p1", autonomous: true, phase: { kind: "sending" } as const };
   const ok = settleSend(f, { ok: true, planId: "first" }, true);
   expect(ok.text).toBe("");
@@ -37,15 +100,19 @@ test("lifecycle: success resets to an empty editable composer with a dismissable
   expect(ok.autonomous).toBe(false);
   expect(ok.phase.kind).toBe("success");
   const out = view({ ...ok, hasPlanRole: true });
-  expect(out).not.toContain("data-controls");
-  expect(out).not.toMatch(/<textarea[^>]*\sdisabled=""/);
   expect(out).toContain('role="status"');
-  expect(out).toContain("Dismiss");
-  expect(out).toContain(">first<".replace(">first<", "(first)"));
-  // typing again hides the note and allows another send
+  expect(out).not.toContain("Dismiss");
+  expect(out).not.toContain("<textarea");
+  expect(text(out)).toContain("(first)");
+  expect(text(out)).toContain("View in Pipeline");
+  expect(out).toContain('href="#f/f1/board?stage=planning"');
+  expect(sendBtn(out)).toBe("");
+  expect(text(out)).not.toContain("Cancel");
+  expect(text(out)).toContain("Done");
+  // typing again clears a stale error or success
   const typed = afterTyping(ok.phase);
+  expect(typed).toEqual({ kind: "editing" });
   const again = view({ text: "second", phase: typed });
-  expect(again).not.toContain("Dismiss");
   expect(sendBtn(again)).not.toContain('disabled=""');
   expect(settleSend({ ...f, text: "second", phase: { kind: "sending" } }, { ok: true, planId: "second" }).phase).toMatchObject({ kind: "success", planId: "second" });
 });
@@ -72,10 +139,11 @@ test("AC-8 invalid: whitespace, over 64 KB, bad id show inline errors and disabl
   expect(sendBtn(id)).toContain('disabled=""');
 });
 
-test("AC-8 sending: Send aria-busy, fields disabled", () => {
+test("AC-8 sending: Send aria-busy, Cancel disabled, fields disabled", () => {
   const out = view({ text: "x", phase: { kind: "sending" } });
   expect(sendBtn(out)).toContain('aria-busy="true"');
   expect(out).toMatch(/<textarea[^>]*disabled=""/);
+  expect(out).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Cancel/);
 });
 
 test("AC-8 error: code + copy, text preserved, Try again", () => {
@@ -84,6 +152,18 @@ test("AC-8 error: code + copy, text preserved, Try again", () => {
   expect(text(out)).toContain("already exists");
   expect(out).toContain(">keep me</textarea>");
   expect(sendBtn(out)).toContain("Try again");
+  expect(out).toMatch(/role="alert"[^>]*data-note="bad"|data-note="bad"[^>]*role="alert"/);
+  expect(out.indexOf("data-note=\"bad\"")).toBeLessThan(out.indexOf("<textarea"));
+});
+
+test("confirm: note keeps what; Back and Confirm and send sit in the footer", () => {
+  const out = view({ text: "x", autonomyOption: true, autonomous: true, phase: { kind: "confirm", what: "run request x autonomously: agents will approve", token: "t" } });
+  expect(text(out)).toContain("agents will approve");
+  const footer = out.slice(out.indexOf("<footer"));
+  expect(footer).toContain("Back");
+  expect(footer).toContain("Confirm and send");
+  expect(out.slice(0, out.indexOf("<footer"))).not.toContain("Confirm and send");
+  expect(footer).not.toContain("Send request");
 });
 
 test("AC-8 success: Sent note, View in Pipeline (planning); daemon-stopped warning", () => {
@@ -112,21 +192,12 @@ test("AC-9: the composer has no approve control", () => {
   }
 });
 
-const ib = (data: typeof FULL, composer?: ReactNode) => html(
-  <InboxView data={data} factoryId="f1" factoryName="F" controls={{ daemon: "running", killswitch: false }} selected={null} onSelect={() => undefined} lastVisit={null} now={new Date(data.generated_at)} composer={composer} />,
-);
-const COMPOSER = <NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" />;
-
-test("AC-10: inline composer sits under the Inbox header; no New request button", () => {
-  const full = ib(FULL, COMPOSER);
-  expect(full).toMatch(/<\/header>[\s\S]*<section[^>]*data-composer[\s\S]*Pipeline/);
-  expect(full.indexOf("data-composer")).toBeLessThan(full.indexOf("Needs you"));
-  expect(full).not.toMatch(/<button[^>]*>[\s\S]*?New request[\s\S]*?<\/button>/);
-  const empty = ib(EMPTY, COMPOSER);
-  expect(text(empty)).toContain("Nothing to decide yet");
-  expect((empty.match(/data-composer/g) ?? []).length).toBe(1);
-  expect(ib(CLEAR, COMPOSER)).toContain("data-composer");
-  expect(ib(FULL)).not.toContain("data-composer");
+test("AC-10: n opens the sheet only when not typing and no dialog is open", () => {
+  expect(newRequestKey("n", { typing: false, dialogOpen: false, mod: false })).toBe(true);
+  expect(newRequestKey("n", { typing: true, dialogOpen: false, mod: false })).toBe(false);
+  expect(newRequestKey("n", { typing: false, dialogOpen: true, mod: false })).toBe(false);
+  expect(newRequestKey("n", { typing: false, dialogOpen: false, mod: true })).toBe(false);
+  expect(newRequestKey("j", { typing: false, dialogOpen: false, mod: false })).toBe(false);
 });
 
 test("empty factory copy points at New request", () => {
@@ -135,28 +206,10 @@ test("empty factory copy points at New request", () => {
   expect(out).not.toContain("Ask your AI session");
 });
 
-test("AC-10: n focuses the composer only when not typing and no dialog is open", () => {
-  expect(newRequestKey("n", { typing: false, dialogOpen: false, mod: false })).toBe(true);
-  expect(newRequestKey("n", { typing: true, dialogOpen: false, mod: false })).toBe(false);
-  expect(newRequestKey("n", { typing: false, dialogOpen: true, mod: false })).toBe(false);
-  expect(newRequestKey("n", { typing: false, dialogOpen: false, mod: true })).toBe(false);
-  expect(newRequestKey("j", { typing: false, dialogOpen: false, mod: false })).toBe(false);
-});
-
-test("autonomy: option hidden unless offered; checkbox + ceiling; autonomous footer and success copy", () => {
-  expect(view({ text: "x" })).not.toContain("Run autonomously");
-  const off = view({ text: "x", autonomyOption: true });
-  expect(text(off)).toContain("Run autonomously");
-  expect(off).not.toMatch(/autonomy\s+ceiling/i);
-  const on = view({ text: "x", autonomyOption: true, autonomous: true });
-  expect(on).not.toMatch(/autonomy\s+ceiling/i);
-  expect(on).not.toContain("<select");
-  expect(text(on)).toContain("It will run without approvals up to reversible effects");
-  const conf = view({ text: "x", autonomyOption: true, autonomous: true, phase: { kind: "confirm", what: "run request x autonomously: agents will approve", token: "t" } });
-  expect(text(conf)).toContain("Confirm and send");
-  expect(text(conf)).toContain("agents will approve");
+test("autonomy: confirm and success copy", () => {
   const ok = view({ text: "x", phase: { kind: "success", planId: "hello", autonomous: true } });
   expect(text(ok)).toContain("It will run without approvals up to reversible");
+  expect(view({ text: "x", autonomyOption: true, autonomous: true })).not.toContain("<select");
 });
 
 test("draft follows settleSend: success clears it, error keeps it", () => {

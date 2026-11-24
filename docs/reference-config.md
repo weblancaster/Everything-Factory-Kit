@@ -14,7 +14,7 @@
 | `effects.*.autonomous` | boolean | safety | false | Execute without a human yes when policy allows. |
 | `effects.*.enabled` | boolean | safety | false | Allow agents to propose this kind. |
 | `effects.*.self_approve` | string (true\|false\|inherit) | safety | inherit | Whether an agent may approve its own effect of this kind with a written justification. inherit uses approvals.self_approve for the kind's reversibility. |
-| `effects.*.tier` | string | safety |  | Approval tier for this kind. |
+| `effects.*.tier` | string (AUTO\|REVIEWED\|HUMAN) | safety |  | Approval floor for this effect kind. REVIEWED waits for a human yes unless the task carries a human-set auto-approve covering it (autonomous requests); HUMAN always waits; AUTO adds nothing. A plan's own tier can only raise it. |
 | `gates.baseline_red` | string (block\|allow) | safety | block | What to do when gates fail on the base before any change. |
 | `gates.cache` | string (on\|off) | safety | off | Skip gates whose passing result is cached for the same git tree, command, env and fingerprint. Needs gates.fingerprint. |
 | `gates.commands` | object | safety |  | Gate commands by name (test, lint, build…). |

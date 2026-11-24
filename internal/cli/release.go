@@ -101,15 +101,10 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		if t.Status != board.StatusVerifiedPass {
 			return efkerr.New("ILLEGAL_TRANSITION", fmt.Sprintf("task %s is %s; release needs verified_pass", id, t.Status))
 		}
-		// A failed merge (e.g. reconciled as never executed) gets a fresh effect id on retry.
-		effectID := fmt.Sprintf("merge-%s-a%d", id, t.Attempt)
-		for n := 2; b.Effects[effectID] != nil && b.Effects[effectID].Status == board.EffectFailed; n++ {
-			effectID = fmt.Sprintf("merge-%s-a%d-r%d", id, t.Attempt, n)
-		}
-		pol := &policy.Engine{}
-		for _, c := range checks {
-			pol.Add(c)
-		}
+		// A failed merge (e.g. reconciled as never executed), or one denied because its floor now
+		// needs a human yes after an agent self-approved it, gets a fresh effect id on retry.
+		effectID := releaseEffectID(b, "merge", t)
+		pol := policyFor(eff, checks...)
 		factsNow := func(ctx context.Context, nb board.Board) (policy.Facts, error) {
 			return policy.Facts{Board: nb, Now: time.Now()}, nil
 		}
@@ -226,10 +221,7 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 	if err != nil {
 		return nil, err
 	}
-	id := fmt.Sprintf("pr-%s-a%d", t.TaskID, t.Attempt)
-	for n := 2; b.Effects[id] != nil && b.Effects[id].Status == board.EffectFailed; n++ {
-		id = fmt.Sprintf("pr-%s-a%d-r%d", t.TaskID, t.Attempt, n)
-	}
+	id := releaseEffectID(b, "pr", t)
 	if b.Effects[id] == nil {
 		if len(t.DependsOn) > 0 {
 			// A dependent's PR targets the base its worktree was built from, which must still be applied.
@@ -298,6 +290,28 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		return nil, efkerr.New("EFFECT_FAILED", id+": gh.pr_create returned no PR number")
 	}
 	return &PRRef{Repo: repo, Number: o.Number, HeadSHA: t.VerifiedSHA}, nil
+}
+
+// releaseEffectID is the id release uses for task t's effect of the given prefix ("merge" for
+// git.merge_pr, "pr" for gh.pr_create): <prefix>-<task>-a<attempt>, then -r2, -r3… past every
+// effect retryPast skips. The daemon reads the same ids to see what release would act on.
+func releaseEffectID(b board.Board, prefix string, t *board.Task) string {
+	id := fmt.Sprintf("%s-%s-a%d", prefix, t.TaskID, t.Attempt)
+	for n := 2; retryPast(b.Effects[id]); n++ {
+		id = fmt.Sprintf("%s-%s-a%d-r%d", prefix, t.TaskID, t.Attempt, n)
+	}
+	return id
+}
+
+// retryPast: release proposes a fresh effect instead of ef when ef failed (e.g. reconciled as
+// never executed) or was denied because an agent's self-approval cannot satisfy a floor that
+// needs a human yes (effect.HumanApprovalReason); the fresh effect then waits for the human.
+func retryPast(ef *board.Effect) bool {
+	if ef == nil {
+		return false
+	}
+	return ef.Status == board.EffectFailed ||
+		ef.Status == board.EffectDenied && slices.Contains(ef.Reasons, effect.HumanApprovalReason(ef.Kind))
 }
 
 // prBase reads the PR's current base branch under EFK's ambient gh login (read-only gh pr view).

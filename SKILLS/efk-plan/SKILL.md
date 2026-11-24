@@ -75,7 +75,7 @@ state it as an assumption in the Plan context.
 ## 5. Tier
 
 - `AUTO`: no approval-gated effects, and the gates fully check the outputs.
-- `REVIEWED`: the default.
+- `REVIEWED`: use it unless AUTO or HUMAN fits. Always write the `tier:` line: a plan without one is AUTO. Merges also follow the applied `effects.git.merge_pr.tier`, which a plan cannot lower.
 - `HUMAN`: a never-without-me action or an irreversible effect is in scope.
 
 ## 6. Before you submit

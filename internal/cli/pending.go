@@ -60,8 +60,10 @@ func configItem(file *config.Config, n int) pendingItem {
 	return pendingItem{ID: "config", What: fmt.Sprintf("apply %d safety config changes (efk config diff)", n), Token: approve.Token(c), content: c}
 }
 
-// pendingItems lists every item awaiting approval. file may be nil (no/invalid config).
-func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
+// pendingItems lists every item awaiting approval. file may be nil (no/invalid config). An effect
+// is listed while effect.NeedsYesNow holds: its recorded requirement or the applied policy
+// (applied's floors) asks for a yes. reg and blobs resolve its kind and params.
+func pendingItems(b board.Board, file, applied *config.Config, reg *effect.Registry, blobs eventlog.Blobs) []pendingItem {
 	var items []pendingItem
 	if file != nil {
 		if n := len(config.Diff(file, applied)); n > 0 {
@@ -72,12 +74,13 @@ func pendingItems(b board.Board, file, applied *config.Config) []pendingItem {
 		items = append(items, killswitchItem(b))
 	}
 	var effects []pendingItem
+	pol := policyFor(applied)
 	for id, ef := range b.Effects {
 		// A parked task's merge is not approvable until a human unblocks it.
 		if t := b.Tasks[ef.TaskID]; t != nil && t.Status == board.StatusBlockedHuman {
 			continue
 		}
-		if ef.Status == board.EffectProposed && ef.NeedsYes {
+		if effect.NeedsYesNow(*ef, reg, blobs, b, pol) {
 			c := []byte(id + ":" + ef.ParamsSHA256)
 			effects = append(effects, pendingItem{ID: "effect:" + id, What: "execute " + ef.Kind + " " + id, TaskID: ef.TaskID, Token: approve.Token(c), content: c})
 		}
@@ -199,7 +202,7 @@ func Pending(reg *effect.Registry) VerbFunc {
 				return err
 			}
 		}
-		for _, it := range append(withLogLines(pendingItems(b, file, applied), e.dir), selfApprovedItems(b)...) {
+		for _, it := range append(withLogLines(pendingItems(b, file, applied, reg, e.blobs()), e.dir), selfApprovedItems(b)...) {
 			if err := writeJSON(out, it); err != nil {
 				return err
 			}
@@ -237,11 +240,17 @@ func Approve(reg *effect.Registry) VerbFunc {
 			return efkerr.New("USAGE", "--justify is for agents approving their own effect; a human approves with --confirm <token> from `efk pending`")
 		}
 		blobs := e.blobs()
+		// The applied baseline (never the file: an invalid working file must not block a yes)
+		// decides which effects still need one.
+		applied, _, err := config.Applied(ctx, s, blobs)
+		if err != nil {
+			return err
+		}
 		var seq uint64
 		var proof eventlog.Approval
-		err := s.Mutate(ctx, store.Meta{Actor: who}, func(tx *store.Tx) error {
+		err = s.Mutate(ctx, store.Meta{Actor: who}, func(tx *store.Tx) error {
 			var item *pendingItem
-			for _, it := range pendingItems(tx.Board, nil, nil) {
+			for _, it := range pendingItems(tx.Board, nil, applied, reg, blobs) {
 				if it.ID == args[0] {
 					item = &it
 				}
@@ -270,16 +279,29 @@ func Approve(reg *effect.Registry) VerbFunc {
 }
 
 // selfProof checks self-approval against the APPLIED baseline (never the file) and the run's
-// earlier justifications, then builds the proof. Policy is not touched here: Execute re-checks it.
+// earlier justifications, then builds the proof. Policy is not touched here (Execute re-checks
+// it), except the floor: a yes the kind's floor demands is a human yes (recorded on the effect
+// as requires_human, or required by the applied floor now, for effects proposed before it).
 func selfProof(b board.Board, blobs eventlog.Blobs, reg *effect.Registry, who eventlog.Actor, id, justification string) (eventlog.Approval, error) {
 	ef := b.Effects[id]
 	k, ok := reg.Get(ef.Kind)
 	if !ok {
 		return eventlog.Approval{}, efkerr.New("EFFECT_UNKNOWN", "unknown effect kind "+ef.Kind)
 	}
+	humanOnly := efkerr.New("SELF_APPROVE_DISABLED", "a human must approve this effect (effects."+ef.Kind+".tier)")
+	if ef.RequiresHuman {
+		return eventlog.Approval{}, humanOnly
+	}
 	applied, err := config.AppliedAt(b.ConfigSHA256, blobs)
 	if err != nil {
 		return eventlog.Approval{}, err
+	}
+	params, err := blobs.Get(ef.ParamsSHA256)
+	if err != nil {
+		return eventlog.Approval{}, efkerr.New("SELF_APPROVE_DISABLED", "a human must approve "+id+": its params cannot be read: "+err.Error())
+	}
+	if policyFor(applied).Requirement(effect.ProposalFor(*ef, k, b, params)).HumanOnly {
+		return eventlog.Approval{}, humanOnly
 	}
 	used := map[string]bool{}
 	for oid, o := range b.Effects {

@@ -1,0 +1,11 @@
+id: wf-scan-p1
+tier: REVIEWED
+tasks:
+    - id: s1
+      role: wf-scan-s1
+      description: 'pull movers. Starts from: finviz. Produces: movers.csv.'
+context: |
+    Workflow "Daily scan", triggered every weekday 8am ET. Done when: shortlist saved.
+    After this part, you do step 2: pick five. Then add .factory/workflows/scan.part2.plan.yaml.
+    Clarified: What if Finviz is down? → use Yahoo
+title: Daily scan — part 1

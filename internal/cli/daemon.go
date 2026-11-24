@@ -36,9 +36,14 @@ import (
 //	submitted         → `efk verify` (EFK runs the gates, never the worker)
 //	verified_fail     → `efk requeue` while attempts remain (the reducer blocks for a human after)
 //	routine due       → plan_added, plan_approved, task_queued…, schedule_fired (one Mutate each; see routinefire.go)
-//	verified_pass     → `efk release` (push + PR + merge effects; tiers above AUTO wait for `efk approve`)
+//	verified_pass     → `efk release` (push + PR + merge effects). A merge, or the PR it needs, that waits for a
+//	                    yes (tier or applied effects.<kind>.tier floor) is logged once as `waiting` and released
+//	                    on the first tick after `efk approve`; no GitHub call while it waits
 //
-// The daemon approves nothing except firings of a routine a human approved. One daemon per factory (locks/daemon.lock).
+// The daemon never writes a yes on the human's behalf, except firings of a routine a human
+// approved. A merge it executes with no recorded yes is a policy execution (the attempting
+// effect_approved records approved_via "policy" and its basis), and its events carry
+// actor.session "daemon:<pid>". One daemon per factory (locks/daemon.lock).
 //
 // limits.max_workers (operational, read every tick) caps how many queued steps (worker runs) run
 // at once. At 1 a queued step runs inline in the tick, exactly as before. Above 1 each queued
@@ -76,6 +81,10 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			return efkerr.New("DAEMON_RUNNING", "another efk daemon holds "+filepath.Join(e.dir, "locks", "daemon.lock"))
 		}
 		defer func() { _ = l.Release() }()
+		// Events this loop writes (its own and those of the verbs it runs in-process) carry
+		// actor.session daemon:<pid>. Reset after in-flight runs settle (defers run last-in first-out).
+		daemonSession = fmt.Sprintf("daemon:%d", os.Getpid())
+		defer func() { daemonSession = "" }()
 		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
 		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
 		// Heartbeat for `efk daemon status`, best effort. It runs beside the loop so a long synchronous
@@ -125,7 +134,7 @@ type daemon struct {
 	// busy maps a task with a worker run in flight (max_workers > 1) to its worker slot.
 	busy map[string]int
 	// waiting remembers gated tasks whose `waiting` line was logged (separate from skip, so a
-	// dependency's release is never hidden).
+	// dependency's release is never hidden); "approval:<task>" keys a release waiting for a yes.
 	waiting map[string]bool
 	wg      sync.WaitGroup
 	// diskLogged is when each task's last DISK_LOW line was written (one per task per
@@ -137,6 +146,8 @@ type daemon struct {
 	rstore store.Store
 	// worker runs one worker in a task's workspace; nil means the real `efk next` (test seam).
 	worker func(t *board.Task, ws string) (map[string]any, error)
+	// release is the release verb a verified_pass task runs; nil means the real `efk release` (test seam).
+	release VerbFunc
 }
 
 // gitMu serializes git commands the daemon runs on the main repo (worktree add/remove/prune,
@@ -391,8 +402,18 @@ func (d *daemon) tick(ctx context.Context) error {
 			if t.Stage == "PLAN" {
 				continue // the draft plan it produced waits for a human; nothing to release
 			}
+			if d.waitApproval(b, applied, id) != "" {
+				continue // waits for the human's yes: no release, no GitHub call
+			}
 			step = "release"
-			res, err = d.call(Release(d.reg, d.checks...), id)
+			res, err = d.call(d.releaseVerb(), id)
+			if isApprovalRequired(err) {
+				// The release proposed what now waits for a yes: logged once as waiting, never as a
+				// failed release and never skipped, so the first tick after the approval releases it.
+				if nb, berr := d.e.store().Board(ctx); berr == nil && d.waitApproval(nb, applied, id) != "" {
+					continue
+				}
+			}
 		default:
 			continue
 		}
@@ -593,6 +614,52 @@ func porcelain() (string, error) {
 func isChecksPending(err error) bool {
 	var e *efkerr.Error
 	return errors.As(err, &e) && (e.Code == "CHECKS_PENDING" || e.Code == "FETCH_FAILED")
+}
+
+func isApprovalRequired(err error) bool {
+	var e *efkerr.Error
+	return errors.As(err, &e) && e.Code == "APPROVAL_REQUIRED"
+}
+
+// releaseVerb is the verb a verified_pass task runs: `efk release` unless a test swapped it.
+func (d *daemon) releaseVerb() VerbFunc {
+	if d.release != nil {
+		return d.release
+	}
+	return Release(d.reg, d.checks...)
+}
+
+// waitApproval returns the id of the effect release would act on next for task id when that
+// effect waits for a yes (effect.NeedsYesNow under the applied floors), else "". That effect is
+// the task's current merge, or, before the merge is proposed, the current gh.pr_create (release
+// opens the PR first). Both are found by the ids release assigns: gh.pr_create effects carry no
+// task id, and an older attempt's leftover effect is never executed. The first find per task per
+// daemon process logs `waiting` with waiting_on effect:<id>. Board and blob reads only: no GitHub
+// call. An unreadable params blob fails closed (waits).
+func (d *daemon) waitApproval(b board.Board, applied *config.Config, id string) string {
+	t := b.Tasks[id]
+	if t == nil {
+		return ""
+	}
+	eid := releaseEffectID(b, "merge", t)
+	if b.Effects[eid] == nil {
+		eid = releaseEffectID(b, "pr", t)
+	}
+	ef := b.Effects[eid]
+	if ef == nil || !effect.NeedsYesNow(*ef, d.reg, d.e.blobs(), b, policyFor(applied)) {
+		return ""
+	}
+	d.mu.Lock()
+	if d.waiting == nil {
+		d.waiting = map[string]bool{}
+	}
+	first := !d.waiting["approval:"+id]
+	d.waiting["approval:"+id] = true
+	d.mu.Unlock()
+	if first {
+		d.log("waiting", id, nil, map[string]any{"waiting_on": []string{"effect:" + eid}})
+	}
+	return eid
 }
 
 // dependentBase is the base branch t builds on (see dependencyBase). A task that can never be

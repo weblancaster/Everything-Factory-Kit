@@ -154,6 +154,9 @@ type Effect struct {
 	Reasons      []string `json:"reasons,omitempty"`
 	// Base is the branch a merge effect targets (from effect_proposed).
 	Base string `json:"base,omitempty"`
+	// RequiresHuman (from effect_proposed): the kind's floor demanded the yes, so only a human
+	// approval clears it; the reducer refuses a self-approval.
+	RequiresHuman bool `json:"requires_human,omitempty"`
 	// Set by the yes: "tty" | "chat" (human) or "self" (agent, with its justification).
 	ApprovedVia         string `json:"approved_via,omitempty"`
 	ApprovedBy          string `json:"approved_by,omitempty"`

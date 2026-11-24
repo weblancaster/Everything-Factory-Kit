@@ -114,9 +114,14 @@ func (s *State) PutWorkflow(w Workflow) error {
 			return nil
 		}
 	}
+	if len(s.Workflows) >= maxWorkflows {
+		return efkerr.New("WORKFLOW_INVALID", "too many workflows (max 10)")
+	}
 	s.Workflows = append(s.Workflows, w)
 	return nil
 }
+
+const maxWorkflows = 10
 
 // resetWorkflow forgets everything asked about workflow id (gaps, follow-ups, probe pass).
 func (s *State) resetWorkflow(id string) {

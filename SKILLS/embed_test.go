@@ -48,11 +48,11 @@ func TestDocsAskHumanAboutRecommendations(t *testing.T) {
 		text string
 		want []string
 	}{
-		"efk/SKILL.md":               {string(sk), []string{"efk kit decline <id>", "undecided", "KIT_UNDECIDED", "one at a time", "never decide for them"}},
+		"efk/SKILL.md":               {string(sk), []string{"efk plan add .factory/workflows", "efk kit decline <id>", "undecided", "KIT_UNDECIDED", "one at a time", "never decide for them"}},
 		"efk/references/operator.md": {string(op), []string{"efk kit decline <id>", "undecided", "KIT_UNDECIDED", "DISCOVER_REQUIRED"}},
 		"efk/references/errors.md":   {string(errs), []string{"| `KIT_UNDECIDED`", "| `DISCOVER_REQUIRED`"}},
 		"START-HERE.md":              {read("../START-HERE.md"), []string{"efk discover", "efk kit decline <id>", "KIT_UNDECIDED"}},
-		"docs/reference.md": {read("../docs/reference.md"), []string{"decline <id>", "| `DISCOVER_REQUIRED`", "| `KIT_UNDECIDED`",
+		"docs/reference.md": {read("../docs/reference.md"), []string{".factory/workflows/", "part<k>", "decline <id>", "| `DISCOVER_REQUIRED`", "| `KIT_UNDECIDED`",
 			"| `KIT_NOT_SUGGESTED`", "| `KIT_INSTALLED`", "discover.json", "kit_declined"}},
 	} {
 		for _, w := range c.want {
@@ -121,7 +121,7 @@ func TestReferenceDocsRoutines(t *testing.T) {
 	}
 	for _, c := range []string{"routine add <file", "routine edit <id>", "routine approve <id>", "routine pause <id>", "routine resume <id>",
 		"routine list --json", "routine show <id> --json", "routine preview --schedule", "| `ROUTINE_INVALID`", "| `ROUTINE_EXISTS`", "| `ROUTINE_NOT_FOUND`",
-		"The daemon approves nothing except firings of a routine a human approved."} {
+		"The daemon never writes a yes on the human's behalf, except firings of a routine a human approved."} {
 		if !strings.Contains(string(b), c) {
 			t.Errorf("docs/reference.md lacks %q", c)
 		}

@@ -34,7 +34,7 @@
         "additionalProperties": false,
         "properties": {
           "enabled": {"type": "boolean", "default": false, "description": "Allow agents to propose this kind.", "x-efk-class": "safety"},
-          "tier": {"type": "string", "description": "Approval tier for this kind.", "x-efk-class": "safety"},
+          "tier": {"type": "string", "enum": ["AUTO", "REVIEWED", "HUMAN"], "description": "Approval floor for this effect kind. REVIEWED waits for a human yes unless the task carries a human-set auto-approve covering it (autonomous requests); HUMAN always waits; AUTO adds nothing. A plan's own tier can only raise it.", "x-efk-class": "safety"},
           "autonomous": {"type": "boolean", "default": false, "description": "Execute without a human yes when policy allows.", "x-efk-class": "safety"},
           "self_approve": {"type": "string", "enum": ["true", "false", "inherit"], "default": "inherit", "description": "Whether an agent may approve its own effect of this kind with a written justification. inherit uses approvals.self_approve for the kind's reversibility.", "x-efk-class": "safety"}
         }

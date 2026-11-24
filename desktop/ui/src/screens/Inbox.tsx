@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CheckCircle2, X, CircleAlert, FileText, Power, Rocket, Server, Settings2, Sparkles, Zap } from "lucide-react";
+import { CheckCircle2, X, CircleAlert, FileText, Plus, Power, Rocket, Server, Settings2, Sparkles, Zap } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { IconButton } from "@/components/ds/IconButton";
@@ -50,8 +50,10 @@ export type InboxViewProps = {
   onTurnOffKillswitch?: () => void;
   onDaemon?: () => void;
   onRetry?: () => void;
-  /** Inline New request composer, rendered under the header; nothing without it. */
-  composer?: ReactNode;
+  /** Opens the New request sheet; no button without it. */
+  onNewRequest?: () => void;
+  /** A saved draft exists: the button reads "Resume draft" with a dot. */
+  hasDraft?: boolean;
   /** The all-clear banner was closed; the slot renders nothing. */
   allClearDismissed?: boolean;
   /** Shows the banner's close control; without it the banner is unchanged. */
@@ -161,11 +163,22 @@ function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAct
   );
 }
 
-/** Empty Inbox: nothing to decide yet; the composer above is the next step. */
-function NothingToDecide() {
+function NewRequestButton({ onClick, hasDraft, size = "md" }: { onClick: () => void; hasDraft?: boolean; size?: "sm" | "md" }) {
+  return (
+    <Button variant="primary" size={size} onClick={onClick}>
+      <Plus aria-hidden="true" className="stroke-icon" />
+      {hasDraft ? "Resume draft" : "New request"}
+      {hasDraft && <span data-draft-dot="" aria-hidden="true" className="size-2 rounded-pill bg-card" />}
+    </Button>
+  );
+}
+
+/** Empty Inbox: nothing to decide yet, start with a request. */
+function NothingToDecide({ onNewRequest, hasDraft }: { onNewRequest: () => void; hasDraft?: boolean }) {
   return (
     <Panel title="Needs you">
-      <EmptyState title="Nothing to decide yet" description="Send a request above; the planner drafts a plan and it lands here for your approval." />
+      <EmptyState title="Nothing to decide yet" description="Send a request; the planner drafts a plan and it lands here for your approval."
+        action={<NewRequestButton size="sm" hasDraft={hasDraft} onClick={onNewRequest} />} />
     </Panel>
   );
 }
@@ -187,21 +200,19 @@ function AllClear({ onDismiss }: { onDismiss?: () => void }) {
 export function InboxView(p: InboxViewProps) {
   const { data, error, loading, now } = p;
   const header = (
-    <>
     <header className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 flex-col gap-0.5">
         <h1 id="inbox-heading" tabIndex={-1} className="m-0 outline-none text-title font-semibold leading-tight tracking-tight text-ink">Inbox</h1>
         <p className="m-0 truncate text-label text-ink-2">{data ? `${p.factoryName} · updated ${ago(data.generated_at, now.toISOString())}` : p.factoryName}</p>
       </div>
+      {p.onNewRequest && <NewRequestButton hasDraft={p.hasDraft} onClick={p.onNewRequest} />}
     </header>
-    </>
   );
   if (!data) {
     return (
       <>
         {header}
         <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
-        {p.composer}
         {error ? (
           <Panel title="Inbox">
             <EmptyState tone="error" title={`Couldn't read the factory. ${error.code}`} description={error.remediation ?? error.message}
@@ -221,10 +232,9 @@ export function InboxView(p: InboxViewProps) {
     <>
       {header}
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
-      {p.composer}
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {first && <GetStartedPane controls={p.controls} onDaemon={p.onDaemon} />}
-      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} rowError={p.rowError} /> : first ? (p.composer ? <NothingToDecide /> : null) : p.allClearDismissed ? null : <AllClear onDismiss={p.onDismissAllClear} />}
+      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} rowError={p.rowError} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} hasDraft={p.hasDraft} /> : null) : p.allClearDismissed ? null : <AllClear onDismiss={p.onDismissAllClear} />}
       {!first && <InFlightPane data={data} onOpenPlan={p.onOpenPlan} />}
       <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} onOpenPlan={p.onOpenPlan} />
     </>

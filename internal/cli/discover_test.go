@@ -166,6 +166,40 @@ func TestDiscoverReadsSkillsFromArchive(t *testing.T) {
 	}
 }
 
+// Only candidates whose name or id has a toolchain or pack term are audited: design-md matches
+// none, so discover says so in one line, counts it and downloads no archive.
+func TestDiscoverSkillsLine(t *testing.T) {
+	repo, _ := discSetup(t, &cliSrc{pages: map[string]string{
+		"https://www.skills.sh/official":                 `<a href="/google-labs-code">g</a>`,
+		"https://www.skills.sh/api/search?q=go":          `{"skills":[{"id":"google-labs-code/stitch-skills/design-md","source":"google-labs-code/stitch-skills","skillId":"design-md","name":"design-md","installs":50}]}`,
+		"https://www.skills.sh/api/search?q=golang":      `{"skills":[]}`,
+		"https://www.skills.sh/api/search?q=code+review": `{"skills":[]}`,
+	}})
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	old := discoverArchive
+	discoverArchive = func(_ context.Context, u string) (io.ReadCloser, error) {
+		asked = append(asked, u)
+		return nil, errors.New("HTTP 404")
+	}
+	t.Cleanup(func() { discoverArchive = old })
+
+	const want = "skills: none suggested; not relevant to this repo (go, golang): 1; not found in their repo or not fetched: 0; failed the audit: 0"
+	c, out, e := run(t, nil, "discover")
+	if c != 0 || !strings.Contains(out, want+"\n") {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	c, out, e = run(t, nil, "discover", "--json")
+	if c != 0 || !strings.Contains(out, `"skills_irrelevant":1`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if len(asked) != 0 {
+		t.Fatalf("archive requests: %v", asked)
+	}
+}
+
 func TestInterviewDoneNextDiscover(t *testing.T) {
 	t.Chdir(t.TempDir())
 	Register("interview", Interview)
