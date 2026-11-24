@@ -68,6 +68,15 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 		t.Fatalf("roles: %v\n%s", err, raw)
 	}
 	_ = os.WriteFile("wfi.yaml", []byte("packs: [sdlc]\ngoals: [x]\nworkflows: [{id: a, name: Ship a PR, trigger: on request, done_when: merged, steps: [{do: build}]}]\n"), 0o644)
+	// --from-intent compiles only after the human decided each efk discover recommendation.
+	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
+		t.Fatal(c, e)
+	}
+	wfi, _ := os.ReadFile("wfi.yaml")
+	_ = os.MkdirAll("wf", 0o755)
+	_ = os.WriteFile("wf/intent.yaml", wfi, 0o644)
+	offlineDiscover(t)
+	declineAll(t, "wf")
 	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c != 0 {
 		t.Fatal(e)
 	}

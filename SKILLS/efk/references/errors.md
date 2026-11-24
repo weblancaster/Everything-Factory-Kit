@@ -5,6 +5,8 @@ Errors are JSON on stderr: `{"error_code","message","remediation"}`.
 | Code | What to do |
 |---|---|
 | `NOT_INITIALIZED` | Nothing to remove: no factory dir here. Pass --dir if it lives elsewhere. |
+| `DISCOVER_REQUIRED` | Run `efk discover` (it reads .factory/intent.yaml) and ask the human to accept or decline each recommendation, then rerun `efk init --from-intent .factory/intent.yaml`. |
+| `KIT_UNDECIDED` | The human has not decided these yet. Ask them about each one, one at a time (`efk discover` shows its ask): on a yes run its install command, on a no `efk kit decline <id>`. Never decide for them; then rerun `efk init`. |
 | `FACTORY_EXISTS` | This repo already has a factory; edit .factory/efk.yaml and run `efk apply` (or remove .factory/ to start over). |
 | `CONFIG_NOT_APPLIED` | Run `efk apply` to review and apply .factory/efk.yaml first. |
 | `APPROVAL_STALE` | The item changed since it was shown. Re-run `efk pending`, show the human the new item, and ask again. |

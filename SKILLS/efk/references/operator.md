@@ -27,7 +27,9 @@ efk interview answer <id> "<the human's words>"   # prints the next one; repeat 
 efk interview done               # writes .factory/intent.yaml
 ```
 
-Next, recommend tools: `efk discover` (add `--json` to parse). It reads `.factory/intent.yaml` and lists official skills (skills.sh), official MCP servers (mcpservers.org's list) and embedded catalogue items, each with source and why. A source that could not be reached is named under `skipped`; catalogue items always appear. Ask the human accept/skip for each, one at a time, and run each accepted item's `install` command. `skill:` items are audited and vendored into `.factory/kit/skills/` and shown to PRODUCE workers. For `mcp:` items show the server url, ask the human for the command, and run `efk kit add mcp:<slug> --command <bin> [--arg a]...`; the server is recorded for this factory but not yet given to workers. On `SKILL_AUDIT_WARNINGS`, show the human every warning and every script path with its sha256, ask accept or skip, and rerun with `--accept-warnings` only on an explicit yes. Remove with `efk kit remove <id>`. `discover` installs nothing; `kit add` is human-only and never touches harness config.
+Next, recommend tools and ask the human about each one: `efk discover --json`. It reads `.factory/intent.yaml` and lists official skills (skills.sh), official MCP servers (mcpservers.org's list) and embedded catalogue items. A source that could not be reached is named under `skipped`; catalogue items always appear. Each recommendation carries `decision` (`undecided`, `accepted` or `declined`), `ask` (the question for the human: what it is, why, its source), `install` (the command for a yes) and `decline` (the command for a no, `efk kit decline <id>`); top-level `undecided` lists what still waits and `next` says what to do. The human has not seen these yet: show each `ask` one at a time and wait; run `install` on an explicit yes and `efk kit decline <id>` on a no or a maybe; never decide for them. If your harness has a question tool, ask one question per recommendation with accept and decline as its choices. Rerun `efk discover` until `undecided` is empty (an accepted catalogue item frees a slot, so a new one can appear). `efk init --from-intent` refuses with `DISCOVER_REQUIRED` until discover has run on that exact intent (rerun it after editing intent.yaml) and with `KIT_UNDECIDED` while any recommendation is undecided; `efk init --pack sdlc` skips both. The list is kept in `.factory/discover.json`.
+
+`skill:` items are audited and vendored into `.factory/kit/skills/` and shown to PRODUCE workers. For `mcp:` items show the server url, ask the human for the command, and run `efk kit add mcp:<slug> --command <bin> [--arg a]...`; the server is recorded for this factory but not yet given to workers. On `SKILL_AUDIT_WARNINGS`, show the human every warning and every script path with its sha256, ask again, and rerun with `--accept-warnings` only on an explicit yes (else decline). If an `install` fails for good (`SKILL_AUDIT_FAILED`, `KIT_NOT_OFFICIAL`), tell the human why and record it with `efk kit decline <id>`. Remove with `efk kit remove <id>` (that counts as a decline). `discover` installs nothing; `kit add` and `kit decline` are refused to workers and never touch harness config.
 
 Lost your place: `efk interview next --json`. You may add follow-up questions (never answers or config): `efk interview clarify --prompt`, run that prompt yourself, then `efk interview clarify reply.json`.
 
@@ -38,6 +40,8 @@ In the human's repo (a git checkout with a GitHub `origin`):
 ```sh
 efk init --from-intent .factory/intent.yaml   # or: efk init --pack sdlc; refuses if .factory/efk.yaml exists
 ```
+
+`--from-intent` also refuses until the human has decided every `efk discover` recommendation for that intent (`DISCOVER_REQUIRED`, `KIT_UNDECIDED`; see above).
 
 Open `.factory/efk.yaml` with the human and set:
 - `roles.engineer.harness` and `roles.engineer.model`

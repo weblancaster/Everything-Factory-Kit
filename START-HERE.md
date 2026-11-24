@@ -30,6 +30,18 @@ efk interview done               # writes .factory/intent.yaml
 You may add follow-up questions (never answers or config): `efk interview clarify --prompt`,
 run that prompt yourself, then `efk interview clarify reply.json`.
 
+## 2a) Ask the human about recommended tools and skills
+
+```sh
+efk discover --json              # after efk interview done: recommended skills, MCP servers and kit items
+```
+
+The human has not seen these yet, and each one is their call. Show every recommendation's `ask`
+(what it is, why, its source), one at a time, and wait for the answer: on an explicit yes run its
+`install` command; on a no or a maybe run `efk kit decline <id>`. Never decide for them. Rerun
+`efk discover` until its `undecided` list is empty; `efk init --from-intent` refuses with
+`KIT_UNDECIDED` until then.
+
 ## 2b) Set up the repo
 
 To improve a role: write `{"role":"engineer","prompt":"..."}` to a file, then `efk improve propose <file>` and `efk improve run`.

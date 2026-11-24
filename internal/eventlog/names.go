@@ -9,7 +9,7 @@ var Names = []string{
 	"verified_pass", "verified_fail", "requeued", "blocked", "blocked_human", "unblocked",
 	"claim_expired", "result_invalid", "tamper_detected", "run_usage", "task_auto_approve_set",
 	"effect_proposed", "effect_denied", "effect_approved", "effect_executed", "effect_failed",
-	"kit_suggested", "kit_installed", "kit_removed",
+	"kit_suggested", "kit_installed", "kit_removed", "kit_declined",
 	"candidate_proposed", "eval_recorded", "candidate_promoted", "candidate_rejected", "candidate_reverted",
 	"lesson_recorded",
 	"schedule_fired", "routine_added", "routine_edited", "routine_approved", "routine_paused", "routine_resumed",

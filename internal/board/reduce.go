@@ -93,7 +93,7 @@ func apply(b *Board, e eventlog.Event) error {
 			return err
 		}
 		return applyPlan(b, e, d)
-	case "kit_suggested", "kit_installed", "kit_removed":
+	case "kit_suggested", "kit_installed", "kit_removed", "kit_declined":
 		var d eventlog.KitData
 		if err := decode(e, &d); err != nil {
 			return err
