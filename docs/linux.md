@@ -102,3 +102,7 @@ login profile applied on top of the app's own PATH.
 - After the app updates, rerun the PATH check above and `efk diagnostics`.
 - Sync log: `~/.local/share/io.everythingfactory.efk/logs/efk-sync.log`. Factory registry:
   `~/.config/efk/factories.json` (`efk factories --json`).
+
+## GitHub Actions runner
+
+This repo's CI falls back to a self-hosted runner installed as the systemd user service `efk-actions-runner.service`. Setup, labels and removal: [ci.md](ci.md).
