@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { onAskSent, postAskFlags } from "@/postAsk";
 import { UpdateEfkButton } from "@/efkUpdate";
+import { clearDraft, draftStore, readDraft, writeDraft } from "@/draft";
 import type { ActionsCtx } from "./NeedsYouActions";
 
 export type NewRequestPhase =
@@ -166,9 +167,12 @@ export const afterTyping = (phase: NewRequestPhase): NewRequestPhase => (phase.k
 /** Stateful inline composer: reads PLAN roles from `config show`, sends `ask --file -` once (double submit is ignored). */
 export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: ShellControls["daemon"] }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState("");
-  const [planId, setPlanId] = useState("");
-  const [touched, setTouched] = useState(false);
+  // Restore this factory's draft (the composer is keyed by factory, so a switch remounts it).
+  const [initial] = useState(() => readDraft(ctx.factory, draftStore()));
+  const [text, setText] = useState(initial.text);
+  const [planId, setPlanId] = useState(initial.planId);
+  // A restored non-empty draft validates immediately (a whitespace-only one shows its error).
+  const [touched, setTouched] = useState(initial.text !== "");
   const [phase, setPhase] = useState<NewRequestPhase>({ kind: "editing" });
   const inFlight = useRef(false);
   const cfg = useQuery({ queryKey: ["config-roles", ctx.factory], queryFn: () => runAction(ctx.call, ctx.factory, ["config", "show"]) as Promise<{ roles?: Record<string, { stage?: string }> }>, retry: 0 });
@@ -176,7 +180,9 @@ export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: S
   // Probe once on open: hide "Run autonomously" when the applied config already self-approves everything.
   const probe = useQuery({ queryKey: ["autonomy-probe", ctx.factory], queryFn: () => runAction(ctx.call, ctx.factory, AUTONOMY_PROBE_ARGV) as Promise<AutonomyProbe>, retry: 0 });
   const autonomyOption = probe.isError ? false : autonomyVisible(probe.data);
-  const [autonomous, setAutonomous] = useState(false);
+  const [autonomous, setAutonomous] = useState(initial.autonomous);
+  // Persist every change; a successful send empties the fields, which removes the key.
+  useEffect(() => { writeDraft(ctx.factory, { text, planId, autonomous }, draftStore()); }, [ctx.factory, text, planId, autonomous]);
   const queryClient = useQueryClient();
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
@@ -218,6 +224,7 @@ export function NewRequestComposer({ ctx, daemon }: { ctx: ActionsCtx; daemon: S
     setTouched(false);
     setPhase(n.phase);
     if (r.ok) {
+      clearDraft(ctx.factory, draftStore());
       onAskSent(postAskFlags, queryClient, ctx.factory);
       try { await ctx.onDone(); } catch { /* the next poll refetches */ }
     }

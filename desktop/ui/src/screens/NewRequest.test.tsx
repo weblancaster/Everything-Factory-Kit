@@ -5,6 +5,7 @@ import { NewRequestView, afterTyping, settleSend, type NewRequestViewProps } fro
 import { InboxView, GetStartedPane } from "./Inbox";
 import { CLEAR, EMPTY, FULL } from "./overview.fixtures";
 import { newRequestKey } from "@/inbox";
+import { readDraft, writeDraft } from "@/draft";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const view = (p: Partial<NewRequestViewProps>) => html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" {...p} />);
@@ -156,4 +157,19 @@ test("autonomy: option hidden unless offered; checkbox + ceiling; autonomous foo
   expect(text(conf)).toContain("agents will approve");
   const ok = view({ text: "x", phase: { kind: "success", planId: "hello", autonomous: true } });
   expect(text(ok)).toContain("It will run without approvals up to reversible");
+});
+
+test("draft follows settleSend: success clears it, error keeps it", () => {
+  const m = new Map<string, string>();
+  const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+  const f = { text: "keep me", planId: "p1", autonomous: true, phase: { kind: "sending" } as const };
+  writeDraft("f1", f, store);
+  const bad = settleSend(f, { ok: false, error: { code: "PLAN_EXISTS", message: "m" } });
+  expect(bad).toMatchObject({ text: "keep me", planId: "p1", autonomous: true });
+  writeDraft("f1", bad, store);
+  expect(readDraft("f1", store)).toEqual({ text: "keep me", planId: "p1", autonomous: true });
+  const ok = settleSend(f, { ok: true, planId: "p1" });
+  expect(ok).toMatchObject({ text: "", planId: "", autonomous: false });
+  writeDraft("f1", ok, store);
+  expect(m.size).toBe(0);
 });
