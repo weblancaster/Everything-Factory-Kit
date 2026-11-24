@@ -39,6 +39,9 @@ type EffectData struct {
 	Attempting   bool            `json:"attempting,omitempty"`
 	// Base (effect_proposed of a merge) is the branch the PR targets: where the task will merge.
 	Base string `json:"base,omitempty"`
+	// RequiresHuman (effect_proposed) is set when the kind's applied floor (effects.<kind>.tier)
+	// demands the yes: only a human approval satisfies it, never an agent's self-approval.
+	RequiresHuman bool `json:"requires_human,omitempty"`
 	Approval
 }
 

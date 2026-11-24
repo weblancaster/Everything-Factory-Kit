@@ -280,7 +280,7 @@ func TestReviewStuckItemsStatuses(t *testing.T) {
 			t.Errorf("%s: %d items", st, got)
 		}
 		n := 0
-		for _, it := range pendingItems(b, nil, cfg) {
+		for _, it := range pendingItems(b, nil, cfg, nil, eventlog.Blobs{}) {
 			if strings.Contains(it.ID, "g1") {
 				n++
 			}

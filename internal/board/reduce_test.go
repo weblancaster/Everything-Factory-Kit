@@ -332,6 +332,36 @@ func TestAgentSelfApproval(t *testing.T) {
 	}
 }
 
+// D10: a yes the kind's floor demanded (requires_human, recorded at proposal) is a human yes:
+// the reducer refuses an agent's self-approval of it, even one an older approve path wrote.
+func TestRequiresHumanRefusesSelfApproval(t *testing.T) {
+	b := New()
+	if err := Apply(&b, ev(1, "effect_proposed", eventlog.EffectData{EffectID: "e1", Kind: "k", NeedsYes: true, RequiresHuman: true})); err != nil {
+		t.Fatal(err)
+	}
+	if !b.Effects["e1"].RequiresHuman {
+		t.Fatalf("%+v", b.Effects["e1"])
+	}
+	self := ev(2, "effect_approved", eventlog.EffectData{EffectID: "e1", Approval: eventlog.Approval{ApprovedVia: "self",
+		Actor: "agent:r1:m", Justification: "why", JustificationSHA256: "h"}})
+	self.Actor = eventlog.Actor{Kind: "agent", ID: "r1"}
+	if err := Apply(&b, self); err == nil || !strings.Contains(err.Error(), "effect e1: human approval required") {
+		t.Fatalf("self approval of a requires_human effect: %v", err)
+	}
+	if b.Effects["e1"].Status != EffectProposed {
+		t.Fatalf("%+v", b.Effects["e1"])
+	}
+	if err := Apply(&b, ev(3, "effect_approved", eventlog.EffectData{EffectID: "e1", Approval: eventlog.Approval{ApprovedVia: "chat"}})); err != nil {
+		t.Fatalf("human yes: %v", err)
+	}
+	// Without the flag a self-approval folds as before (plan-tier self-approval is unchanged).
+	b = boardWithEffect(EffectProposed, true)
+	self.Seq = 5
+	if err := Apply(&b, self); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestClaimedRecordsWorkerTokenSHA(t *testing.T) {
 	b := boardWithTask(StatusQueued, 0)
 	d := eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t1", RunID: "r1"}, WorkerTokenSHA256: "abc"}

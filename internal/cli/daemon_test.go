@@ -19,6 +19,13 @@ const workerScript = `sh -c 'echo done > out.txt && git add out.txt && git -c us
 
 func daemonSetup(t *testing.T, tier string) (*effect.Registry, string) {
 	t.Helper()
+	return daemonSetupFloor(t, tier, "")
+}
+
+// daemonSetupFloor is daemonSetup with an applied git.merge_pr.tier floor of mergeTier ("" writes
+// the config daemonSetup always wrote: no tier) and plan p.md at planTier.
+func daemonSetupFloor(t *testing.T, planTier, mergeTier string) (*effect.Registry, string) {
+	t.Helper()
 	t.Chdir(t.TempDir())
 	remote := t.TempDir()
 	gitT(t, "init", "-q", "--bare", remote)
@@ -33,8 +40,12 @@ func daemonSetup(t *testing.T, tier string) (*effect.Registry, string) {
 		Register(v, f)
 	}
 	_ = os.MkdirAll(".factory", 0o755)
+	merge := "{enabled: true}"
+	if mergeTier != "" {
+		merge = "{enabled: true, tier: " + mergeTier + "}"
+	}
 	cfg := "roles:\n  engineer: {stage: PRODUCE, command: \"" + strings.ReplaceAll(workerScript, `"`, `\"`) + "\", env_allow: [PATH, HOME]}\n" +
-		"effects:\n  gh.pr_create: {enabled: true}\n  git.merge_pr: {enabled: true}\n" +
+		"effects:\n  gh.pr_create: {enabled: true}\n  git.merge_pr: " + merge + "\n" +
 		"gates:\n  commands:\n    test: \"test -f out.txt\"\nsdlc:\n  repos: [o/r]\n  base_branches: [main]\n"
 	if err := os.WriteFile(".factory/efk.yaml", []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
@@ -43,7 +54,7 @@ func daemonSetup(t *testing.T, tier string) (*effect.Registry, string) {
 	if c, _, e := run(t, nil, "apply", "--confirm", token(t, "config")); c != 0 {
 		t.Fatal(e)
 	}
-	_ = os.WriteFile("p.md", []byte("tier: "+tier+"\n## a: Write out.txt\n"), 0o644)
+	_ = os.WriteFile("p.md", []byte("tier: "+planTier+"\n## a: Write out.txt\n"), 0o644)
 	if c, _, e := run(t, nil, "plan", "add", "p.md"); c != 0 {
 		t.Fatal(e)
 	}

@@ -50,14 +50,15 @@ func Propose(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 		if taskID != "" && tx.Board.Tasks[taskID] == nil && k.Reversibility != Reversible {
 			return efkerr.New("EFFECT_INVALID", p.EffectID+": unknown task "+taskID)
 		}
-		bp := proposalFor(board.Effect{EffectID: p.EffectID, Kind: p.Kind, TaskID: taskID, Base: p.Base}, k, tx.Board, p.Params)
+		bp := ProposalFor(board.Effect{EffectID: p.EffectID, Kind: p.Kind, TaskID: taskID, Base: p.Base}, k, tx.Board, p.Params)
 		f, err := facts(ctx, tx.Board)
 		if err != nil {
 			return err
 		}
 		v = pol.Evaluate(bp, f)
 		if _, err := tx.Emit("effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: taskID},
-			EffectID: p.EffectID, Kind: p.Kind, ParamsSHA256: sha, NeedsYes: v.NeedsYes, Base: p.Base}); err != nil {
+			EffectID: p.EffectID, Kind: p.Kind, ParamsSHA256: sha, NeedsYes: v.NeedsYes, Base: p.Base,
+			RequiresHuman: v.HumanOnly}); err != nil {
 			return err
 		}
 		if !v.Allow {
@@ -68,7 +69,9 @@ func Propose(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 	return v, err
 }
 
-func proposalFor(ef board.Effect, k Kind, b board.Board, params json.RawMessage) policy.Proposal {
+// ProposalFor is the policy proposal of an effect, built from the board (the task record, its
+// tier and its plan's autonomy), never from what the proposer claimed.
+func ProposalFor(ef board.Effect, k Kind, b board.Board, params json.RawMessage) policy.Proposal {
 	p := policy.Proposal{EffectID: ef.EffectID, Kind: ef.Kind, Rev: k.Reversibility, Params: params, Base: ef.Base}
 	if t := b.Tasks[ef.TaskID]; t != nil {
 		p.Task, p.Tier = *t, t.Tier
@@ -77,6 +80,35 @@ func proposalFor(ef board.Effect, k Kind, b board.Board, params json.RawMessage)
 		}
 	}
 	return p
+}
+
+// HumanApprovalReason is the effect_denied reason Execute records for a self-approved effect
+// whose kind's floor now demands a human yes. Release proposes a fresh effect after it.
+func HumanApprovalReason(kind string) string {
+	return "human approval required (effects." + kind + ".tier)"
+}
+
+// NeedsYesNow reports whether ef is waiting for a yes: it is proposed and its recorded
+// requirement (needs_yes at proposal) or the current policy asks for one. A recorded requirement
+// clears only through an approval, which moves the effect out of proposed, so every other status
+// is false. A proposed effect of an unknown kind, or whose params blob cannot be read from blobs,
+// needs a yes (fail closed). pending, approve, overview and the daemon all decide with this.
+func NeedsYesNow(ef board.Effect, reg *Registry, blobs eventlog.Blobs, b board.Board, pol *policy.Engine) bool {
+	if ef.Status != board.EffectProposed {
+		return false
+	}
+	if ef.NeedsYes || ef.RequiresHuman || reg == nil {
+		return true
+	}
+	k, ok := reg.Get(ef.Kind)
+	if !ok {
+		return true
+	}
+	params, err := blobs.Get(ef.ParamsSHA256)
+	if err != nil {
+		return true
+	}
+	return pol.Requirement(ProposalFor(ef, k, b, params)).Yes
 }
 
 var errDone = errors.New("already terminal")
@@ -108,7 +140,9 @@ func tryEffectLock(reg *Registry, effectID string) (*lock.Lock, error) {
 // Execute: effect must be approved, or proposed with NeedsYes=false (recomputed from the board
 // now, not trusted from propose time). Re-checks policy with fresh facts, runs the executor
 // OUTSIDE the board lock (holding a per-effect lock), then records effect_executed /
-// effect_failed. Idempotent on effectID and safe to retry with the same op id.
+// effect_failed. Idempotent on effectID and safe to retry with the same op id. A self-approved
+// effect whose kind's floor now demands a human yes is denied (HumanApprovalReason) and reported
+// as APPROVAL_REQUIRED.
 func Execute(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engine, facts FactsFn, m store.Meta, effectID string) error {
 	el, err := tryEffectLock(reg, effectID)
 	if errors.Is(err, lock.ErrLocked) {
@@ -145,10 +179,17 @@ func Execute(ctx context.Context, s store.Store, reg *Registry, pol *policy.Engi
 		if err != nil {
 			return err
 		}
-		v := pol.Evaluate(proposalFor(*ef, k, tx.Board, params), f)
+		v := pol.Evaluate(ProposalFor(*ef, k, tx.Board, params), f)
 		if !v.Allow {
 			denyErr = efkerr.New("POLICY_DENIED", effectID+": "+strings.Join(v.Reasons, "; "))
 			_, err = tx.Emit("effect_denied", eventlog.EffectData{EffectID: effectID, Reasons: v.Reasons})
+			return err
+		}
+		if ef.Status == board.EffectApproved && ef.ApprovedVia == "self" && v.HumanOnly {
+			// A self-approval never satisfies a floor that only a human yes clears.
+			reason := HumanApprovalReason(ef.Kind)
+			denyErr = efkerr.New("APPROVAL_REQUIRED", effectID+": "+reason)
+			_, err = tx.Emit("effect_denied", eventlog.EffectData{EffectID: effectID, Reasons: []string{reason}})
 			return err
 		}
 		if ef.Status == board.EffectProposed && v.NeedsYes {
