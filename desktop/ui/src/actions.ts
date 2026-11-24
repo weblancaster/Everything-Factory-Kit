@@ -350,73 +350,8 @@ export function createApproval(call: Call, factory: string, it: ItemRef, onSucce
   return { binding, runner, load, approve };
 }
 
-// ---- per-task auto-approve (`efk task auto-approve`; Rust allowlists it and adds --via app) ----
+// ---- per-task auto-approve: shown read-only in task detail; set only via the CLI (`efk task auto-approve`) or an autonomous request ----
 
 export const CEILINGS = ["reversible", "irreversible", "financial"] as const;
 export type Ceiling = (typeof CEILINGS)[number];
 export type TaskAutoApprove = { enabled: boolean; ceiling?: string; set_by?: string; set_at?: string; closed?: boolean };
-/** Preview (no --confirm) result. `token` is null when the task is closed. */
-export type AutoApprovePreview = {
-  task_id: string; enabled: boolean; ceiling: string; closed: boolean; what: string; token: string | null;
-  self_approve_applied?: Partial<Record<Ceiling, boolean>>; kinds_forced_false?: string[]; next?: string;
-};
-
-export const autoApproveArgv = (taskId: string, on: boolean, ceiling: Ceiling, token?: string): string[] => {
-  const base = ["task", "auto-approve", taskId, on ? "on" : "off", ...(on ? ["--up-to", ceiling] : [])];
-  return token ? [...base, "--confirm", token] : base;
-};
-
-/** Kinds not globally self-approvable (an absent kind counts as off). */
-export const notGloballyOn = (p: AutoApprovePreview): Ceiling[] => CEILINGS.filter((k) => p.self_approve_applied?.[k] !== true);
-/** The control shows only while some kind still needs the human; per-kind overrides do not change that. */
-export const autoApproveVisible = (p: AutoApprovePreview): boolean => notGloballyOn(p).length > 0;
-/** Default ceiling: the lowest level not globally on. */
-export const defaultCeiling = (p: AutoApprovePreview): Ceiling => notGloballyOn(p)[0] ?? "reversible";
-
-export type AutoApproveState =
-  | { status: "idle" }
-  | { status: "saving" }
-  | { status: "confirm"; on: boolean; ceiling: Ceiling; what: string; token: string; notice?: string }
-  | { status: "error"; error: ActionError };
-
-/** Preview -> show `what` -> confirm with the returned token. A stale token re-previews instead of failing. */
-export function createAutoApproveFlow(call: Call, factory: string, taskId: string, onDone: () => Promise<unknown> | void) {
-  const store = createStore<AutoApproveState>({ status: "idle" });
-  let inflight = false;
-  async function preview(on: boolean, ceiling: Ceiling): Promise<void> {
-    if (inflight) return;
-    inflight = true;
-    store.set({ status: "saving" });
-    try {
-      const p = (await runAction(call, factory, autoApproveArgv(taskId, on, ceiling))) as AutoApprovePreview;
-      if (p.closed || !p.token) store.set({ status: "error", error: { code: "TASK_CLOSED", message: "Task is closed.", remediation: "Closed tasks cannot change auto-approve." } });
-      else store.set({ status: "confirm", on, ceiling, what: p.what, token: p.token });
-    } catch (err) {
-      store.set({ status: "error", error: normalizeError(err) });
-    } finally { inflight = false; }
-  }
-  async function confirm(): Promise<boolean> {
-    const s = store.get();
-    if (s.status !== "confirm" || inflight) return false;
-    inflight = true;
-    store.set({ status: "saving" });
-    try {
-      await runAction(call, factory, autoApproveArgv(taskId, s.on, s.ceiling, s.token));
-    } catch (err) {
-      inflight = false;
-      const e = normalizeError(err);
-      // The token binds the flag's revision: re-preview to get a fresh one and show what it now says.
-      if (e.code === "APPROVAL_STALE") {
-        await preview(s.on, s.ceiling);
-        const n = store.get();
-        if (n.status === "confirm") store.set({ ...n, notice: "That preview was out of date. Review the refreshed change and confirm again." });
-      } else store.set({ status: "error", error: e });
-      return false;
-    }
-    inflight = false;
-    store.set({ status: "idle" });
-    try { await onDone(); } catch { /* the next poll refetches */ }
-    return true;
-  }
-  return { store, preview, confirm, cancel: () => store.set({ status: "idle" }) };
-}
