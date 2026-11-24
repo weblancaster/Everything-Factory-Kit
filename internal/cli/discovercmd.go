@@ -121,8 +121,8 @@ func Discover(args []string, out, errw io.Writer) error {
 	} else {
 		_, _ = fmt.Fprintf(out, "planning: efk-plan; intent gaps: %s\n", strings.Join(hint.Gaps, ", "))
 	}
-	if res.AuditFailed+res.AuditUnresolved > 0 {
-		_, _ = fmt.Fprintf(out, "skills dropped: %d failed the audit, %d could not be fetched\n", res.AuditFailed, res.AuditUnresolved)
+	if line := res.SkillsLine(); line != "" {
+		_, _ = fmt.Fprintln(out, line)
 	}
 	if len(res.Undecided) > 0 {
 		_, _ = fmt.Fprintf(out, "undecided: %s\n", strings.Join(res.Undecided, ", "))

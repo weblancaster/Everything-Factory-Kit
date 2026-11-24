@@ -82,12 +82,23 @@ func slug(s string) string {
 	return strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
 }
 
-// termHits returns the terms that occur as whole words in text.
+var nonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
+
+// wordsOf lowercases s and turns every run of characters other than a-z and 0-9 into one space.
+func wordsOf(s string) string { return nonAlnum.ReplaceAllString(strings.ToLower(s), " ") }
+
+// termHits returns the terms that occur as whole words in text. Both are lowercased and every run
+// of characters other than a-z and 0-9 becomes one space first, so "code-review", "code_review"
+// and "Code Review" all match the term "code review".
 func termHits(terms []string, text string) []string {
-	text = strings.ToLower(text)
+	text = wordsOf(text)
 	var hit []string
 	for _, t := range terms {
-		if regexp.MustCompile(`(^|[^a-z0-9])` + regexp.QuoteMeta(strings.ToLower(t)) + `($|[^a-z0-9])`).MatchString(text) {
+		w := strings.TrimSpace(wordsOf(t))
+		if w == "" {
+			continue
+		}
+		if regexp.MustCompile(`(^|[^a-z0-9])` + regexp.QuoteMeta(w) + `($|[^a-z0-9])`).MatchString(text) {
 			hit = append(hit, t)
 		}
 	}
