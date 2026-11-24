@@ -121,7 +121,7 @@ func TestReferenceDocsRoutines(t *testing.T) {
 	}
 	for _, c := range []string{"routine add <file", "routine edit <id>", "routine approve <id>", "routine pause <id>", "routine resume <id>",
 		"routine list --json", "routine show <id> --json", "routine preview --schedule", "| `ROUTINE_INVALID`", "| `ROUTINE_EXISTS`", "| `ROUTINE_NOT_FOUND`",
-		"The daemon approves nothing except firings of a routine a human approved."} {
+		"The daemon never writes a yes on the human's behalf, except firings of a routine a human approved."} {
 		if !strings.Contains(string(b), c) {
 			t.Errorf("docs/reference.md lacks %q", c)
 		}

@@ -46,7 +46,7 @@ efk init --from-intent .factory/intent.yaml   # or: efk init --pack sdlc; refuse
 Open `.factory/efk.yaml` with the human and set:
 - `roles.engineer.harness` and `roles.engineer.model`
 - the test command under `gates.commands`
-- the merge tier `git.merge_pr.tier`: AUTO merges green PRs; REVIEWED/HUMAN wait for the human in `efk pending`.
+- the merge tier `git.merge_pr.tier`: AUTO merges green PRs; REVIEWED/HUMAN wait for the human in `efk pending` (at REVIEWED, tasks from autonomous requests you granted still merge on their own).
 
 Check it with `efk config check`.
 
