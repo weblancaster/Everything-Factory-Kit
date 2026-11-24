@@ -76,7 +76,7 @@ func kitNet(t *testing.T, arc []byte) *kitFakes {
 	t.Helper()
 	f := &kitFakes{archive: arc, lsOut: sha40 + "\tHEAD\n"}
 	src := &cliSrc{pages: map[string]string{
-		"https://www.skills.sh/official":                                             `<a href="/anthropics">a</a><a href="/vercel-labs">v</a><a href="/official">o</a>`,
+		"https://www.skills.sh/official":                                             `<a href="/anthropics">a</a><a href="/vercel-labs">v</a><a href="/google-labs-code">g</a><a href="/shopify">s</a><a href="/official">o</a>`,
 		"https://raw.githubusercontent.com/wong2/awesome-mcp-servers/main/README.md": "## Official Servers\n\n- **[GitHub](https://github.com/github/github-mcp-server)** - GitHub's official server\n\n## Community\n",
 	}}
 	oldS, oldL, oldA := discoverSrc, discoverLsRemote, discoverArchive
@@ -151,6 +151,50 @@ func TestKitAddSkillNameMismatch(t *testing.T) {
 	}
 	if !exists(".factory/kit/skills/vercel-labs__agent-skills__vercel-react-best-practices/SKILL.md") {
 		t.Fatal("not installed")
+	}
+}
+
+// A skill under plugins/<p>/skills/<id>/ installs, and only that directory is vendored.
+func TestKitAddSkillPluginsLayout(t *testing.T) {
+	kitSetup(t)
+	p := "stitch-skills-" + sha40 + "/plugins/"
+	skill := func(name string) string {
+		return "---\nname: " + name + "\ndescription: Stitch " + name + ".\n---\n# " + name + "\n"
+	}
+	kitNet(t, tarOf(t, []fileEnt{
+		{name: p + "stitch-utilities/skills/design-md/SKILL.md", body: skill("design-md")},
+		{name: p + "stitch-utilities/skills/design-md/ref.md", body: "ref"},
+		{name: p + "stitch-utilities/skills/enhance-prompt/SKILL.md", body: skill("enhance-prompt")},
+		{name: p + "stitch-build/skills/shadcn-ui/SKILL.md", body: skill("shadcn-ui")},
+	}))
+	c, out, e := run(t, nil, "kit", "add", "skill:google-labs-code/stitch-skills/design-md")
+	if c != 0 || !strings.Contains(out, `"added":true`) || !strings.Contains(out, `"files":2`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	dir := ".factory/kit/skills/google-labs-code__stitch-skills__design-md"
+	for _, f := range []string{"SKILL.md", "ref.md"} {
+		if !exists(filepath.Join(dir, f)) {
+			t.Fatal("missing", f)
+		}
+	}
+	log, _ := os.ReadFile(".factory/events.jsonl")
+	if kitEvents(t, "kit_installed") != 1 || !strings.Contains(string(log), "google-labs-code/stitch-skills@"+sha40+":plugins/stitch-utilities/skills/design-md") {
+		t.Fatalf("%s", log)
+	}
+}
+
+// A skill that exists only under a deprecated/ directory is refused and nothing is installed.
+func TestKitAddSkillDeprecated(t *testing.T) {
+	kitSetup(t)
+	md := "---\nname: shopify-use-shopify-cli\ndescription: Use the Shopify CLI.\n---\n"
+	kitNet(t, tarOf(t, []fileEnt{{name: "shopify-ai-toolkit-" + sha40 + "/deprecated/shopify-use-shopify-cli/SKILL.md", body: md}}))
+	id := "skill:shopify/shopify-ai-toolkit/shopify-use-shopify-cli"
+	c, _, e := run(t, nil, "kit", "add", id)
+	if c == 0 || !strings.Contains(e, "KIT_FETCH_FAILED") || !strings.Contains(e, "deprecated/") {
+		t.Fatalf("%d %s", c, e)
+	}
+	if g, _ := filepath.Glob(".factory/kit/skills/*"); len(g) != 0 || kitEvents(t, "kit_installed") != 0 || boardHas(t, id) {
+		t.Fatalf("installed despite the refusal: %v", g)
 	}
 }
 
