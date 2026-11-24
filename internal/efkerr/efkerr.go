@@ -89,7 +89,7 @@ var remediations = map[string]string{
 	"PR_HEAD_NOT_EFK":                "EFK only pushes and opens PRs for efk/ branches; have the worker commit on its efk/<task> branch and efk requeue <task>.",
 	"REPO_NOT_ALLOWED":               "Add the repo (owner/name) to sdlc.repos in .factory/efk.yaml and have a human run efk apply.",
 	"GATES_EMPTY":                    "Add gates.commands (at least one that is green on the base) via efk apply; verify never passes with nothing run.",
-	"GATE_FAILED":                    "Read the gate output in the verify log, fix the change, and resubmit (efk requeue).",
+	"GATE_FAILED":                    "Read the gate output with `efk task log <task>` (gate_log), fix the change, and resubmit (efk requeue).",
 	"RECEIPT_WRITE_FAILED":           "Free disk space or fix permissions on .factory/blobs; the daemon retries verify on its next tick.",
 	"DISK_LOW":                       "Free disk space (old runs/ and artifacts/ dirs, build caches) or lower limits.min_free_disk_mb.",
 	"WORKER_GONE":                    "The worker process died without submitting; the task was requeued.",
