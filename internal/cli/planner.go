@@ -49,8 +49,9 @@ func planRole(c *config.Config) string {
 
 // Ask implements `efk ask "<request>"`: queue a planning task for the PLAN role. The daemon runs
 // the planner's harness; the plan it writes becomes a DRAFT plan (plan_added) that a human
-// approves with `efk plan approve <id> --confirm <token>` before any task is queued.
-const askUsage = "efk ask \"<request>\" | --file <path|-> [--id ID] [--autonomous [--up-to reversible|irreversible|financial] [--confirm <token> [--quote Q | --via app]] | --autonomous --probe] [--dir D]"
+// approves with `efk plan approve <id> --confirm <token>` before any task is queued; a PASS review
+// never approves it. Autonomy is chosen at that approval (`--autonomous`), never here.
+const askUsage = "efk ask \"<request>\" | --file <path|-> [--id ID] [--dir D]"
 
 func Ask(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
@@ -65,35 +66,27 @@ func Ask(reg *effect.Registry) VerbFunc {
 		e.flags(fs)
 		id := fs.String("id", "", "id of the plan to produce (default: slug of the request)")
 		file := fs.String("file", "", "read the request from a file, or - for stdin (max 64 KB)")
-		auto := fs.Bool("autonomous", false, "grant autonomy: plan review approves the plan and its tasks self-approve effects up to --up-to")
-		probe := fs.Bool("probe", false, "with --autonomous: only report what the applied config already self-approves")
-		upTo := fs.String("up-to", "", "with --autonomous: highest reversibility agents may self-approve: reversible|irreversible|financial")
+		// Removed: autonomy is chosen when the plan is approved. The old flags stay parseable so an
+		// older caller gets ASK_AUTONOMY_MOVED instead of a bare USAGE.
+		auto := fs.Bool("autonomous", false, "removed: approve the plan with `efk plan approve <id> --autonomous`")
+		probe := fs.Bool("probe", false, "removed with --autonomous")
+		upTo := fs.String("up-to", "", "removed with --autonomous")
 		confirm, quote := approvalFlags(fs)
 		via := viaFlag(fs)
 		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 			return usage
 		}
-		if !*auto && (*probe || *upTo != "" || *confirm != "" || *quote != "" || *via != "") {
-			return usage
+		if *auto {
+			return efkerr.New("ASK_AUTONOMY_MOVED", "efk ask no longer runs a request autonomously: its plan always waits for your approval")
 		}
-		if *auto && *probe {
-			if pos != "" || *file != "" || *id != "" || *upTo != "" || *confirm != "" || *quote != "" {
-				return usage
-			}
-			return e.askProbe(out)
+		if *probe || *upTo != "" || *confirm != "" || *quote != "" || *via != "" {
+			return usage
 		}
 		if (pos == "") == (*file == "") {
 			return usage
 		}
 		if *id != "" && !plan.ValidID(*id) {
 			return efkerr.New("USAGE", "invalid --id "+strconv.Quote(*id)+": use letters, digits, '_' and '-'")
-		}
-		ceiling := *upTo
-		if *auto && ceiling == "" {
-			ceiling = board.CeilingReversible
-		}
-		if _, ok := board.CeilingRank(ceiling); !ok {
-			return efkerr.New("USAGE", fmt.Sprintf("--up-to must be reversible, irreversible or financial (got %q)", ceiling))
 		}
 		req := pos
 		if *file != "" {
@@ -110,8 +103,7 @@ func Ask(reg *effect.Registry) VerbFunc {
 		if isWorker() {
 			return efkerr.New("WORKER_FORBIDDEN", "workers cannot ask for plans")
 		}
-		ctx := context.Background()
-		_, applied, cfgSHA, err := e.load(ctx)
+		_, applied, _, err := e.load(context.Background())
 		if err != nil {
 			return err
 		}
@@ -126,62 +118,14 @@ func Ask(reg *effect.Registry) VerbFunc {
 		if target == "" {
 			target = askTarget(req)
 		}
-		if *auto && reviewRole(applied) == "" {
-			return efkerr.New("AUTONOMY_NEEDS_REVIEW", "an autonomous request needs a role with stage: PLAN_REVIEW in the applied config")
-		}
-		approves := "A human approves the plan before any of its tasks run."
-		if *auto {
-			approves = "Plan review approves this plan; a human granted autonomy."
-		}
 		desc := "Plan this request: " + req + "\n\n" +
 			"Do not change code. Write the plan to plan.md in your artifacts dir (one `## <id>: <title>` heading per task, " +
 			"its description below; first line `id: " + target + "`, then a line `# <short title>` naming the plan in a few words), " +
-			"and list \"plan.md\" in result.json artifacts. " + plannerDepsRule + approves
+			"and list \"plan.md\" in result.json artifacts. " + plannerDepsRule + "A human approves the plan before any of its tasks run."
 		p := plan.Plan{ID: "ask-" + target, Title: plan.RequestTitle(req), Tasks: []plan.Task{{ID: "plan", Role: role, Description: desc}}}
 		b, _ := json.Marshal(p)
-		if !*auto {
-			return e.addPlanAs(p.ID+".yaml", b, out, false, true)
-		}
-		item := askGrantItem(target, ceiling, req, cfgSHA)
-		if *confirm == "" {
-			sa, forced := selfApproveApplied(applied)
-			return writeJSON(out, map[string]any{"plan_id": target, "ceiling": ceiling, "what": item.What, "token": item.Token,
-				"self_approve_applied": sa, "kinds_forced_false": forced,
-				"next": fmt.Sprintf("a human runs: efk ask --file <same request> --id %s --autonomous --up-to %s --confirm %s [--quote \"<your words>\" | --via app]", target, ceiling, item.Token)})
-		}
-		return e.addPlanGrant(p.ID+".yaml", b, out, false, true, func(*store.Tx) (*eventlog.RequestGrant, error) {
-			proof, err := approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote, Via: *via})
-			if err != nil {
-				return nil, err
-			}
-			sum := sha256.Sum256(item.content)
-			return &eventlog.RequestGrant{Ceiling: ceiling, ApprovalSHA256: hex.EncodeToString(sum[:]), Approval: proof}, nil
-		})
+		return e.addPlanAs(p.ID+".yaml", b, out, false, true)
 	}
-}
-
-// askGrantItem is the approval item for an autonomous ask. The token binds the target plan id,
-// the ceiling, the trimmed request and the applied config, so a token minted before a config
-// change (or for other text) is stale.
-func askGrantItem(target, ceiling, req, cfgSHA string) pendingItem {
-	rs := sha256.Sum256([]byte(strings.TrimSpace(req)))
-	c := []byte(fmt.Sprintf("ask_autonomous:%s:%s:%s:%s", target, ceiling, hex.EncodeToString(rs[:]), cfgSHA))
-	what := fmt.Sprintf("run request %s autonomously: agents will approve the plan's tasks and self-approve effects up to %s without asking you; you will not review the task list", target, ceiling)
-	return pendingItem{ID: "ask_autonomous:" + target, What: what, Token: approve.Token(c), content: c}
-}
-
-// askProbe is `efk ask --autonomous --probe`: what the applied config already self-approves, so
-// the app can hide the option when everything is autonomous anyway. No token, no write.
-func (e *cfgEnv) askProbe(out io.Writer) error {
-	_, applied, _, err := e.load(context.Background())
-	if err != nil {
-		return err
-	}
-	if applied == nil {
-		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
-	}
-	sa, forced := selfApproveApplied(applied)
-	return writeJSON(out, map[string]any{"self_approve_applied": sa, "kinds_forced_false": forced, "review_role": reviewRole(applied) != ""})
 }
 
 // plannerDepsRule teaches the planner the one way a dependency is expressed.

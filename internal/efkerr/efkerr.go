@@ -142,7 +142,7 @@ var remediations = map[string]string{
 	"INTERVIEW_CLARIFY_INVALID":      "The ambiguity pass may only return {\"questions\":[{\"text\":\"...?\",\"why\":\"...\"}]}; re-run the planner with `efk interview clarify --prompt`.",
 	"ASK_INVALID":                    "The request is read with --file <path|->: at most 64 KB of UTF-8 text. Shorten it or fix the encoding, then `efk ask --file <path>`.",
 	"GRANT_INVALID":                  "An autonomy grant is recorded only by a human's `efk ask --autonomous --confirm <token>` on its ask-<id> plan, and copied only to the plan that ask produces; it is never read from plan text.",
-	"AUTONOMY_NEEDS_REVIEW":          "An autonomous request is approved by the plan review; add a role with stage: PLAN_REVIEW and `efk apply`, or ask without --autonomous.",
+	"ASK_AUTONOMY_MOVED":             "A request's plan always waits for your approval, so `efk ask` takes no --autonomous. Send the request without it; when its plan is in `efk pending`, run `efk plan approve <id> --autonomous [--up-to reversible|irreversible|financial]` for the token, then the same command with `--confirm <token>`.",
 	"PLAN_ROLE_MISSING":              "Add a role with stage: PLAN (efk init adds `planner`), then `efk apply`.",
 	"PLAN_MISSING":                   "The planner must write plan.md in its artifacts dir; `efk requeue <task>` to try again.",
 	"PLAN_REVIEW_MISSING":            "The plan reviewer must write review.json (exactly that name) in its artifacts dir (the absolute path is in the capsule; runs/<run>/artifacts/ and runs/<run>/ are also checked); the message lists any other files it wrote. The task is retried, or `efk requeue <task>`.",

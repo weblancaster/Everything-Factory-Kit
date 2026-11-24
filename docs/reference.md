@@ -111,6 +111,7 @@ each sdlc base branch refuses direct pushes (row `base_branch`).
 | `APPROVAL_QUOTE_REQUIRED` | Not at a terminal: pass --quote \"<the human's exact words>\" along with --confirm <token>. |
 | `APPROVAL_REQUIRED` | Run `efk pending` and approve the item. |
 | `APPROVAL_STALE` | The item changed since it was shown. Re-run `efk pending`, show the human the new item, and ask again. |
+| `ASK_AUTONOMY_MOVED` | A request's plan always waits for your approval, so `efk ask` takes no `--autonomous`. Send the request without it; when its plan is in `efk pending`, run `efk plan approve <id> --autonomous [--up-to reversible\|irreversible\|financial]` for the token, then the same command with `--confirm <token>`. |
 | `BASELINE_RED` | The gates fail on the base branch already. Fix main first, then `efk unblock <task>`; or have a human set gates.baseline_red: allow via efk apply. |
 | `BASE_NOT_ALLOWED` | Retarget the PR to an allowed base, or add the branch to sdlc.base_branches via efk apply. |
 | `BOARD_LOCKED` | Wait and retry; the lock is released automatically when the holder exits. |

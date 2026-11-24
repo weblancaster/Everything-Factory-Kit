@@ -320,3 +320,27 @@ func TestPlanApproveAutonomousRefusals(t *testing.T) { // AC-6
 		t.Fatalf("config change: %d %s", c, e)
 	}
 }
+
+// AC-2: requests never carry autonomy; old callers are told where it moved.
+func TestAskAutonomousIsRefused(t *testing.T) {
+	reviewerSetup(t, passJSON, "")
+	before := eventCount(t)
+	for _, args := range [][]string{
+		{"ask", "add a hello file", "--id", "hello", "--autonomous"},
+		{"ask", "--autonomous", "--file", "-", "--id", "hello", "--up-to", "reversible", "--via", "app"}, // the old app's preview
+		{"ask", "--autonomous", "--file", "-", "--up-to", "reversible", "--confirm", "ab12cd34", "--via", "app"},
+		{"ask", "--autonomous", "--probe"},
+	} {
+		if c, _, e := run(t, nil, args...); c != 1 || !strings.Contains(e, "ASK_AUTONOMY_MOVED") || !strings.Contains(e, "efk plan approve") {
+			t.Fatalf("%v: %d %s", args, c, e)
+		}
+	}
+	for _, args := range [][]string{{"ask", "x", "--up-to", "financial"}, {"ask", "x", "--probe"}, {"ask", "x", "--confirm", "ab12cd34"}, {"ask", "x", "--via", "app"}} {
+		if c, _, e := run(t, nil, args...); c != 2 || !strings.Contains(e, "USAGE") {
+			t.Fatalf("%v: %d %s", args, c, e)
+		}
+	}
+	if eventCount(t) != before {
+		t.Fatal("a refused ask wrote events")
+	}
+}

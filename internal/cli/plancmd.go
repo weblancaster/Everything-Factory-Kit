@@ -168,12 +168,6 @@ func (e *cfgEnv) addPlan(name string, body []byte, out io.Writer, review bool) e
 // (plan_revised): the text must answer every blocker of its last review (checkResponses), the old
 // review moves to prior_review, and the plan review runs again. internal is true only for the `efk ask` planning task (the one PLAN-role task a plan may hold).
 func (e *cfgEnv) addPlanAs(name string, body []byte, out io.Writer, review, internal bool) error {
-	return e.addPlanGrant(name, body, out, review, internal, nil)
-}
-
-// addPlanGrant is addPlanAs; grant (when set) runs inside the write and returns the ask-time
-// autonomy grant recorded on the new plan's plan_added (the human approval happens there).
-func (e *cfgEnv) addPlanGrant(name string, body []byte, out io.Writer, review, internal bool, grant func(*store.Tx) (*eventlog.RequestGrant, error)) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot add plans; propose follow-up work in result.json summary")
 	}
@@ -233,14 +227,7 @@ func (e *cfgEnv) addPlanGrant(name string, body []byte, out io.Writer, review, i
 		if err := checkResponses(p, nil); err != nil {
 			return err
 		}
-		var g *eventlog.RequestGrant
-		if grant != nil {
-			var err error
-			if g, err = grant(tx); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha, Grant: g}); err != nil {
+		if _, err := tx.Emit("plan_added", eventlog.PlanData{TaskRef: ref, PlanSHA256: sha}); err != nil {
 			return err
 		}
 		if reviewer != "" {
