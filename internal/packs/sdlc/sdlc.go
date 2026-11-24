@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
@@ -151,6 +152,26 @@ type checkRef struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	State      string `json:"state"`
+	// CompletedAt is a CheckRun's finish time (RFC 3339); empty for StatusContexts.
+	CompletedAt string `json:"completedAt"`
+}
+
+// fallbackAppearGrace is how long a failed check waits for its absent fallback check to appear in
+// the rollup. A fallback job that depends on the failed one is created a few seconds after it
+// finishes; without the wait, a release that reads the rollup in that gap fails the merge.
+const fallbackAppearGrace = 2 * time.Minute
+
+// nowFn is the clock Verdict reads; tests pin it.
+var nowFn = time.Now
+
+// withinGrace: the failed check finished less than fallbackAppearGrace ago. A timestamp more than
+// fallbackAppearGrace in the future (bad clock or bad data) gets no grace, so the wait stays bounded.
+func withinGrace(now, completedAt time.Time) bool {
+	if completedAt.IsZero() {
+		return false
+	}
+	d := now.Sub(completedAt)
+	return d < fallbackAppearGrace && d > -fallbackAppearGrace
 }
 
 // PRInfo is the part of `gh pr view --json baseRefName,statusCheckRollup,mergeable,state,headRefOid` release relies on.
@@ -208,7 +229,10 @@ func ValidFallbacks(fallbacks map[string]string) map[string]string {
 // Fallback rule (fallbacks maps check X -> fallback check Y, from sdlc.check_fallbacks):
 //   - X not green and Y present and green: X is satisfied.
 //   - X not green and Y pending: X is pending (wait), not a failure.
-//   - X not green and Y absent or failed: X keeps its own verdict (failed -> bad, running -> pending).
+//   - X failed and Y absent, X completed under fallbackAppearGrace ago: X is pending (Y's job may
+//     still be starting). X's latest completedAt across instances counts; a missing or unparseable
+//     completedAt (StatusContexts have none) gets no grace.
+//   - X not green and Y absent (outside the grace) or failed: X keeps its own verdict (failed -> bad, running -> pending).
 //   - Y itself is always evaluated as an ordinary check: a red Y blocks even when X is green.
 //     Mapping an independent required check (e.g. {ci: lint}) as a fallback is unsupported: it can
 //     only ever make the gate stricter for Y, never hide Y.
@@ -221,6 +245,7 @@ func (i PRInfo) Verdict(fallbacks map[string]string) (bad, pending []string) {
 	fallbacks = ValidFallbacks(fallbacks)
 	const green, pend, fail = 0, 1, 2
 	state := map[string]int{}
+	completed := map[string]time.Time{} // latest completedAt per label
 	var order []string
 	for _, c := range i.Checks {
 		n := c.label()
@@ -239,7 +264,11 @@ func (i PRInfo) Verdict(fallbacks map[string]string) (bad, pending []string) {
 		if !seen || s > old {
 			state[n] = s
 		}
+		if at, err := time.Parse(time.RFC3339, c.CompletedAt); err == nil && s == fail && at.After(completed[n]) {
+			completed[n] = at // grace is timed from failed instances only
+		}
 	}
+	now := nowFn()
 	for _, name := range order {
 		s := state[name]
 		if s == green {
@@ -254,6 +283,9 @@ func (i PRInfo) Verdict(fallbacks map[string]string) (bad, pending []string) {
 					pending = append(pending, name)
 					continue
 				}
+			} else if at := completed[name]; s == fail && withinGrace(now, at) {
+				pending = append(pending, name)
+				continue
 			}
 		}
 		if s == pend {
