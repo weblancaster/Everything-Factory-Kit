@@ -35,7 +35,7 @@ func Init(reg *effect.Registry) VerbFunc {
 		fs.SetOutput(errw)
 		dir := dirFlag(fs)
 		test := fs.String("test", "", "test gate command (default: detected from Makefile | package.json | go.mod)")
-		from := fs.String("from-intent", "", "intent written by `efk interview done` (default <dir>/intent.yaml)")
+		from := fs.String("from-intent", "", "intent written by efk interview done (default <dir>/intent.yaml)")
 		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 			return efkerr.New("USAGE", "efk init [--dir D] [--test CMD] [--from-intent FILE]  (run `efk interview` first)")
 		}
