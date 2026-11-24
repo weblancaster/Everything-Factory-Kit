@@ -508,3 +508,19 @@ test("New request: empty Inbox CTA and copy", () => {
   expect(btnLabels(draft).filter((l) => l === "Resume draft").length).toBe(2);
   expect(draft).not.toContain("data-composer");
 });
+
+test("plan: Approve and run autonomously… sits under Approve, gated like Approve, on no other kind", () => {
+  const alt = (out: string) => out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Approve and run autonomously…[\s\S]*?<\/button>/)?.[0] ?? "";
+  const ok = html(<DecisionPane item={it("plan")} details={{ kind: "plan", binding: planB("PASS") }} actions={acts} onClose={() => {}} />);
+  expect(alt(ok)).not.toBe("");
+  expect(alt(ok)).not.toContain('disabled=""');
+  expect(alt(ok)).not.toContain("data-primary-action");
+  expect(primary(ok)).not.toContain("autonomously");
+  expect(ok.indexOf(">Reject<")).toBeLessThan(ok.indexOf("Approve and run autonomously…"));
+  expect(alt(html(<DecisionPane item={it("plan")} details={{ kind: "plan", binding: planB("PASS") }} actions={{ busy: true }} onClose={() => {}} />))).toContain('disabled=""');
+  expect(alt(html(<DecisionPane item={it("plan")} details={{ kind: "plan", binding: { status: "loading" } }} actions={acts} onClose={() => {}} />))).toContain('disabled=""');
+  const running = html(<DecisionPane item={it("plan")} details={{ kind: "plan", binding: planB("PASS") }} actions={{ busy: true, autoBusy: true }} onClose={() => {}} />);
+  expect(primary(running)).not.toContain("aria-busy");
+  expect(alt(running)).toContain('aria-busy="true"');
+  for (const k of ["plan-blocked", "config", "effect", "task"]) expect(pane(k, { kind: "item" })).not.toContain("autonomously");
+});

@@ -21,7 +21,7 @@ import { InboxPanel } from "./InboxPanel";
 import { toLoad } from "./TaskActions";
 import type { ActionError, PlanShow, TaskShow } from "@/actions";
 import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, usePlanShow, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
-import { ApprovalDialog, type ActionsCtx } from "./NeedsYouActions";
+import { ApprovalDialog, AutonomousApproveDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
 import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
 import { FactoriesView } from "./Factories";
@@ -266,7 +266,7 @@ function usePreviewOpen(state: string, inbox: ReturnType<typeof useInboxState>) 
   const { openItem, openPlan } = inbox;
   useEffect(() => {
     if (state === "slidetask") openItem("self.t101");
-    if (state === "slidedecision") openItem("plan:billing");
+    if (state === "slidedecision" || state === "slideauto") openItem("plan:billing");
     if (state === "revise" || state === "revising") openItem("plan-blocked:billing");
     if (state === "stuckpanel") openItem("review-stuck:billing");
     if (state === "slideplan") { openItem("self.t101"); openPlan("self"); }
@@ -300,6 +300,7 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
     <>
       <AppShell factories={factories} current={id} views={views} view={kind} controls={controls}>{body.main}</AppShell>
       {body.overlay}
+      {state === "slideauto" && inbox.item && <AutonomousApproveDialog title="Billing rework" what="approve plan billing and run it autonomously: its tasks are queued now and agents approve their own effects up to reversible without asking you; kinds pinned to a human still wait for you" pending={false} onConfirm={() => undefined} onClose={() => go("#inbox?state=slidedecision")} />}
       {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched autonomyOption autonomous={nr.autonomous} onClose={() => setSheet(false)} />}
     </>
   );

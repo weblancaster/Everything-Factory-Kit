@@ -26,6 +26,10 @@ export type DecisionActions = {
   /** plan-blocked: opens the Revise… dialog (optional note). */
   onRevise?: () => void;
   onSecondary?: () => void;
+  /** plan: "Approve and run autonomously…" (previews, then a confirm dialog). */
+  onAutonomous?: () => void;
+  /** The autonomous flow is running: its own button shows the spinner, not Approve. */
+  autoBusy?: boolean;
   onReload?: () => void;
   onCopy?: (text: string) => void;
   busy: boolean;
@@ -34,14 +38,14 @@ export type DecisionActions = {
 
 const Loading = () => <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />Loading details</p>;
 
-type Spec = { evidence: ReactNode; primary?: { label: string; destructive?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string };
+type Spec = { evidence: ReactNode; primary?: { label: string; destructive?: boolean; disabled?: boolean }; secondary?: string; secondaryDisabled?: boolean; note?: string; autonomous?: { disabled: boolean } };
 
 function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionActions, onOpenPlan: (id: string) => void): Spec | null {
   const reload = actions.onReload ?? (() => undefined);
   switch (decisionKind(item)) {
     case "plan": {
       const b = details.kind === "plan" ? details.binding : ({ status: "loading" } as Binding);
-      return { evidence: <BindingDetails b={b} onReload={reload} />, primary: { label: "Approve", disabled: !canApproveDecision(b) }, secondary: "Reject" };
+      return { evidence: <BindingDetails b={b} onReload={reload} />, primary: { label: "Approve", disabled: !canApproveDecision(b) }, secondary: "Reject", autonomous: { disabled: !canApproveDecision(b) } };
     }
     case "plan-blocked": {
       const b = details.kind === "plan" ? details.binding : ({ status: "loading" } as Binding);
@@ -150,7 +154,7 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
     <>
       <div className="flex gap-2">
         {s.primary && (
-          <Button primaryAction variant={s.primary.destructive ? "destructive" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
+          <Button primaryAction variant={s.primary.destructive ? "destructive" : "primary"} className="flex-1" disabled={s.primary.disabled} loading={actions.busy && !actions.autoBusy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
             {s.primary.label}
           </Button>
         )}
@@ -159,6 +163,9 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
           <Button primaryAction variant="primary" className="flex-1" onClick={() => actions.onCopy?.(improveCommand(item))}>Copy command</Button>
         )}
       </div>
+      {s.autonomous && (
+        <Button variant="secondary" className="w-full" disabled={s.autonomous.disabled || actions.busy} loading={actions.autoBusy} onClick={actions.onAutonomous}>Approve and run autonomously…</Button>
+      )}
       <p className="m-0 text-center text-caption text-ink-2">Esc to close</p>
     </>
   );

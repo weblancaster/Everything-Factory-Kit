@@ -60,3 +60,8 @@ test("DecisionPane secondary Reject / Cancel task are destructive-outline", () =
   expect(variantOf(pane("plan", { kind: "plan", binding: { status: "loading" } }), "Reject")).toBe("destructive-outline");
   expect(variantOf(pane("task", { kind: "task", load: { status: "loading" } }), "Cancel task")).toBe("destructive-outline");
 });
+
+test("DecisionPane Approve and run autonomously… is secondary, never destructive", () => {
+  const out = html(<DecisionPane item={{ id: "plan:x", kind: "plan", title: "x", status: "reviewed", since: null } as never} details={{ kind: "plan", binding: { status: "loading" } } as never} actions={{ busy: false }} onClose={() => {}} />);
+  expect(variantOf(out, "Approve and run autonomously…")).toBe("secondary");
+});

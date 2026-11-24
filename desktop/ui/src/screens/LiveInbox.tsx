@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
-  approveArgv, cancelArgv, createReleaseFlow, createRunner, createStore, releaseTaskIdOf, type ReleaseState, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, taskLogArgv, taskShowArgv, unblockArgv,
+  approveArgv, cancelArgv, createAutonomousApproval, createReleaseFlow, createRunner, createStore, planIdOf, releaseTaskIdOf, type ReleaseState, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, taskLogArgv, taskShowArgv, unblockArgv,
   type ActionError, type Binding, type Call, type FactoryControls, type PlanShow, type TaskLog, type TaskShow,
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
@@ -9,7 +9,7 @@ import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/f
 import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, detailsTarget, inboxKey, isTypingTarget, keepDecision, needsYouCount, panelAfterRefetch, allClearOnPayload, readAllClearDismissed, writeAllClearDismissed, readLastVisit, slideBack, slidePush, writeLastVisit, type RowAction, type SlideEntry } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
 import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash, settingsHash } from "@/routes";
-import { ApprovalDialog, ConfirmDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
+import { ApprovalDialog, AutonomousApproveDialog, ConfirmDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
 import { toLoad } from "./TaskActions";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 
@@ -145,12 +145,23 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   useEffect(() => { runner.reset(); setDialog(null); }, [item?.id, runner]);
   useEffect(() => { if (cancelState.status === "success") setDialog(null); }, [cancelState.status]);
   const rel = useReleaseAction(ctx);
-  const actions: DecisionActions = { busy: run.status === "pending" || (rel.busy && rel.taskId === (item ? releaseTaskIdOf(item.id) : null)), error: run.status === "error" ? (run.error as ActionError) : rel.error && rel.taskId === (item ? releaseTaskIdOf(item.id) : null) ? rel.error : null, onReload: reload };
+  // "Approve and run autonomously…": one flow per open plan decision (preview → confirm dialog → approve).
+  const autoPlan = item && decisionKind(item) === "plan" ? planIdOf(item.id) : "";
+  const auto = useMemo(() => createAutonomousApproval(ctx.call, ctx.factory, autoPlan, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone, autoPlan]);
+  const autoState = useStore(auto.store);
+  const relHere = rel.taskId === (item ? releaseTaskIdOf(item.id) : null);
+  const actions: DecisionActions = {
+    busy: run.status === "pending" || (rel.busy && relHere) || autoState.status === "previewing" || autoState.status === "pending",
+    error: run.status === "error" ? (run.error as ActionError) : autoState.status === "error" ? autoState.error : rel.error && relHere ? rel.error : null,
+    onReload: () => { auto.reset(); reload(); },
+    autoBusy: autoState.status === "previewing" || autoState.status === "pending",
+  };
   if (item) {
     const ref = { id: item.id, kind: item.kind, title: item.title, task_id: item.task_id };
     const k = decisionKind(item);
     const b = details.kind === "plan" || details.kind === "config" ? details.binding : null;
     if ((k === "plan" || k === "config") && b?.status === "ready") actions.onPrimary = () => void runner.run(approveArgv(ref, b.token));
+    if (k === "plan" && b?.status === "ready") actions.onAutonomous = () => void auto.start(b.token);
     if (k === "plan-blocked" && !isRevising(item)) actions.onRevise = () => setDialog("revise");
     if (k === "plan" || k === "plan-blocked") actions.onSecondary = () => void runner.run(rejectArgv(ref));
     if (k === "plan-stuck" && item.task_id) {
@@ -165,7 +176,10 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
     if (k === "effect" || k === "killswitch") actions.onPrimary = () => setDialog("approve");
     if (k === "improve") actions.onCopy = (text) => void navigator.clipboard?.writeText(text);
   }
-  const dialogs = rel.approval ?? (item && dialog === "approve" ? (
+  const autoDialog = item && (autoState.status === "confirm" || autoState.status === "pending") ? (
+    <AutonomousApproveDialog title={item.title || planIdOf(item.id)} what={autoState.what} pending={autoState.status === "pending"} onConfirm={() => void auto.confirm()} onClose={auto.dismiss} />
+  ) : null;
+  const dialogs = rel.approval ?? autoDialog ?? (item && dialog === "approve" ? (
     <ApprovalDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "revise" ? (
     <ReviseDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
