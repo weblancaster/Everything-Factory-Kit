@@ -121,6 +121,9 @@ func TestInitFromIntentWaitsForKitDecisions(t *testing.T) {
 	discSetup(t, &cliSrc{fail: true})
 	Register("kit", Kit(effect.NewRegistry()))
 	initRepo(t)
+	if _, err := recordIntent(".factory", []byte(discIntent)); err != nil { // what `efk interview done` records
+		t.Fatal(err)
+	}
 	initCmd := []string{"init", "--from-intent", ".factory/intent.yaml"}
 	if c, _, e := run(t, nil, initCmd...); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
 		t.Fatal(c, e)
@@ -159,23 +162,17 @@ func TestInitFromIntentWaitsForKitDecisions(t *testing.T) {
 	}
 	// The intent changed since discover: discover again first.
 	orig, _ := os.ReadFile(".factory/intent.yaml")
-	_ = os.WriteFile(".factory/intent.yaml", append(append([]byte(nil), orig...), "constraints: [none]\n"...), 0o644)
+	changed := append(append([]byte(nil), orig...), "constraints: [none]\n"...)
+	_ = os.WriteFile(".factory/intent.yaml", changed, 0o644)
+	if _, err := recordIntent(".factory", changed); err != nil {
+		t.Fatal(err)
+	}
 	if c, _, e := run(t, nil, initCmd...); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") || !strings.Contains(e, "changed") {
 		t.Fatal(c, e)
 	}
 	_ = os.WriteFile(".factory/intent.yaml", orig, 0o644)
 	if c, out, e := run(t, nil, initCmd...); c != 0 || !exists(".factory/efk.yaml") {
 		t.Fatal(c, out, e)
-	}
-}
-
-// --pack sdlc compiles no intent, so nothing waits on discover.
-func TestInitPackSkipsKitDecisions(t *testing.T) {
-	discSetup(t, &cliSrc{fail: true})
-	initRepo(t)
-	discJSON(t)
-	if c, _, e := run(t, nil, "init", "--pack", "sdlc"); c != 0 {
-		t.Fatal(e)
 	}
 }
 

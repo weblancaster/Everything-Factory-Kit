@@ -35,16 +35,26 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755)
 	_ = os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\n"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Dir(gitPath(t)))
+	clearHarnessEnv(t)
 	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_REQUIRED") {
 		t.Fatalf("bare init: %d %s", c, e)
 	}
-	if c, _, e := run(t, nil, "init", "--pack", "trading"); c == 0 || !strings.Contains(e, "USAGE") {
-		t.Fatalf("--pack only takes sdlc: %d %s", c, e)
+	if c, _, e := run(t, nil, "init", "--pack", "sdlc"); c == 0 || !strings.Contains(e, "USAGE") {
+		t.Fatalf("--pack must be gone: %d %s", c, e)
 	}
-	if c, _, e := run(t, nil, "init", "--pack", "sdlc", "--from-intent", "x.yaml"); c == 0 || !strings.Contains(e, "USAGE") {
-		t.Fatal(e)
+	_ = os.MkdirAll(".factory", 0o755)
+	_ = os.WriteFile(".factory/intent.yaml", []byte("packs: [sdlc]\ngoals: [x]\n"), 0o644)
+	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
+		t.Fatalf("hand-written intent: %d %s", c, e)
 	}
-	c, out, e := run(t, nil, "init", "--pack", "sdlc")
+	if _, err := os.Stat(".factory/efk.yaml"); err == nil {
+		t.Fatal("efk.yaml written without an interview")
+	}
+	_ = os.Remove(".factory/intent.yaml")
+	interviewDone(t, "")
+	offlineDiscover(t)
+	declineAll(t, ".factory")
+	c, out, e := run(t, nil, "init")
 	if c != 0 {
 		t.Fatal(e)
 	}
@@ -68,14 +78,20 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 		t.Fatalf("roles: %v\n%s", err, raw)
 	}
 	_ = os.WriteFile("wfi.yaml", []byte("packs: [sdlc]\ngoals: [x]\nworkflows: [{id: a, name: Ship a PR, trigger: on request, done_when: merged, steps: [{do: build}]}]\n"), 0o644)
-	// --from-intent compiles only after the human decided each efk discover recommendation.
-	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
+	// --from-intent takes only bytes `efk interview done` recorded in that factory dir.
+	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
 		t.Fatal(c, e)
 	}
 	wfi, _ := os.ReadFile("wfi.yaml")
 	_ = os.MkdirAll("wf", 0o755)
+	if _, err := recordIntent("wf", wfi); err != nil {
+		t.Fatal(err)
+	}
+	// --from-intent compiles only after the human decided each efk discover recommendation.
+	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
+		t.Fatal(c, e)
+	}
 	_ = os.WriteFile("wf/intent.yaml", wfi, 0o644)
-	offlineDiscover(t)
 	declineAll(t, "wf")
 	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c != 0 {
 		t.Fatal(e)
@@ -83,18 +99,13 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	if b, _ := os.ReadFile("wf/efk.yaml"); !strings.Contains(string(b), "# workflow: Ship a PR (on request)") {
 		t.Fatalf("%s", b)
 	}
-	// An intent for a pack that is not built yet names the pack and its milestone.
-	_ = os.WriteFile("trading.yaml", []byte("packs: [trading]\ngoals: [x]\n"), 0o644)
-	if c, _, e := run(t, nil, "init", "--dir", "other", "--from-intent", "trading.yaml"); c == 0 || !strings.Contains(e, "PACK_NOT_AVAILABLE") || !strings.Contains(e, "M8") {
-		t.Fatal(e)
-	}
 	if strings.Contains(string(raw), "TOKEN") {
 		t.Fatal("template mentions a token")
 	}
 	if _, err := config.Load(".factory/efk.yaml", (&cfgEnv{reg: reg}).opts()); err != nil {
 		t.Fatalf("scaffold does not validate: %v", err)
 	}
-	if c, _, e := run(t, nil, "init", "--pack", "sdlc"); c == 0 || !strings.Contains(e, "FACTORY_EXISTS") {
+	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "FACTORY_EXISTS") {
 		t.Fatalf("%d %s", c, e)
 	}
 }

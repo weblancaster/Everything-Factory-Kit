@@ -223,3 +223,40 @@ func finishWorkflows(t *testing.T, ids ...string) {
 		}
 	}
 }
+
+// interviewDone drives a full interview with fixed answers (one workflow, its gaps, an empty
+// follow-up pass) and runs `interview done`, which records the intent blob init checks.
+func interviewDone(t *testing.T, harnessAnswer string) {
+	t.Helper()
+	Register("interview", Interview)
+	ans := map[string]string{"packs": "sdlc", "goals": "ship small PRs", "constraints": "none", "never": "force-push",
+		"metrics": "", "amb.metrics": "PRs merged", "cadence": "on request", "harness": harnessAnswer, "sdlc.repo": "", "sdlc.merge": "REVIEWED"}
+	c, out, e := run(t, nil, "interview", "start")
+	if c != 0 {
+		t.Fatal(e)
+	}
+	for i := 0; ; i++ {
+		o := ivNext(t, out)
+		if o.Done {
+			break
+		}
+		if i > 20 {
+			t.Fatal("no end")
+		}
+		a, ok := ans[o.Question.ID]
+		if !ok {
+			t.Fatalf("unexpected %s", o.Question.ID)
+		}
+		if c, out, e = run(t, nil, "interview", "answer", o.Question.ID, a); c != 0 {
+			t.Fatal(e)
+		}
+	}
+	_ = os.WriteFile("wf.yaml", []byte("id: ship-pr\nname: Ship a PR\ntrigger: on request\ndone_when: PR merged\nsteps:\n  - do: write the change\n    human_decides: false\n"), 0o644)
+	if c, _, e := run(t, nil, "interview", "workflow", "wf.yaml"); c != 0 {
+		t.Fatal(e)
+	}
+	finishWorkflows(t, "ship-pr")
+	if c, _, e := run(t, nil, "interview", "done"); c != 0 {
+		t.Fatal(e)
+	}
+}
