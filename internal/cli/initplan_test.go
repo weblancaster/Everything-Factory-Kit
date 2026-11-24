@@ -237,6 +237,16 @@ func TestInitCallerHarnessNotOnPath(t *testing.T) {
 	}
 }
 
+// With no supported harness on PATH at all, init still says the detected one was not used.
+func TestInitCallerHarnessNoneOnPath(t *testing.T) {
+	initFixture(t)
+	interviewDone(t, "")
+	out, _ := initEngineer(t)
+	if !strings.Contains(out, `"harness_note":"hermes detected but not on PATH; `) {
+		t.Fatalf("no harness_note: %s", out)
+	}
+}
+
 func TestInitExplicitHarnessWins(t *testing.T) {
 	initFixture(t, "hermes", "codex")
 	interviewDone(t, "codex")

@@ -92,8 +92,12 @@ func Init(reg *effect.Registry) VerbFunc {
 			res["next"] = "review " + cfg + " with the human; setup ends here. When the human asks: efk apply; efk plan add " + paths[0] +
 				"; later parts only after the human finished their step (see each file's context); efk daemon --once"
 		}
-		if caller != "" && len(picked) > 0 && !slices.Contains(picked, caller) {
-			res["harness_note"] = caller + " detected but not on PATH; using " + picked[0]
+		if caller != "" && !slices.Contains(picked, caller) {
+			using := "no supported harness on PATH, see " + cfg
+			if len(picked) > 0 {
+				using = "using " + picked[0]
+			}
+			res["harness_note"] = caller + " detected but not on PATH; " + using
 		}
 		if in.Pack["sdlc"]["repo"] != "" {
 			res["repo"] = in.Pack["sdlc"]["repo"]
