@@ -78,6 +78,10 @@ func Locations(home string, uid int, env func(string) string) MaskLocations {
 	return l
 }
 
+// CurrentLocations is Locations for this process: $HOME, its uid, and GH_CONFIG_DIR /
+// XDG_CONFIG_HOME as absolute paths. MaskPrefix masks the ones that exist.
+func CurrentLocations() MaskLocations { return Locations(os.Getenv("HOME"), os.Getuid(), absEnv) }
+
 // maskArgs returns the bwrap arguments that mask the credential locations, in a fixed order: the
 // host root shared read-write with fresh /dev and /proc, an empty tmpfs over each existing
 // directory, /dev/null bound read-only over each existing file, and the masked env unset. Paths

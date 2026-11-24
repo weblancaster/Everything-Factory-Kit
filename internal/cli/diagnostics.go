@@ -8,9 +8,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,6 +55,14 @@ var (
 	diagFreeMB  = worker.FreeMB
 	diagNow     = time.Now
 	diagGroupOK = func(pg int, start string) bool { return worker.GroupAlive(pg) && worker.SameLeader(pg, start) }
+	// sandbox and base_branch rows.
+	diagMaskPrefix = worker.MaskPrefix
+	diagRuntimeDir = func() string { return worker.CurrentLocations().Runtime }
+	diagGitConfig  = func(args ...string) string { // output only; exit 1 just means "not set"
+		out, _ := exec.Command("git", append([]string{"config", "--global"}, args...)...).Output()
+		return string(out)
+	}
+	diagGHAPI = ghAPI
 )
 
 const (
@@ -59,7 +70,7 @@ const (
 	diagFailMB = 100
 )
 
-// Diagnostics implements `efk diagnostics [--dir D]`: ten read-only health checks in a fixed
+// Diagnostics implements `efk diagnostics [--dir D]`: twelve read-only health checks in a fixed
 // order. It writes nothing under the factory dir, prints no env values or tokens, and exits 1
 // when any check fails (the JSON is still printed on stdout).
 func Diagnostics(reg *effect.Registry) VerbFunc {
@@ -150,6 +161,8 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		diagDisk(dir),
 		diagEnv(),
 	}
+	eff := diagEffective(dir, rp, logOK)
+	checks = append(checks, diagSandbox(eff), diagBaseBranch(eff))
 	rep := DiagReport{Status: diagOK, Checks: checks}
 	for _, c := range checks {
 		if c.Status == diagFail {
@@ -389,4 +402,367 @@ func diagEnv() DiagCheck {
 	}
 	c.Status, c.Detail = diagOK, "no HERMES_* variables set"
 	return c
+}
+
+// diagEffective is the effective safety config (the applied baseline over schema defaults), or
+// nil when the log does not verify or the baseline is unreadable (the config row says which).
+func diagEffective(dir string, rp replayResult, logOK bool) *config.Config {
+	if !logOK {
+		return nil
+	}
+	applied, err := config.AppliedAt(rp.tail.ConfigSHA256, (&cfgEnv{dir: dir}).blobs())
+	if err != nil {
+		return nil
+	}
+	eff, _, err := config.Effective(nil, applied, nil)
+	if err != nil {
+		return nil
+	}
+	return eff
+}
+
+// diagShort shows path with a leading $HOME as ~.
+func diagShort(p string) string {
+	if h := os.Getenv("HOME"); h != "" && h != "/" {
+		if p == h {
+			return "~"
+		}
+		if r, ok := strings.CutPrefix(p, h+string(filepath.Separator)); ok {
+			return "~/" + r
+		}
+	}
+	return p
+}
+
+// diagList joins up to 20 items, then "and N more".
+func diagList(items []string) string {
+	if len(items) > 20 {
+		return strings.Join(items[:20], ", ") + fmt.Sprintf(" and %d more", len(items)-20)
+	}
+	return strings.Join(items, ", ")
+}
+
+const diagMaskOnFix = "set sandbox.mask_credentials: true (Linux) and run efk apply"
+
+// diagSandbox: with sandbox.mask_credentials on, masking must run here (fail otherwise) and no
+// global git credential helper may store credentials where masking does not reach (warn). With
+// it off, every masked location is checked for a credential (warn on any; paths only, never
+// contents).
+func diagSandbox(eff *config.Config) DiagCheck {
+	c := DiagCheck{ID: "sandbox"}
+	if eff.MaskCredentials() {
+		prefix, err := diagMaskPrefix()
+		if err != nil {
+			c.Status, c.Detail, c.Fix = diagFail, "sandbox.mask_credentials is on but masking cannot run: "+worker.Redact(firstLine(err.Error())), efkerr.New("SANDBOX_UNAVAILABLE", "").Remediation
+			return c
+		}
+		n := 0
+		for _, a := range prefix {
+			if a == "--tmpfs" || a == "--ro-bind" {
+				n++
+			}
+		}
+		if h := uncoveredHelper(); h != "" {
+			c.Status, c.Detail = diagWarn, "credential helper not covered by masking: "+worker.Redact(h)
+			c.Fix = "Masking hides only the locations in docs/linux.md#credential-masking. Use a covered git credential helper (store or cache without --file/--socket, `gh auth git-credential`, libsecret) or remove this one from your global git config"
+			return c
+		}
+		c.Status, c.Detail = diagOK, fmt.Sprintf("masking %d locations", n)
+		return c
+	}
+	hits, checked := credentialHits()
+	off := "sandbox.mask_credentials is off"
+	if eff == nil {
+		off = "masking state unknown (applied config unreadable)"
+	}
+	if len(hits) > 0 {
+		c.Status, c.Detail, c.Fix = diagWarn, off+"; workers and gates can read credentials at: "+diagList(hits), diagMaskOnFix
+		return c
+	}
+	c.Status, c.Detail = diagOK, fmt.Sprintf("%s; checked %d locations; none holds a credential (%s)", off, len(checked), strings.Join(checked, ", "))
+	return c
+}
+
+// uncoveredHelper returns the first word of the first global git credential helper that keeps
+// credentials somewhere masking does not cover, or "". An empty value resets the helpers listed
+// before it under the same key, as git does.
+func uncoveredHelper() string {
+	var keys []string
+	helpers := map[string][]string{}
+	add := func(k, v string) {
+		if _, ok := helpers[k]; !ok {
+			keys = append(keys, k)
+		}
+		if v = strings.TrimSpace(v); v == "" {
+			helpers[k] = []string{}
+		} else {
+			helpers[k] = append(helpers[k], v)
+		}
+	}
+	if out := strings.TrimSuffix(diagGitConfig("--get-all", "credential.helper"), "\n"); out != "" {
+		for _, l := range strings.Split(out, "\n") { // one value per line; an empty line is a reset
+			add("credential.helper", l)
+		}
+	}
+	for _, l := range strings.Split(diagGitConfig("--get-regexp", `^credential\..*\.helper$`), "\n") {
+		if k, v, _ := strings.Cut(l, " "); k != "" {
+			add(k, v)
+		}
+	}
+	for _, k := range keys {
+		for _, v := range helpers[k] {
+			if !helperCovered(v) {
+				return strings.Fields(v)[0]
+			}
+		}
+	}
+	return ""
+}
+
+// helperCovered: store without --file (~/.git-credentials, ~/.config/git/credentials), cache
+// without --socket (its socket under ~/.cache/git/credential or ~/.git-credential-cache),
+// `gh auth git-credential` (the gh config dir, or the keyring) and libsecret (the Secret Service
+// over the session bus in /run/user/<uid>) keep credentials only where masking reaches.
+func helperCovered(v string) bool {
+	if strings.Contains(v, "gh auth git-credential") || strings.Contains(v, "libsecret") {
+		return true
+	}
+	f := strings.Fields(v)
+	has := func(flag string) bool {
+		return slices.ContainsFunc(f[1:], func(a string) bool { return a == flag || strings.HasPrefix(a, flag+"=") })
+	}
+	switch filepath.Base(f[0]) {
+	case "store", "git-credential-store":
+		return !has("--file")
+	case "cache", "git-credential-cache":
+		return !has("--socket")
+	}
+	return false
+}
+
+// credentialHits checks every location masking covers, for a process running as this user now:
+// credential dirs holding a file or socket other than ssh's public ones, non-empty credential
+// files, SSH_AUTH_SOCK, and sockets under the runtime dir's keyring, gcr and gnupg dirs. It
+// returns the hits and the names of what it checked.
+func credentialHits() (hits, checked []string) {
+	loc := worker.CurrentLocations()
+	for _, d := range loc.Dirs {
+		checked = append(checked, diagShort(d))
+		for _, p := range credentialEntries(d) {
+			hits = append(hits, diagShort(p))
+		}
+	}
+	for _, f := range loc.Files {
+		checked = append(checked, diagShort(f))
+		if st, err := os.Stat(f); err == nil && !st.IsDir() && st.Size() > 0 {
+			hits = append(hits, diagShort(f))
+		}
+	}
+	checked = append(checked, "SSH_AUTH_SOCK")
+	if os.Getenv("SSH_AUTH_SOCK") != "" {
+		hits = append(hits, "SSH_AUTH_SOCK (agent socket)")
+	}
+	rt := diagRuntimeDir()
+	for _, sub := range []string{"keyring", "gcr", "gnupg"} {
+		d := filepath.Join(rt, sub)
+		checked = append(checked, d)
+		for _, p := range credentialEntries(d) {
+			if st, err := os.Stat(p); err == nil && st.Mode()&fs.ModeSocket != 0 {
+				hits = append(hits, p+" (socket)")
+			}
+		}
+	}
+	return hits, checked
+}
+
+// credentialEntries lists the regular files and sockets under dir (symlinks resolved, at most 4
+// levels and 2000 entries) except ssh's public files: known_hosts*, config, authorized_keys, *.pub.
+func credentialEntries(dir string) []string {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil
+	}
+	if st, err := os.Stat(root); err != nil || !st.IsDir() {
+		return nil
+	}
+	var out []string
+	seen := 0
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if seen++; err != nil || seen > 2000 {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		if d.IsDir() {
+			if rel != "." && strings.Count(rel, string(filepath.Separator)) >= 3 {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		n := d.Name()
+		if strings.HasPrefix(n, "known_hosts") || n == "config" || n == "authorized_keys" || strings.HasSuffix(n, ".pub") {
+			return nil
+		}
+		st, err := os.Stat(p)
+		if err == nil && (st.Mode().IsRegular() || st.Mode()&fs.ModeSocket != 0) {
+			out = append(out, filepath.Join(dir, rel))
+		}
+		return nil
+	})
+	return out
+}
+
+// ghAPI runs `gh api <path>` with a 10 s limit: stdout (gh prints the response body even for an
+// HTTP error), stderr (`gh: <message> (HTTP <code>)`), and the run error.
+func ghAPI(path string) ([]byte, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "api", path)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		err = errors.New("gh api timed out after 10s")
+	}
+	return out, stderr.String(), err
+}
+
+// diagBaseBranch: every sdlc repo's base branches must refuse direct pushes from this account.
+func diagBaseBranch(eff *config.Config) DiagCheck {
+	c := DiagCheck{ID: "base_branch"}
+	fix := "Require pull requests on the base branch: a ruleset with a pull_request rule and no bypass for this account (SECURITY.md), or classic protection with required reviews that includes administrators"
+	if eff == nil {
+		c.Status, c.Detail, c.Fix = diagWarn, "could not check: applied config unreadable", "Run `efk config check` and `efk verify-log`"
+		return c
+	}
+	if len(eff.SDLC.Repos) == 0 {
+		c.Status, c.Detail = diagOK, "no sdlc repo"
+		return c
+	}
+	if len(eff.SDLC.BaseBranches) == 0 {
+		c.Status, c.Detail = diagOK, "no sdlc base branch (efk release merges nothing)"
+		return c
+	}
+	var good, bad []string
+	for _, repo := range eff.SDLC.Repos {
+		for _, base := range eff.SDLC.BaseBranches {
+			if ok, why := branchRequiresPR(repo, base); ok {
+				good = append(good, repo+" "+base+": "+why)
+			} else {
+				bad = append(bad, repo+" "+base+": "+why)
+			}
+		}
+	}
+	if len(bad) > 0 {
+		c.Status, c.Detail, c.Fix = diagWarn, strings.Join(bad, "; "), fix
+		return c
+	}
+	c.Status, c.Detail = diagOK, strings.Join(good, "; ")
+	return c
+}
+
+// escapePath escapes each segment of a slash-separated name (a branch) for a URL path.
+func escapePath(s string) string {
+	seg := strings.Split(s, "/")
+	for i := range seg {
+		seg[i] = url.PathEscape(seg[i])
+	}
+	return strings.Join(seg, "/")
+}
+
+// branchRequiresPR reports whether base of repo (owner/name) accepts changes only through pull
+// requests for this account: rulesets first (a pull_request rule from a ruleset with
+// current_user_can_bypass "never"), then classic protection (required reviews and enforced for
+// admins). Any API error or unexpected response is "could not check", never ok.
+func branchRequiresPR(repo, base string) (bool, string) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		return false, "could not check: repo is not owner/name"
+	}
+	r := "repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
+	b := escapePath(base)
+	out, stderr, err := diagGHAPI(r + "/rules/branches/" + b)
+	if err != nil {
+		return false, "could not check: " + apiReason(stderr, err)
+	}
+	var rules []struct {
+		Type      string `json:"type"`
+		RulesetID int64  `json:"ruleset_id"`
+	}
+	if json.Unmarshal(out, &rules) != nil {
+		return false, "could not check: unexpected response from rules/branches"
+	}
+	var ids []int64
+	for _, rl := range rules {
+		if rl.Type == "pull_request" && rl.RulesetID != 0 && !slices.Contains(ids, rl.RulesetID) {
+			ids = append(ids, rl.RulesetID)
+		}
+	}
+	slices.Sort(ids)
+	var reasons []string
+	for _, id := range ids {
+		out, stderr, err := diagGHAPI(fmt.Sprintf("%s/rulesets/%d", r, id))
+		if err != nil {
+			return false, "could not check: " + apiReason(stderr, err)
+		}
+		var rs struct {
+			Bypass string `json:"current_user_can_bypass"`
+		}
+		if json.Unmarshal(out, &rs) != nil {
+			return false, fmt.Sprintf("could not check: unexpected response for ruleset %d", id)
+		}
+		if rs.Bypass == "never" {
+			return true, fmt.Sprintf("ruleset %d requires a pull request and this account cannot bypass it", id)
+		}
+		v := rs.Bypass
+		if v == "" {
+			v = "unknown"
+		}
+		reasons = append(reasons, fmt.Sprintf("ruleset %d can be bypassed by this account (%s)", id, v))
+	}
+	out, stderr, err = diagGHAPI(r + "/branches/" + b + "/protection")
+	switch {
+	case err != nil && branchNotProtected(out, stderr):
+		if len(reasons) == 0 {
+			reasons = append(reasons, "no pull_request rule")
+		}
+	case err != nil:
+		return false, "could not check: " + apiReason(stderr, err)
+	default:
+		var cp struct {
+			Reviews       json.RawMessage `json:"required_pull_request_reviews"`
+			EnforceAdmins *struct {
+				Enabled bool `json:"enabled"`
+			} `json:"enforce_admins"`
+		}
+		if json.Unmarshal(out, &cp) != nil {
+			return false, "could not check: unexpected response from branch protection"
+		}
+		switch {
+		case len(cp.Reviews) == 0 || string(cp.Reviews) == "null":
+			reasons = append(reasons, "classic protection does not require pull requests")
+		case cp.EnforceAdmins == nil || !cp.EnforceAdmins.Enabled:
+			reasons = append(reasons, "classic protection exempts admins")
+		default:
+			return true, "classic protection requires pull requests, admins included"
+		}
+	}
+	return false, strings.Join(reasons, "; ")
+}
+
+// branchNotProtected: the classic endpoint's HTTP 404 "Branch not protected" means no classic
+// protection, not an error.
+func branchNotProtected(body []byte, stderr string) bool {
+	var e struct {
+		Message string `json:"message"`
+	}
+	return strings.Contains(stderr, "HTTP 404") && json.Unmarshal(body, &e) == nil && e.Message == "Branch not protected"
+}
+
+// apiReason is gh's first stderr line (else the run error), redacted and short.
+func apiReason(stderr string, err error) string {
+	s := strings.TrimSpace(firstLine(strings.TrimSpace(stderr)))
+	if s == "" {
+		s = err.Error()
+	}
+	return worker.Redact(firstLine(s))
 }
