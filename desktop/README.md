@@ -39,7 +39,7 @@ From repo root:
 2. `cd desktop && bun install`
 3. `bun run tauri:build`
 
-This creates a macOS `.app` and `.dmg` under `desktop/src-tauri/target/release/bundle/`.
+macOS builds an `.app` and a `.dmg`. Linux builds a `.deb` and an `.AppImage` (targets from `src-tauri/tauri.linux.conf.json`) and needs Rust plus the WebKitGTK packages listed at https://v2.tauri.app/start/prerequisites/, all under `desktop/src-tauri/target/release/bundle/`.
 
 ## Local update feed bootstrap (macOS)
 
@@ -51,4 +51,4 @@ After the merge that introduces the release hook, bootstrap once from a main che
 ## Notes
 
 - `scripts/prepare-sidecar.ts` copies `dist/efk-<os>-<arch>[.exe]` into `src-tauri/binaries/efk-<triple>[.exe]`; Tauri bundles it via `bundle.externalBin`.
-- CI does not build/test `desktop/`; Linux/Windows desktop builds are unverified.
+- CI does not build/test `desktop/`; Linux builds (deb, AppImage) are verified locally; Windows desktop builds are unverified.
