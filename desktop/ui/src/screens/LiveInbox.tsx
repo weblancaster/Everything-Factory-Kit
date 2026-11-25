@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   approveArgv, cancelArgv, createAutonomousApproval, createReleaseFlow, createRunner, createStore, planIdOf, releaseTaskIdOf, type ReleaseState, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, unblockArgv,
-  type ActionError, type Binding, type Call, type FactoryControls, type PlanShow,
+  type ActionError, type Binding, type Call, type FactoryControls,
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
@@ -222,25 +222,16 @@ export function useInboxState(factory: string, data: Overview | undefined) {
   const select = useCallback((id: string) => setSelected(id), []);
   const openItem = useCallback((id: string) => { setSelected(id); setStack([{ type: "decision", id }]); }, []);
   const openPlan = useCallback((id: string) => setStack((s) => slidePush(s, { type: "plan", id })), []);
+  const openTask = useCallback((id: string) => setStack((s) => slidePush(s, { type: "task", id })), []);
   const back = useCallback(() => setStack((s) => slideBack(s)), []);
   const close = useCallback(() => setStack([]), []);
   const root = stack[0];
   return {
-    selected: sel, select, lastVisit, allClearDismissed, dismissAllClear, stack, openItem, openPlan, back, close,
+    selected: sel, select, lastVisit, allClearDismissed, dismissAllClear, stack, openItem, openPlan, openTask, back, close,
     open: root?.type === "decision" ? root.id : null,
     /** The decision whose evidence loads: the open one (top of the stack), never the highlight (AC-8). */
     item: detailsTarget(items, stack),
   };
-}
-
-/** `plan show` for the plan on top of the slide-over stack; nothing runs until a plan is opened. */
-export function usePlanShow(ctx: ActionsCtx, planId: string | null) {
-  return useQuery({
-    queryKey: ["plan-show", ctx.factory, planId ?? ""],
-    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: ["plan", "show", planId!] }) as Promise<PlanShow>,
-    enabled: !!planId,
-    retry: 0,
-  });
 }
 
 /** Inline row actions (no extra input): Unblock runs at once; Cancel and Turn off… use their confirm dialogs. */
