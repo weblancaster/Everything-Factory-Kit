@@ -6,6 +6,7 @@
   "additionalProperties": false,
   "properties": {
     "name": {"type": "string", "description": "Factory name.", "x-efk-class": "operational"},
+    "mode": {"type": "string", "enum": ["code", "folder"], "default": "code", "description": "How the factory keeps its work, chosen at `efk init --mode`. code: a git repo; each task works in its own worktree and branch and ships as a pull request. folder: plain files, no git; each task writes into its own run folder outputs/<workflow>/<UTC time>-<task>/ (kept as a version), verify runs the gates there, and the verified output waits for your approval instead of a merge. A folder factory takes no `sdlc` block and no `git.*` or `gh.*` effects (CONFIG_INVALID).", "x-efk-class": "safety"},
     "packs": {"type": "array", "items": {"type": "string"}, "description": "Enabled packs (sdlc, trading, marketing).", "x-efk-class": "safety"},
     "roles": {
       "type": "object",

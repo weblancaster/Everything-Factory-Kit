@@ -59,7 +59,7 @@ var (
 	diagMaskPrefix = worker.MaskPrefix
 	diagRuntimeDir = func() string { return worker.CurrentLocations().Runtime }
 	diagGitConfig  = func(args ...string) string { // output only; exit 1 just means "not set"
-		out, _ := exec.Command("git", append([]string{"config", "--global"}, args...)...).Output()
+		out, _ := gitOutput(context.Background(), "", append([]string{"config", "--global"}, args...)...)
 		return string(out)
 	}
 	diagGHAPI = ghAPI
@@ -148,6 +148,13 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 	}
 	rp := replayLog(logPath, snap.Offset)
 	logOK := rp.err == nil
+	eff := diagEffective(dir, rp, logOK)
+	// A folder factory uses no git and no GitHub: its gh and base_branch rows run nothing.
+	gh, base := diagGHCheck, diagBaseBranch
+	if eff.Folder() {
+		gh = func() DiagCheck { return diagFolderRow("gh") }
+		base = func(*config.Config) DiagCheck { return diagFolderRow("base_branch") }
+	}
 
 	checks := []DiagCheck{
 		diagConfig(dir, reg, rp, logOK),
@@ -158,12 +165,11 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		diagKillswitch(rp, logOK),
 		diagClaims(dir, rp, logOK),
 		diagHarnesses(dir, reg),
-		diagGHCheck(),
+		gh(),
 		diagDisk(dir),
 		diagEnv(),
 	}
-	eff := diagEffective(dir, rp, logOK)
-	checks = append(checks, diagSandbox(eff), diagBaseBranch(eff))
+	checks = append(checks, diagSandbox(eff), base(eff))
 	rep := DiagReport{Status: diagOK, Checks: checks}
 	for _, c := range checks {
 		if c.Status == diagFail {
@@ -384,6 +390,11 @@ func diagHarnesses(dir string, reg *effect.Registry) DiagCheck {
 	}
 	c.Status, c.Detail = diagOK, fmt.Sprintf("%d harness binaries resolve on PATH", len(used))
 	return c
+}
+
+// diagFolderRow is row id of a folder factory, which needs no git or GitHub: ok, nothing run.
+func diagFolderRow(id string) DiagCheck {
+	return DiagCheck{ID: id, Status: diagOK, Detail: "not used: folder factory (no git or GitHub)"}
 }
 
 func diagGHCheck() DiagCheck {

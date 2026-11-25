@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -357,7 +356,7 @@ func (e *cfgEnv) shadow(ctx context.Context, eff *config.Config, b board.Board, 
 			return err
 		}
 		js := &board.Task{TaskID: "shadow-judge", Role: rid}
-		_, err = spawn(ctx, e, eff.Roles[rid], js, judgeDesc, "", nil, nil, prefix, nil, "shadow", jrun, filepath.Join(jrun, "artifacts"), jws, tok, timeout, jfactory)
+		_, err = spawn(ctx, e, eff.Roles[rid], js, judgeDesc, "", nil, nil, nil, prefix, nil, "shadow", jrun, filepath.Join(jrun, "artifacts"), jws, tok, timeout, jfactory)
 		_ = os.RemoveAll(jws)
 		_ = os.RemoveAll(jfactory)
 		if err != nil {
@@ -400,11 +399,11 @@ func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config
 	ws := filepath.Join(parent, side)
 	factory := filepath.Join(parent, "efk-dir") // throwaway EFK_DIR; outside ws so it is not in the diff
 	defer func() {
-		_ = exec.Command("git", "-C", repo, "worktree", "remove", "--force", ws).Run()
+		_ = gitExec(context.Background(), "", nil, nil, "-C", repo, "worktree", "remove", "--force", ws)
 		_ = os.RemoveAll(parent)
-		_ = exec.Command("git", "-C", repo, "worktree", "prune").Run()
+		_ = gitExec(context.Background(), "", nil, nil, "-C", repo, "worktree", "prune")
 	}()
-	if out, err := exec.Command("git", "-C", repo, "worktree", "add", "-q", "--detach", ws, "HEAD").CombinedOutput(); err != nil {
+	if out, err := gitCombined(context.Background(), "", "-C", repo, "worktree", "add", "-q", "--detach", ws, "HEAD"); err != nil {
 		return "", 0, efkerr.New("IMPROVE_SHADOW_FAILED", "git worktree add: "+strings.TrimSpace(string(out)))
 	}
 	if err := os.MkdirAll(factory, 0o700); err != nil {
@@ -416,7 +415,7 @@ func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config
 	}
 	run := filepath.Join(runs, side)
 	st := &board.Task{TaskID: "shadow-" + side, Role: roleID}
-	if _, err := spawn(ctx, e, role, st, desc, body, nil, nil, prefix, nil, "shadow", run, filepath.Join(run, "artifacts"), ws, tok, timeout, factory); err != nil {
+	if _, err := spawn(ctx, e, role, st, desc, body, nil, nil, nil, prefix, nil, "shadow", run, filepath.Join(run, "artifacts"), ws, tok, timeout, factory); err != nil {
 		return "", 0, err
 	}
 	fails := 0
@@ -430,8 +429,8 @@ func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config
 			fails++
 		}
 	}
-	_ = exec.Command("git", "-C", ws, "add", "-A").Run()
-	diff, _ := exec.Command("git", "-C", ws, "diff", "--cached", "HEAD").Output()
+	_ = gitExec(context.Background(), "", nil, nil, "-C", ws, "add", "-A")
+	diff, _ := gitOutput(context.Background(), "", "-C", ws, "diff", "--cached", "HEAD")
 	return string(diff), fails, nil
 }
 
@@ -461,7 +460,7 @@ func fence(text string) string {
 
 // gitToplevel is the repo root of the current directory.
 func gitToplevel() (string, error) {
-	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	out, err := gitOutput(context.Background(), "", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", err
 	}

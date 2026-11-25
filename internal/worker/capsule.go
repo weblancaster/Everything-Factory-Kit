@@ -47,6 +47,15 @@ type Capsule struct {
 	// Prior, when set, renders the Previous attempt section: the run right before this one
 	// failed its gates.
 	Prior *PriorAttempt
+	// Folder, when set, marks a PRODUCE run of a folder factory: Workspace is the task's run
+	// folder under outputs/, and the files left in it are the output (no git, no branch, no PR).
+	Folder *CapsuleFolder
+}
+
+// CapsuleFolder is what a folder factory's worker is told about its folders.
+type CapsuleFolder struct {
+	Root   string // the factory folder: the human's own files, read but never changed
+	Reused bool   // an earlier attempt ran in the same run folder, so it may hold that attempt's files
 }
 
 // PriorAttempt is the gate failure of the run right before this one, shown to the retry.

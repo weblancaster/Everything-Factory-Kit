@@ -26,6 +26,7 @@
 | `limits.max_concurrent_gates` | integer | operational | 1 | Gate runs allowed at once. |
 | `limits.max_workers` | integer | operational | 1 | Worker runs one daemon drives at once (PRODUCE, PLAN, PLAN_REVIEW claims); bookkeeping stays sequential. |
 | `limits.min_free_disk_mb` | integer | operational | 2048 | Refuse claims (DISK_LOW) below this free space. |
+| `mode` | string (code\|folder) | safety | code | How the factory keeps its work, chosen at `efk init --mode`. code: a git repo; each task works in its own worktree and branch and ships as a pull request. folder: plain files, no git; each task writes into its own run folder outputs/<workflow>/<UTC time>-<task>/ (kept as a version), verify runs the gates there, and the verified output waits for your approval instead of a merge. A folder factory takes no `sdlc` block and no `git.*` or `gh.*` effects (CONFIG_INVALID). |
 | `name` | string | operational |  | Factory name. |
 | `packs` | array of string | safety |  | Enabled packs (sdlc, trading, marketing). |
 | `paths.factories` | string | operational |  | Factory registry location. |

@@ -230,6 +230,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		setIf(&nt.Stage, d.Stage)
 		setIf(&nt.Tier, d.Tier)
 		setIf(&nt.Workspace, d.Workspace)
+		setIf(&nt.Workflow, d.Workflow)
 		if d.DependsOn != nil {
 			nt.DependsOn = append([]string(nil), d.DependsOn...)
 		}

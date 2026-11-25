@@ -20,7 +20,7 @@ import (
 // path from the repo root) → enclosing functions.
 var maskSeams = map[string][]string{
 	"internal/cli/next.go":       {"spawn"},
-	"internal/cli/work.go":       {"Verify"},
+	"internal/cli/work.go":       {"Verify", "verifyFolder"}, // verifyFolder gets Verify's prefix
 	"internal/cli/improvecmd.go": {"shadowSide"},
 	"internal/gate/gate.go":      {"Run"},
 }

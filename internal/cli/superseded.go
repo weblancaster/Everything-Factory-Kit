@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os/exec"
 	"regexp"
 	"strings"
 )
@@ -34,10 +33,8 @@ type supersedeInput struct {
 var errGit = errors.New("git failed")
 
 func gitRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	var o bytes.Buffer
-	cmd.Stdout = &o
-	if err := cmd.Run(); err != nil {
+	if err := gitExec(ctx, "", &o, nil, append([]string{"-C", dir}, args...)...); err != nil {
 		return nil, errGit
 	}
 	return o.Bytes(), nil

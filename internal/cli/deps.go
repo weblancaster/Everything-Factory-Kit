@@ -16,9 +16,9 @@ import (
 )
 
 // planTaskRef is the task_queued payload of plan task t: every plan-task emitter uses it, so the
-// dependencies (as full ids) always travel with the task.
+// dependencies (as full ids) and the workflow id always travel with the task.
 func planTaskRef(p plan.Plan, t plan.Task, stage string) eventlog.TaskRef {
-	return eventlog.TaskRef{PlanID: p.ID, TaskID: p.ID + "." + t.ID, Role: t.Role, Tier: p.Tier, Stage: stage, DependsOn: p.FullDeps(t)}
+	return eventlog.TaskRef{PlanID: p.ID, TaskID: p.ID + "." + t.ID, Role: t.Role, Tier: p.Tier, Stage: stage, DependsOn: p.FullDeps(t), Workflow: t.Workflow}
 }
 
 // validateDeps checks the cross-plan dependencies of p against the board (plan.Parse already

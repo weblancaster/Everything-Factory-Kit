@@ -9,13 +9,15 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/weblancaster/Everything-Factory-Kit/internal/approve"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 )
@@ -72,30 +74,35 @@ func planTeardown(dir, mode string, keepLog bool) ([]teardownAction, error) {
 			as = append(as, teardownAction{Op: "stop_service", Path: f})
 		}
 	}
-	for _, w := range efkWorktrees() {
-		a := teardownAction{Op: "remove_worktree", Path: w}
-		if n := dirtyCount(w); n > 0 {
-			a.Note = fmt.Sprintf("dirty: %d uncommitted files", n)
+	// A folder factory made no worktree, branch or .gitignore line, and a git repo around it is
+	// not its own: no git step at all. Its outputs/ is the human's work and stays.
+	folder := teardownFolder(dir)
+	if !folder {
+		for _, w := range efkWorktrees() {
+			a := teardownAction{Op: "remove_worktree", Path: w}
+			if n := dirtyCount(w); n > 0 {
+				a.Note = fmt.Sprintf("dirty: %d uncommitted files", n)
+			}
+			as = append(as, a)
 		}
-		as = append(as, a)
-	}
-	base := detectBase()
-	for _, b := range efkBranches() {
-		a := teardownAction{Op: "delete_branch", Path: b}
-		if n := unpushed(b, base); n < 0 {
-			a.Note = "unpushed: unknown (could not compare with " + base + " or remotes)"
-		} else if n > 0 {
-			a.Note = fmt.Sprintf("unpushed: %d commits not on %s or any remote", n, base)
+		base := detectBase()
+		for _, b := range efkBranches() {
+			a := teardownAction{Op: "delete_branch", Path: b}
+			if n := unpushed(b, base); n < 0 {
+				a.Note = "unpushed: unknown (could not compare with " + base + " or remotes)"
+			} else if n > 0 {
+				a.Note = fmt.Sprintf("unpushed: %d commits not on %s or any remote", n, base)
+			}
+			as = append(as, a)
 		}
-		as = append(as, a)
 	}
 	if mode == "uninstall" {
-		if _, err := os.Stat(".worktrees"); err == nil {
+		if _, err := os.Stat(".worktrees"); err == nil && !folder {
 			// rmdir only: succeeds when EFK's worktrees were all that lived there.
 			as = append(as, teardownAction{Op: "remove_empty_dir", Path: ".worktrees"})
 		}
 		as = append(as, teardownAction{Op: "remove_path", Path: dir})
-		if b, err := os.ReadFile(".gitignore"); err == nil {
+		if b, err := os.ReadFile(".gitignore"); err == nil && !folder {
 			if _, changed := stripGitignore(string(b)); changed {
 				as = append(as, teardownAction{Op: "strip_gitignore", Path: ".gitignore"})
 			}
@@ -122,7 +129,7 @@ func planTeardown(dir, mode string, keepLog bool) ([]teardownAction, error) {
 // efkWorktrees lists registered git worktrees under ./.worktrees on an efk/* branch (relative
 // paths, git's order). Worktrees on any other branch are the user's and are never touched.
 func efkWorktrees() []string {
-	out, err := exec.Command("git", "worktree", "list", "--porcelain").Output()
+	out, err := gitOutput(context.Background(), "", "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil
 	}
@@ -157,7 +164,7 @@ func efkWorktrees() []string {
 
 // dirtyCount is the number of uncommitted entries in worktree w (0 if git fails).
 func dirtyCount(w string) int {
-	b, err := exec.Command("git", "-C", w, "status", "--porcelain").Output()
+	b, err := gitOutput(context.Background(), "", "-C", w, "status", "--porcelain")
 	if err != nil {
 		return 0
 	}
@@ -170,7 +177,7 @@ func dirtyCount(w string) int {
 
 // efkBranches lists local branches named efk/*, sorted.
 func efkBranches() []string {
-	b, err := exec.Command("git", "for-each-ref", "--format=%(refname:short)", "refs/heads/efk/").Output()
+	b, err := gitOutput(context.Background(), "", "for-each-ref", "--format=%(refname:short)", "refs/heads/efk/")
 	if err != nil {
 		return nil
 	}
@@ -180,10 +187,10 @@ func efkBranches() []string {
 // unpushed counts commits on b that are on neither base nor any remote-tracking ref. It fails
 // closed: -1 when that can't be determined (base missing, git error), so the branch needs --force.
 func unpushed(b, base string) int {
-	if exec.Command("git", "rev-parse", "--verify", "-q", base+"^{commit}").Run() != nil {
+	if gitExec(context.Background(), "", nil, nil, "rev-parse", "--verify", "-q", base+"^{commit}") != nil {
 		return -1
 	}
-	out, err := exec.Command("git", "rev-list", "--count", b, "--not", base, "--remotes").Output()
+	out, err := gitOutput(context.Background(), "", "rev-list", "--count", b, "--not", base, "--remotes")
 	if err != nil {
 		return -1
 	}
@@ -198,6 +205,7 @@ func unpushed(b, base string) int {
 // unpushed branch) refuses the whole run before any change unless force. Each step tolerates
 // "already gone" so a half-finished run can be rerun.
 func execTeardown(dir string, as []teardownAction, force bool) error {
+	folder := teardownFolder(dir) // before the steps: uninstall removes dir
 	if !force {
 		for _, a := range as {
 			if (a.Op == "remove_worktree" || a.Op == "delete_branch") && a.Note != "" {
@@ -214,14 +222,14 @@ func execTeardown(dir string, as []teardownAction, force bool) error {
 				err = stopService(sp)
 			}
 		case "remove_worktree":
-			if b, e := exec.Command("git", "worktree", "remove", "--force", a.Path).CombinedOutput(); e != nil {
+			if b, e := gitCombined(context.Background(), "", "worktree", "remove", "--force", a.Path); e != nil {
 				if _, serr := os.Stat(a.Path); serr == nil {
 					err = fmt.Errorf("git worktree remove %s: %v: %s", a.Path, e, bytes.TrimSpace(b))
 				}
 			}
 		case "delete_branch":
-			if b, e := exec.Command("git", "branch", "-D", a.Path).CombinedOutput(); e != nil {
-				if exec.Command("git", "rev-parse", "--verify", "-q", "refs/heads/"+a.Path).Run() == nil {
+			if b, e := gitCombined(context.Background(), "", "branch", "-D", a.Path); e != nil {
+				if gitExec(context.Background(), "", nil, nil, "rev-parse", "--verify", "-q", "refs/heads/"+a.Path) == nil {
 					err = fmt.Errorf("git branch -D %s: %v: %s", a.Path, e, bytes.TrimSpace(b))
 				}
 			}
@@ -242,8 +250,33 @@ func execTeardown(dir string, as []teardownAction, force bool) error {
 			return efkerr.New("TEARDOWN_FAILED", a.Op+" "+a.Path+": "+err.Error())
 		}
 	}
-	_ = exec.Command("git", "worktree", "prune").Run()
+	if !folder {
+		_ = gitExec(context.Background(), "", nil, nil, "worktree", "prune")
+	}
 	return nil
+}
+
+// teardownFolder reports whether factory dir is a folder factory, so that teardown runs no git
+// step. The applied config decides; without one (never applied, or a log that does not replay)
+// efk.yaml's mode does, as efk init wrote it: a damaged log must not make the uninstall of a
+// folder factory run git in a repo it only sits in. When efk.yaml cannot tell either (missing,
+// unreadable or not YAML) it answers false, today's code path: that path refuses a subfolder of
+// a repo (TEARDOWN_NOT_ROOT) and lists every git step in the dry run the human confirms.
+func teardownFolder(dir string) bool {
+	// A plain replay, not the store: a teardown preview writes nothing (not even a snapshot).
+	if rp := replayLog(filepath.Join(dir, "events.jsonl"), 0); rp.err == nil {
+		if applied, err := config.AppliedAt(rp.tail.ConfigSHA256, (&cfgEnv{dir: dir}).blobs()); err == nil && applied != nil {
+			return applied.Folder()
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "efk.yaml"))
+	if err != nil {
+		return false
+	}
+	var m struct {
+		Mode string `yaml:"mode"`
+	}
+	return yaml.Unmarshal(b, &m) == nil && m.Mode == config.ModeFolder
 }
 
 // Teardown implements `efk reset` (wipe state, keep efk.yaml + intent.yaml) and `efk uninstall`
@@ -267,7 +300,13 @@ func Teardown(mode string) VerbFunc {
 		if isWorker() {
 			return efkerr.New("WORKER_FORBIDDEN", "workers cannot "+mode+" the factory")
 		}
-		if top := gitOut("rev-parse", "--show-toplevel"); top != "" && !samePath(top, ".") {
+		folder := teardownFolder(*dir)
+		if folder {
+			// A folder factory's root is the folder holding its factory dir, git repo or not.
+			if !samePath(repoRoot(*dir), ".") {
+				return efkerr.New("TEARDOWN_NOT_ROOT", "run efk "+mode+" from the factory folder "+repoRoot(*dir))
+			}
+		} else if top := gitOut("rev-parse", "--show-toplevel"); top != "" && !samePath(top, ".") {
 			return efkerr.New("TEARDOWN_NOT_ROOT", "run efk "+mode+" from the repository root "+top)
 		}
 		as, err := planTeardown(*dir, mode, keepLog)
@@ -275,6 +314,9 @@ func Teardown(mode string) VerbFunc {
 			return err
 		}
 		res := map[string]any{"mode": mode, "actions": as}
+		if _, err := os.Stat(folderOutputs); err == nil && folder {
+			res["kept"] = []string{folderOutputs + "/ (your outputs: EFK never deletes them)"}
+		}
 		if mode == "reset" && !keepLog {
 			res["next_after"] = "efk apply  (reset removed the applied settings)"
 		}

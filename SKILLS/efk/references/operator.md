@@ -42,7 +42,7 @@ Lost your place: `efk interview next --json`. You may add follow-up questions (n
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh
-efk init   # needs a finished interview; refuses if .factory/efk.yaml exists
+efk init --mode code   # needs a finished interview; refuses if .factory/efk.yaml exists
 ```
 
 It also refuses until the human has decided every `efk discover` recommendation for that intent (`DISCOVER_REQUIRED`, `KIT_UNDECIDED`; see above).

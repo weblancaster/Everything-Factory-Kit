@@ -1,0 +1,71 @@
+# EFK factory config, compiled from your intent. Safety keys only take effect after `efk apply`.
+# Reference: docs/reference-config.md
+# goal: ship small reviewed PRs
+# goal: keep main green
+# never without you: force-push
+# success metric: PRs merged per week
+# workflow: Daily scan (every weekday 8am ET)
+#   ships to: journal.md
+#   example: Mon: 40 movers -> 5
+#   clarified: What if Finviz is down? → use Yahoo
+# workflow: Weekly review (Fridays)
+# workflow: Weekly review: every step is yours; nothing for EFK to run
+name: "desk"
+# folder: plain files and no git; each task writes into its own run folder outputs/<workflow>/<UTC time>-<task>/,
+# and its verified output waits for your approval there (nothing is pushed, merged or copied).
+mode: folder
+packs: [sdlc]
+roles:
+  # PLAN: turns a goal or `efk ask` request into a plan file (plans still need approval).
+  planner:
+    stage: PLAN
+    harness: claude-code
+    model: claude-sonnet-4-5
+    env_allow: [PATH, HOME]
+  # PLAN_REVIEW: reviews each plan added with `efk plan add` (PASS queues it; BLOCK waits for a human). Remove this role to opt out.
+  plan_reviewer:
+    stage: PLAN_REVIEW
+    harness: codex
+    model: gpt-5
+    env_allow: [PATH, HOME]
+  # PRODUCE: one harness run per task; writes its output into the task's run folder under outputs/.
+  engineer:
+    stage: PRODUCE
+    harness: claude-code
+    model: claude-sonnet-4-5
+    env_allow: [PATH, HOME]
+  # VERIFY: checks the engineer's work with a model of another family.
+  reviewer:
+    stage: VERIFY
+    checks: engineer
+    harness: codex
+    model: gpt-5
+    env_allow: [PATH, HOME]
+  # Daily scan step 1: pull movers
+  # starts from: finviz
+  # produces: movers.csv
+  wf-scan-s1:
+    stage: PRODUCE
+    harness: claude-code
+    model: claude-sonnet-4-5
+    env_allow: [PATH, HOME]
+  # Daily scan step 3: write journal
+  # starts from: shortlist
+  # produces: journal.md
+  wf-scan-s3:
+    stage: PRODUCE
+    harness: claude-code
+    model: claude-sonnet-4-5
+    env_allow: [PATH, HOME]
+  # independent AI check of "Daily scan" (done when: shortlist saved); used by shadow evals, does not block release
+  # NOTE: you said nobody checks "Daily scan"; EFK adds an AI checker of another model family anyway. Remove it to opt out.
+  wf-scan-check:
+    stage: VERIFY
+    checks: wf-scan-s3
+    harness: codex
+    model: gpt-5
+    env_allow: [PATH, HOME]
+gates:
+  # EFK runs these (never the worker) in each task's run folder, before you approve its output.
+  commands:
+    test: "true"  # replace with a check on your output, e.g. test -s shortlist.csv

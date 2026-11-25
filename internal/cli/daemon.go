@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sort"
@@ -157,14 +156,15 @@ var gitMu sync.Mutex
 // gitRun is a var so tests can stub the git runner.
 var gitRun = gitRunExec
 
+// gitRunExec runs git through gitExec under gitMu: stdout only for `status`, else stdout and stderr
+// combined. name is always "git"; it stays so a stub of gitRun keeps the shape of every call.
 func gitRunExec(name string, args ...string) ([]byte, error) {
 	gitMu.Lock()
 	defer gitMu.Unlock()
-	cmd := exec.Command(name, args...)
 	if len(args) > 0 && args[0] == "status" {
-		return cmd.Output()
+		return gitOutput(context.Background(), "", args...)
 	}
-	return cmd.CombinedOutput()
+	return gitCombined(context.Background(), "", args...)
 }
 
 func (d *daemon) log(step, task string, err error, extra map[string]any) {
@@ -369,10 +369,11 @@ func (d *daemon) tick(ctx context.Context) error {
 				continue
 			}
 			step = "produce"
-			run := func() (map[string]any, error) { return d.produce(t) }
+			folder := applied.Folder()
+			run := func() (map[string]any, error) { return d.produce(t, folder) }
 			if r.Stage == "PLAN" || r.Stage == "PLAN_REVIEW" {
 				step = "plan"
-				run = func() (map[string]any, error) { return d.plan(t) }
+				run = func() (map[string]any, error) { return d.plan(t, folder) }
 			}
 			if max > 1 || d.inFlight() > 0 { // a lowered limit waits for in-flight runs to drain
 				d.dispatch(id, skipKey(t.Status, t.Attempt), step, max, run)
@@ -401,6 +402,10 @@ func (d *daemon) tick(ctx context.Context) error {
 			}
 			if t.Stage == "PLAN" {
 				continue // the draft plan it produced waits for a human; nothing to release
+			}
+			if applied.Folder() {
+				d.holdOutput(t) // a folder factory never releases: the output waits for the human
+				continue
 			}
 			if d.waitApproval(b, applied, id) != "" {
 				continue // waits for the human's yes: no release, no GitHub call
@@ -500,7 +505,10 @@ func isReceiptWriteFailed(err error) bool {
 
 // produce gives the task its own worktree on branch efk/<task> (reused across attempts) and runs
 // one worker there.
-func (d *daemon) produce(t *board.Task) (map[string]any, error) {
+func (d *daemon) produce(t *board.Task, folder bool) (map[string]any, error) {
+	if folder {
+		return d.produceFolder(t)
+	}
 	root, err := filepath.Abs(".")
 	if err != nil {
 		return nil, err
@@ -531,12 +539,53 @@ func (d *daemon) produce(t *board.Task) (map[string]any, error) {
 	return d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
 }
 
-// plan runs a PLAN-stage worker in a throwaway detached worktree outside the repo (removed after),
-// so a planner harness never runs in the main checkout. If the main checkout's `git status
-// --porcelain` changes across the run anyway, the run fails verification with PLAN_TOUCHED_REPO.
-func (d *daemon) plan(t *board.Task) (map[string]any, error) {
-	before, err := porcelain()
+// produceFolder runs a folder factory's PRODUCE worker in the task's run folder, without git: a
+// new outputs/<workflow>/<UTC stamp>-<task>/, or on a retry the one the last attempt used. A new
+// run folder that no claim took (the claim was refused, e.g. DISK_LOW, retried every tick) is
+// removed again while it is still empty.
+func (d *daemon) produceFolder(t *board.Task) (map[string]any, error) {
+	root, err := folderRoot(d.e.dir)
 	if err != nil {
+		return nil, err
+	}
+	ws, reused, err := runFolder(root, t, d.clock())
+	if err != nil {
+		return nil, err
+	}
+	var res map[string]any
+	if d.worker != nil {
+		res, err = d.worker(t, ws)
+	} else {
+		res, err = d.call(Next(d.reg), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
+	}
+	if !reused {
+		if b, berr := d.e.store().Board(context.Background()); berr == nil && (b.Tasks[t.TaskID] == nil || b.Tasks[t.TaskID].Workspace != ws) {
+			_ = os.Remove(ws) // removes only an empty folder
+		}
+	}
+	return res, err
+}
+
+// plan runs a PLAN-stage worker outside the factory (removed after), so a planner harness never
+// runs in the human's files: a code factory gives it a throwaway detached worktree, a folder
+// factory an empty temp folder. If the main checkout's `git status --porcelain` (folder: the
+// factory folder's fingerprint, outside outputs/ and .factory/) changes across the run anyway,
+// the run fails verification with PLAN_TOUCHED_REPO.
+func (d *daemon) plan(t *board.Task, folder bool) (map[string]any, error) {
+	snapshot, touched := porcelain, "the planner or plan reviewer changed the main checkout (git status --porcelain differs)"
+	if folder {
+		root, err := folderRoot(d.e.dir)
+		if err != nil {
+			return nil, err
+		}
+		snapshot = func() (string, error) { return folderFingerprint(root, d.e.dir) }
+		touched = "the planner or plan reviewer changed the factory folder " + root + " (a file outside outputs/ and .factory/ was added, removed or edited)"
+	}
+	before, err := snapshot()
+	if err != nil {
+		if folder {
+			return nil, err
+		}
 		return nil, efkerr.New("WORKSPACE_FAILED", "git status: "+err.Error())
 	}
 	parent, err := os.MkdirTemp("", "efk-plan-")
@@ -544,13 +593,20 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 		return nil, err
 	}
 	ws := filepath.Join(parent, t.TaskID)
-	defer func() {
-		_, _ = gitRun("git", "worktree", "remove", "--force", ws)
-		_ = os.RemoveAll(parent)
-		_, _ = gitRun("git", "worktree", "prune")
-	}()
-	if b, err := gitRun("git", "worktree", "add", "-q", "--detach", ws, "HEAD"); err != nil {
-		return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
+	if folder {
+		defer func() { _ = os.RemoveAll(parent) }()
+		if err := os.Mkdir(ws, 0o700); err != nil {
+			return nil, err
+		}
+	} else {
+		defer func() {
+			_, _ = gitRun("git", "worktree", "remove", "--force", ws)
+			_ = os.RemoveAll(parent)
+			_, _ = gitRun("git", "worktree", "prune")
+		}()
+		if b, err := gitRun("git", "worktree", "add", "-q", "--detach", ws, "HEAD"); err != nil {
+			return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
+		}
 	}
 	// The rescues run inside Next after the worker exits and before settle, so a file the worker
 	// left in its workspace is in place when settle decides NO_RESULT.
@@ -559,7 +615,7 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 		rescueWorkspaceResult(root, filepath.Clean(d.e.dir), runID)
 	}
 	res, err := d.call(nextWithHook(d.reg, rescue), "--role", t.Role, "--task", t.TaskID, "--workspace", ws, "--settle", "--timeout", d.timeout.String())
-	after, perr := porcelain()
+	after, perr := snapshot()
 	if perr == nil && after == before {
 		return res, err
 	}
@@ -568,9 +624,9 @@ func (d *daemon) plan(t *board.Task) (map[string]any, error) {
 		return res, berr
 	}
 	if cur := b.Tasks[t.TaskID]; cur != nil && cur.Status == board.StatusSubmitted {
-		return failPlan(d.e, cur, "PLAN_TOUCHED_REPO", "the planner or plan reviewer changed the main checkout (git status --porcelain differs)")
+		return failPlan(d.e, cur, "PLAN_TOUCHED_REPO", touched)
 	}
-	return res, efkerr.New("PLAN_TOUCHED_REPO", "the planner or plan reviewer changed the main checkout (git status --porcelain differs)")
+	return res, efkerr.New("PLAN_TOUCHED_REPO", touched)
 }
 
 // rescueWorkspaceReview copies <ws>/.factory/artifacts/<run>/review.json to the run's real
@@ -685,6 +741,22 @@ func (d *daemon) waitApproval(b board.Board, applied *config.Config, id string) 
 		d.log("waiting", id, nil, map[string]any{"waiting_on": []string{"effect:" + eid}})
 	}
 	return eid
+}
+
+// holdOutput logs, once per task and process, that a folder factory's verified output is held:
+// it stays in its run folder for the human, and the daemon never releases it (no push, no PR, no
+// merge, no skip mark).
+func (d *daemon) holdOutput(t *board.Task) {
+	d.mu.Lock()
+	if d.waiting == nil {
+		d.waiting = map[string]bool{}
+	}
+	first := !d.waiting["held:"+t.TaskID]
+	d.waiting["held:"+t.TaskID] = true
+	d.mu.Unlock()
+	if first {
+		d.log("held", t.TaskID, nil, map[string]any{"workspace": t.Workspace, "verified_sha": t.VerifiedSHA})
+	}
 }
 
 // dependentBase is the base branch t builds on (see dependencyBase). A task that can never be
