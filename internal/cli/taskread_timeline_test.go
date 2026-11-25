@@ -2,6 +2,9 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -113,5 +116,54 @@ func TestTaskShowReleasedPRAndTime(t *testing.T) {
 	out = showJSON(t, "p.a", &sh)
 	if sh.PR == nil || *sh.PR != 341 || !strings.HasSuffix(sh.ReleasedAt, "Z") || sh.ReleasedBase != "main" {
 		t.Fatalf("executed: %s", out)
+	}
+}
+
+// AC-G3: while a run has no receipt, task log returns the live gate state and output verify keeps;
+// once the verdict is recorded verify removes them and task log returns the receipt instead.
+func TestTaskLogGateLogLive(t *testing.T) {
+	workSetup(t, "gates:\n  commands:\n    a: \"echo LIVE-A\"\n    b: \"echo LIVE-B; exit 4\"\n")
+	Register("task", TaskAdd(effect.NewRegistry()))
+	seedClaim(t, "tok-1")
+	submitted(t, "tok-1", "r1")
+	rd := filepath.Join(".factory", "runs", "r1")
+	for name, body := range map[string]string{LiveGateLogName: "== gate a\nLIVE-A\n== gate b\n", LiveGateStateName: `{"current":"b","codes":{"a":0}}`} {
+		if err := os.WriteFile(filepath.Join(rd, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, m := taskLogOut(t, "t1")
+	if jsonString(t, m["gate_log_live"]) != "== gate a\nLIVE-A\n== gate b\n" || string(m["gate_live"]) != `{"current":"b","codes":{"a":0}}` || string(m["gate_log"]) != "null" {
+		t.Fatalf("before verdict: %s", out)
+	}
+	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	for _, name := range []string{LiveGateLogName, LiveGateStateName} {
+		if _, err := os.Lstat(filepath.Join(rd, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s kept after the verdict: %v", name, err)
+		}
+	}
+	out, m = taskLogOut(t, "t1")
+	if string(m["gate_live"]) != "null" || string(m["gate_log_live"]) != "null" || !strings.Contains(jsonString(t, m["gate_log"]), "LIVE-B") {
+		t.Fatalf("after verdict: %s", out)
+	}
+}
+
+// A worker can write in its run dir: task log never follows a link planted there.
+func TestTaskLogGateLiveIgnoresLinks(t *testing.T) {
+	workSetup(t, "gates:\n  commands:\n    a: \"true\"\n")
+	Register("task", TaskAdd(effect.NewRegistry()))
+	seedClaim(t, "tok-1")
+	submitted(t, "tok-1", "r1")
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte(`{"current":"x","codes":{"x":0}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(".factory", "runs", "r1", LiveGateStateName)); err != nil {
+		t.Fatal(err)
+	}
+	if out, m := taskLogOut(t, "t1"); string(m["gate_live"]) != "null" || string(m["gate_log_live"]) != "null" {
+		t.Fatalf("followed a link: %s", out)
 	}
 }

@@ -238,6 +238,7 @@ func taskLog(args []string, out, errw io.Writer) error {
 	case runID == "":
 		res := map[string]any{"run_id": "", "worker_log": "", "result": nil, "truncated": false}
 		addGateLog(res, eventlog.Blobs{}, taskRun{})
+		addLiveGateLog(res, "")
 		return writeJSON(out, res)
 	default:
 		ok := false
@@ -268,7 +269,38 @@ func taskLog(args []string, out, errw io.Writer) error {
 			addGateLog(res, eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}, r)
 		}
 	}
+	addLiveGateLog(res, runDir)
 	return writeJSON(out, res)
+}
+
+// maxLiveGateLogRead bounds the read of LiveGateLogName (liveGateBytes per gate, so 16 gates).
+const maxLiveGateLogRead = 4 << 20
+
+// addLiveGateLog adds what `efk verify` keeps while the run's gates run (see LiveGateLogName):
+// gate_live ({current, codes}), gate_log_live (the last MaxTaskLogBytes of the output) and
+// gate_log_live_truncated. They are null/false once the run has a receipt, and on any read problem:
+// the live view is best effort and never fails `task log`. Both files are read confined to the run
+// dir, where a worker can write: links, FIFOs and other non-regular files read as absent.
+func addLiveGateLog(res map[string]any, runDir string) {
+	res["gate_live"], res["gate_log_live"], res["gate_log_live_truncated"] = nil, nil, false
+	if res["gate_log_sha256"] != nil || runDir == "" {
+		return
+	}
+	b, err := readConfined(runDir, LiveGateStateName, 64<<10)
+	var st liveGateState
+	if err != nil || json.Unmarshal(b, &st) != nil || st.Codes == nil {
+		return
+	}
+	res["gate_live"] = st
+	body, err := readConfinedN(runDir, LiveGateLogName, maxLiveGateLogRead, true)
+	if err != nil {
+		return
+	}
+	cut := false
+	if len(body) > MaxTaskLogBytes {
+		body, cut = body[len(body)-MaxTaskLogBytes:], true
+	}
+	res["gate_log_live"], res["gate_log_live_truncated"] = strings.ToValidUTF8(string(body), "\uFFFD"), cut
 }
 
 // addGateLog adds run r's gate receipt to a task log. gate_log is the last MaxTaskLogBytes of the
