@@ -59,7 +59,7 @@ var (
 	diagMaskPrefix = worker.MaskPrefix
 	diagRuntimeDir = func() string { return worker.CurrentLocations().Runtime }
 	diagGitConfig  = func(args ...string) string { // output only; exit 1 just means "not set"
-		out, _ := exec.Command("git", append([]string{"config", "--global"}, args...)...).Output()
+		out, _ := gitOutput(context.Background(), "", append([]string{"config", "--global"}, args...)...)
 		return string(out)
 	}
 	diagGHAPI = ghAPI

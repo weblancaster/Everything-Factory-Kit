@@ -405,8 +405,7 @@ func recordVerdict(ctx context.Context, s store.Store, a eventlog.Actor, seen *b
 // uncommitted or untracked change: verify only ever vouches for a commit.
 func cleanHead(ctx context.Context, ws string) (string, error) {
 	git := func(args ...string) (string, error) {
-		c := exec.CommandContext(ctx, "git", append([]string{"-C", ws}, args...)...)
-		b, err := c.Output()
+		b, err := gitOutput(ctx, "", append([]string{"-C", ws}, args...)...)
 		return strings.TrimSpace(string(b)), err
 	}
 	head, err := git("rev-parse", "--verify", "HEAD")
@@ -561,9 +560,7 @@ func gateFingerprint(ctx context.Context, ws, command string, prefix []string) s
 
 // mergeGit runs read-only git in dir: stdout, exit code (-1 if git did not start), error. Tests replace it.
 var mergeGit = func(ctx context.Context, dir string, args ...string) (string, int, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	out, err := gitOutput(ctx, dir, args...)
 	code := 0
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -122,7 +121,7 @@ func planTeardown(dir, mode string, keepLog bool) ([]teardownAction, error) {
 // efkWorktrees lists registered git worktrees under ./.worktrees on an efk/* branch (relative
 // paths, git's order). Worktrees on any other branch are the user's and are never touched.
 func efkWorktrees() []string {
-	out, err := exec.Command("git", "worktree", "list", "--porcelain").Output()
+	out, err := gitOutput(context.Background(), "", "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil
 	}
@@ -157,7 +156,7 @@ func efkWorktrees() []string {
 
 // dirtyCount is the number of uncommitted entries in worktree w (0 if git fails).
 func dirtyCount(w string) int {
-	b, err := exec.Command("git", "-C", w, "status", "--porcelain").Output()
+	b, err := gitOutput(context.Background(), "", "-C", w, "status", "--porcelain")
 	if err != nil {
 		return 0
 	}
@@ -170,7 +169,7 @@ func dirtyCount(w string) int {
 
 // efkBranches lists local branches named efk/*, sorted.
 func efkBranches() []string {
-	b, err := exec.Command("git", "for-each-ref", "--format=%(refname:short)", "refs/heads/efk/").Output()
+	b, err := gitOutput(context.Background(), "", "for-each-ref", "--format=%(refname:short)", "refs/heads/efk/")
 	if err != nil {
 		return nil
 	}
@@ -180,10 +179,10 @@ func efkBranches() []string {
 // unpushed counts commits on b that are on neither base nor any remote-tracking ref. It fails
 // closed: -1 when that can't be determined (base missing, git error), so the branch needs --force.
 func unpushed(b, base string) int {
-	if exec.Command("git", "rev-parse", "--verify", "-q", base+"^{commit}").Run() != nil {
+	if gitExec(context.Background(), "", nil, nil, "rev-parse", "--verify", "-q", base+"^{commit}") != nil {
 		return -1
 	}
-	out, err := exec.Command("git", "rev-list", "--count", b, "--not", base, "--remotes").Output()
+	out, err := gitOutput(context.Background(), "", "rev-list", "--count", b, "--not", base, "--remotes")
 	if err != nil {
 		return -1
 	}
@@ -214,14 +213,14 @@ func execTeardown(dir string, as []teardownAction, force bool) error {
 				err = stopService(sp)
 			}
 		case "remove_worktree":
-			if b, e := exec.Command("git", "worktree", "remove", "--force", a.Path).CombinedOutput(); e != nil {
+			if b, e := gitCombined(context.Background(), "", "worktree", "remove", "--force", a.Path); e != nil {
 				if _, serr := os.Stat(a.Path); serr == nil {
 					err = fmt.Errorf("git worktree remove %s: %v: %s", a.Path, e, bytes.TrimSpace(b))
 				}
 			}
 		case "delete_branch":
-			if b, e := exec.Command("git", "branch", "-D", a.Path).CombinedOutput(); e != nil {
-				if exec.Command("git", "rev-parse", "--verify", "-q", "refs/heads/"+a.Path).Run() == nil {
+			if b, e := gitCombined(context.Background(), "", "branch", "-D", a.Path); e != nil {
+				if gitExec(context.Background(), "", nil, nil, "rev-parse", "--verify", "-q", "refs/heads/"+a.Path) == nil {
 					err = fmt.Errorf("git branch -D %s: %v: %s", a.Path, e, bytes.TrimSpace(b))
 				}
 			}
@@ -242,7 +241,7 @@ func execTeardown(dir string, as []teardownAction, force bool) error {
 			return efkerr.New("TEARDOWN_FAILED", a.Op+" "+a.Path+": "+err.Error())
 		}
 	}
-	_ = exec.Command("git", "worktree", "prune").Run()
+	_ = gitExec(context.Background(), "", nil, nil, "worktree", "prune")
 	return nil
 }
 

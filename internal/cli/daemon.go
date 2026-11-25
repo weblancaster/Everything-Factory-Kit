@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sort"
@@ -157,14 +156,15 @@ var gitMu sync.Mutex
 // gitRun is a var so tests can stub the git runner.
 var gitRun = gitRunExec
 
+// gitRunExec runs git through gitExec under gitMu: stdout only for `status`, else stdout and stderr
+// combined. name is always "git"; it stays so a stub of gitRun keeps the shape of every call.
 func gitRunExec(name string, args ...string) ([]byte, error) {
 	gitMu.Lock()
 	defer gitMu.Unlock()
-	cmd := exec.Command(name, args...)
 	if len(args) > 0 && args[0] == "status" {
-		return cmd.Output()
+		return gitOutput(context.Background(), "", args...)
 	}
-	return cmd.CombinedOutput()
+	return gitCombined(context.Background(), "", args...)
 }
 
 func (d *daemon) log(step, task string, err error, extra map[string]any) {

@@ -24,14 +24,12 @@ import (
 // is FETCH_FAILED so callers can fail closed.
 func baseConflict(ctx context.Context, ws, base string) (paths []string, conflicted bool, err error) {
 	g := func(args ...string) ([]byte, error) {
-		var stderr bytes.Buffer
-		c := exec.CommandContext(ctx, "git", append([]string{"-C", ws}, args...)...)
-		c.Stderr = &stderr
-		out, err := c.Output()
+		var stdout, stderr bytes.Buffer
+		err := gitExec(ctx, "", &stdout, &stderr, append([]string{"-C", ws}, args...)...)
 		if err != nil && stderr.Len() > 0 {
 			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(stderr.Bytes()))
 		}
-		return out, err
+		return stdout.Bytes(), err
 	}
 	// Nothing to compare against is not a conflict: no origin remote at all (a local-only
 	// factory), or origin provably has no <base> branch (ls-remote --exit-code exits 2).

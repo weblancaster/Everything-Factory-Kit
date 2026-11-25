@@ -180,7 +180,7 @@ func yamlScalar(s string) string {
 func gitOut(args ...string) string { return gitOutIn(".", args...) }
 
 func gitOutIn(dir string, args ...string) string {
-	b, err := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...).Output()
+	b, err := gitOutput(context.Background(), "", append([]string{"-C", dir}, args...)...)
 	if err != nil {
 		return ""
 	}
@@ -243,5 +243,5 @@ func listModels(h string) []string {
 // Outside a git repo, or on any git error, it says no and the line is added as before.
 func gitIgnores(dir, l string) bool {
 	probe := strings.TrimSuffix(l, "/") + "/efk-probe"
-	return exec.Command("git", "-C", dir, "check-ignore", "-q", "--no-index", probe).Run() == nil
+	return gitExec(context.Background(), "", nil, nil, "-C", dir, "check-ignore", "-q", "--no-index", probe) == nil
 }
