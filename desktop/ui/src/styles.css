@@ -213,3 +213,43 @@ dialog[data-slideover] {
 }
 dialog[data-slideover][open] { transform: none; }
 @starting-style { dialog[data-slideover][open] { transform: translateX(100%); } }
+
+/* Trace (components/ui/trace.tsx): a running step's title shimmers. The gradient is built from
+   currentColor, so the step's status ink is kept; shimmer-none, reduced motion and a webview
+   without color-mix() show plain text (never transparent text). */
+@property --shimmer-image {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --shimmer-text-fill {
+  syntax: "*";
+  inherits: false;
+}
+
+@keyframes trace-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+@utility shimmer {
+  @supports (color: color-mix(in oklab, currentColor 35%, transparent)) {
+    background-image: var(--shimmer-image, linear-gradient(90deg, currentColor 40%, color-mix(in oklab, currentColor 35%, transparent) 50%, currentColor 60%));
+    background-size: 250% 100%;
+    background-repeat: no-repeat;
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: var(--shimmer-text-fill, transparent);
+    animation: trace-shimmer 2s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    background-image: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+@utility shimmer-none {
+  --shimmer-image: none;
+  --shimmer-text-fill: currentColor;
+}
