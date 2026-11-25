@@ -42,6 +42,10 @@ Log: `<git-common-dir>/efk-hook-desktop.log`. Rebuild by hand from the repo root
 sh scripts/hooks/post-merge.sh --desktop-worker "$(git rev-parse HEAD)"
 ```
 
+On Linux the background build runs in its own systemd user scope and session, so restarting a daemon or
+killing the process that ran the hook does not stop it. Without `systemd-run` or `setsid`, the desktop log
+says `desktop: no systemd user scope or setsid` and the build shares its caller's cgroup and process group.
+
 A failed run ends with `desktop: FAILED <sha> (<step>)` in the log, `<step>` being `build`, `bundle`,
 `install` or `sync`; a good run ends with `desktop: done <sha>`. Nothing retries: the next update of
 main or the manual rebuild tries again. A failed build or install leaves the previous app in place.
