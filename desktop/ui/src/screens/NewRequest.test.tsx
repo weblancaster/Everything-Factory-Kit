@@ -4,6 +4,7 @@ import { NewRequestView, afterTyping, isSendChord, sendHint, settleSend, type Ne
 import { GetStartedPane } from "./Inbox";
 import { newRequestKey } from "@/inbox";
 import { readDraft, writeDraft } from "@/draft";
+import { previewPlannerLive } from "./plan/plan.fixtures";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const view = (p: Partial<NewRequestViewProps>) => html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" {...p} />);
@@ -197,4 +198,12 @@ test("draft follows settleSend: success clears it, error keeps it", () => {
   expect(ok).toMatchObject({ text: "", planId: "" });
   writeDraft("f1", ok, store);
   expect(m.size).toBe(0);
+});
+
+test("after Send, the planner's own progress shows under the note", () => {
+  const t = text(view({ phase: { kind: "success", planId: "x" }, planner: previewPlannerLive() }));
+  expect(t).toContain("Planner");
+  expect(t).toContain("Drafting the plan 4m 20s");
+  expect(t).toContain("Check the draft");
+  expect(text(view({ phase: { kind: "success", planId: "x" } }))).not.toContain("Drafting the plan");
 });

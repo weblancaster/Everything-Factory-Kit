@@ -14,16 +14,16 @@ import { activityHash, boardHashFor, factoriesHash, inboxHash, overviewHash, par
 import { AboutDialog } from "./About";
 import { ActivityView } from "./Activity";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
-import type { Load } from "./TaskActions";
 import { HealthView } from "./Health";
 import { InboxView } from "./Inbox";
 import { InboxPanel } from "./InboxPanel";
-import { toLoad } from "./TaskActions";
-import { staticTaskLive } from "./task/useTaskLive";
+import { staticTaskLive, useTaskLive, type TaskLive } from "./task/useTaskLive";
 import { previewTaskLive } from "./task/task.fixtures";
 import { TaskDrawerView } from "./TaskActions";
 import type { ActionError, PlanShow, TaskShow } from "@/actions";
-import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, usePlanShow, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
+import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
+import { usePlanLive, type PlanLive } from "./plan/usePlanLive";
+import { PREVIEW_PLAN_STATES, previewPlanLive, previewPlannerLive } from "./plan/plan.fixtures";
 import { ApprovalDialog, AutonomousApproveDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
 import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
@@ -47,7 +47,7 @@ export function pickFactory(rows: FactoryRow[]): FactoryRow | null {
   return rows.find(isUsable) ?? null;
 }
 
-/** Browser preview: `#inbox?state=revise|reviseinbox|revising|full|clear|dunknown|legacy|empty|partial|loading|stale|error|notfactory|killswitch|daemon`; task view: `taskqueued|taskbuilding|taskverifying|taskfailed|taskretry|taskpassed|taskreleased`. */
+/** Browser preview: `#inbox?state=revise|reviseinbox|revising|full|clear|dunknown|legacy|empty|partial|loading|stale|error|notfactory|killswitch|daemon`; task view: `taskqueued|taskbuilding|taskverifying|taskfailed|taskretry|taskpassed|taskreleased`; plan view: `planreviewing|planwaiting|planrunning`. */
 export function previewProps(state: string) {
   switch (state) {
     case "clear": return { data: CLEAR };
@@ -109,7 +109,7 @@ type InboxRowAction = (item: OverviewItem, act: RowAction["act"]) => void;
 type ShellKind = "inbox" | "activity" | "health" | "pipeline" | "routines" | "settings";
 
 /** Centre + aside for one factory view; shared by the live screen and the browser preview. */
-function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, stale, staleMinutes, controls, inbox, details, actions, plan, rows, onRetry, onDaemon, onTurnOffKillswitch, onNewRequest, hasDraft: draft, call }: {
+function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading, stale, staleMinutes, controls, inbox, details, actions, planLive, taskLive, rows, onRetry, onDaemon, onTurnOffKillswitch, onNewRequest, hasDraft: draft, call }: {
   call?: Invoke;
   onNewRequest?: () => void;
   hasDraft?: boolean;
@@ -125,7 +125,8 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
   inbox: ReturnType<typeof useInboxState>;
   details: DecisionDetails;
   actions: DecisionActions;
-  plan: Load<PlanShow>;
+  planLive: PlanLive;
+  taskLive: TaskLive | null;
   rows?: { onRowAction?: InboxRowAction; busyRow?: string | null; error?: ActionError | null };
   onRetry?: () => void;
   onDaemon?: () => void;
@@ -143,8 +144,8 @@ function FactoryBody({ kind, factoryId, factoryName: name, data, error, loading,
         allClearDismissed={inbox.allClearDismissed} onDismissAllClear={inbox.dismissAllClear} />
     ),
     overlay: data ? (
-      <InboxPanel data={data} now={now} stack={inbox.stack} decision={inbox.item} details={details} actions={actions} plan={plan}
-        onClose={inbox.close} onBack={inbox.back} onOpenPlan={inbox.openPlan} onOpenDecision={inbox.openItem} />
+      <InboxPanel data={data} now={now} stack={inbox.stack} decision={inbox.item} details={details} actions={actions} planLive={planLive} taskLive={taskLive}
+        onClose={inbox.close} onBack={inbox.back} onOpenPlan={inbox.openPlan} onOpenTask={inbox.openTask} onOpenDecision={inbox.openItem} />
     ) : null,
   };
 }
@@ -171,7 +172,8 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const onDaemon = () => void daemonRunner.run(daemonInstallArgv());
   const views = shellViews(route.id, q.data);
   const top = inbox.stack[inbox.stack.length - 1];
-  const plan = usePlanShow(inner, route.kind === "inbox" && top?.type === "plan" ? top.id : null);
+  const planLive = usePlanLive(inner, route.kind === "inbox" && top?.type === "plan" ? top.id : "");
+  const topTask = useTaskLive(inner, route.kind === "inbox" && top?.type === "task" ? top.id : "");
   const rowActions = useRowActions(inner);
   const isInbox = route.kind === "inbox";
   const [composer, setComposer] = useState(false);
@@ -200,7 +202,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
-    loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, plan: toLoad(plan), rows: rowActions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), onNewRequest: () => setComposer(true), hasDraft: draftSaved, call: ctx.call,
+    loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, planLive, taskLive: top?.type === "task" ? topTask : null, rows: rowActions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), onNewRequest: () => setComposer(true), hasDraft: draftSaved, call: ctx.call,
   });
   return (
     <>
@@ -273,6 +275,7 @@ function usePreviewOpen(state: string, inbox: ReturnType<typeof useInboxState>) 
     if (state === "revise" || state === "revising") openItem("plan-blocked:billing");
     if (state === "stuckpanel") openItem("review-stuck:billing");
     if (state === "slideplan") { openItem("self.t101"); openPlan("self"); }
+    if (PREVIEW_PLAN_STATES.includes(state)) openPlan("self");
   }, [state, openItem, openPlan]);
 }
 
@@ -298,14 +301,14 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
   }
   const body = FactoryBody({
     kind, factoryId: id, factoryName: factoryName(rows[0]), data, onNewRequest: () => setSheet(true), hasDraft: nr?.draft ?? false, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,
-    controls, inbox, details: previewDetails(inbox.item), actions: { busy: false }, plan: { status: "ready", data: PREVIEW_PLAN_SHOW }, onRetry: () => undefined,
+    controls, inbox, details: previewDetails(inbox.item), actions: { busy: false }, planLive: previewPlanLive(state), taskLive: previewTaskLive("taskbuilding"), onRetry: () => undefined,
   });
   return (
     <>
       <AppShell factories={factories} current={id} views={views} view={kind} controls={controls}>{body.main}</AppShell>
       {body.overlay}
       {state === "slideauto" && inbox.item && <AutonomousApproveDialog title="Billing rework" what="approve plan billing and run it autonomously: its tasks are queued now and agents approve their own effects up to reversible without asking you; kinds pinned to a human still wait for you" pending={false} onConfirm={() => undefined} onClose={() => go("#inbox?state=slidedecision")} />}
-      {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched onClose={() => setSheet(false)} />}
+      {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched onClose={() => setSheet(false)} planner={nr.phase.kind === "success" ? previewPlannerLive() : null} />}
       {taskLive && taskLive.show.status === "ready" && <TaskDrawerView ctx={{ call: async () => ({}), factory: id, onDone: () => undefined }} taskId={taskLive.show.data.id} status={taskLive.show.data.status} live={taskLive} onClose={() => go("#inbox")} />}
     </>
   );
