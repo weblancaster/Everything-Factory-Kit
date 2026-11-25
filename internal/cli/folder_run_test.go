@@ -11,12 +11,13 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 )
 
-// AC-6: the whole folder flow with git refused: a recorded interview, `efk init --mode folder` in
-// a folder with no .git, apply, `efk plan add` of the workflow template (the plan reviewer
-// passes it), then daemon ticks: the stub harness writes out.txt in the task's run folder
-// outputs/scan/<UTC>-wf-scan-p1.s1/, verify passes it, and it is held at verified_pass.
-// gitExec is called 0 times.
-func TestFolderRunEndToEnd(t *testing.T) {
+// folderRunToHeld walks the folder flow with git refused: a recorded interview,
+// `efk init --mode folder` in a folder with no .git, apply, `efk plan add` of the workflow
+// template (the plan reviewer passes it), then daemon ticks until the stub harness's out.txt in
+// the task's run folder outputs/scan/<UTC>-wf-scan-p1.s1/ passed verify (verified_pass). It
+// returns the folder, the task and the git call recorder.
+func folderRunToHeld(t *testing.T) (string, board.Task, *gitCalls) {
+	t.Helper()
 	root := folderInitSetup(t)
 	bin := os.Getenv("PATH")
 	// The interview's harness (claude-code) produces; codex, another family, reviews the plan.
@@ -30,7 +31,7 @@ func TestFolderRunEndToEnd(t *testing.T) {
 	reg := effect.NewRegistry()
 	_ = sdlc.Register(reg, nil)
 	for v, f := range map[string]VerbFunc{"pending": Pending(reg), "apply": Apply(reg), "plan": Plan(reg), "board": Board,
-		"daemon": Daemon(reg, sdlc.PRGates{}), "release": Release(reg, sdlc.PRGates{})} {
+		"daemon": Daemon(reg, sdlc.PRGates{}), "release": Release(reg, sdlc.PRGates{}), "approve": Approve(reg)} {
 		Register(v, f)
 	}
 	withTTY(t, true)
@@ -52,11 +53,18 @@ func TestFolderRunEndToEnd(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(tk.Workspace, "out.txt")); err != nil || string(b) != "done\n" {
 		t.Fatalf("%q %v", b, err)
 	}
+	return root, tk, git
+}
+
+// AC-6 (4a): the whole folder flow with git refused ends with the output held at verified_pass
+// over more ticks; no git files appear and gitExec is called 0 times.
+func TestFolderRunEndToEnd(t *testing.T) {
+	_, tk, git := folderRunToHeld(t)
 	for i := 0; i < 3; i++ {
 		daemonOnce(t)
 	}
-	if tk := task(t, id); tk.Status != board.StatusVerifiedPass {
-		t.Fatalf("not held: %+v", tk)
+	if got := task(t, tk.TaskID); got.Status != board.StatusVerifiedPass {
+		t.Fatalf("not held: %+v", got)
 	}
 	if exists(".git") || exists(".gitignore") || exists(".worktrees") {
 		t.Fatal("git files appeared")
