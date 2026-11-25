@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,5 +61,19 @@ func TestMaxConcurrentGates(t *testing.T) {
 	}
 	if !overlap(t, 2) {
 		t.Fatal("slots=2 did not overlap")
+	}
+}
+
+func TestRunReportsEachGateStartAndDone(t *testing.T) {
+	d := t.TempDir()
+	var got []string
+	_, err := Run(context.Background(), Spec{Commands: map[string]string{"b": "exit 3", "a": "true", "c": "false"}, Skip: []string{"c"}, Dir: d, Env: env(), Slots: 1, LockDir: filepath.Join(d, "locks"),
+		OnStart: func(name string) { got = append(got, "start "+name) },
+		OnDone:  func(name string, code int) { got = append(got, fmt.Sprintf("done %s=%d", name, code)) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "start a,done a=0,start b,done b=3" {
+		t.Fatalf("calls = %v, want start/done for a then b, nothing for skipped c", got)
 	}
 }
