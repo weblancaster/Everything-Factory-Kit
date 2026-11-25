@@ -183,6 +183,28 @@ func floorDaemon(reg *effect.Registry, buf *bytes.Buffer) *daemon {
 		timeout: time.Minute, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
 }
 
+// dropFetchSkip removes the one checkout_sync_skipped (fetch_failed) line a release now leaves in
+// these tests (their origin has no main branch) and fails on any other checkout_* line.
+func dropFetchSkip(t *testing.T, lines []map[string]any) []map[string]any {
+	t.Helper()
+	var rest []map[string]any
+	n := 0
+	for _, l := range lines {
+		if step, _ := l["step"].(string); strings.HasPrefix(step, "checkout_") {
+			if step != "checkout_sync_skipped" || l["reason"] != "fetch_failed" {
+				t.Fatalf("unexpected checkout line: %v", l)
+			}
+			n++
+			continue
+		}
+		rest = append(rest, l)
+	}
+	if n != 1 {
+		t.Fatalf("want one checkout_sync_skipped fetch_failed line, got %d in %v", n, lines)
+	}
+	return rest
+}
+
 // tickLines runs one tick of d and returns the log lines it wrote.
 func tickLines(t *testing.T, d *daemon, buf *bytes.Buffer) []map[string]any {
 	t.Helper()
@@ -238,7 +260,7 @@ func TestDaemonWaitsForMergeApproval(t *testing.T) {
 		t.Fatal("a restarted daemon called gh while waiting")
 	}
 	approveEffect(t, mergeA1)
-	lines := tickLines(t, d, &buf)
+	lines := dropFetchSkip(t, tickLines(t, d, &buf))
 	if len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error"] != nil {
 		t.Fatalf("tick 3: %v", lines)
 	}
@@ -305,7 +327,7 @@ func TestDaemonFreshRegistryReleasesMergeWithoutYes(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	d := floorDaemon(fresh, &buf)
-	lines := tickLines(t, d, &buf)
+	lines := dropFetchSkip(t, tickLines(t, d, &buf))
 	if len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error"] != nil {
 		t.Fatalf("%v", lines)
 	}
@@ -337,7 +359,7 @@ func TestDaemonWaitsForPRCreateApproval(t *testing.T) {
 		t.Fatalf("tick 2: %v", lines)
 	}
 	approveEffect(t, pr)
-	if lines := tickLines(t, d, &buf); len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error"] != nil {
+	if lines := dropFetchSkip(t, tickLines(t, d, &buf)); len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error"] != nil {
 		t.Fatalf("tick 3: %v", lines)
 	}
 	if l := ghLog(t, rec); !strings.Contains(l, "pr\ncreate\n") || !strings.Contains(l, ghMerge1) || task(t, "p.a").Status != board.StatusReleased {
