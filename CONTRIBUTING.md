@@ -28,6 +28,10 @@ On `main` the hook rebuilds and installs the efk CLI (as before), then, if
 at `<git-common-dir>/efk-desktop-build` and installs it to `${EFK_DESKTOP_INSTALL_DIR:-/Applications}`.
 Log: `<git-common-dir>/efk-hook-desktop.log`. Set `EFK_HOOK_SKIP_DESKTOP=1` to skip; it also skips
 when `go`, `bun` or `cargo` is missing. A running EFK is not killed; restart it to pick up the build.
+
+On Linux the hook skips the path filter: every update of `main` builds the `.deb` in the background, installs the
+app without sudo into `~/.local/lib/efk-desktop` and runs `install-self --to ~/.efk/bin --restart-daemons` from it
+(it also needs `dpkg-deb`). See [docs/dogfood.md](docs/dogfood.md#keeping-the-desktop-app-and-the-daemons-efk-current).
 The hook never fails the git operation. Tests: `make hook-test` (also run by `make test`).
 
 ## Pull request rules
