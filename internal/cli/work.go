@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -323,7 +324,11 @@ func Verify(reg *effect.Registry) VerbFunc {
 			spec.Cache.Tree = gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
 		}
 		taskTail := gate.NewTail(gate.ReceiptBytes)
-		spec.Log = io.MultiWriter(taskTail, errw)
+		live := openLiveGateLog(e.dir, t.RunID, errw)
+		// The live files exist only while verify runs; the receipt is the record.
+		defer live.discard()
+		spec.Log = io.MultiWriter(taskTail, errw, live) // live last: it never fails, and never starves the tail
+		spec.OnStart, spec.OnDone = live.start, live.done
 		r, err := gate.Run(ctx, spec)
 		if err != nil {
 			return err
@@ -667,4 +672,136 @@ func (e *cfgEnv) unresolvedBase(ctx context.Context, b board.Board, eff *config.
 		return fmt.Sprintf("HEAD %s conflicts with origin/%s on %s; merge origin/%s into the task branch and resolve the conflicts", short(head), base, strings.Join(paths, ", "), base), nil
 	}
 	return "", nil
+}
+
+// The files `efk verify` keeps in a task run's dir while its gates run. `efk task log` returns them
+// while the run has no receipt; verify removes them when it ends, verdict or not:
+//   - LiveGateLogName: the gate output, redacted like the receipt (worker.Run redacts every line
+//     before it reaches gate.Spec.Log), at most liveGateBytes per gate;
+//   - LiveGateStateName: {"current": <running gate>, "codes": {<gate>: <exit code>}}, replaced
+//     atomically as each gate starts and ends, so gate states never come from parsing output.
+const (
+	LiveGateLogName   = "gates.log"
+	LiveGateStateName = "gates.json"
+	liveGateBytes     = 256 << 10
+)
+
+// liveGateState is the content of LiveGateStateName.
+type liveGateState struct {
+	Current string         `json:"current,omitempty"`
+	Codes   map[string]int `json:"codes"`
+}
+
+// liveGateLog writes the live gate files best effort: a file that cannot be created or written never
+// fails the verify; the receipt stays the record. A worker can write in its run dir, so nothing
+// there is followed: a leftover gates.log (or a planted link) is removed and recreated with O_EXCL,
+// and gates.json is replaced by rename.
+type liveGateLog struct {
+	mu    sync.Mutex
+	dir   string
+	f     *os.File
+	n     int  // bytes of the current gate's output written
+	cut   bool // the current gate passed liveGateBytes
+	state liveGateState
+}
+
+func openLiveGateLog(dir, runID string, errw io.Writer) *liveGateLog {
+	l := &liveGateLog{state: liveGateState{Codes: map[string]int{}}}
+	if runID == "" || runID != filepath.Base(runID) || runID == "." || runID == ".." {
+		return l
+	}
+	l.dir = filepath.Join(filepath.Clean(dir), "runs", runID)
+	p := filepath.Join(l.dir, LiveGateLogName)
+	err := os.MkdirAll(l.dir, 0o700)
+	if err == nil {
+		if rerr := os.Remove(p); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			err = rerr
+		}
+	}
+	if err == nil {
+		l.f, err = os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(errw, "efk: live gate output not written: %v\n", err)
+		return l
+	}
+	l.save()
+	return l
+}
+
+func (l *liveGateLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil || l.cut {
+		return len(p), nil
+	}
+	if room := liveGateBytes - l.n; len(p) > room {
+		_, _ = l.f.Write(p[:room])
+		_, _ = fmt.Fprintf(l.f, "\n[efk: live output for this gate stops here (%d KB); the receipt keeps the end of the run's output]\n", liveGateBytes>>10)
+		l.cut = true
+		return len(p), nil
+	}
+	_, _ = l.f.Write(p)
+	l.n += len(p)
+	return len(p), nil
+}
+
+// start is gate.Spec.OnStart: each gate gets its own liveGateBytes.
+func (l *liveGateLog) start(name string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.n, l.cut, l.state.Current = 0, false, name
+	l.save()
+}
+
+// done is gate.Spec.OnDone.
+func (l *liveGateLog) done(name string, code int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.state.Codes[name], l.state.Current = code, ""
+	l.save()
+}
+
+// save replaces LiveGateStateName atomically (temp file + rename, never following a link). The
+// caller holds mu.
+func (l *liveGateLog) save() {
+	if l.f == nil {
+		return
+	}
+	b, err := json.Marshal(l.state)
+	if err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(l.dir, ".gates-*.json")
+	if err != nil {
+		return
+	}
+	_, werr := tmp.Write(b)
+	if cerr := tmp.Close(); werr != nil || cerr != nil || os.Rename(tmp.Name(), filepath.Join(l.dir, LiveGateStateName)) != nil {
+		_ = os.Remove(tmp.Name())
+	}
+}
+
+// discard closes and removes the live files: they exist only while verify runs.
+func (l *liveGateLog) discard() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return
+	}
+	_ = l.f.Close()
+	l.f = nil
+	_ = os.Remove(filepath.Join(l.dir, LiveGateLogName))
+	_ = os.Remove(filepath.Join(l.dir, LiveGateStateName))
+}
+
+func (l *liveGateLog) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return nil
+	}
+	err := l.f.Close()
+	l.f = nil
+	return err
 }

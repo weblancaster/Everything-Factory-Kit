@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
@@ -321,7 +322,9 @@ func planContextSection(b board.Board, blobs eventlog.Blobs, t *board.Task) stri
 
 func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 	ctx := context.Background()
-	b, err := e.store().Board(ctx)
+	s := e.store()
+	defer func() { _ = s.Close(ctx) }()
+	b, err := s.Board(ctx)
 	if err != nil {
 		return err
 	}
@@ -353,7 +356,33 @@ func (e *cfgEnv) showPlan(id string, out io.Writer) error {
 	if rev := b.Plans[id].Revision; rev > 0 {
 		res["revision"] = rev
 	}
+	// Additive (desktop planning view): who wrote it, autonomy, and its plan_* events.
+	if o := b.Plans[id].Origin; o != "" {
+		res["origin"] = o
+	}
+	if b.Plans[id].Autonomous {
+		res["autonomous"] = true
+	}
+	evs, err := planEvents(ctx, s, id)
+	if err != nil {
+		return err
+	}
+	res["events"] = evs
 	return writeJSON(out, res)
+}
+
+// planEvents lists plan id's plan_* events oldest first; plan_reviewed carries its verdict.
+func planEvents(ctx context.Context, s store.Store, id string) ([]timelineEvent, error) {
+	evs := []timelineEvent{}
+	err := s.Tail(ctx, 0, func(ev eventlog.Event) error {
+		var d eventlog.PlanData
+		if !strings.HasPrefix(ev.Type, "plan_") || json.Unmarshal(ev.Data, &d) != nil || d.PlanID != id {
+			return nil
+		}
+		evs = append(evs, timelineEvent{Type: ev.Type, At: ev.TS.UTC().Format(time.RFC3339), Verdict: d.ReviewVerdict})
+		return nil
+	})
+	return evs, err
 }
 
 // taskPlan is the `plan` object of `efk task show`: the task's stored plan in the shape the

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
@@ -43,56 +44,117 @@ type taskRun struct {
 	CostUSD          *float64 `json:"cost_usd,omitempty"`
 	PriceTable       string   `json:"price_table,omitempty"`
 	UsageSource      string   `json:"usage_source,omitempty"`
+	// Harness is the harness id on the run's claimed event (absent in logs from older efk).
+	Harness string `json:"harness,omitempty"`
+	// Message is the human-readable detail of the run's verdict event (e.g. which base conflicts).
+	Message string `json:"message,omitempty"`
+}
+
+// timelineEvent is one lifecycle event in `efk task show` / `efk plan show`: its type, its time
+// (RFC 3339 UTC), the run it belongs to (task events with one) and a review's verdict
+// (plan_reviewed). The desktop derives stage times and durations from these.
+type timelineEvent struct {
+	Type    string `json:"type"`
+	At      string `json:"at"`
+	RunID   string `json:"run_id,omitempty"`
+	Verdict string `json:"verdict,omitempty"`
+}
+
+// taskEventTypes are the events that move a task (board taskMoves) plus task_queued.
+var taskEventTypes = map[string]bool{
+	"task_queued": true, "claimed": true, "submitted": true, "checkpoint_passed": true, "verified_pass": true,
+	"verified_fail": true, "requeued": true, "blocked": true, "blocked_human": true, "unblocked": true,
+	"claim_expired": true, "result_invalid": true, "task_cancelled": true,
+}
+
+// taskRead is what one board read plus one event-log scan know about a task.
+type taskRead struct {
+	task       *board.Task
+	runs       []taskRun
+	events     []timelineEvent
+	releasedAt string
+	merges     []mergeRef
 }
 
 // taskRuns lists a task's runs oldest first: one per claimed event, started_at the claim time
 // (RFC 3339 UTC), outcome the last event recorded for that run ("claimed" while it is open).
 func taskRuns(ctx context.Context, s store.Store, id string) (found bool, status string, attempt int, lastErr string, runs []taskRun, err error) {
+	r, err := readTask(ctx, s, id)
+	if r == nil {
+		return false, "", 0, "", nil, err
+	}
+	return true, r.task.Status, r.task.Attempt, r.task.LastError, r.runs, err
+}
+
+// readTask reads task id from the board and scans the event log once for its runs, its lifecycle
+// events, its merge effects (for the PR number) and the time its merge executed. nil when the task
+// does not exist.
+func readTask(ctx context.Context, s store.Store, id string) (*taskRead, error) {
 	b, err := s.Board(ctx)
 	if err != nil {
-		return false, "", 0, "", nil, err
+		return nil, err
 	}
 	t := b.Tasks[id]
 	if t == nil {
-		return false, "", 0, "", nil, nil
+		return nil, nil
 	}
-	runs = []taskRun{}
+	r := &taskRead{task: t, runs: []taskRun{}, events: []timelineEvent{}}
 	idx := map[string]int{}
 	err = s.Tail(ctx, 0, func(ev eventlog.Event) error {
+		at := ev.TS.UTC().Format(time.RFC3339)
+		if ev.Type == "effect_proposed" || ev.Type == "effect_executed" {
+			var d eventlog.EffectData
+			if json.Unmarshal(ev.Data, &d) != nil {
+				return nil
+			}
+			if ev.Type == "effect_proposed" && d.Kind == MergeKind && d.TaskID == id {
+				r.merges = append(r.merges, mergeRef{ev.Seq, d.ParamsSHA256})
+			}
+			if ef := b.Effects[d.EffectID]; ev.Type == "effect_executed" && ef != nil && ef.Kind == MergeKind && ef.TaskID == id {
+				r.releasedAt = at
+			}
+			return nil
+		}
 		var d eventlog.RunData
-		if json.Unmarshal(ev.Data, &d) != nil || d.TaskID != id || d.RunID == "" {
+		if json.Unmarshal(ev.Data, &d) != nil || d.TaskID != id {
+			return nil
+		}
+		if taskEventTypes[ev.Type] {
+			r.events = append(r.events, timelineEvent{Type: ev.Type, At: at, RunID: d.RunID})
+		}
+		if d.RunID == "" {
 			return nil
 		}
 		if ev.Type == "claimed" {
 			if _, ok := idx[d.RunID]; !ok {
-				idx[d.RunID] = len(runs)
-				runs = append(runs, taskRun{RunID: d.RunID, StartedAt: ev.TS.UTC().Format(time.RFC3339), Outcome: "claimed"})
+				idx[d.RunID] = len(r.runs)
+				r.runs = append(r.runs, taskRun{RunID: d.RunID, StartedAt: at, Outcome: "claimed", Harness: d.Harness})
 			}
 			return nil
 		}
 		if ev.Type == "run_usage" { // usage is not a lifecycle outcome: it never changes Outcome
 			var u eventlog.UsageData
 			if i, ok := idx[d.RunID]; ok && json.Unmarshal(ev.Data, &u) == nil {
-				r := &runs[i]
-				r.Model, r.ModelSource, r.UsageSource, r.PriceTable, r.CostUSD = u.Model, u.ModelSource, u.UsageSource, u.PriceTable, u.CostUSD
-				r.InputTokens, r.OutputTokens, r.CacheReadTokens, r.CacheWriteTokens = &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens
+				run := &r.runs[i]
+				run.Model, run.ModelSource, run.UsageSource, run.PriceTable, run.CostUSD = u.Model, u.ModelSource, u.UsageSource, u.PriceTable, u.CostUSD
+				run.InputTokens, run.OutputTokens, run.CacheReadTokens, run.CacheWriteTokens = &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens
 			}
 			return nil
 		}
 		if i, ok := idx[d.RunID]; ok {
-			runs[i].Outcome = ev.Type
+			r.runs[i].Outcome = ev.Type
 			if ev.Type == "verified_pass" && len(d.GateCached) > 0 {
-				runs[i].GateCached = d.GateCached
+				r.runs[i].GateCached = d.GateCached
 			}
 			if ev.Type == "verified_pass" || ev.Type == "verified_fail" || ev.Type == "blocked" {
-				r := &runs[i]
-				r.verdict, r.ErrorCode = ev.Type, d.ErrorCode
-				r.GateLogSHA256, r.GateCodes, r.GateLogTruncated = d.GateLogSHA256, d.GateCodes, d.GateLogTruncated
+				run := &r.runs[i]
+				run.verdict, run.ErrorCode, run.Message = ev.Type, d.ErrorCode, d.Message
+				run.GateLogSHA256, run.GateCodes, run.GateLogTruncated = d.GateLogSHA256, d.GateCodes, d.GateLogTruncated
 			}
 		}
 		return nil
 	})
-	return true, t.Status, t.Attempt, t.LastError, runs, err
+	return r, err
 }
 
 func taskNotFound(id string) error { return efkerr.New("TASK_NOT_FOUND", "no task "+id) }
@@ -113,16 +175,29 @@ func taskShow(args []string, out, errw io.Writer) error {
 	ctx := context.Background()
 	s := store.Open(filepath.Clean(*dir), store.Options{})
 	defer func() { _ = s.Close(ctx) }()
-	found, status, attempt, lastErr, runs, err := taskRuns(ctx, s, id)
+	r, err := readTask(ctx, s, id)
 	if err != nil {
 		return err
 	}
-	if !found {
+	if r == nil {
 		return taskNotFound(id)
 	}
-	res := map[string]any{"id": id, "status": status, "attempt": attempt, "last_error": lastErr, "runs": runs}
+	t := r.task
+	blobs := eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}
+	res := map[string]any{"id": id, "status": t.Status, "attempt": t.Attempt, "last_error": t.LastError, "runs": r.runs, "events": r.events}
+	// Additive stage fields (desktop task view); each is omitted when empty.
+	for k, v := range map[string]string{"stage": t.Stage, "role": t.Role, "last_message": t.LastMessage, "verified_sha": t.VerifiedSHA, "released_base": t.ReleasedBase, "released_at": r.releasedAt} {
+		if v != "" {
+			res[k] = v
+		}
+	}
+	if t.Merge != nil {
+		res["merge"] = t.Merge
+	}
+	if pr := mergePR(blobs, r.merges); pr != nil {
+		res["pr"] = *pr
+	}
 	if b, berr := s.Board(ctx); berr == nil {
-		blobs := eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}
 		res["auto_approve"] = taskAutoApproveView(b.Tasks[id])
 		if pl := taskPlan(b, blobs, b.Tasks[id]); pl != nil {
 			res["plan"] = pl
@@ -163,6 +238,7 @@ func taskLog(args []string, out, errw io.Writer) error {
 	case runID == "":
 		res := map[string]any{"run_id": "", "worker_log": "", "result": nil, "truncated": false}
 		addGateLog(res, eventlog.Blobs{}, taskRun{})
+		addLiveGateLog(res, "")
 		return writeJSON(out, res)
 	default:
 		ok := false
@@ -193,7 +269,38 @@ func taskLog(args []string, out, errw io.Writer) error {
 			addGateLog(res, eventlog.Blobs{Dir: filepath.Join(filepath.Clean(*dir), "blobs", "sha256")}, r)
 		}
 	}
+	addLiveGateLog(res, runDir)
 	return writeJSON(out, res)
+}
+
+// maxLiveGateLogRead bounds the read of LiveGateLogName (liveGateBytes per gate, so 16 gates).
+const maxLiveGateLogRead = 4 << 20
+
+// addLiveGateLog adds what `efk verify` keeps while the run's gates run (see LiveGateLogName):
+// gate_live ({current, codes}), gate_log_live (the last MaxTaskLogBytes of the output) and
+// gate_log_live_truncated. They are null/false once the run has a receipt, and on any read problem:
+// the live view is best effort and never fails `task log`. Both files are read confined to the run
+// dir, where a worker can write: links, FIFOs and other non-regular files read as absent.
+func addLiveGateLog(res map[string]any, runDir string) {
+	res["gate_live"], res["gate_log_live"], res["gate_log_live_truncated"] = nil, nil, false
+	if res["gate_log_sha256"] != nil || runDir == "" {
+		return
+	}
+	b, err := readConfined(runDir, LiveGateStateName, 64<<10)
+	var st liveGateState
+	if err != nil || json.Unmarshal(b, &st) != nil || st.Codes == nil {
+		return
+	}
+	res["gate_live"] = st
+	body, err := readConfinedN(runDir, LiveGateLogName, maxLiveGateLogRead, true)
+	if err != nil {
+		return
+	}
+	cut := false
+	if len(body) > MaxTaskLogBytes {
+		body, cut = body[len(body)-MaxTaskLogBytes:], true
+	}
+	res["gate_log_live"], res["gate_log_live_truncated"] = strings.ToValidUTF8(string(body), "\uFFFD"), cut
 }
 
 // addGateLog adds run r's gate receipt to a task log. gate_log is the last MaxTaskLogBytes of the

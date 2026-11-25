@@ -27,6 +27,12 @@ type Spec struct {
 	Log      io.Writer
 	Timeout  time.Duration // per command; 0 = 30m
 	Cache    *Cache        // nil/incomplete = no caching
+	// OnStart and OnDone, when set, are called as each gate starts (before its "== gate" header)
+	// and after it ran or was answered from the cache, with its exit code (-1 = timed out or
+	// stopped). Skipped gates are not reported. Run is sequential (one slot for the whole set,
+	// commands in name order), so the calls never overlap.
+	OnStart func(name string)
+	OnDone  func(name string, code int)
 }
 
 type Result struct {
@@ -63,6 +69,9 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 			res.Skipped = append(res.Skipped, n)
 			continue
 		}
+		if s.OnStart != nil {
+			s.OnStart(n)
+		}
 		if s.Log != nil {
 			_, _ = fmt.Fprintf(s.Log, "== gate %s\n", n)
 		}
@@ -78,6 +87,9 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 				if s.Log != nil {
 					_, _ = fmt.Fprintf(s.Log, "cached (source run %s)\n", src)
 				}
+				if s.OnDone != nil {
+					s.OnDone(n, 0)
+				}
 				continue
 			}
 		}
@@ -92,6 +104,9 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 			code = -1
 		}
 		res.Codes[n] = code
+		if s.OnDone != nil {
+			s.OnDone(n, code)
+		}
 		if code != 0 {
 			res.Failed = append(res.Failed, n)
 		} else if key != "" {
