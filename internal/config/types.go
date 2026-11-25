@@ -4,7 +4,10 @@ package config
 // Config is the v2 factory config. The schema (factory.v2.schema.json) is the source of truth
 // for keys, defaults and classes; these types mirror it.
 type Config struct {
-	Name      string                    `yaml:"name,omitempty" json:"name,omitempty"`
+	Name string `yaml:"name,omitempty" json:"name,omitempty"`
+	// Mode is ModeCode or ModeFolder; "" (absent) is code. A safety key: read it from the applied
+	// baseline (Folder), never from the file.
+	Mode      string                    `yaml:"mode,omitempty" json:"mode,omitempty"`
 	Packs     []string                  `yaml:"packs,omitempty" json:"packs,omitempty"`
 	Roles     map[string]Role           `yaml:"roles,omitempty" json:"roles,omitempty"`
 	Effects   map[string]EffectCfg      `yaml:"effects,omitempty" json:"effects,omitempty"`
@@ -20,6 +23,19 @@ type Config struct {
 	Paths     Paths                     `yaml:"paths,omitempty" json:"paths,omitempty"`
 	Sandbox   Sandbox                   `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
 }
+
+// Factory modes (top-level `mode`, chosen at `efk init`).
+const (
+	// ModeCode is a git repo: each task works on its own branch and ships as a pull request.
+	ModeCode = "code"
+	// ModeFolder is plain files and no git: each task writes into its own run folder under
+	// outputs/, and EFK never runs git, pushes, opens a PR or merges.
+	ModeFolder = "folder"
+)
+
+// Folder reports whether c is a folder factory. Pass the applied baseline: mode is a safety key,
+// so an edit to efk.yaml changes nothing until `efk apply`.
+func (c *Config) Folder() bool { return c != nil && c.Mode == ModeFolder }
 
 // Sandbox controls how EFK runs worker and gate processes. A nil pointer is the schema default.
 type Sandbox struct {

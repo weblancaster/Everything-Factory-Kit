@@ -78,6 +78,9 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 		fbKeys = append(fbKeys, k)
 	}
 	sort.Strings(fbKeys)
+	if c.Mode == ModeFolder {
+		probs = append(probs, folderProblems(c, top, line)...)
+	}
 	for _, k := range fbKeys {
 		v := c.SDLC.CheckFallbacks[k]
 		if k == v {
