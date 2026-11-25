@@ -3,10 +3,12 @@ import { ChevronDown } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
-import { fmtStarted, runUsageText, type PlanFinding, type PlanReview, type PlanShow, type PlanTask, type TaskLog, type TaskPlan, type TaskShow } from "@/actions";
+import type { PlanFinding, PlanReview, PlanShow, PlanTask, TaskPlan } from "@/actions";
 import { recentStatus } from "./Overview";
 import { ErrorLine, ReviewFindings } from "./NeedsYouActions";
-import { CachedGates, type Load } from "./TaskActions";
+import type { Load } from "./TaskActions";
+import { TaskLifecycle } from "./task/TaskLifecycle";
+import type { TaskLive } from "./task/useTaskLive";
 
 /** Collapsible panel section; the header is the toggle (aria-expanded). */
 export function Section({ title, defaultOpen = true, children }: { title: string; defaultOpen?: boolean; children: ReactNode }) {
@@ -50,14 +52,9 @@ function PlanTaskList({ planId, list, states, current }: { planId: string; list:
   );
 }
 
-/** Full task view: description, plan (siblings), dependencies, runs, result, worker log (closed). */
-export function TaskFull({ show, log, onOpenPlan, selectedRun, onSelectRun }: {
-  show: Load<TaskShow>;
-  log: Load<TaskLog>;
-  onOpenPlan: (planId: string) => void;
-  selectedRun?: string;
-  onSelectRun?: (runId: string) => void;
-}) {
+/** Full task view: status, progress (stages with their logs and gates), description, plan. */
+export function TaskFull({ live, onOpenPlan }: { live: TaskLive; onOpenPlan?: (planId: string) => void }) {
+  const show = live.show;
   if (show.status === "loading") return <Loading what="task" />;
   if (show.status === "error") return <ErrorLine error={show.error} />;
   const t = show.data;
@@ -70,7 +67,9 @@ export function TaskFull({ show, log, onOpenPlan, selectedRun, onSelectRun }: {
         <Badge tone={st.status}>{st.label}</Badge>
         <span className="text-label text-ink-2">{`attempt ${t.attempt}`}</span>
       </div>
+      {t.auto_approve?.enabled === true && <p className="m-0 text-label text-ink-2">{`Auto-approve: on, up to ${t.auto_approve.ceiling ?? "reversible"}`}</p>}
       {t.last_error && <p className="m-0 break-words text-label text-bad-ink">{`Last error · ${t.last_error}`}</p>}
+      <TaskLifecycle t={t} live={live} />
       {mine?.description && <Section title="Description"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{mine.description}</p></Section>}
       <Section title={p ? `Plan · ${p.title || p.id}` : "Plan"}>
         {p ? (
@@ -78,43 +77,9 @@ export function TaskFull({ show, log, onOpenPlan, selectedRun, onSelectRun }: {
             <Muted>{[p.status, p.tier, reviewLine(p.review)].filter(Boolean).join(" · ")}</Muted>
             {p.context && <p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.context}</p>}
             {p.task_list && <PlanTaskList planId={p.id} list={p.task_list} states={p.tasks} current={t.id} />}
-            <div><Button size="sm" variant="secondary" onClick={() => onOpenPlan(p.id)}>Open plan</Button></div>
+            {onOpenPlan && <div><Button size="sm" variant="secondary" onClick={() => onOpenPlan(p.id)}>Open plan</Button></div>}
           </>
         ) : <Muted>Not part of a plan (or this efk does not report plans).</Muted>}
-      </Section>
-      {mine && (
-        <Section title="Dependencies">
-          {mine.depends_on?.length ? <ul className="m-0 flex flex-col gap-1 p-0">{mine.depends_on.map((d) => <li key={d} className="list-none text-label text-ink">{d}</li>)}</ul> : <Muted>None</Muted>}
-        </Section>
-      )}
-      <Section title="Runs">
-        {t.runs.length === 0 ? <Muted>No runs yet.</Muted> : (
-          <ul className="m-0 flex flex-col gap-1 p-0">
-            {t.runs.map((r) => (
-              <li key={r.run_id} className="list-none text-label text-ink">
-                <button type="button" aria-pressed={selectedRun === r.run_id} onClick={() => onSelectRun?.(r.run_id)} className="cursor-pointer break-words border-0 bg-transparent p-0 text-left text-label text-ink underline-offset-2 hover:underline">
-                  {[r.run_id, fmtStarted(r.started_at), r.outcome, r.model, runUsageText(r)].filter(Boolean).join(" · ")}
-                </button>
-                <CachedGates runId={r.run_id} cached={r.gate_cached} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-      {t.runs.length > 0 && (
-        <Section title="Result">
-          {log.status === "loading" ? <Loading what="result" /> : log.status === "error" ? <ErrorLine error={log.error} /> : log.data.result == null ? <Muted>No result.json for this run.</Muted> : (
-            <pre tabIndex={0} className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-panel p-3 text-caption text-ink">{JSON.stringify(log.data.result, null, 2)}</pre>
-          )}
-        </Section>
-      )}
-      <Section title="Worker log" defaultOpen={false}>
-        {t.runs.length === 0 ? <Muted>No log yet. The task has not run.</Muted> : log.status === "loading" ? <Loading what="log" /> : log.status === "error" ? <ErrorLine error={log.error} /> : log.data.worker_log === "" ? <Muted>This run wrote no log output.</Muted> : (
-          <>
-            {log.data.truncated && <p className="m-0 text-caption text-ink-2">Showing the last 256 KB of this log.</p>}
-            <pre tabIndex={0} aria-label="Worker log output" className="m-0 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-panel p-3 text-caption text-ink">{log.data.worker_log}</pre>
-          </>
-        )}
       </Section>
     </>
   );

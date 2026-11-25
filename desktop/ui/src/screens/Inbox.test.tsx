@@ -83,6 +83,7 @@ test("loading and error", () => {
 
 import { DecisionPane, type DecisionActions, type DecisionDetails } from "./DecisionPane";
 import type { Binding } from "@/actions";
+import { staticTaskLive, taskLiveOf } from "./task/useTaskLive";
 
 const it = (kind: string, id = `${kind}:x`) => ({ id, kind, title: `T ${kind}`, status: "s", since: null });
 const acts: DecisionActions = { busy: false };
@@ -109,14 +110,14 @@ test("binding states: loading, changed, error", () => {
   expect(pane("plan", { kind: "plan", binding: { status: "error", error: { code: "ACTION_GONE", message: "gone" } } })).toContain("ACTION_GONE");
 });
 test("task: last error, attempt, Unblock + Cancel (AC-15)", () => {
-  const out = pane("task", { kind: "task", load: { status: "ready", data: { id: "t", status: "blocked_human", attempt: 3, last_error: "boom", runs: [{ run_id: "r1", started_at: "2026-11-17T20:00:00Z", outcome: "fail" }] } } });
+  const out = pane("task", { kind: "task", live: staticTaskLive({ id: "t", status: "blocked_human", attempt: 3, last_error: "boom", runs: [{ run_id: "r1", started_at: "2026-11-17T20:00:00Z", outcome: "fail" }] }) });
   expect(out).toContain(">Blocked<");
   expect(out).toContain("attempt 3");
   expect(out).toContain("Last error · boom");
-  expect(out).toContain("r1 · 2026-11-17 20:00:00 UTC · fail");
+  expect(out).toContain("Run r1 · started 2026-11-17 20:00:00 UTC");
   expect(primary(out)).toContain("Unblock");
   expect(out).toContain("Cancel task");
-  expect(pane("task", { kind: "task", load: { status: "loading" } })).toContain("Loading task");
+  expect(pane("task", { kind: "task", live: taskLiveOf({ status: "loading" }) })).toContain("Loading task");
 });
 test("effect and killswitch primaries are destructive (I-4)", () => {
   const e = pane("effect", { kind: "item" });
@@ -268,10 +269,10 @@ test("C: a failed revision is a 'Revision failed' decision with Unblock / Cancel
   const out = html(<InboxView {...p} data={ov} />);
   expect(out).toContain(">Revision failed<");
   expect(out).not.toContain(">Blocked<");
-  const pane = html(<DecisionPane item={it("task", "revise-risky-r1.plan")} details={{ kind: "task", load: { status: "loading" } }} actions={acts} onClose={() => {}} />);
+  const pane = html(<DecisionPane item={it("task", "revise-risky-r1.plan")} details={{ kind: "task", live: taskLiveOf({ status: "loading" }) }} actions={acts} onClose={() => {}} />);
   expect(pane).toContain(">Revision failed<");
   expect(primary(pane)).toContain("Unblock");
-  expect(html(<DecisionPane item={it("task", "self.t1")} details={{ kind: "task", load: { status: "loading" } }} actions={acts} onClose={() => {}} />)).toContain(">Blocked<");
+  expect(html(<DecisionPane item={it("task", "self.t1")} details={{ kind: "task", live: taskLiveOf({ status: "loading" }) }} actions={acts} onClose={() => {}} />)).toContain(">Blocked<");
 });
 test("AC-6 (#391): pipeline strip draws no track behind counts; pipeline CSS keeps node/track layering", async () => {
   const out = html(<InboxView {...p} data={FULL} />);

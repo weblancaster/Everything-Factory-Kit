@@ -19,6 +19,7 @@ import { HealthView } from "./Health";
 import { InboxView } from "./Inbox";
 import { InboxPanel } from "./InboxPanel";
 import { toLoad } from "./TaskActions";
+import { staticTaskLive } from "./task/useTaskLive";
 import type { ActionError, PlanShow, TaskShow } from "@/actions";
 import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, usePlanShow, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
 import { ApprovalDialog, AutonomousApproveDialog, type ActionsCtx } from "./NeedsYouActions";
@@ -215,8 +216,8 @@ const KILLSWITCH_ITEM = { id: "killswitch", kind: "killswitch", title: "release 
 
 /** Preview stand-in for the live pending read: fixture effect → its task (R2-2). */
 function previewDetails(item: OverviewItem | null): DecisionDetails {
-  if (item?.kind === "plan-stuck") return { kind: "task", load: { status: "ready", data: PREVIEW_STUCK_SHOW }, log: { status: "ready", data: { run_id: "r-b2", worker_log: "", result: null, truncated: false } } };
-  if (item?.kind === "task") return { kind: "task", load: { status: "ready", data: PREVIEW_TASK_SHOW }, log: { status: "ready", data: { run_id: "r2", worker_log: "preview log", result: null, truncated: false } } };
+  if (item?.kind === "plan-stuck") return { kind: "task", live: staticTaskLive(PREVIEW_STUCK_SHOW, { "r-b2": { run_id: "r-b2", worker_log: "", result: null, truncated: false } }) };
+  if (item?.kind === "task") return { kind: "task", live: staticTaskLive(PREVIEW_TASK_SHOW, { r2: { run_id: "r2", worker_log: "preview log", result: null, truncated: false } }) };
   if (item?.kind === "plan-blocked") return { kind: "plan", binding: { status: "ready", token: "preview", details: { kind: "plan", show: PREVIEW_BLOCKED_SHOW } } };
   if (item?.kind === "plan") return { kind: "plan", binding: { status: "ready", token: "preview", details: { kind: "plan", show: PREVIEW_PLAN_SHOW } } };
   const taskId = item ? PREVIEW_PENDING_TASK[item.id] : undefined;
