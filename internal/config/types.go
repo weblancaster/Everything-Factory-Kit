@@ -81,6 +81,8 @@ type SDLC struct {
 	// CheckFallbacks maps a required check to a check that satisfies it when it is not green
 	// (e.g. ci -> local-ci when Actions cannot run). See sdlc.PRInfo.Verdict.
 	CheckFallbacks map[string]string `yaml:"check_fallbacks,omitempty" json:"check_fallbacks,omitempty"`
+	// SyncCheckout: after an EFK merge the daemon fast-forwards the factory checkout. nil means true.
+	SyncCheckout *bool `yaml:"sync_checkout,omitempty" json:"sync_checkout,omitempty"`
 }
 
 type Retries struct {

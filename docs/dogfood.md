@@ -20,6 +20,12 @@ EFK's own factory runs from the main checkout with the Go binary (`efk`), state 
 
 Install the hook once from the main checkout: `sh scripts/hooks/install.sh`.
 
+What updates main in the checkout: the factory daemon fast-forwards it after each EFK merge
+(`sdlc.sync_checkout`, on by default) and then runs this hook (`checkout_synced` and `checkout_hook` in
+`.factory/daemon.log`). Merges outside EFK, and terminal releases a daemon did not observe, wait for the next
+EFK merge or for `git pull --ff-only`. A checkout on another branch, with local changes or with local
+commits is left alone (`checkout_sync_skipped`).
+
 On macOS the hook installs EFK.app; see [CONTRIBUTING.md](../CONTRIBUTING.md#local-git-hooks).
 
 What one update of main does on Linux:

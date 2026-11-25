@@ -53,6 +53,9 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   command (`efk install-self --to ~/.efk/bin --restart-daemons`), which installs this efk for the
   daemons and restarts each idle one, a stopped one included; a busy one is deferred, so run it
   again later.
+- After each EFK merge, the daemon fast-forwards the checkout it runs in and runs the post-merge hook
+  (see [dogfood.md](dogfood.md)); a checkout on another branch, with local changes or with local
+  commits, is left alone, and `checkout_sync_skipped` in `.factory/daemon.log` says why.
 
 ## Running efk from an agent's shell
 
