@@ -7,6 +7,7 @@ import { DecisionPane, type DecisionActions } from "./screens/DecisionPane";
 import { InboxView } from "./screens/Inbox";
 import { BoardView } from "./screens/Board";
 import { FULL } from "./screens/overview.fixtures";
+import { taskLiveOf } from "./screens/task/useTaskLive";
 import type { Overview, OverviewItem } from "./overview";
 
 const stuck = (extra: Partial<OverviewItem> = {}): OverviewItem => ({
@@ -47,7 +48,7 @@ test("AC11/AC13: Retry is `efk unblock <task_id>`, never an approve or a concate
 });
 
 test("AC12: the slide-over shows the error, first log line, note and Retry review / Cancel task; never 'twice'", () => {
-  const out = html(<DecisionPane item={stuck()} details={{ kind: "task", load: { status: "loading" } }} actions={{ ...acts, onPrimary: () => {}, onSecondary: () => {} }} onClose={() => {}} />);
+  const out = html(<DecisionPane item={stuck()} details={{ kind: "task", live: taskLiveOf({ status: "loading" }) }} actions={{ ...acts, onPrimary: () => {}, onSecondary: () => {} }} onClose={() => {}} />);
   const t = text(out);
   expect(t).toContain("Review stuck");
   expect(t).toContain("review-stuck:billing");

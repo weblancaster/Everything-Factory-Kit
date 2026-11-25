@@ -19,6 +19,9 @@ import { HealthView } from "./Health";
 import { InboxView } from "./Inbox";
 import { InboxPanel } from "./InboxPanel";
 import { toLoad } from "./TaskActions";
+import { staticTaskLive } from "./task/useTaskLive";
+import { previewTaskLive } from "./task/task.fixtures";
+import { TaskDrawerView } from "./TaskActions";
 import type { ActionError, PlanShow, TaskShow } from "@/actions";
 import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, usePlanShow, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
 import { ApprovalDialog, AutonomousApproveDialog, type ActionsCtx } from "./NeedsYouActions";
@@ -44,7 +47,7 @@ export function pickFactory(rows: FactoryRow[]): FactoryRow | null {
   return rows.find(isUsable) ?? null;
 }
 
-/** Browser preview: `#inbox?state=revise|reviseinbox|revising|full|clear|dunknown|legacy|empty|partial|loading|stale|error|notfactory|killswitch|daemon`. */
+/** Browser preview: `#inbox?state=revise|reviseinbox|revising|full|clear|dunknown|legacy|empty|partial|loading|stale|error|notfactory|killswitch|daemon`; task view: `taskqueued|taskbuilding|taskverifying|taskfailed|taskretry|taskpassed|taskreleased`. */
 export function previewProps(state: string) {
   switch (state) {
     case "clear": return { data: CLEAR };
@@ -215,8 +218,8 @@ const KILLSWITCH_ITEM = { id: "killswitch", kind: "killswitch", title: "release 
 
 /** Preview stand-in for the live pending read: fixture effect → its task (R2-2). */
 function previewDetails(item: OverviewItem | null): DecisionDetails {
-  if (item?.kind === "plan-stuck") return { kind: "task", load: { status: "ready", data: PREVIEW_STUCK_SHOW }, log: { status: "ready", data: { run_id: "r-b2", worker_log: "", result: null, truncated: false } } };
-  if (item?.kind === "task") return { kind: "task", load: { status: "ready", data: PREVIEW_TASK_SHOW }, log: { status: "ready", data: { run_id: "r2", worker_log: "preview log", result: null, truncated: false } } };
+  if (item?.kind === "plan-stuck") return { kind: "task", live: staticTaskLive(PREVIEW_STUCK_SHOW, { "r-b2": { run_id: "r-b2", worker_log: "", result: null, truncated: false } }) };
+  if (item?.kind === "task") return { kind: "task", live: staticTaskLive(PREVIEW_TASK_SHOW, { r2: { run_id: "r2", worker_log: "preview log", result: null, truncated: false } }) };
   if (item?.kind === "plan-blocked") return { kind: "plan", binding: { status: "ready", token: "preview", details: { kind: "plan", show: PREVIEW_BLOCKED_SHOW } } };
   if (item?.kind === "plan") return { kind: "plan", binding: { status: "ready", token: "preview", details: { kind: "plan", show: PREVIEW_PLAN_SHOW } } };
   const taskId = item ? PREVIEW_PENDING_TASK[item.id] : undefined;
@@ -284,6 +287,7 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
   usePreviewOpen(state, inbox);
   const nr = previewNewRequest(state);
   const [sheet, setSheet] = useState(nr?.open ?? false);
+  const taskLive = previewTaskLive(state);
   const factories: ShellFactory[] = rows.map((r) => ({ id: r.id, name: factoryName(r), needsYou: r.id === id && data ? needsYouCount(data) : null, href: inboxHash(r.id), disabled: !isUsable(r) }));
   const views = shellViews(id, data);
   if (kind === "settings") return <AppShell factories={factories} current={id} views={views} view="settings" controls={controls}><ConfigView factoryId={id} {...previewConfig(state)} /></AppShell>;
@@ -302,6 +306,7 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
       {body.overlay}
       {state === "slideauto" && inbox.item && <AutonomousApproveDialog title="Billing rework" what="approve plan billing and run it autonomously: its tasks are queued now and agents approve their own effects up to reversible without asking you; kinds pinned to a human still wait for you" pending={false} onConfirm={() => undefined} onClose={() => go("#inbox?state=slidedecision")} />}
       {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched onClose={() => setSheet(false)} />}
+      {taskLive && taskLive.show.status === "ready" && <TaskDrawerView ctx={{ call: async () => ({}), factory: id, onDone: () => undefined }} taskId={taskLive.show.data.id} status={taskLive.show.data.status} live={taskLive} onClose={() => go("#inbox")} />}
     </>
   );
 }

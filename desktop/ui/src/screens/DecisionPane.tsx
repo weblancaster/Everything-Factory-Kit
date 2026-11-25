@@ -3,7 +3,7 @@ import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Panel } from "@/components/ds/Panel";
 import { Spinner } from "@/components/ds/Spinner";
-import { canApproveDecision, improveCommand, isHumanTierPlan, releaseTaskIdOf, type ActionError, type Binding, type TaskLog, type TaskShow, planIdOf } from "@/actions";
+import { canApproveDecision, improveCommand, isHumanTierPlan, releaseTaskIdOf, type ActionError, type Binding, planIdOf } from "@/actions";
 import { KIND_META, decisionKind, decisionLabel, isRevising, evidenceLines, planChipFor, planLabel, type ReleaseView } from "@/inbox";
 import type { Overview, OverviewItem } from "@/overview";
 import { SlideOver } from "@/components/shell/SlideOver";
@@ -12,11 +12,12 @@ import { PlanChip } from "./PlanChip";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import { BindingDetails, ErrorLine } from "./NeedsYouActions";
 import { ItemSheetBody, type Load as LoadT } from "./TaskActions";
+import type { TaskLive } from "./task/useTaskLive";
 
 /** What the pane shows as evidence; loaded by the live screen, passed in ready-made (R10). */
 export type DecisionDetails =
   | { kind: "plan"; binding: Binding }
-  | { kind: "task"; load: LoadT<TaskShow>; log?: LoadT<TaskLog>; run?: string; onSelectRun?: (runId: string) => void }
+  | { kind: "task"; live: TaskLive }
   | { kind: "config"; binding: Binding }
   | { kind: "effect"; taskId: LoadT<string | null> }
   | { kind: "item" };
@@ -64,7 +65,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
       return {
         evidence: (
           <>
-            {details.kind === "task" ? <TaskFull show={details.load} log={details.log ?? { status: "loading" }} onOpenPlan={onOpenPlan} selectedRun={details.run} onSelectRun={details.onSelectRun} /> : null}
+            {details.kind === "task" ? <TaskFull live={details.live} onOpenPlan={onOpenPlan} /> : null}
             {item.log_line ? (
               <Panel surface="panel" title="First log line">
                 <code className="block whitespace-pre-wrap break-words text-caption text-ink">{item.log_line}</code>
@@ -79,8 +80,8 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
       return {
         evidence: details.kind === "task" ? (
           <>
-            <TaskFull show={details.load} log={details.log ?? { status: "loading" }} onOpenPlan={onOpenPlan} selectedRun={details.run} onSelectRun={details.onSelectRun} />
-            {details.load.status === "error" && actions.onReload && <div><Button size="sm" onClick={actions.onReload}>Reload</Button></div>}
+            <TaskFull live={details.live} onOpenPlan={onOpenPlan} />
+            {details.live.show.status === "error" && actions.onReload && <div><Button size="sm" onClick={actions.onReload}>Reload</Button></div>}
           </>
         ) : <Loading />,
         primary: { label: decisionKind(item) === "release" ? "Release" : "Unblock" }, secondary: decisionKind(item) === "release" ? undefined : "Cancel task",

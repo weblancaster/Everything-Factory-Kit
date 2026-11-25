@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
-  approveArgv, cancelArgv, createAutonomousApproval, createReleaseFlow, createRunner, createStore, planIdOf, releaseTaskIdOf, type ReleaseState, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, taskLogArgv, taskShowArgv, unblockArgv,
-  type ActionError, type Binding, type Call, type FactoryControls, type PlanShow, type TaskLog, type TaskShow,
+  approveArgv, cancelArgv, createAutonomousApproval, createReleaseFlow, createRunner, createStore, planIdOf, releaseTaskIdOf, type ReleaseState, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, unblockArgv,
+  type ActionError, type Binding, type Call, type FactoryControls, type PlanShow,
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
@@ -12,6 +12,7 @@ import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash, settin
 import { ApprovalDialog, AutonomousApproveDialog, ConfirmDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
 import { toLoad } from "./TaskActions";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
+import { useTaskLive } from "./task/useTaskLive";
 
 /** Sidebar daemon/killswitch from `loadControls`; unknown until it answers or when it fails. */
 export function toShellControls(c: FactoryControls | undefined): ShellControls {
@@ -81,21 +82,7 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
   });
   const isTask = k === "task" || k === "release" || (k === "plan-stuck" && !!item?.task_id);
   const taskId = k === "plan-stuck" ? item?.task_id ?? "" : k === "release" && item ? releaseTaskIdOf(item.id) : item?.id ?? "";
-  const task = useQuery({
-    queryKey: ["task-show", ctx.factory, taskId],
-    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskShowArgv(taskId) }) as Promise<TaskShow>,
-    enabled: isTask,
-    retry: 0,
-  });
-  const [run, setRun] = useState<string | undefined>();
-  useEffect(() => { setRun(undefined); }, [item?.id]);
-  const runId = run ?? task.data?.runs.at(-1)?.run_id;
-  const log = useQuery({
-    queryKey: ["task-log", ctx.factory, taskId, runId ?? ""],
-    queryFn: () => ctx.call("run_action", { id: ctx.factory, argv: taskLogArgv(taskId, runId) }) as Promise<TaskLog>,
-    enabled: isTask && !!runId,
-    retry: 0,
-  });
+  const task = useTaskLive(ctx, taskId, { enabled: isTask });
   const pendingTask = useQuery({
     queryKey: ["pending-task", ctx.factory, item?.id ?? ""],
     queryFn: () => loadPendingTaskId(ctx.call, ctx.factory, item!.id),
@@ -103,8 +90,8 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
     retry: 0,
   });
   const b: Binding = binding.data ?? (binding.error ? { status: "error", error: normalizeError(binding.error) } : { status: "loading" });
-  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : isTask ? { kind: "task", load: toLoad(task), log: toLoad(log), run: runId, onSelectRun: setRun } : k === "effect" ? { kind: "effect", taskId: toLoad(pendingTask) } : { kind: "item" };
-  const reload = () => void (wantsBinding ? binding.refetch() : task.refetch());
+  const details: DecisionDetails = wantsBinding ? { kind: k === "config" ? "config" : "plan", binding: b } : isTask ? { kind: "task", live: task } : k === "effect" ? { kind: "effect", taskId: toLoad(pendingTask) } : { kind: "item" };
+  const reload = () => void (wantsBinding ? binding.refetch() : task.reload());
   return { details, reload };
 }
 

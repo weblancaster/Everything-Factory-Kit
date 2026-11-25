@@ -4,6 +4,7 @@ import type { PlanShow, TaskShow } from "@/actions";
 import { PlanChip, chipClick } from "./PlanChip";
 import { PlanFull, TaskFull, planFromTask } from "./Detail";
 import { PlanDetails } from "./NeedsYouActions";
+import { staticTaskLive, taskLiveOf } from "./task/useTaskLive";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 const TASK: TaskShow = {
@@ -23,15 +24,13 @@ const TASK: TaskShow = {
     ],
   },
 };
-const LOG = { status: "ready" as const, data: { run_id: "r2", worker_log: "hello", result: { summary: "done" }, truncated: false } };
-const task = (t: TaskShow = TASK) => html(<TaskFull show={{ status: "ready", data: t }} log={LOG} onOpenPlan={() => {}} />);
-const sections = (out: string) => [...out.matchAll(/<section aria-label="([^"]+)"[\s\S]*?aria-expanded="(true|false)"/g)].map((m) => [m[1], m[2]]);
+const LOGS = { r2: { run_id: "r2", worker_log: "hello", result: { summary: "done" }, truncated: false } };
+const task = (t: TaskShow = TASK) => html(<TaskFull live={staticTaskLive(t, LOGS)} onOpenPlan={() => {}} />);
+const sections = (out: string) => [...out.matchAll(/<section aria-label="([^"]+)"/g)].map((m) => m[1]);
 
-test("AC-17: task panel: every section open except Worker log; Plan section lists every sibling with the current marked", () => {
+test("AC-17: task panel: Progress, then Description and Plan; Plan lists every sibling with the current marked", () => {
   const out = task();
-  const s = sections(out);
-  expect(s.map((x) => x[0])).toEqual(["Description", "Plan · EFK self-improvement", "Dependencies", "Runs", "Result", "Worker log"]);
-  for (const [name, open] of s) expect(open).toBe(name === "Worker log" ? "false" : "true");
+  expect(sections(out)).toEqual(["Progress", "Description", "Plan · EFK self-improvement"]);
   const plan = out.match(/<section aria-label="Plan[\s\S]*?<\/section>/)![0];
   for (const id of ["self.t100", "self.t101", "self.t102"]) expect(plan).toContain(id);
   expect(plan.match(/aria-current="true"/g)?.length).toBe(1);
@@ -45,9 +44,10 @@ test("AC-17: task panel: every section open except Worker log; Plan section list
   expect(t).toContain("attempt 3");
   expect(t).toContain("Add a --json flag.");
   expect(t).toContain("self.t100");
-  expect(t).toContain("m-1");
-  expect(t).toContain("cached: 1 gate");
-  expect(out).not.toContain("hello"); // log closed by default
+  expect(t).toContain("Release needs you PR_CONFLICT");
+  expect(t).toContain("1 earlier attempt");
+  expect(t).toContain("3 of 4 steps");
+  expect(out).not.toContain("hello"); // a finished build stays folded
 });
 test("AC-17: no plan / old efk: Plan section says so; no invented description", () => {
   const { plan: _p, ...old } = TASK;
@@ -55,9 +55,10 @@ test("AC-17: no plan / old efk: Plan section says so; no invented description", 
   expect(text(out)).toContain("Not part of a plan");
   expect(out).not.toContain(">Open plan<");
   expect(out).not.toContain('aria-label="Description"');
-  expect(html(<TaskFull show={{ status: "loading" }} log={{ status: "loading" }} onOpenPlan={() => {}} />)).toContain("Loading task");
-  const noRuns = task({ ...TASK, runs: [] });
-  expect(text(noRuns)).toContain("No runs yet.");
+  expect(html(<TaskFull live={taskLiveOf({ status: "loading" })} onOpenPlan={() => {}} />)).toContain("Loading task");
+  const noRuns = task({ ...TASK, status: "queued", last_error: "", runs: [] });
+  expect(text(noRuns)).toContain("Waiting for a worker");
+  expect(text(noRuns)).toContain("0 of 4 steps");
 });
 const PLAN: PlanShow = {
   title: "Billing", status: "reviewed", revision: 2, plan: { id: "billing", tier: "HUMAN", context: "Stripe test mode.", tasks: [{ id: "t1", role: "builder", description: "Meter" }, { id: "t2", role: "builder", description: "Invoice", depends_on: ["billing.t1"] }] },

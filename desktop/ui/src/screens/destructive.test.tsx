@@ -9,6 +9,7 @@ import { previewConfig } from "./config.fixtures";
 import { NewRequestView } from "./NewRequest";
 import { EfkSyncNoticeView } from "../efkUpdate";
 import { DecisionPane } from "./DecisionPane";
+import { taskLiveOf } from "./task/useTaskLive";
 import type { Call } from "../actions";
 
 /** data-variant of the first <button> whose text is exactly `label`. */
@@ -57,7 +58,7 @@ test("DecisionPane secondary Reject / Cancel task are destructive-outline", () =
   const acts = { busy: false, onPrimary: () => {}, onSecondary: () => {} };
   const pane = (kind: string, details: unknown) => html(<DecisionPane item={{ id: "x", kind, title: "x", task_id: "t1", status: "blocked" } as never} details={details as never} actions={acts as never} onClose={() => {}} />);
   expect(variantOf(pane("plan", { kind: "plan", binding: { status: "loading" } }), "Reject")).toBe("destructive-outline");
-  expect(variantOf(pane("task", { kind: "task", load: { status: "loading" } }), "Cancel task")).toBe("destructive-outline");
+  expect(variantOf(pane("task", { kind: "task", live: taskLiveOf({ status: "loading" }) }), "Cancel task")).toBe("destructive-outline");
 });
 
 test("DecisionPane Approve and run autonomously… is secondary, never destructive", () => {

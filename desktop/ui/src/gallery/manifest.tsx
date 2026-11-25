@@ -26,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { LONG } from "./fixtures";
 
 export type GalleryState = "default" | "disabled" | "loading" | "empty" | "error" | "overflow";
@@ -50,6 +51,18 @@ const FIELD_STATES = [["default", {}], ["disabled", { disabled: true }], ["error
 const field = (name: string, id: string, control: (p: object) => ReactNode) => FIELD_STATES.map(([state, p]) =>
   entry(name, "-", "-", state, () => <div className="grid gap-1"><Label htmlFor={`${id}-${state}`}>Name</Label>{control({ id: `${id}-${state}`, ...p })}</div>));
 const TOGGLES = (disabled: boolean) => <ToggleGroup type="single" defaultValue="a" disabled={disabled} aria-label="View"><ToggleGroupItem value="a">List</ToggleGroupItem><ToggleGroupItem value="b">Grid</ToggleGroupItem></ToggleGroup>;
+const TRACE = (title: string) => (
+  <Trace>
+    <TraceLine><TraceIcon><StatusIcon status="ok" /></TraceIcon><TraceTitle>Picked up</TraceTitle><TraceDescription>waited 3m 00s</TraceDescription></TraceLine>
+    <TraceCollapsible defaultOpen>
+      <TraceCollapsibleTrigger><TraceLine status="running"><TraceIcon><StatusIcon status="running" /></TraceIcon><TraceTitle>{title}</TraceTitle><TraceDescription>4m 30s</TraceDescription></TraceLine></TraceCollapsibleTrigger>
+      <TraceCollapsibleContent><p className="m-0 text-label text-ink-2">Step details open here.</p></TraceCollapsibleContent>
+    </TraceCollapsible>
+    <TraceLine status="error"><TraceIcon><StatusIcon status="bad" /></TraceIcon><TraceTitle>Gates failed</TraceTitle><TraceDescription>lint</TraceDescription></TraceLine>
+    <TraceLine status="human"><TraceIcon><StatusIcon status="human" /></TraceIcon><TraceTitle>Ready to release</TraceTitle><TraceDescription>waiting for you</TraceDescription></TraceLine>
+    <TraceLine status="pending"><TraceIcon><StatusIcon status="pending" /></TraceIcon><TraceTitle>Release</TraceTitle></TraceLine>
+  </Trace>
+);
 const TABS = (disabled: boolean) => <Tabs defaultValue="a"><TabsList><TabsTrigger value="a" disabled={disabled}>Overview</TabsTrigger><TabsTrigger value="b" disabled={disabled}>Activity</TabsTrigger></TabsList></Tabs>;
 const TABLE = (rows: string[]) => <Table><TableHeader><TableRow><TableHead>Task</TableHead><TableHead>Status</TableHead></TableRow></TableHeader><TableBody>{rows.length ? rows.map((r) => <TableRow key={r}><TableCell>{r}</TableCell><TableCell>ok</TableCell></TableRow>) : <TableRow><TableCell colSpan={2}>No rows yet</TableCell></TableRow>}</TableBody></Table>;
 
@@ -109,6 +122,8 @@ export const GALLERY: GalleryEntry[] = [
   ...field("Checkbox", "cb", (p) => <Checkbox {...p} />),
   entry("ToggleGroup", "-", "-", "default", () => TOGGLES(false)),
   entry("ToggleGroup", "-", "-", "disabled", () => TOGGLES(true)),
+  entry("Trace", "-", "-", "default", () => TRACE("Building")),
+  entry("Trace", "-", "-", "overflow", () => TRACE(LONG)),
   entry("Tabs", "-", "-", "default", () => TABS(false)),
   entry("Tabs", "-", "-", "disabled", () => TABS(true)),
   entry("Table", "-", "-", "default", () => TABLE(["Sidecar health check", "Port reassign"])),

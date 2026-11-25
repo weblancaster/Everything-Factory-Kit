@@ -26,7 +26,17 @@ export type PlanShow = {
   prior_notes?: PlanFinding[];
   /** The findings blob for the shown review is missing or damaged. */
   findings_unavailable?: boolean;
+  /** Per plan-local task: full dependency ids and the ones not released yet. */
+  dependencies?: Record<string, { depends_on: string[]; waiting_on: string[] }>;
+  /** plan_* events oldest first (efk ≥ stage timeline); absent from older binaries. */
+  events?: TimelineEvent[];
+  /** "planner" when a planner task wrote it (efk ≥ stage timeline). */
+  origin?: string;
+  /** Approved to run autonomously (efk ≥ stage timeline). */
+  autonomous?: boolean;
 };
+/** One lifecycle event from `task show` / `plan show`: type, RFC 3339 UTC time, run (task events), review verdict. */
+export type TimelineEvent = { type: string; at: string; run_id?: string; verdict?: string };
 /** `task show` `plan` object (efk ≥ G2): the task's stored plan; absent when none or older efk. */
 export type TaskPlan = {
   id: string;
@@ -171,6 +181,14 @@ export type TaskRun = {
   cost_usd?: number | null;
   price_table?: string;
   usage_source?: string;
+  /** The verdict's error code and gate receipt (efk ≥ gate receipt). */
+  error_code?: string;
+  gate_codes?: Record<string, number>;
+  gate_log_sha256?: string;
+  gate_log_truncated?: boolean;
+  /** Harness on the claim and the verdict's message (efk ≥ stage timeline). */
+  harness?: string;
+  message?: string;
 };
 
 /** Run-row usage suffix: priced, unpriceable (tokens, no cost) or no usage (none / absent). */
@@ -180,8 +198,23 @@ export function runUsageText(r: TaskRun): string {
   if (typeof r.cost_usd === "number") return `${tokens} · $${r.cost_usd.toFixed(6)} est.`;
   return `${tokens} · cost unavailable`;
 }
-export type TaskShow = { id: string; status: string; attempt: number; last_error: string; runs: TaskRun[]; plan?: TaskPlan; auto_approve?: TaskAutoApprove };
-export type TaskLog = { run_id: string; worker_log: string; result: unknown; truncated: boolean };
+/** Merge evidence of the latest verified_pass (board `merge`). */
+export type TaskMerge = { base?: string; clean?: boolean; changed_files?: string[]; checked_at?: string };
+export type TaskShow = {
+  id: string; status: string; attempt: number; last_error: string; runs: TaskRun[]; plan?: TaskPlan; auto_approve?: TaskAutoApprove;
+  /** Stage timeline (efk ≥ stage timeline); every field is absent from older binaries. */
+  events?: TimelineEvent[]; stage?: string; role?: string; last_message?: string; verified_sha?: string;
+  merge?: TaskMerge; pr?: number; released_at?: string; released_base?: string;
+};
+export type TaskLog = {
+  run_id: string; worker_log: string; result: unknown; truncated: boolean;
+  /** The run's gate receipt (efk ≥ gate receipt): null when it has none. */
+  gate_log?: string | null; gate_codes?: Record<string, number> | null; gate_log_truncated?: boolean; gate_log_display_truncated?: boolean; gate_log_error?: string;
+  /** While `efk verify` runs (efk ≥ stage timeline; null once the receipt exists): the running gate
+   * and the exit codes so far, and the gate output. */
+  gate_live?: { current?: string; codes: Record<string, number> } | null;
+  gate_log_live?: string | null; gate_log_live_truncated?: boolean;
+};
 
 /** "2026-11-18T18:09:46Z" -> "2026-11-18 18:09:46 UTC" (RFC 3339 UTC in, stable text out). */
 export const fmtStarted = (at: string) => at.replace("T", " ").replace("Z", " UTC");

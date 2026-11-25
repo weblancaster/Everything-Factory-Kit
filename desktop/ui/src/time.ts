@@ -39,3 +39,19 @@ export function ago(at: string | null, now: string): string {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.floor(s / 86400)} d ago`;
 }
+
+/** Milliseconds from `from` to `to` (RFC 3339); null when either is missing, unparsable or the span is negative. */
+export function spanMs(from?: string | null, to?: string | null): number | null {
+  if (!from || !to) return null;
+  const ms = Date.parse(to) - Date.parse(from);
+  return Number.isFinite(ms) && ms >= 0 ? ms : null;
+}
+
+/** "42s", "8m 41s", "2h 05m": a span for stage durations; "" for null. */
+export function fmtDuration(ms: number | null): string {
+  if (ms === null) return "";
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+}
