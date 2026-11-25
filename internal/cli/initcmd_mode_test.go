@@ -46,6 +46,27 @@ func folderInitSetup(t *testing.T) string {
 	return repo
 }
 
+// A folder factory's outputs/ sits next to its factory folder, wherever init runs from.
+func TestInitModeFolderOutputsBesideFactory(t *testing.T) {
+	root := folderInitSetup(t)
+	refuseGit(t)
+	if err := os.Mkdir("sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("sub")
+	c, out, e := run(t, nil, "init", "--mode", "folder", "--dir", "../.factory", "--from-intent", "../.factory/intent.yaml")
+	if c != 0 {
+		t.Fatal(c, out, e)
+	}
+	var res map[string]any
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err, out)
+	}
+	if res["outputs"] != filepath.Join(root, "outputs") {
+		t.Fatalf("outputs %v, want %s", res["outputs"], filepath.Join(root, "outputs"))
+	}
+}
+
 // withInitStdin makes init's terminal check say tty and its stdin read input.
 func withInitStdin(t *testing.T, tty bool, input string) {
 	t.Helper()

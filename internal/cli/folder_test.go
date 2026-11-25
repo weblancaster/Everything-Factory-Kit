@@ -79,6 +79,53 @@ func TestRunFolderRefusesLinks(t *testing.T) {
 	}
 }
 
+// A workflow folder swapped for a link out of the factory folder after runFolder checked it (a
+// racing process) still gets no run folder made through the link.
+func TestRunFolderRaceCannotEscape(t *testing.T) {
+	root, elsewhere := t.TempDir(), t.TempDir()
+	wf := filepath.Join(root, "outputs", "scan")
+	afterRunFolderCheck = func() {
+		if err := os.Remove(wf); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(elsewhere, wf); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { afterRunFolderCheck = nil })
+	_, _, err := runFolder(root, &board.Task{TaskID: "p.a", Workflow: "scan"}, folderStamp)
+	wantCode(t, err, "RUN_FOLDER_INVALID")
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("made a run folder through the link: %v", entries)
+	}
+}
+
+// Teardown takes a factory's mode from its applied config, else from efk.yaml; an efk.yaml that
+// cannot tell (missing or not YAML) keeps today's code path.
+func TestTeardownFolderMode(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), ".factory")
+	if teardownFolder(dir) {
+		t.Fatal("no factory: want the code path")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]bool{
+		"version: 2\n":                false,
+		"version: 2\nmode: code\n":    false,
+		"version: 2\nmode: folder\n":  true,
+		"version: 2\nmode: [folder\n": false,
+		"x":                           false,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "efk.yaml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := teardownFolder(dir); got != want {
+			t.Errorf("%q: folder=%v, want %v", body, got, want)
+		}
+	}
+}
+
 // The output hash covers names, contents, links and folders, and nothing else (not mtimes).
 func TestOutputHash(t *testing.T) {
 	dir := t.TempDir()

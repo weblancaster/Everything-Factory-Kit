@@ -256,9 +256,12 @@ func execTeardown(dir string, as []teardownAction, force bool) error {
 	return nil
 }
 
-// teardownFolder reports whether factory dir is a folder factory: by its applied config, or by
-// efk.yaml's mode when nothing applied can be read (a damaged log must not make uninstall run git
-// in a repo the factory only sits in).
+// teardownFolder reports whether factory dir is a folder factory, so that teardown runs no git
+// step. The applied config decides; without one (never applied, or a log that does not replay)
+// efk.yaml's mode does, as efk init wrote it: a damaged log must not make the uninstall of a
+// folder factory run git in a repo it only sits in. When efk.yaml cannot tell either (missing,
+// unreadable or not YAML) it answers false, today's code path: that path refuses a subfolder of
+// a repo (TEARDOWN_NOT_ROOT) and lists every git step in the dry run the human confirms.
 func teardownFolder(dir string) bool {
 	// A plain replay, not the store: a teardown preview writes nothing (not even a snapshot).
 	if rp := replayLog(filepath.Join(dir, "events.jsonl"), 0); rp.err == nil {

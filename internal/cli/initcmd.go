@@ -106,7 +106,11 @@ func Init(reg *effect.Registry) VerbFunc {
 			if gate == "" {
 				gate = "true"
 			}
-			res["gates"], res["outputs"] = map[string]string{"test": gate}, filepath.Join(root, folderOutputs)
+			froot, err := folderRoot(d) // outputs/ sits next to the factory folder
+			if err != nil {
+				return err
+			}
+			res["gates"], res["outputs"] = map[string]string{"test": gate}, filepath.Join(froot, folderOutputs)
 		} else {
 			added, err := appendGitignore(".gitignore", GitignoreLines)
 			if err != nil {

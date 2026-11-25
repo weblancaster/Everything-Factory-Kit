@@ -82,6 +82,10 @@ func isRunFolder(root string, t *board.Task, ws string) bool {
 // <root>/outputs/<workflow>/<UTC stamp of now>-<task id>/ with mkdir, which never takes over an
 // existing path. outputs/ and the workflow folder are created when missing and must be real
 // folders.
+// afterRunFolderCheck, when set, runs after runFolder checked the folders above a new run
+// folder and before it makes it (tests swap a folder for a link there).
+var afterRunFolderCheck func()
+
 func runFolder(root string, t *board.Task, now time.Time) (string, bool, error) {
 	if t.Workspace != "" && isRunFolder(root, t, t.Workspace) {
 		return t.Workspace, true, nil
@@ -89,21 +93,30 @@ func runFolder(root string, t *board.Task, now time.Time) (string, bool, error) 
 	if !runNameRe.MatchString(t.TaskID) {
 		return "", false, efkerr.New("RUN_FOLDER_INVALID", fmt.Sprintf("task id %q cannot name a run folder", t.TaskID))
 	}
-	out := filepath.Join(root, folderOutputs)
-	wf := filepath.Join(out, taskWorkflow(t))
-	for _, p := range []string{out, wf} {
-		if err := os.Mkdir(p, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-			return "", false, efkerr.New("RUN_FOLDER_INVALID", err.Error())
-		}
-		if fi, err := os.Lstat(p); err != nil || !fi.IsDir() {
-			return "", false, efkerr.New("RUN_FOLDER_INVALID", p+" is not a folder (it is a file or a link)")
-		}
-	}
-	ws := filepath.Join(wf, now.UTC().Format(runStampLayout)+"-"+t.TaskID)
-	if err := os.Mkdir(ws, 0o755); err != nil {
+	// Made through an os.Root at the factory folder, so a link swapped in after the checks below
+	// (a racing process) cannot take the new folder out of the factory folder.
+	r, err := os.OpenRoot(root)
+	if err != nil {
 		return "", false, efkerr.New("RUN_FOLDER_INVALID", err.Error())
 	}
-	return ws, false, nil
+	defer r.Close()
+	wf := filepath.Join(folderOutputs, taskWorkflow(t))
+	for _, p := range []string{folderOutputs, wf} {
+		if err := r.Mkdir(p, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", false, efkerr.New("RUN_FOLDER_INVALID", err.Error())
+		}
+		if fi, err := r.Lstat(p); err != nil || !fi.IsDir() {
+			return "", false, efkerr.New("RUN_FOLDER_INVALID", filepath.Join(root, p)+" is not a folder (it is a file or a link)")
+		}
+	}
+	if afterRunFolderCheck != nil {
+		afterRunFolderCheck()
+	}
+	name := filepath.Join(wf, now.UTC().Format(runStampLayout)+"-"+t.TaskID)
+	if err := r.Mkdir(name, 0o755); err != nil {
+		return "", false, efkerr.New("RUN_FOLDER_INVALID", err.Error())
+	}
+	return filepath.Join(root, name), false, nil
 }
 
 // outputHash is the hex sha256 of run folder dir: every entry below it in path order, by kind and
