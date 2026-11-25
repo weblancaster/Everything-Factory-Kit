@@ -14,6 +14,9 @@ import { onAskSent, postAskFlags } from "@/postAsk";
 import { UpdateEfkButton } from "@/efkUpdate";
 import { clearDraft, draftStore, readDraft, writeDraft } from "@/draft";
 import type { ActionsCtx } from "./NeedsYouActions";
+import { plannerTaskId } from "@/planLifecycle";
+import { TaskTrace } from "./task/TaskLifecycle";
+import { useTaskLive, type TaskLive } from "./task/useTaskLive";
 
 export type NewRequestPhase =
   | { kind: "editing" }
@@ -28,6 +31,8 @@ export type NewRequestViewProps = {
   phase: NewRequestPhase;
   /** true / false from `config show`; null when unknown (Send stays enabled, the CLI decides). */
   hasPlanRole: boolean | null;
+  /** After a send: the planner task (`ask-<id>.plan`) as it picks the request up and drafts. */
+  planner?: TaskLive | null;
   daemon: ShellControls["daemon"];
   /** Show inline validation (after the first Send attempt or once the user has typed). */
   touched?: boolean;
@@ -117,6 +122,12 @@ export function NewRequestView(p: NewRequestViewProps) {
           <Note tone="ok" title="Sent">
             <span>{`The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). Its draft plan appears in your Inbox for approval.`}</span>
           </Note>
+        )}
+        {done && p.planner?.show.status === "ready" && (
+          <section aria-label="Planner" className="flex flex-col gap-2">
+            <h3 className="m-0 text-label font-semibold text-ink">Planner</h3>
+            <TaskTrace t={p.planner.show.data} live={p.planner} />
+          </section>
         )}
         {done && daemonDown && (
           <Note tone="warn" title="The daemon isn't running">
@@ -219,8 +230,10 @@ export function NewRequestComposer({ ctx, daemon, onClose }: { ctx: ActionsCtx; 
       try { await ctx.onDone(); } catch { /* the next poll refetches */ }
     }
   }
+  const sent = phase.kind === "success" ? phase.planId : "";
+  const planner = useTaskLive(ctx, sent ? plannerTaskId(sent) : "", { statusHint: "queued" });
   return (
-    <NewRequestView factoryId={ctx.factory} call={ctx.call} text={text} planId={planId} phase={phase} hasPlanRole={hasPlanRole} daemon={daemon} touched={touched}
+    <NewRequestView factoryId={ctx.factory} call={ctx.call} text={text} planId={planId} phase={phase} hasPlanRole={hasPlanRole} daemon={daemon} touched={touched} planner={sent ? planner : null}
       inputRef={inputRef} onClose={onClose} onDiscard={discard}
       onText={(v) => { setText(v); setTouched(true); setPhase(afterTyping(phase)); }}
       onPlanId={(v) => { setPlanId(v); if (phase.kind === "error") setPhase({ kind: "editing" }); }}

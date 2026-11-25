@@ -23,7 +23,7 @@ import { TaskDrawerView } from "./TaskActions";
 import type { ActionError, PlanShow, TaskShow } from "@/actions";
 import { mergeControls, previewControls, shellViews, useDecisionActions, useDecisionDetails, useInboxState, useRowActions, useShellControls, useShellFactories } from "./LiveInbox";
 import { usePlanLive, type PlanLive } from "./plan/usePlanLive";
-import { PREVIEW_PLAN_STATES, previewPlanLive } from "./plan/plan.fixtures";
+import { PREVIEW_PLAN_STATES, previewPlanLive, previewPlannerLive } from "./plan/plan.fixtures";
 import { ApprovalDialog, AutonomousApproveDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
 import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
@@ -308,7 +308,7 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
       <AppShell factories={factories} current={id} views={views} view={kind} controls={controls}>{body.main}</AppShell>
       {body.overlay}
       {state === "slideauto" && inbox.item && <AutonomousApproveDialog title="Billing rework" what="approve plan billing and run it autonomously: its tasks are queued now and agents approve their own effects up to reversible without asking you; kinds pinned to a human still wait for you" pending={false} onConfirm={() => undefined} onClose={() => go("#inbox?state=slidedecision")} />}
-      {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched onClose={() => setSheet(false)} />}
+      {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched onClose={() => setSheet(false)} planner={nr.phase.kind === "success" ? previewPlannerLive() : null} />}
       {taskLive && taskLive.show.status === "ready" && <TaskDrawerView ctx={{ call: async () => ({}), factory: id, onDone: () => undefined }} taskId={taskLive.show.data.id} status={taskLive.show.data.status} live={taskLive} onClose={() => go("#inbox")} />}
     </>
   );
