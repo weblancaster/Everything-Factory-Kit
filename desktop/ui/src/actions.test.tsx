@@ -217,7 +217,11 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
 // ---- Board task actions ----
 import { actionKind, releaseTaskIdOf, createReleaseFlow, findReleaseEffect, isRevisionTask, noteError, reviseArgv, taskActionsFor, taskLogArgv } from "./actions";
 import { BoardView } from "./screens/Board";
-import { CachedGates, TaskActions, TaskDetailView } from "./screens/TaskActions";
+import { TaskActions } from "./screens/TaskActions";
+import { TaskFull } from "./screens/Detail";
+import { GateResults } from "./screens/task/GateResults";
+import { staticTaskLive, taskLiveOf } from "./screens/task/useTaskLive";
+import { gateRows } from "./gates";
 
 const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
 const labels = (status: string) => (text(html(<TaskActions ctx={ctx} taskId="p.a" status={status} />)).match(/Requeue|Unblock|Release|Cancel task/g) ?? []);
@@ -252,36 +256,32 @@ test("AC-3: cancel sends --expect-status only after the confirm; closing runs no
   expect(m.calls).toEqual([["cancel", "p.a", "--expect-status", "queued"]]);
 });
 
-test("AC-4: drawer shows status, runs, log; loading, empty and error states", () => {
-  const show = { id: "p.a", status: "verified_fail", attempt: 2, last_error: "GATE_FAILED", runs: [{ run_id: "r1", started_at: "2026-11-18T18:09:46Z", outcome: "verified_fail" }] };
-  const ok = text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "ready", data: { run_id: "r1", worker_log: "hello log", result: null, truncated: true } }} />));
+test("AC-4: task view: status, attempt, last error, the running build's log; loading, empty and error states", () => {
+  const run = { run_id: "r1", started_at: "2026-11-18T18:09:46Z", outcome: "claimed" };
+  const log = { run_id: "r1", worker_log: "hello log", result: null, truncated: true };
+  const show = { id: "p.a", status: "claimed", attempt: 2, last_error: "GATE_FAILED", runs: [run] };
+  const ok = text(html(<TaskFull live={staticTaskLive(show, { r1: log })} />));
   expect(ok).toContain("attempt 2");
-  expect(ok).toContain("Last error: GATE_FAILED");
-  expect(ok).toContain("r1 · 2026-11-18 18:09:46 UTC · verified_fail");
+  expect(ok).toContain("Last error · GATE_FAILED");
+  expect(ok).toContain("Run r1 · started 2026-11-18 18:09:46 UTC");
   expect(ok).toContain("hello log");
   expect(ok).toContain("last 256 KB");
-  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "loading" }} log={{ status: "loading" }} />))).toContain("Loading task");
-  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "loading" }} />))).toContain("Loading log");
-  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: { ...show, runs: [] } }} log={{ status: "loading" }} />))).toContain("No runs yet.");
-  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "ready", data: { run_id: "r1", worker_log: "", result: null, truncated: false } }} />))).toContain("wrote no log output");
-  const err = text(html(<TaskDetailView taskId="p.a" show={{ status: "error", error: { code: "TASK_NOT_FOUND", message: "no task" } }} log={{ status: "loading" }} />));
-  expect(err).toContain("TASK_NOT_FOUND");
-  expect(text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: show }} log={{ status: "error", error: { code: "RUN_NOT_FOUND", message: "x" } }} />))).toContain("RUN_NOT_FOUND");
+  expect(text(html(<TaskFull live={taskLiveOf({ status: "loading" })} />))).toContain("Loading task");
+  expect(text(html(<TaskFull live={staticTaskLive(show)} />))).toContain("Loading this run");
+  expect(text(html(<TaskFull live={staticTaskLive({ ...show, status: "queued", runs: [] })} />))).toContain("Waiting for a worker");
+  expect(text(html(<TaskFull live={staticTaskLive(show, { r1: { ...log, worker_log: "" } })} />))).toContain("No output yet");
+  expect(text(html(<TaskFull live={taskLiveOf({ status: "error", error: { code: "TASK_NOT_FOUND", message: "no task" } })} />))).toContain("TASK_NOT_FOUND");
+  expect(text(html(<TaskFull live={taskLiveOf({ status: "ready", data: show }, { r1: { status: "error", error: { code: "RUN_NOT_FOUND", message: "x" } } })} />))).toContain("RUN_NOT_FOUND");
   expect(taskLogArgv("p.a", "r1")).toEqual(["task", "log", "p.a", "--run", "r1"]);
 });
 
-test("AC-2: run row shows the cached-gates badge and its gate/source lines", () => {
-  const run = { run_id: "r1", started_at: "2026-11-18T18:09:46Z", outcome: "verified_pass" };
-  const view = (gate_cached?: Record<string, string>) => text(html(<TaskDetailView taskId="p.a" show={{ status: "ready", data: { id: "p.a", status: "verified_pass", attempt: 1, last_error: "", runs: [{ ...run, gate_cached }] } }} log={{ status: "loading" }} />));
-  expect(view({ test: "r0", lint: "r9" })).toContain("cached: 2 gates");
-  expect(view({ lint: "r9" })).toContain("cached: 1 gate");
-  expect(view({ lint: "r9" })).not.toContain("1 gates");
-  expect(view(undefined)).not.toContain("cached:");
-  expect(view({})).not.toContain("cached:");
-  const open = text(html(<CachedGates runId="r1" cached={{ test: "r0", lint: "r9" }} defaultOpen />));
-  expect(open.indexOf("lint · from run r9")).toBeGreaterThan(-1);
-  expect(open.indexOf("lint · from run r9")).toBeLessThan(open.indexOf("test · from run r0"));
-  expect(text(html(<CachedGates runId="r1" cached={{ lint: "r9" }} />))).not.toContain("from run");
+test("AC-2: cached gates read as cached, with the run that answered them, in gate order", () => {
+  const rows = gateRows({ phase: "done", configured: [], codes: { lint: 0, test: 0 }, cached: { test: "r0", lint: "r9" }, log: "" });
+  const out = text(html(<GateResults rows={rows} />));
+  expect(out).toContain("lint cached from r9");
+  expect(out).toContain("test cached from r0");
+  expect(out.indexOf("lint cached")).toBeLessThan(out.indexOf("test cached"));
+  expect(out).toContain("2 gates passed");
 });
 
 test("release: APPROVAL_REQUIRED -> match own effect by exact task_id -> approve -> release again", async () => {

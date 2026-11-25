@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { ItemDrawer, TaskActions, TaskDetailView, TaskDrawer } from "./TaskActions";
+import { ItemDrawer, TaskActions, TaskDrawer, TaskDrawerView } from "./TaskActions";
+import { TaskFull } from "./Detail";
+import { staticTaskLive } from "./task/useTaskLive";
 import { ConfigDiff, PlanDetails, RoutineDetails, type ActionsCtx } from "./NeedsYouActions";
 
 const ctx = { factory: "f", call: async () => ({}), onDone: () => {} } as unknown as ActionsCtx;
@@ -15,6 +17,14 @@ test("task details without a snapshot open in the right SlideOver", () => {
   const out = wrap(<TaskDrawer ctx={ctx} taskId="p.a" status="running" onClose={noop} />);
   expect(out).toContain("data-slideover");
   expect(out).not.toContain("max-w-lg");
+});
+
+test("TaskDrawerView: the task's progress in the body, its actions in the footer", () => {
+  const live = staticTaskLive({ id: "p.a", status: "verified_pass", attempt: 1, last_error: "", runs: [] });
+  const out = wrap(<TaskDrawerView ctx={ctx} taskId="p.a" status="verified_pass" live={live} onClose={noop} />);
+  expect(out).toContain('aria-label="Progress"');
+  expect(out).toContain("Ready to release");
+  expect(out.slice(out.indexOf("<footer"))).toContain(">Release<");
 });
 
 test("ItemDrawer for a task opens the SlideOver", () => {
@@ -51,13 +61,13 @@ test("item sheet: SlideOver; non-actionable item has no footer", () => {
   expect(out.match(/>Close</g) ?? []).toHaveLength(0);
 });
 
-test("overflow-auto appears in a drawer only on the worker log", () => {
+test("overflow-auto appears in the task view only on log and gate output blocks", () => {
   expect(wrap(<TaskDrawer ctx={ctx} taskId="p.a" status="running" onClose={noop} />)).not.toMatch(/(?<!-)overflow-auto/);
-  const show = { status: "ready", data: { status: "running", attempt: 1, runs: [{ run_id: "r1", started_at: "", outcome: "ok" }], last_error: "" } } as never;
-  const out = html(<TaskDetailView taskId="p.a" show={show} log={{ status: "ready", data: { worker_log: "x", truncated: false } } as never} onSelectRun={noop} />);
+  const show = { id: "p.a", status: "submitted", attempt: 1, last_error: "", runs: [{ run_id: "r1", started_at: "2026-11-17T20:00:00Z", outcome: "submitted" }] };
+  const out = html(<TaskFull live={staticTaskLive(show, { r1: { run_id: "r1", worker_log: "x", result: null, truncated: false, gate_log: null, gate_log_live: "== gate a\nA\n", gate_live: { current: "a", codes: {} } } }, ["a", "b"])} />);
   const hits = out.match(/<[^>]*overflow-auto[^>]*>/g) ?? [];
   expect(hits).toHaveLength(1);
-  expect(hits[0]).toContain("Worker log output");
+  expect(hits[0]).toContain('aria-label="a gate output"');
 });
 
 test("detail bodies add no height cap or overflow", () => {
@@ -65,8 +75,7 @@ test("detail bodies add no height cap or overflow", () => {
   expect(html(<PlanDetails show={plan} />)).not.toMatch(/max-h-|overflow-auto/);
   expect(html(<ConfigDiff changes={[{ path: "a", from: 1, to: 2 }] as never} />)).not.toMatch(/max-h-|overflow-auto/);
   expect(html(<RoutineDetails show={{ id: "r", schedule: "@daily", timezone: "UTC", tier: "reversible", tasks: [] } as never} />)).not.toMatch(/max-h-|overflow-auto/);
-  const show = { status: "ready", data: { status: "running", attempt: 1, runs: [], last_error: "" } } as never;
-  const out = html(<TaskDetailView taskId="p.a" show={show} log={{ status: "loading" } as never} onSelectRun={noop} />);
+  const out = html(<TaskFull live={staticTaskLive({ id: "p.a", status: "queued", attempt: 1, runs: [], last_error: "" })} />);
   expect(out).not.toMatch(/max-h-\[70vh\]|overflow-auto/);
 });
 
@@ -75,10 +84,8 @@ test("quick decisions stay centered and scroll as one dialog", () => {
   expect(out).not.toContain("data-slideover");
 });
 
-const showWith = (auto_approve?: { enabled: boolean; ceiling?: string }) =>
-  ({ status: "ready", data: { status: "running", attempt: 1, runs: [], last_error: "", auto_approve } }) as never;
 const detail = (auto_approve?: { enabled: boolean; ceiling?: string }) =>
-  html(<TaskDetailView taskId="p.a" show={showWith(auto_approve)} log={{ status: "loading" }} />);
+  html(<TaskFull live={staticTaskLive({ id: "p.a", status: "queued", attempt: 1, runs: [], last_error: "", auto_approve })} />);
 
 test("task detail offers no auto-approve control", () => {
   const out = wrap(<TaskDrawer ctx={ctx} taskId="p.a" status="running" onClose={noop} />);
