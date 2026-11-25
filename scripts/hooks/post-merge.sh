@@ -9,6 +9,8 @@
 #    installed efk: install-self --to ~/.efk/bin --skills none --restart-daemons. Each Linux build
 #    of a sha ends with one log line: "desktop: done <sha>" or "desktop: FAILED <sha> (<step>)",
 #    <step> being build, bundle, install or sync. Nothing here runs sudo.
+#    The Linux background build runs in its own systemd user scope and session (systemd-run, setsid),
+#    so restarting a daemon or killing this hook's process group does not stop it.
 # Never fails the git operation: every path exits 0.
 #
 # Env:
@@ -262,7 +264,16 @@ self=$(git rev-parse --show-toplevel)/scripts/hooks/post-merge.sh
 if [ "$EFK_HOOK_FOREGROUND" = "1" ]; then
 	sh "$self" --desktop-worker "$sha" >>"$logf" 2>&1
 else
-	nohup sh "$self" --desktop-worker "$sha" >>"$logf" 2>&1 </dev/null &
+	if [ "$os" = Linux ]; then
+		if command -v setsid >/dev/null 2>&1 && systemd-run --user --scope --quiet --collect true >/dev/null 2>&1; then
+			nohup setsid systemd-run --user --scope --quiet --collect sh "$self" --desktop-worker "$sha" >>"$logf" 2>&1 </dev/null &
+		else
+			echo "[efk hook] desktop: no systemd user scope or setsid; the build shares this process's cgroup and process group" >>"$logf"
+			nohup sh "$self" --desktop-worker "$sha" >>"$logf" 2>&1 </dev/null &
+		fi
+	else
+		nohup sh "$self" --desktop-worker "$sha" >>"$logf" 2>&1 </dev/null &
+	fi
 	log "desktop: rebuilding in background; log: $logf"
 fi
 exit 0

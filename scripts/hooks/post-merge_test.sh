@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests for scripts/hooks/post-merge.sh using a temp repo, stubs (uname, go, bun, cargo, mv, rm,
-# dpkg-deb, dpkg-query, sudo, pgrep) and temp install dirs. The uname stub prints Darwin unless
+# dpkg-deb, dpkg-query, sudo, pgrep, setsid, systemd-run) and temp install dirs. The uname stub prints Darwin unless
 # STUB_UNAME says otherwise, so the first cases take the macOS path; `linux: ` cases run as Linux.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -96,9 +96,43 @@ cat >"$T/bin/pgrep" <<'S'
 #!/bin/sh
 [ "${STUB_PGREP:-}" = 1 ]
 S
+# setsid stub (setsid is util-linux, absent on macOS): forks first when this process is already a
+# process-group leader, as util-linux setsid does, then starts a new session and execs its arguments
+cat >"$T/bin/setsid" <<'S'
+#!/bin/sh
+exec python3 -c '
+import os, sys
+if os.getpgrp() == os.getpid() and os.fork() > 0:
+    sys.exit(0)
+os.setsid()
+os.execvp(sys.argv[1], sys.argv[1:])
+' "$@"
+S
+# systemd-run stub: logs its argv; STUB_SYSTEMD_RUN_FAIL=probe fails the probe (last argument true),
+# =launch fails a launch (arguments include --desktop-worker) and then writes $STUB_LOG.launchfail;
+# otherwise drops its leading options and execs the rest
+cat >"$T/bin/systemd-run" <<'S'
+#!/bin/sh
+echo "systemd-run $*" >>"$STUB_LOG"
+for last; do :; done
+if [ "${STUB_SYSTEMD_RUN_FAIL:-}" = probe ] && [ "$last" = true ]; then exit 1; fi
+if [ "${STUB_SYSTEMD_RUN_FAIL:-}" = launch ]; then
+	for a; do
+		if [ "$a" = --desktop-worker ]; then
+			echo "stub systemd-run: launch failed" >&2
+			: >"$STUB_LOG.launchfail"
+			exit 1
+		fi
+	done
+fi
+while [ $# -gt 0 ]; do
+	case $1 in --*) shift ;; *) break ;; esac
+done
+exec "$@"
+S
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH" STUB_LOG="$T/stub.log" STUB_SUDO_LOG="$T/sudo.log" EFK_DESKTOP_INSTALL_DIR="$T/apps" EFK_HOOK_FOREGROUND=1
-unset EFK_HOOK_SKIP_DESKTOP STUB_MV_FAIL STUB_MV_FAIL_REPEAT STUB_RM_FAIL STUB_BUILD_SLEEP STUB_BUILD_FAIL STUB_DEB_COUNT STUB_DEB_FAIL STUB_DEB_NOEFK STUB_SYNC_FAIL STUB_SYSTEM_PKG STUB_PGREP STUB_UNAME XDG_DATA_HOME
+unset EFK_HOOK_SKIP_DESKTOP STUB_MV_FAIL STUB_MV_FAIL_REPEAT STUB_RM_FAIL STUB_BUILD_SLEEP STUB_BUILD_FAIL STUB_DEB_COUNT STUB_DEB_FAIL STUB_DEB_NOEFK STUB_SYNC_FAIL STUB_SYSTEM_PKG STUB_PGREP STUB_UNAME STUB_SYSTEMD_RUN_FAIL XDG_DATA_HOME
 
 # --- temp repo ---
 R=$T/repo
@@ -304,6 +338,89 @@ check "linux: other systems are skipped (FreeBSD)" '[ "$(cat $T/rc)" = 0 ] && gr
 check "linux: install dir with a space is skipped, nothing built" '[ "$(cat $T/rc)" = 0 ] && grep -qxF "[efk hook] desktop: skipped (unsupported install path: $T/l b)" "$T/out" && [ ! -s "$STUB_LOG" ] && [ ! -e "$T/l b" ]'
 (export STUB_UNAME=Linux HOME="$T/h ome" EFK_DESKTOP_INSTALL_DIR="$T/lib"; change_and_hook desktop/o3.ts)
 check "linux: HOME with a space is skipped, nothing built" 'grep -qxF "[efk hook] desktop: skipped (unsupported install path: $T/h ome)" "$T/out" && [ ! -s "$STUB_LOG" ]'
+
+# --- Linux: the background build runs in its own systemd user scope ---
+# bhook: like lhook, but the hook launches the worker in the background; bwait: wait for the
+# worker's terminal line (fail at once on FAILED), then for it to release its lock
+bhook() { (unset EFK_HOOK_FOREGROUND; lhook "$1"); }
+bwait() {
+	i=0
+	while [ $i -lt 100 ]; do
+		done_line && break
+		grep -q '^\[efk hook\] desktop: FAILED ' "$LOG" && return 1
+		sleep 0.2; i=$((i + 1))
+	done
+	[ $i -lt 100 ] || return 1
+	i=0
+	while [ -e "$G/efk-desktop.lock" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+	return 0
+}
+# fixture PATH: every stub, real tools symlinked, minus the tool named in $2
+mkfix() {
+	mkdir -p "$1"
+	for t in sh git make dirname basename cat date mkdir cp mv rm sleep kill grep sed tail readlink mktemp chmod ln id wc head tr nohup; do
+		src=$(command -v $t) || continue
+		case $src in /*) ;; *) continue ;; esac
+		[ ! -e "$T/bin/$t" ] && ln -s "$src" "$1/$t"
+	done
+	for f in "$T/bin/"*; do [ "$(basename "$f")" = "$2" ] || cp "$f" "$1/"; done
+}
+FALLBACK="[efk hook] desktop: no systemd user scope or setsid; the build shares this process's cgroup and process group"
+
+bhook desktop/b1.ts; bwait; w=$?
+check "linux: background build runs in a systemd user scope" '[ $w = 0 ] && [ "$(cat $T/rc)" = 0 ] && grep -q -e "--user --scope" "$STUB_LOG" && grep -q -e "--desktop-worker $(head_sha)" "$STUB_LOG" && [ "$(lin_installed)" = "$(head_sha)" ] && done_line && ! grep -qxF "$FALLBACK" "$LOG"'
+
+# the hook runs in its own process group (setsid stub); the group is killed once the worker is launched
+: >"$LOG"; /bin/rm -f "$T/hookpid"
+git update-ref ORIG_HEAD HEAD
+echo "$(date +%s%N)$$" >>desktop/b2.ts; git add -A && git commit -qm "c b2"
+: >"$STUB_LOG"
+(unset EFK_HOOK_FOREGROUND; lx env STUB_BUILD_SLEEP=2 setsid sh -c 'echo $$ >"$1/hookpid"; exec sh scripts/hooks/post-merge.sh >"$1/out" 2>&1' sh "$T") &
+i=0
+while [ $i -lt 100 ] && ! grep -q -e "--desktop-worker" "$STUB_LOG"; do sleep 0.1; i=$((i + 1)); done
+pg=$(cat "$T/hookpid" 2>/dev/null)
+launched=0; grep -q -e "--desktop-worker" "$STUB_LOG" && launched=1
+[ -n "$pg" ] && kill -KILL -- "-$pg" 2>/dev/null
+bwait; w=$?
+check "linux: killing the hook's process group does not stop the build" '[ $launched = 1 ] && [ -n "$pg" ] && [ $w = 0 ] && done_line && [ "$(lin_installed)" = "$(head_sha)" ]'
+
+(export STUB_SYSTEMD_RUN_FAIL=probe; bhook desktop/b3.ts); bwait; w=$?
+check "linux: no systemd user scope falls back to nohup" '[ $w = 0 ] && grep -qxF "$FALLBACK" "$LOG" && ! grep -q -e "--desktop-worker" "$STUB_LOG" && done_line'
+
+mkfix "$T/nosetsid" setsid
+check "linux: fixture PATH has no setsid" '! PATH="$T/nosetsid" command -v setsid >/dev/null'
+(export PATH="$T/nosetsid"; bhook desktop/b4.ts); bwait; w=$?
+check "linux: no setsid falls back to nohup" '[ $w = 0 ] && grep -qxF "$FALLBACK" "$LOG" && ! grep -q "^systemd-run" "$STUB_LOG" && done_line'
+
+/bin/rm -f "$STUB_LOG.launchfail"
+(export STUB_SYSTEMD_RUN_FAIL=launch; bhook desktop/b5.ts)
+i=0; while [ ! -e "$STUB_LOG.launchfail" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+sleep 1
+check "linux: a failed scope launch builds nothing and is logged" '[ -e "$STUB_LOG.launchfail" ] && grep -qxF "stub systemd-run: launch failed" "$LOG" && ! grep -q "bun run tauri:build" "$STUB_LOG" && ! grep -q "desktop: \(done\|FAILED\) " "$LOG" && [ "$(cat $T/rc)" = 0 ]'
+
+(export STUB_UNAME=Darwin; unset EFK_HOOK_FOREGROUND; change_and_hook desktop/b6.ts)
+i=0; while [ "$(installed)" != "$(head_sha)" ] && [ $i -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
+i=0; while [ -e "$G/efk-desktop.lock" ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+check "darwin: no systemd-run" '[ "$(installed)" = "$(head_sha)" ] && ! grep -q "systemd-run" "$STUB_LOG"'
+
+# a PATH without dpkg-deb
+mkfix "$T/nodpkg" dpkg-deb
+check "linux: fixture PATH has no dpkg-deb" '! PATH="$T/nodpkg" command -v dpkg-deb >/dev/null'
+(export PATH="$T/nodpkg"; lx change_and_hook desktop/b7.ts)
+check "linux: missing dpkg-deb skips" '[ "$(cat $T/rc)" = 0 ] && grep -qxF "[efk hook] desktop: skipped (dpkg-deb not found)" "$T/out" && [ ! -s "$STUB_LOG" ]'
+
+# a foreign or dangling efk-desktop symlink is kept
+/bin/rm -rf "$H/.local/share/applications" "$H/.local/bin/efk-desktop"
+mkdir -p "$H/.local/bin"; echo "someone else's launcher" >"$T/other"
+sym_ok=1
+for kind in foreign dangling; do
+	/bin/rm -f "$H/.local/bin/efk-desktop"
+	if [ $kind = foreign ]; then tgt=$T/other; else tgt=$T/does-not-exist; fi
+	ln -s "$tgt" "$H/.local/bin/efk-desktop"
+	lhook "desktop/b8-$kind.ts"
+	[ "$(readlink "$H/.local/bin/efk-desktop")" = "$tgt" ] && grep -qxF "[efk hook] desktop: kept $H/.local/bin/efk-desktop (not written by this hook)" "$LOG" && grep -q payload-efk "$STUB_LOG" && done_line || sym_ok=0
+done
+check "linux: a foreign or dangling efk-desktop symlink is kept" '[ $sym_ok = 1 ]'
 
 git checkout -q -b feature; : >"$STUB_LOG"; : >"$T/out"
 sh scripts/hooks/post-merge.sh >"$T/out" 2>&1; rc=$?
