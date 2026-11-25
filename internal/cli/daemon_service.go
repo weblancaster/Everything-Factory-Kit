@@ -119,6 +119,11 @@ func daemonService(args []string, out, errw io.Writer) error {
 			res["last_tick_at"] = at.UTC().Format(time.RFC3339)
 			res["interval_sec"] = interval
 		}
+		if sp.installedFile() != "" {
+			e := efkBinFor(sp.Dir)
+			res["efk_bin"] = map[string]any{"path": e.Path, "build": e.Build, "this_efk": e.ThisEfk,
+				"this_build": e.ThisBuild, "differs": e.Differs, "fix": e.Fix}
+		}
 		return writeJSON(out, res)
 	case "uninstall":
 		if err := stopService(sp); err != nil {

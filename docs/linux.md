@@ -18,7 +18,7 @@ when the directory exists, so log out and back in after the first install.
 
 ```sh
 efk daemon install                 # write, enable and start the systemd user unit
-efk daemon status                  # installed, running, last_tick_at, in_flight, file
+efk daemon status                  # installed, running, last_tick_at, in_flight, file, efk_bin
 systemctl --user status 'dev.efk.daemon.*'
 tail -f .factory/daemon.log        # the unit appends stdout and stderr here
 loginctl enable-linger "$USER"     # start at boot, keep running after logout
@@ -48,6 +48,11 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   `DAEMON_RUNNING`. Watch with `efk board` and `efk pending`, or run `efk daemon uninstall` first.
 - The service name comes from the folder name and its real path. Run `efk daemon uninstall`
   before moving or renaming the repo and `efk daemon install` after.
+- When the daemon's efk is another build than the efk you run, `efk diagnostics` warns in row
+  `daemon_efk` and `efk daemon status` shows `efk_bin.differs`. The fix they print is the sync
+  command (`efk install-self --to ~/.efk/bin --restart-daemons`), which installs this efk for the
+  daemons and restarts each idle one, a stopped one included; a busy one is deferred, so run it
+  again later.
 
 ## Running efk from an agent's shell
 

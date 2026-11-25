@@ -70,7 +70,7 @@ const (
 	diagFailMB = 100
 )
 
-// Diagnostics implements `efk diagnostics [--dir D]`: twelve read-only health checks in a fixed
+// Diagnostics implements `efk diagnostics [--dir D]`: thirteen read-only health checks in a fixed
 // order. It writes nothing under the factory dir, prints no env values or tokens, and exits 1
 // when any check fails (the JSON is still printed on stdout).
 func Diagnostics(reg *effect.Registry) VerbFunc {
@@ -154,6 +154,7 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		diagEventlog(rp),
 		diagSnapshot(dir, logSize, snapProblem, snap, rp),
 		diagDaemon(dir),
+		diagDaemonEfk(dir),
 		diagKillswitch(rp, logOK),
 		diagClaims(dir, rp, logOK),
 		diagHarnesses(dir, reg),
@@ -241,6 +242,30 @@ func diagSnapshot(dir string, logSize int64, problem string, snap store.Snapshot
 		return c
 	}
 	c.Status, c.Detail = diagOK, fmt.Sprintf("snapshot matches the log at seq %d (log head %d)", snap.Seq, rp.tail.HeadSeq)
+	return c
+}
+
+// diagDaemonEfk warns when the factory's daemon runs another efk build than this one.
+func diagDaemonEfk(dir string) DiagCheck {
+	c := DiagCheck{ID: "daemon_efk"}
+	e := efkBinFor(dir)
+	switch {
+	case !e.Installed:
+		c.Status, c.Detail = diagOK, "no daemon service installed"
+	case !e.Differs:
+		c.Status, c.Detail = diagOK, "daemon runs "+e.Path+" ("+e.Build+"), the same build as this efk"
+	default:
+		path := e.Path
+		if path == "" {
+			path = "unknown"
+		}
+		c.Status = diagWarn
+		c.Detail = "daemon runs " + path + " (" + e.Build + "); this efk is " + e.ThisEfk + " (" + e.ThisBuild + ")"
+		if e.Older {
+			c.Detail += "; this efk is the older build"
+		}
+		c.Fix = "Run `" + e.Fix + "`"
+	}
 	return c
 }
 
