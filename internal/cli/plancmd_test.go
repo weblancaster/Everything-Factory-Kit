@@ -87,3 +87,39 @@ func TestPlanShowNoReviewOmitsNotes(t *testing.T) {
 		t.Fatal("nil review")
 	}
 }
+
+// AC-G4: plan show lists the plan's plan_* events oldest first (plan_reviewed with its verdict);
+// origin and autonomous appear only when set.
+func TestPlanShowEvents(t *testing.T) {
+	addTitledPlan(t)
+	_, out, _ := run(t, nil, "plan", "show", "q")
+	var sh struct {
+		Events []timelineEvent `json:"events"`
+	}
+	var raw map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(out), &sh)
+	_ = json.Unmarshal([]byte(out), &raw)
+	var types []string
+	for _, e := range sh.Events {
+		types = append(types, e.Type)
+		if !strings.HasSuffix(e.At, "Z") || e.RunID != "" {
+			t.Fatalf("%s", out)
+		}
+	}
+	if strings.Join(types, ",") != "plan_added,plan_approved" {
+		t.Fatalf("human-added plan events %v: %s", types, out)
+	}
+	for _, k := range []string{"origin", "autonomous"} {
+		if _, ok := raw[k]; ok {
+			t.Fatalf("%s must be absent for a human-added plan: %s", k, out)
+		}
+	}
+	blockedPlan(t)
+	_, out, _ = run(t, nil, "plan", "show", "g1")
+	sh.Events = nil
+	_ = json.Unmarshal([]byte(out), &sh)
+	last := sh.Events[len(sh.Events)-1]
+	if last.Type != "plan_reviewed" || last.Verdict != "BLOCK" {
+		t.Fatalf("blocked plan's last event: %s", out)
+	}
+}
