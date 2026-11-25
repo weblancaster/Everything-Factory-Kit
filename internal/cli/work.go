@@ -247,6 +247,12 @@ func Verify(reg *effect.Registry) VerbFunc {
 				return err
 			}
 		}
+		if applied.Folder() {
+			if *baseDir != "" {
+				return efkerr.New("USAGE", "--base-dir is for code factories: a folder factory has no base branch")
+			}
+			return e.verifyFolder(ctx, s, t, eff, prefix, out, errw)
+		}
 		ws := t.Workspace
 		if ws == "" {
 			ws, _ = filepath.Abs(".")
@@ -364,6 +370,66 @@ func Verify(reg *effect.Registry) VerbFunc {
 		}
 		return writeJSON(out, map[string]any{"task_id": id, "failed": r.Failed, "skipped": r.Skipped, "codes": r.Codes})
 	}
+}
+
+// verifyFolder is verify in a folder factory, with no git: the gates run in the task's run folder
+// (no baseline, no gate cache, no merge evidence), and the verified sha is the folder's outputHash.
+// The hash is taken before the gates and again after; any difference (a gate wrote into the
+// folder, or it was edited meanwhile) is OUTPUT_CHANGED and records no verdict, like HEAD_MOVED.
+func (e *cfgEnv) verifyFolder(ctx context.Context, s store.Store, t *board.Task, eff *config.Config, prefix []string, out, errw io.Writer) error {
+	root, err := folderRoot(e.dir)
+	if err != nil {
+		return err
+	}
+	ws := t.Workspace
+	if !isRunFolder(root, t, ws) {
+		return efkerr.New("RUN_FOLDER_INVALID", fmt.Sprintf("task %s: workspace %q is not its run folder under %s", t.TaskID, ws, filepath.Join(root, folderOutputs)))
+	}
+	before, err := outputHash(ws)
+	if err != nil {
+		return efkerr.New("RUN_FOLDER_INVALID", "read run folder: "+err.Error())
+	}
+	ref := eventlog.TaskRef{TaskID: t.TaskID, RunID: t.RunID, PlanID: t.PlanID, Role: t.Role}
+	emit := func(typ string, d eventlog.RunData) error {
+		d.TaskRef = ref
+		return recordVerdict(ctx, s, actor(ctx, s), t, typ, d)
+	}
+	spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
+		LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Dir: ws}
+	tail := gate.NewTail(gate.ReceiptBytes)
+	live := openLiveGateLog(e.dir, t.RunID, errw)
+	defer live.discard()
+	spec.Log = io.MultiWriter(tail, errw, live) // live last: it never fails, and never starves the tail
+	spec.OnStart, spec.OnDone = live.start, live.done
+	r, err := gate.Run(ctx, spec)
+	if err != nil {
+		return err
+	}
+	if after, err := outputHash(ws); err != nil || after != before {
+		msg := "run folder " + ws + " changed during the gate run (a gate wrote into it, or it was edited)"
+		if err != nil {
+			msg += ": " + err.Error()
+		}
+		return efkerr.New("OUTPUT_CHANGED", msg)
+	}
+	if r.OK() {
+		d := eventlog.RunData{GateStatus: "pass", VerifiedSHA: before}
+		if err := e.gateReceipt(tail, r.Codes, &d); err != nil {
+			return err
+		}
+		if err := emit("verified_pass", d); err != nil {
+			return err
+		}
+	} else {
+		d := eventlog.RunData{GateStatus: "fail", ErrorCode: "GATE_FAILED", MaxAttempts: eff.Retries.MaxAttempts}
+		if err := e.gateReceipt(tail, r.Codes, &d); err != nil {
+			return err
+		}
+		if err := emit("verified_fail", d); err != nil {
+			return err
+		}
+	}
+	return writeJSON(out, map[string]any{"task_id": t.TaskID, "failed": r.Failed, "skipped": r.Skipped, "codes": r.Codes})
 }
 
 // gateReceipt stores one gate run's output tail (already redacted by worker.Run) as a blob and
