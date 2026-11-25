@@ -86,7 +86,7 @@ func WorkflowPlans(in interview.Intent) map[string][]byte {
 				if len(st.Outputs) > 0 {
 					d += ". Produces: " + cleanJoin(st.Outputs)
 				}
-				t := plan.Task{ID: fmt.Sprintf("s%d", i+1), Role: fmt.Sprintf("wf-%s-s%d", wf.ID, i+1), Description: d + "."}
+				t := plan.Task{ID: fmt.Sprintf("s%d", i+1), Role: fmt.Sprintf("wf-%s-s%d", wf.ID, i+1), Description: d + ".", Workflow: wf.ID}
 				if j > 0 {
 					t.DependsOn = []string{fmt.Sprintf("s%d", idx[j-1]+1)}
 				}

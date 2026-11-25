@@ -17,6 +17,9 @@ type TaskRef struct {
 	Attempt   int    `json:"attempt,omitempty"`
 	// DependsOn (task_queued) lists full task ids that must be released before the task is claimed.
 	DependsOn []string `json:"depends_on,omitempty"`
+	// Workflow (task_queued) is the interview workflow id of the plan task (absent for tasks of no
+	// workflow, and in events written before it was recorded).
+	Workflow string `json:"workflow,omitempty"`
 }
 
 // AutoApproveData is task_auto_approve_set: a human turns per-task agent self-approval on or off.

@@ -94,6 +94,9 @@ type Task struct {
 	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
 	// DependsOn lists full task ids (<plan>.<task>) that must be released before this task is claimed.
 	DependsOn []string `json:"depends_on,omitempty"`
+	// Workflow is the interview workflow id of the plan task (set on task_queued; empty for tasks of
+	// no workflow). A folder factory files the task's run folder under outputs/<workflow>/.
+	Workflow string `json:"workflow,omitempty"`
 	// ReleasedBase is the branch the task merged into (set on effect_executed; empty for tasks
 	// released before it was recorded).
 	ReleasedBase string `json:"released_base,omitempty"`

@@ -23,6 +23,10 @@ type Task struct {
 	// task of this plan, or <plan>.<task> (this plan's or another's). Omitted when empty, so
 	// plans without dependencies hash as before.
 	DependsOn []string `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
+	// Workflow is the id of the interview workflow the task belongs to (set by the plan templates
+	// efk init writes); a folder factory files the task's output under outputs/<workflow>/.
+	// Omitted when empty, so plans without it hash as before.
+	Workflow string `yaml:"workflow,omitempty" json:"workflow,omitempty"`
 }
 
 // Response answers one blocker of the plan's previous review. Action is FIX or CONTEST.
@@ -113,6 +117,9 @@ func (p *Plan) check(defaultRole string) error {
 			return bad("duplicate task id " + t.ID)
 		}
 		seen[t.ID] = true
+		if t.Workflow != "" && !idRe.MatchString(t.Workflow) {
+			return bad(fmt.Sprintf("task %s: workflow %q: use letters, digits, - or _", t.ID, t.Workflow))
+		}
 		if t.Role == "" {
 			t.Role = defaultRole
 		}

@@ -4,6 +4,7 @@ tasks:
     - id: s1
       role: wf-scan-s1
       description: 'pull movers. Starts from: finviz. Produces: movers.csv.'
+      workflow: scan
 context: |
     Workflow "Daily scan", triggered every weekday 8am ET. Done when: shortlist saved.
     After this part, you do step 2: pick five. Then add .factory/workflows/scan.part2.plan.yaml.

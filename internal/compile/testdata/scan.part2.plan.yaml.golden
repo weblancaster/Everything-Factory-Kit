@@ -4,6 +4,7 @@ tasks:
     - id: s3
       role: wf-scan-s3
       description: 'write journal. Starts from: shortlist. Produces: journal.md.'
+      workflow: scan
 context: |
     Add this part only after you finished step 2: pick five. Its output (shortlist) is the input for step 3.
     Workflow "Daily scan", triggered every weekday 8am ET. Done when: shortlist saved.
