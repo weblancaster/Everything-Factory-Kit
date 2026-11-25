@@ -38,15 +38,15 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Dir(gitPath(t)))
 	clearHarnessEnv(t)
 	t.Setenv("HERMES_HOME", "/tmp/h")
-	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_REQUIRED") {
+	if c, _, e := run(t, nil, "init", "--mode", "code"); c == 0 || !strings.Contains(e, "INTENT_REQUIRED") {
 		t.Fatalf("bare init: %d %s", c, e)
 	}
-	if c, _, e := run(t, nil, "init", "--pack", "sdlc"); c == 0 || !strings.Contains(e, "USAGE") {
+	if c, _, e := run(t, nil, "init", "--mode", "code", "--pack", "sdlc"); c == 0 || !strings.Contains(e, "USAGE") {
 		t.Fatalf("--pack must be gone: %d %s", c, e)
 	}
 	_ = os.MkdirAll(".factory", 0o755)
 	_ = os.WriteFile(".factory/intent.yaml", []byte("packs: [sdlc]\ngoals: [x]\n"), 0o644)
-	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
+	if c, _, e := run(t, nil, "init", "--mode", "code"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
 		t.Fatalf("hand-written intent: %d %s", c, e)
 	}
 	if _, err := os.Stat(".factory/efk.yaml"); err == nil {
@@ -56,7 +56,7 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	interviewDone(t, "")
 	offlineDiscover(t)
 	declineAll(t, ".factory")
-	c, out, e := run(t, nil, "init")
+	c, out, e := run(t, nil, "init", "--mode", "code")
 	if c != 0 {
 		t.Fatal(e)
 	}
@@ -84,7 +84,7 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	}
 	_ = os.WriteFile("wfi.yaml", []byte("packs: [sdlc]\ngoals: [x]\nworkflows: [{id: a, name: Ship a PR, trigger: on request, done_when: merged, steps: [{do: build}]}]\n"), 0o644)
 	// --from-intent takes only bytes `efk interview done` recorded in that factory dir.
-	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
+	if c, _, e := run(t, nil, "init", "--mode", "code", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
 		t.Fatal(c, e)
 	}
 	wfi, _ := os.ReadFile("wfi.yaml")
@@ -93,12 +93,12 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	// --from-intent compiles only after the human decided each efk discover recommendation.
-	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
+	if c, _, e := run(t, nil, "init", "--mode", "code", "--dir", "wf", "--from-intent", "wfi.yaml"); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
 		t.Fatal(c, e)
 	}
 	_ = os.WriteFile("wf/intent.yaml", wfi, 0o644)
 	declineAll(t, "wf")
-	if c, _, e := run(t, nil, "init", "--dir", "wf", "--from-intent", "wfi.yaml"); c != 0 {
+	if c, _, e := run(t, nil, "init", "--mode", "code", "--dir", "wf", "--from-intent", "wfi.yaml"); c != 0 {
 		t.Fatal(e)
 	}
 	if b, _ := os.ReadFile("wf/efk.yaml"); !strings.Contains(string(b), "# workflow: Ship a PR (on request)") {
@@ -110,7 +110,7 @@ func TestInitScaffoldsAndRefuses(t *testing.T) {
 	if _, err := config.Load(".factory/efk.yaml", (&cfgEnv{reg: reg}).opts()); err != nil {
 		t.Fatalf("scaffold does not validate: %v", err)
 	}
-	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "FACTORY_EXISTS") {
+	if c, _, e := run(t, nil, "init", "--mode", "code"); c == 0 || !strings.Contains(e, "FACTORY_EXISTS") {
 		t.Fatalf("%d %s", c, e)
 	}
 }
@@ -186,7 +186,7 @@ func TestInitAfterResetNeedsInterview(t *testing.T) {
 	Register("init", Init(reg))
 	interviewDone(t, "")
 	_ = os.RemoveAll(".factory/blobs") // what `efk reset` does without --keep-log (teardown.go)
-	if c, _, e := run(t, nil, "init"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
+	if c, _, e := run(t, nil, "init", "--mode", "code"); c == 0 || !strings.Contains(e, "INTENT_UNRECORDED") {
 		t.Fatalf("%d %s", c, e)
 	}
 }
@@ -216,7 +216,7 @@ func initFixture(t *testing.T, bins ...string) {
 func initEngineer(t *testing.T) (string, string) {
 	t.Helper()
 	declineAll(t, ".factory")
-	c, out, e := run(t, nil, "init")
+	c, out, e := run(t, nil, "init", "--mode", "code")
 	if c != 0 {
 		t.Fatal(e)
 	}

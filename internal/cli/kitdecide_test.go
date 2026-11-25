@@ -124,7 +124,7 @@ func TestInitFromIntentWaitsForKitDecisions(t *testing.T) {
 	if _, err := recordIntent(".factory", []byte(discIntent)); err != nil { // what `efk interview done` records
 		t.Fatal(err)
 	}
-	initCmd := []string{"init", "--from-intent", ".factory/intent.yaml"}
+	initCmd := []string{"init", "--mode", "code", "--from-intent", ".factory/intent.yaml"}
 	if c, _, e := run(t, nil, initCmd...); c == 0 || !strings.Contains(e, "DISCOVER_REQUIRED") {
 		t.Fatal(c, e)
 	}
@@ -255,7 +255,7 @@ func wfInitSetup(t *testing.T) {
 
 func TestInitWritesWorkflowPlans(t *testing.T) {
 	wfInitSetup(t)
-	c, out, e := run(t, nil, "init", "--from-intent", ".factory/intent.yaml")
+	c, out, e := run(t, nil, "init", "--mode", "code", "--from-intent", ".factory/intent.yaml")
 	if c != 0 {
 		t.Fatal(c, out, e)
 	}
@@ -295,7 +295,7 @@ func TestInitNoWorkflowsWritesNoWorkflowPlans(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	c, out, e := run(t, nil, "init")
+	c, out, e := run(t, nil, "init", "--mode", "code")
 	if c != 0 {
 		t.Fatal(c, out, e)
 	}
@@ -314,7 +314,7 @@ func TestInitRefusesExistingWorkflowPlan(t *testing.T) {
 	if err := os.WriteFile(p, []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c, _, e := run(t, nil, "init", "--from-intent", ".factory/intent.yaml")
+	c, _, e := run(t, nil, "init", "--mode", "code", "--from-intent", ".factory/intent.yaml")
 	if c == 0 || !strings.Contains(e, "FACTORY_EXISTS") || !strings.Contains(e, p) {
 		t.Fatal(c, e)
 	}
@@ -328,7 +328,7 @@ func TestInitWorkflowsPathIsFile(t *testing.T) {
 	if err := os.WriteFile(".factory/workflows", []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	c, _, e := run(t, nil, "init", "--from-intent", ".factory/intent.yaml")
+	c, _, e := run(t, nil, "init", "--mode", "code", "--from-intent", ".factory/intent.yaml")
 	if c == 0 || exists(".factory/efk.yaml") || strings.Contains(e, "INTENT_") { // refused by the path, not the intent gate
 		t.Fatal(c, e)
 	}

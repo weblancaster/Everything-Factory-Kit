@@ -28,6 +28,9 @@ type Env struct {
 	Origin    string                       // `git config remote.origin.url`
 	Base      string                       // base branch (default main)
 	Test      string                       // explicit test gate (efk init --test) overrides detection
+	// Mode is config.ModeFolder for a folder factory (no git: no effects, no sdlc block, Origin and
+	// Base unused, gates run in each task's run folder); "" or config.ModeCode renders a code factory.
+	Mode string
 	// ListModels returns the models a harness reports (nil when it can't list); nil func = defaults only.
 	ListModels func(harness string) []string
 }
@@ -221,6 +224,7 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	if env.Name == "" {
 		env.Name = filepath.Base(env.Root)
 	}
+	folder := env.Mode == config.ModeFolder
 	sd := in.Pack["sdlc"]
 	repo := sd["repo"]
 	if repo == "" {
@@ -230,7 +234,11 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	if tier == "" {
 		tier = "REVIEWED"
 	}
-	gates := DetectGates(env.Root)
+	// A folder factory's gates run in each task's run folder, so the root's build files say nothing.
+	gates := map[string]string{}
+	if !folder {
+		gates = DetectGates(env.Root)
+	}
 	if env.Test != "" {
 		gates["test"] = env.Test
 	}
@@ -265,6 +273,11 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 		}
 	}
 	w("name: %s", quote(env.Name))
+	if folder {
+		w("# folder: plain files and no git; each task writes into its own run folder outputs/<workflow>/<UTC time>-<task>/,")
+		w("# and its verified output waits for your approval there (nothing is pushed, merged or copied).")
+		w("mode: %s", config.ModeFolder)
+	}
 	w("packs: [%s]", strings.Join(in.Packs, ", "))
 	w("roles:")
 	writeRole := func(id, stage, checks, comment string, r role) {
@@ -283,7 +296,11 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	}
 	writeRole("planner", "PLAN", "", "PLAN: turns a goal or `efk ask` request into a plan file (plans still need approval).", prod)
 	writeRole("plan_reviewer", "PLAN_REVIEW", "", "PLAN_REVIEW: reviews each plan added with `efk plan add` (PASS queues it; BLOCK waits for a human). Remove this role to opt out.", rev)
-	writeRole("engineer", "PRODUCE", "", "PRODUCE: one harness run per task; commits on a branch, never pushes.", prod)
+	produce := "PRODUCE: one harness run per task; commits on a branch, never pushes."
+	if folder {
+		produce = "PRODUCE: one harness run per task; writes its output into the task's run folder under outputs/."
+	}
+	writeRole("engineer", "PRODUCE", "", produce, prod)
 	writeRole("reviewer", "VERIFY", "engineer", "VERIFY: checks the engineer's work with a model of another family.", rev)
 	for _, wf := range in.Workflows {
 		last := ""
@@ -314,6 +331,18 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 			c += "\n  # you said it is checked by: " + oneLine(wf.CheckedBy)
 		}
 		writeRole("wf-"+wf.ID+"-check", "VERIFY", last, c, chk)
+	}
+	if folder {
+		w("gates:")
+		w("  # EFK runs these (never the worker) in each task's run folder, before you approve its output.")
+		w("  commands:")
+		if len(gates) == 0 {
+			w("    test: \"true\"  # replace with a check on your output, e.g. test -s shortlist.csv")
+		}
+		for _, k := range sortedKeys(gates) {
+			w("    %s: %s", k, quote(gates[k]))
+		}
+		return []byte(b.String()), nil
 	}
 	w("effects:")
 	w("  # Push + PR + merge are EFK effects run with your own `gh auth login` (no tokens).")

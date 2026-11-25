@@ -174,6 +174,8 @@ var remediations = map[string]string{
 	"INTERVIEW_NO_WORKFLOW":          "Record at least one workflow with `efk interview workflow <file>` before `efk interview done`.",
 	"INTENT_REQUIRED":                "Run `efk interview start` with the human and finish it with `efk interview done`, run `efk discover` and get the human's accept or decline on each recommendation, then `efk init`.",
 	"NOT_A_FACTORY":                  "Run from a factory root or pass --dir; create one with `efk interview start`, then `efk init`.",
+	"MODE_REQUIRED":                  "Ask the human which mode: code (a git repo; each change ships as a pull request) or folder (plain files, no git; they approve each output). Then rerun `efk init --mode code` or `efk init --mode folder`. Never choose for them.",
+	"NOT_A_GIT_REPO":                 "--mode code needs a git repo: run `efk init --mode code` inside a git checkout, or `efk init --mode folder` to keep plain files without git.",
 	"ROUTINE_INVALID":                "Fix the routine file: id, schedule, tier, and tasks whose roles are PRODUCE roles of the applied config; depends_on may name only tasks of the same routine.",
 	"ROUTINE_EXISTS":                 "Routine ids are unique; change a routine with `efk routine edit <id> <file>`, or pick another id.",
 	"ROUTINE_NOT_FOUND":              "Run `efk routine list` for the routine ids.",

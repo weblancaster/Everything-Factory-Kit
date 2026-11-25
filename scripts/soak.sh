@@ -38,7 +38,7 @@ git commit -q --allow-empty -m init && git push -q origin main
 git config "url.$W/remote.git.insteadOf" git@github.com:acme/widget.git
 git remote set-url origin git@github.com:acme/widget.git
 "$ROOT/scripts/interview-defaults.sh" "$EFK" "$W/iv.json"
-"$EFK" init --test true >/dev/null
+"$EFK" init --mode code --test true >/dev/null
 python3 - <<'PY'
 p=".factory/efk.yaml"; s=open(p).read()
 s=s.replace("    harness: claude-code\n    model: claude-sonnet-4-5\n", '    command: "fake-worker {run_dir}"\n').replace("tier: REVIEWED","tier: AUTO")

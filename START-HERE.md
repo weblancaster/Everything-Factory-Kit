@@ -61,7 +61,7 @@ until then.
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh
-efk init                         # compiles .factory/efk.yaml from the interview
+efk init --mode code             # compiles .factory/efk.yaml from the interview (--mode folder: plain files, no git)
 ```
 
 Walk the human through `.factory/efk.yaml`: each role's `harness` and `model`, the test command

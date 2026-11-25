@@ -79,6 +79,10 @@ type Caller struct {
 	TTY    string
 }
 
+// StdinTTY reports whether this process's stdin is a real terminal: the check Local makes when
+// its StdinTTY is nil. /dev/null and pipes are not.
+func StdinTTY() bool { return stdinTTY() }
+
 func (l Local) Approve(_ context.Context, r Request, in Input) (eventlog.Approval, error) {
 	getenv, tty := l.Getenv, l.StdinTTY
 	if getenv == nil {

@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -13,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/approve"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/compile"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
@@ -23,21 +27,25 @@ import (
 // GitignoreLines are what `efk init` appends: runtime state stays out of git.
 var GitignoreLines = []string{".factory/", ".worktrees/"}
 
-// Init implements `efk init [--dir D] [--test CMD] [--from-intent F]`: compile <dir>/efk.yaml
-// from the intent written by `efk interview done` (default <dir>/intent.yaml; refused with
-// INTENT_UNRECORDED unless <dir>/blobs holds those exact bytes) plus what it detects — harnesses on PATH (planner,
-// engineer, an independent reviewer), gates from Makefile/package.json/go.mod, the GitHub repo
-// from origin — and add the runtime dirs to .gitignore. Only installed packs compile; others
-// fail with PACK_NOT_AVAILABLE. Refuses when <dir>/efk.yaml already exists.
+// Init implements `efk init --mode code|folder [--dir D] [--test CMD] [--from-intent F]`: compile
+// <dir>/efk.yaml from the intent written by `efk interview done` (default <dir>/intent.yaml; refused
+// with INTENT_UNRECORDED unless <dir>/blobs holds those exact bytes) plus what it detects. Code mode
+// (a git repo, NOT_A_GIT_REPO outside one) detects harnesses on PATH (planner, engineer, an
+// independent reviewer), gates from Makefile/package.json/go.mod and the GitHub repo from origin,
+// and adds the runtime dirs to .gitignore. Folder mode (plain files) runs no git at all: no origin,
+// base branch, .gitignore, effects or sdlc block, and a placeholder test gate. Without --mode it
+// asks on a terminal; MODE_REQUIRED otherwise. Only installed packs compile; others fail with
+// PACK_NOT_AVAILABLE. Refuses when <dir>/efk.yaml already exists.
 func Init(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
 		fs := flag.NewFlagSet("init", flag.ContinueOnError)
 		fs.SetOutput(errw)
 		dir := dirFlag(fs)
-		test := fs.String("test", "", "test gate command (default: detected from Makefile | package.json | go.mod)")
+		test := fs.String("test", "", "test gate command (default: detected from Makefile | package.json | go.mod; folder mode: true)")
 		from := fs.String("from-intent", "", "intent written by efk interview done (default <dir>/intent.yaml)")
-		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-			return efkerr.New("USAGE", "efk init [--dir D] [--test CMD] [--from-intent FILE]  (run `efk interview` first)")
+		mode := fs.String("mode", "", "code (a git repo; changes ship as pull requests) or folder (plain files, no git; you approve each output); asked on a terminal when omitted")
+		if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*mode != "" && *mode != config.ModeCode && *mode != config.ModeFolder) {
+			return efkerr.New("USAGE", "efk init --mode code|folder [--dir D] [--test CMD] [--from-intent FILE]  (run `efk interview` first)")
 		}
 		d := filepath.Clean(*dir)
 		cfg := filepath.Join(d, "efk.yaml")
@@ -63,11 +71,22 @@ func Init(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
+		m, err := initMode(*mode, errw)
+		if err != nil {
+			return err
+		}
+		folder := m == config.ModeFolder
+		if !folder && gitOut("rev-parse", "--is-inside-work-tree") != "true" {
+			return efkerr.New("NOT_A_GIT_REPO", "--mode code needs a git repo: run efk init inside a git checkout, or use --mode folder for plain files")
+		}
 		caller := callerHarness()
 		in.Harnesses = preferCaller(in.Harnesses, caller)
 		root, _ := filepath.Abs(".")
 		env := compile.Env{Installed: installedPacks(reg), LookPath: exec.LookPath, Root: root, Name: filepath.Base(root),
-			Origin: gitOut("config", "--get", "remote.origin.url"), Base: detectBase(), Test: *test, ListModels: listModels}
+			Test: *test, ListModels: listModels, Mode: m}
+		if !folder {
+			env.Origin, env.Base = gitOut("config", "--get", "remote.origin.url"), detectBase()
+		}
 		body, err := compile.Compile(in, env)
 		if err != nil {
 			return err
@@ -79,14 +98,25 @@ func Init(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
-		added, err := appendGitignore(".gitignore", GitignoreLines)
-		if err != nil {
-			return err
-		}
 		picked := compile.DetectHarnesses(in.Harnesses, env.LookPath)
-		res := map[string]any{"config": cfg, "repo": compile.Repo(env.Origin), "base": env.Base, "gitignore_added": added,
-			"harnesses": picked, "detected_harness": caller, "gates": compile.DetectGates(root),
+		res := map[string]any{"config": cfg, "mode": m, "harnesses": picked, "detected_harness": caller,
 			"next": "review " + cfg + " with the human; setup ends here. Apply, plans and the daemon only when the human asks."}
+		if folder {
+			gate := *test
+			if gate == "" {
+				gate = "true"
+			}
+			res["gates"], res["outputs"] = map[string]string{"test": gate}, filepath.Join(root, folderOutputs)
+		} else {
+			added, err := appendGitignore(".gitignore", GitignoreLines)
+			if err != nil {
+				return err
+			}
+			res["repo"], res["base"], res["gitignore_added"], res["gates"] = compile.Repo(env.Origin), env.Base, added, compile.DetectGates(root)
+			if in.Pack["sdlc"]["repo"] != "" {
+				res["repo"] = in.Pack["sdlc"]["repo"]
+			}
+		}
 		if len(paths) > 0 {
 			res["workflow_plans"] = paths
 			res["next"] = "review " + cfg + " with the human; setup ends here. When the human asks: efk apply; efk plan add " + paths[0] +
@@ -99,10 +129,41 @@ func Init(reg *effect.Registry) VerbFunc {
 			}
 			res["harness_note"] = caller + " detected but not on PATH; " + using
 		}
-		if in.Pack["sdlc"]["repo"] != "" {
-			res["repo"] = in.Pack["sdlc"]["repo"]
-		}
 		return writeJSON(out, res)
+	}
+}
+
+// initStdin and initStdinTTY are where `efk init` asks the mode (test seams).
+var (
+	initStdin    io.Reader = os.Stdin
+	initStdinTTY           = approve.StdinTTY
+)
+
+// modeQuestion is what `efk init` asks on a terminal when --mode is omitted.
+const modeQuestion = "Mode? code (git repo, pull requests) / folder (plain files, you approve each output) "
+
+// initMode is --mode when given, else the human's answer to modeQuestion on a terminal (asked
+// again until it is code or folder). With no terminal, or no answer, it is MODE_REQUIRED: the
+// mode is the human's choice, never a default.
+func initMode(flagged string, errw io.Writer) (string, error) {
+	if flagged != "" {
+		return flagged, nil
+	}
+	need := "pass --mode code (a git repo; changes ship as pull requests) or --mode folder (plain files, no git; you approve each output); ask the human which"
+	if !initStdinTTY() {
+		return "", efkerr.New("MODE_REQUIRED", "stdin is not a terminal: "+need)
+	}
+	r := bufio.NewReader(initStdin)
+	for {
+		fmt.Fprint(errw, modeQuestion)
+		line, err := r.ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(line)); a == config.ModeCode || a == config.ModeFolder {
+			return a, nil
+		}
+		if err != nil {
+			return "", efkerr.New("MODE_REQUIRED", "no answer: "+need)
+		}
+		fmt.Fprintln(errw, "Answer code or folder.")
 	}
 }
 

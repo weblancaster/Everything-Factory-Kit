@@ -37,7 +37,7 @@ question comes up, tell the human EFK will use it unless they name another.
 In the human's repo (a git checkout with a GitHub `origin`):
 
 ```sh
-efk init  # needs a finished interview; refuses if .factory/efk.yaml exists
+efk init --mode code  # needs a finished interview; refuses if .factory/efk.yaml exists
 ```
 
 Open `.factory/efk.yaml` with the human and set: the engineer role's `harness` and `model`, the
