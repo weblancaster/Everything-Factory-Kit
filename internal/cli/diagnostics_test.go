@@ -15,7 +15,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
-var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "killswitch", "claims", "harnesses", "gh", "disk", "env", "sandbox", "base_branch"}
+var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "daemon_efk", "killswitch", "claims", "harnesses", "gh", "disk", "env", "sandbox", "base_branch"}
 
 // diagFactory is an applied factory in a temp cwd with every external fact stubbed healthy.
 func diagFactory(t *testing.T) {
@@ -126,6 +126,7 @@ func TestDiagnosticsOrderShapeAndExit(t *testing.T) {
 	want(t, r, "eventlog", diagOK)
 	want(t, r, "snapshot", diagOK)
 	want(t, r, "daemon", diagWarn)
+	want(t, r, "daemon_efk", diagOK)
 	want(t, r, "killswitch", diagOK)
 	want(t, r, "claims", diagOK)
 	want(t, r, "harnesses", diagOK)
