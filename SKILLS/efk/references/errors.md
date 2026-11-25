@@ -10,6 +10,7 @@ Errors are JSON on stderr: `{"error_code","message","remediation"}`.
 | `DISCOVER_REQUIRED` | Run `efk discover` (it reads .factory/intent.yaml) and ask the human to accept or decline each recommendation, then rerun `efk init --from-intent .factory/intent.yaml`. |
 | `KIT_UNDECIDED` | The human has not decided these yet. Ask them about each one, one at a time (`efk discover` shows its ask): on a yes run its install command, on a no `efk kit decline <id>`. Never decide for them; then rerun `efk init`. |
 | `MODE_REQUIRED` | Ask the human which mode: code (a git repo; each change ships as a pull request) or folder (plain files, no git; they approve each output). Then rerun `efk init --mode code` or `efk init --mode folder`. Never choose for them. |
+| `OUTPUT_CHANGED` | The output's run folder changed after its gates checked it. At approval: undo the edit and approve again, or `efk reject output:<task>` to have it redone. During verify: make the gates only read the output. |
 | `NOT_A_GIT_REPO` | --mode code needs a git repo: run `efk init --mode code` inside a git checkout, or `efk init --mode folder` to keep plain files without git. |
 | `FACTORY_EXISTS` | This repo already has a factory; edit .factory/efk.yaml and run `efk apply` (or remove .factory/ to start over). |
 | `CONFIG_NOT_APPLIED` | Run `efk apply` to review and apply .factory/efk.yaml first. |
