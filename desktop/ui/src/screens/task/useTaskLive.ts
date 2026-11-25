@@ -31,6 +31,9 @@ export const MOVING = new Set(["queued", "claimed", "submitted", "verified_fail"
 export const RUNNING = new Set(["claimed", "submitted"]);
 export const LIVE_MS = 3000;
 
+/** The run stopped running (verdict, block, cancel): its log is read once more, for the receipt and the final log. */
+export const leftRunning = (prev: string, next: string) => RUNNING.has(prev) && !RUNNING.has(next);
+
 /** Poll interval after a read that took `ms`: 3 s, slowed so reads stay under a tenth of the time, at most 30 s. */
 export const pollEvery = (ms: number) => Math.min(30_000, Math.max(LIVE_MS, Math.round(ms * 10)));
 
@@ -82,6 +85,7 @@ export function useTimed() {
 export function useTaskLive(ctx: ActionsCtx, taskId: string, opts: { enabled?: boolean; statusHint?: string } = {}): TaskLive {
   const enabled = (opts.enabled ?? true) && taskId !== "";
   const { cost, timed } = useTimed();
+  const logTime = useTimed();
   const show = useQuery({
     queryKey: ["task-show", ctx.factory, taskId],
     queryFn: () => timed(() => runAction(ctx.call, ctx.factory, taskShowArgv(taskId)) as Promise<TaskShow>),
@@ -99,12 +103,17 @@ export function useTaskLive(ctx: ActionsCtx, taskId: string, opts: { enabled?: b
   const logs = useQueries({
     queries: runIds.map((r) => ({
       queryKey: ["task-log", ctx.factory, taskId, r],
-      queryFn: () => runAction(ctx.call, ctx.factory, taskLogArgv(taskId, r)) as Promise<TaskLog>,
+      queryFn: () => logTime.timed(() => runAction(ctx.call, ctx.factory, taskLogArgv(taskId, r)) as Promise<TaskLog>),
       enabled,
       retry: 0,
-      refetchInterval: r === polled ? pollEvery(cost.current) : (false as const),
+      refetchInterval: r === polled ? pollEvery(logTime.cost.current) : (false as const),
     })),
   });
+  const seen = useRef(status);
+  useEffect(() => {
+    if (leftRunning(seen.current, status) && current) void logs[0]?.refetch();
+    seen.current = status;
+  }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
   const sources = useQuery({
     queryKey: ["config-sources", ctx.factory],
     queryFn: () => runAction(ctx.call, ctx.factory, sourcesArgv()) as Promise<SourceRow[]>,

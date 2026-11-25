@@ -89,3 +89,18 @@ test("a failed refresh keeps the last trace and says so; verify not started yet:
   expect(before).toContain("Waiting for the gates to start.");
   expect(before).toContain("0 of 5 gates");
 });
+
+test("an efk without live gate state (no gate_live field) says the results come with the verdict", () => {
+  const v = previewTaskLive("taskverifying")!;
+  if (v.show.status !== "ready") throw new Error("fixture");
+  const r = v.show.data.runs[0].run_id;
+  const log = v.logs[r];
+  if (log.status !== "ready") throw new Error("fixture");
+  const old = { ...log.data };
+  delete old.gate_live;
+  delete old.gate_log_live;
+  const out = text(html(<TaskLifecycle t={v.show.data} live={{ ...v, logs: { [r]: { status: "ready", data: old } } }} />));
+  expect(out).toContain("Gate results appear when verify finishes.");
+  expect(out).not.toContain("Waiting for the gates to start.");
+  expect(out).not.toContain("0 of 5 gates");
+});

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { gateNamesFrom, gateRows, gateSummary, parseGateLog } from "./gates";
+import { gateHeadline } from "./screens/task/GateResults";
 
 const RECEIPT = "== gate build\nok\n== gate lint\ncached (source run r-1)\n== gate test\n--- FAIL: TestX\nFAIL\n";
 const LIVE = "== gate build\nok\n== gate lint\ncached (source run r-1)\n== gate test\nrunning tests…\n";
@@ -45,4 +46,11 @@ test("gateNamesFrom reads gates.commands.<name> keys from config show --sources,
   ];
   expect(gateNamesFrom(rows)).toEqual(["docs.check", "test"]);
   expect(gateNamesFrom(null)).toEqual([]);
+});
+
+test("the headline counts the gates that ran and says how many were skipped", () => {
+  const rows = gateRows({ phase: "done", configured: ["build", "docs-check", "lint", "test"], codes: { build: 0, lint: 0, test: 1 }, log: RECEIPT });
+  expect(gateHeadline(rows)).toBe("1 of 3 failed: test · 1 skipped");
+  expect(gateHeadline(gateRows({ phase: "done", configured: ["build", "lint"], codes: { build: 0 } }))).toBe("1 gate passed · 1 skipped");
+  expect(gateHeadline(gateRows({ phase: "done", configured: ["build", "lint"], codes: {} }))).toBe("2 skipped");
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { liveLoad, LIVE_MS, MOVING, pollEvery, refreshErrorOf, RUNNING } from "./useTaskLive";
+import { leftRunning, liveLoad, LIVE_MS, MOVING, pollEvery, refreshErrorOf, RUNNING } from "./useTaskLive";
 
 test("pollEvery: 3 s, slowed so reads stay under a tenth of the time, at most 30 s", () => {
   expect(pollEvery(0)).toBe(LIVE_MS);
@@ -20,4 +20,13 @@ test("liveLoad keeps the last good data through a failed refresh; refreshErrorOf
 test("a passed task is still polled (autonomous release); only a run in progress polls its log", () => {
   expect([...MOVING].sort()).toEqual(["claimed", "queued", "submitted", "verified_fail", "verified_pass"]);
   expect([...RUNNING].sort()).toEqual(["claimed", "submitted"]);
+});
+
+test("a run that stops running gets one last log read (its receipt and final log)", () => {
+  expect(leftRunning("submitted", "verified_fail")).toBe(true);
+  expect(leftRunning("submitted", "verified_pass")).toBe(true);
+  expect(leftRunning("claimed", "blocked")).toBe(true);
+  expect(leftRunning("claimed", "submitted")).toBe(false);
+  expect(leftRunning("queued", "claimed")).toBe(false);
+  expect(leftRunning("", "verified_pass")).toBe(false);
 });

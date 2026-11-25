@@ -28,11 +28,16 @@ function describe(r: GateRow): string {
 /** "3 of 5 gates · test running" / "5 gates passed" / "2 of 5 failed: lint, test". */
 export function gateHeadline(rows: GateRow[]): string {
   const s = gateSummary(rows);
-  if (s.total === 0) return "No gates configured";
-  if (s.failed.length) return `${s.failed.length} of ${s.total} failed: ${s.failed.join(", ")}`;
-  if (s.running) return `${s.finished} of ${s.total} gates · ${s.running} running`;
-  if (s.finished === s.total) return `${s.total} gates passed`;
-  return `${s.finished} of ${s.total} gates`;
+  const skipped = rows.filter((r) => r.state === "skipped").length;
+  if (s.total === 0) return skipped ? `${skipped} skipped` : "No gates configured";
+  const head = s.failed.length
+    ? `${s.failed.length} of ${s.total} failed: ${s.failed.join(", ")}`
+    : s.running
+      ? `${s.finished} of ${s.total} gates · ${s.running} running`
+      : s.finished === s.total
+        ? `${s.total} ${s.total === 1 ? "gate" : "gates"} passed`
+        : `${s.finished} of ${s.total} gates`;
+  return skipped ? `${head} · ${skipped} skipped` : head;
 }
 
 export function GateResults({ rows, truncated }: { rows: GateRow[]; truncated?: boolean }) {

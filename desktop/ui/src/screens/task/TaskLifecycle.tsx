@@ -84,14 +84,16 @@ function VerifyBody({ run, log, gates, live }: { run: TaskRun; log?: Load<TaskLo
   return (
     <WithLog log={log}>
       {(l) => {
-        const phase: GatePhase = run.gate_codes || l.gate_codes ? "done" : live ? "live" : "none";
+        // An efk from before live gate state leaves `gate_live` out; null means verify has not written it yet.
+        const unsupported = live && l.gate_live === undefined;
+        const phase: GatePhase = run.gate_codes || l.gate_codes ? "done" : live && !unsupported ? "live" : "none";
         const rows = gateRows({ phase, configured: gates, codes: run.gate_codes ?? l.gate_codes, cached: run.gate_cached, log: phase === "live" ? l.gate_log_live : l.gate_log, live: l.gate_live });
         return (
           <div className="flex flex-col gap-2">
             {run.message && <p className="m-0 text-label break-words text-ink">{run.message}</p>}
             {phase === "live" && !l.gate_live && <Muted>Waiting for the gates to start.</Muted>}
             {phase === "none" ? (
-              <Muted>No per-gate results were recorded for this run.</Muted>
+              <Muted>{unsupported ? "Gate results appear when verify finishes." : "No per-gate results were recorded for this run."}</Muted>
             ) : (
               <GateResults rows={rows} truncated={phase === "live" ? l.gate_log_live_truncated : l.gate_log_truncated} />
             )}
