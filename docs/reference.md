@@ -133,7 +133,9 @@ factory without `mode:` is a code factory. Everything below keys on the applied 
   that binds the task, its attempt, its run folder and the verified hash.
   `efk approve output:<task> --confirm <token>` hashes the run folder again: a folder edited since
   verify is `OUTPUT_CHANGED`, and nothing is approved (put it back, or reject it). Otherwise the
-  task is `released`. Only a human approves an output: no self-approval, task auto-approve or
+  task is `released`. The hash runs right before your yes is recorded, and the token binds the
+  verified hash; EFK copies and locks nothing, so a run folder changed after its approval stays
+  changed. Only a human approves an output: no self-approval, task auto-approve or
   autonomous plan covers it, and a worker or an agent's `--justify` gets `APPROVAL_FROM_WORKER`.
   The approval is recorded with the existing effect events (`effect_proposed`, `effect_approved`
   with your proof, `effect_executed`) of effect `output-<task>-a<attempt>`, kind `output.approve`,

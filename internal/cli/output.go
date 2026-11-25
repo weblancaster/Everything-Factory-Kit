@@ -115,9 +115,10 @@ func outputEffectID(t *board.Task) string {
 // (RUN_FOLDER_INVALID) or whose hash is not the verified sha (OUTPUT_CHANGED), and records the
 // approval (releaseOutput). The run folder is hashed under the board lock, right before the
 // approval is recorded, so what is approved is what the gates verified; that holds the lock for
-// one read of the output. Last, still under the lock so approvals land in order, it points
-// outputs/<workflow>/latest at the run folder; a failure there leaves the approval recorded and is
-// LATEST_NOT_UPDATED. The mode is read from the applied config inside the write.
+// one read of the output. EFK copies and locks no files: a change after that read is not seen,
+// as with any change after the approval. Last, still under the lock so approvals land in order,
+// it points outputs/<workflow>/latest at the run folder; a failure there leaves the approval
+// recorded and is LATEST_NOT_UPDATED. The mode is read from the applied config inside the write.
 func approveOutput(e *cfgEnv, s store.Store, who eventlog.Actor, id string, in approve.Input, out io.Writer) error {
 	ctx := context.Background()
 	root, err := folderRoot(e.dir)

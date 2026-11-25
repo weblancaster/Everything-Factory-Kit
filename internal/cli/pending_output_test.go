@@ -212,26 +212,36 @@ func TestApproveOutputChangedAfterVerify(t *testing.T) {
 	}
 }
 
-// A run folder swapped for a link, even to the same files, is no run folder: RUN_FOLDER_INVALID,
-// and nothing is recorded.
+// A run folder, or the workflow folder above it, swapped for a link, even to the same files, is no
+// run folder: RUN_FOLDER_INVALID, and nothing is recorded.
 func TestApproveOutputRunFolderSwapped(t *testing.T) {
 	reg, _ := folderFactory(t, folderWorker, "test -s out.txt", "")
 	outputVerbs(reg)
-	tk := heldTask(t, "w", "scan")
-	o := "output:" + tk.TaskID
-	tok := token(t, o)
-	moved := tk.Workspace + ".moved"
-	if err := os.Rename(tk.Workspace, moved); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(moved, tk.Workspace); err != nil {
-		t.Fatal(err)
-	}
-	if c, _, e := run(t, humanCLI, "approve", o, "--confirm", tok); c == 0 || !strings.Contains(e, `"error_code":"RUN_FOLDER_INVALID"`) {
-		t.Fatalf("%d %s", c, e)
-	}
-	if got := task(t, tk.TaskID); got.Status != board.StatusVerifiedPass || len(boardOf(t).Effects) != 0 || exists(filepath.Join("outputs", "scan", "latest")) {
-		t.Fatalf("%+v %v", got, boardOf(t).Effects)
+	for _, swap := range []string{"run folder", "workflow folder"} {
+		tk := heldTask(t, strings.ReplaceAll(swap, " ", "-"), "scan")
+		o := "output:" + tk.TaskID
+		tok := token(t, o)
+		dir := tk.Workspace
+		if swap == "workflow folder" {
+			dir = filepath.Dir(tk.Workspace)
+		}
+		moved := dir + ".moved"
+		if err := os.Rename(dir, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(moved, dir); err != nil {
+			t.Fatal(err)
+		}
+		if c, _, e := run(t, humanCLI, "approve", o, "--confirm", tok); c == 0 || !strings.Contains(e, `"error_code":"RUN_FOLDER_INVALID"`) {
+			t.Fatalf("%s: %d %s", swap, c, e)
+		}
+		if got := task(t, tk.TaskID); got.Status != board.StatusVerifiedPass || len(boardOf(t).Effects) != 0 || exists(filepath.Join(moved, "latest")) {
+			t.Fatalf("%s: %+v %v", swap, got, boardOf(t).Effects)
+		}
+		_ = os.Remove(dir)
+		if err := os.Rename(moved, dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
