@@ -191,6 +191,13 @@ var prParkCodes = []string{"PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERG
 // before it, so every older log replays unchanged.
 const OutputRejected = "OUTPUT_REJECTED"
 
+// OutputKind is the effect kind that records a human's approval of a folder factory's held output
+// (`efk approve output:<task>`); no pack registers it. Whatever the proposal says, the reducer
+// holds it to a human: only a human proposes it, for a task at verified_pass, needing a human yes;
+// only a human approves it (never self, never an attempting marker) and records its execution,
+// which releases the task. No efk wrote this kind before these rules.
+const OutputKind = "output.approve"
+
 // ImportActorID is the actor of events written by `efk import-v2`. Only those events may use
 // legacyFrom: moves the v2 reducer allowed (it set status from the event) that live v3 refuses.
 const ImportActorID = "import-v2"
@@ -348,12 +355,26 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 		if ef != nil {
 			return fmt.Errorf("effect %s already %s", id, ef.Status)
 		}
+		if d.Kind == OutputKind {
+			if e.Actor.Kind != "human" || !d.NeedsYes || !d.RequiresHuman {
+				return fmt.Errorf("effect %s: an output approval is proposed only by a human, needing a human yes (%s actor %q)", id, e.Actor.Kind, e.Actor.ID)
+			}
+			if t := b.Tasks[d.TaskID]; t == nil || t.Status != StatusVerifiedPass {
+				return fmt.Errorf("effect %s: task %q holds no verified output", id, d.TaskID)
+			}
+		}
 		b.Effects[id] = &Effect{EffectID: id, Kind: d.Kind, TaskID: d.TaskID, Status: EffectProposed,
 			NeedsYes: d.NeedsYes, ParamsSHA256: d.ParamsSHA256, Reasons: d.Reasons, Base: d.Base, RequiresHuman: d.RequiresHuman, Output: d.Output}
 		return nil
 	}
 	if ef == nil {
 		return fmt.Errorf("unknown effect %s", id)
+	}
+	if ef.Kind == OutputKind && e.Type != "effect_denied" && (e.Actor.Kind != "human" || d.Attempting || d.ApprovedVia == "self") {
+		return fmt.Errorf("effect %s: only a human approves an output and records its release (%s actor %q, via %q)", id, e.Actor.Kind, e.Actor.ID, d.ApprovedVia)
+	}
+	if ef.Kind == OutputKind && d.TaskID != "" && d.TaskID != ef.TaskID {
+		return fmt.Errorf("effect %s approves the output of task %q, not of task %q", id, ef.TaskID, d.TaskID)
 	}
 	switch e.Type {
 	case "effect_denied":

@@ -33,10 +33,11 @@ import (
 // effect_proposed (needs_yes and requires_human, so the reducer refuses any self-approval),
 // effect_approved carrying the human's proof, and effect_executed, which moves the task from
 // verified_pass to released. Its effect output-<task>-a<attempt> has kind OutputKind, which no
-// pack registers: the effect pipeline never proposes, approves or executes it.
+// pack registers: the effect pipeline never proposes, approves or executes it, and the reducer
+// holds every step of it to a human (board.OutputKind).
 
 // OutputKind is the effect kind that records a folder factory's output approval.
-const OutputKind = "output.approve"
+const OutputKind = board.OutputKind
 
 // outputPrefix starts the pending item id of a held output: output:<task>.
 const outputPrefix = "output:"
@@ -108,23 +109,15 @@ func outputEffectID(t *board.Task) string {
 	return "output-" + t.TaskID + "-a" + strconv.Itoa(t.Attempt)
 }
 
-// folderHash is a run folder's outputHash, read before the board lock is taken.
-type folderHash struct {
-	ws, verified string
-	attempt      int
-	sum          string
-	err          error
-}
-
 // approveOutput is `efk approve output:<task> --confirm T [--quote Q | --via app]`: the human's
-// yes to a held output, as it is in its run folder. The run folder is hashed before the board
-// lock is taken (a large output must not hold it); the write then refuses a task that changed
-// since (APPROVAL_STALE), a token that does not bind it (the approver's codes), a run folder that
-// is no longer the task's (RUN_FOLDER_INVALID) or whose hash is not the verified sha
-// (OUTPUT_CHANGED), and records the approval (releaseOutput). Last, still under the lock so
-// approvals land in order, it points outputs/<workflow>/latest at the run folder; a failure there
-// leaves the approval recorded and is LATEST_NOT_UPDATED. The mode is read from the applied
-// config inside the write.
+// yes to a held output, as it is in its run folder. In one write it refuses a token that does not
+// bind the task as it is now (the approver's codes), a run folder that is no longer the task's
+// (RUN_FOLDER_INVALID) or whose hash is not the verified sha (OUTPUT_CHANGED), and records the
+// approval (releaseOutput). The run folder is hashed under the board lock, right before the
+// approval is recorded, so what is approved is what the gates verified; that holds the lock for
+// one read of the output. Last, still under the lock so approvals land in order, it points
+// outputs/<workflow>/latest at the run folder; a failure there leaves the approval recorded and is
+// LATEST_NOT_UPDATED. The mode is read from the applied config inside the write.
 func approveOutput(e *cfgEnv, s store.Store, who eventlog.Actor, id string, in approve.Input, out io.Writer) error {
 	ctx := context.Background()
 	root, err := folderRoot(e.dir)
@@ -132,15 +125,6 @@ func approveOutput(e *cfgEnv, s store.Store, who eventlog.Actor, id string, in a
 		return err
 	}
 	blobs := e.blobs()
-	pre, err := s.Board(ctx)
-	if err != nil {
-		return err
-	}
-	var h folderHash
-	if t := pre.Tasks[id]; t != nil && isRunFolder(root, t, t.Workspace) {
-		h = folderHash{ws: t.Workspace, verified: t.VerifiedSHA, attempt: t.Attempt}
-		h.sum, h.err = outputHash(t.Workspace)
-	}
 	var res map[string]any
 	err = s.Mutate(ctx, store.Meta{Actor: who}, func(tx *store.Tx) error {
 		applied, err := config.AppliedAt(tx.Board.ConfigSHA256, blobs)
@@ -160,14 +144,12 @@ func approveOutput(e *cfgEnv, s store.Store, who eventlog.Actor, id string, in a
 		if !isRunFolder(root, t, t.Workspace) {
 			return efkerr.New("RUN_FOLDER_INVALID", fmt.Sprintf("task %s: %s is not its run folder %s (a real folder, no links)", id, t.Workspace, filepath.Join(root, filepath.FromSlash(rel))))
 		}
-		if h.ws != t.Workspace || h.attempt != t.Attempt || h.verified != t.VerifiedSHA {
-			return efkerr.New("APPROVAL_STALE", fmt.Sprintf("%s: task %s changed while it was being approved; run `efk pending` again", item.What, id))
+		sum, err := outputHash(t.Workspace)
+		if err != nil {
+			return efkerr.New("RUN_FOLDER_INVALID", "read run folder "+rel+": "+err.Error())
 		}
-		if h.err != nil {
-			return efkerr.New("RUN_FOLDER_INVALID", "read run folder "+rel+": "+h.err.Error())
-		}
-		if h.sum != t.VerifiedSHA {
-			return efkerr.New("OUTPUT_CHANGED", fmt.Sprintf("run folder %s changed after verify (now %s, verified %s); nothing was approved", rel, shortSHA(h.sum), shortSHA(t.VerifiedSHA)))
+		if sum != t.VerifiedSHA {
+			return efkerr.New("OUTPUT_CHANGED", fmt.Sprintf("run folder %s changed after verify (now %s, verified %s); nothing was approved", rel, shortSHA(sum), shortSHA(t.VerifiedSHA)))
 		}
 		seq, err := releaseOutput(tx, t, rel, proof)
 		if err != nil {

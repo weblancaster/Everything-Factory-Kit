@@ -138,18 +138,19 @@ func TestApproveOutputRefusals(t *testing.T) {
 		args []string
 		tty  bool
 		code string
+		msg  string
 	}{
-		{"no token", humanCLI, nil, true, "APPROVAL_CONFIRM_REQUIRED"},
-		{"wrong token", humanCLI, []string{"--confirm", "deadbeef"}, true, "APPROVAL_STALE"},
-		{"worker run id", workerEnv, []string{"--confirm", tok, "--quote", "yes"}, true, "APPROVAL_FROM_WORKER"},
-		{"worker token", map[string]string{"EFK_RUN_ID": unset, "EFK_WORKER_TOKEN": "w"}, []string{"--confirm", tok, "--via", "app"}, true, "APPROVAL_FROM_WORKER"},
-		{"agent justify", workerEnv, []string{"--justify", why}, true, "APPROVAL_FROM_WORKER"},
-		{"human justify", humanCLI, []string{"--justify", why}, true, "USAGE"},
-		{"no terminal, no quote", humanCLI, []string{"--confirm", tok}, false, "APPROVAL_QUOTE_REQUIRED"},
-		{"app and quote", humanCLI, []string{"--confirm", tok, "--via", "app", "--quote", "y"}, true, "USAGE"},
+		{"no token", humanCLI, nil, true, "APPROVAL_CONFIRM_REQUIRED", ""},
+		{"wrong token", humanCLI, []string{"--confirm", "deadbeef"}, true, "APPROVAL_STALE", ""},
+		{"worker run id", workerEnv, []string{"--confirm", tok, "--quote", "yes"}, true, "APPROVAL_FROM_WORKER", ""},
+		{"worker token", map[string]string{"EFK_RUN_ID": unset, "EFK_WORKER_TOKEN": "w"}, []string{"--confirm", tok, "--via", "app"}, true, "APPROVAL_FROM_WORKER", ""},
+		{"agent justify", workerEnv, []string{"--justify", why}, true, "APPROVAL_FROM_WORKER", "never with --justify"},
+		{"human justify", humanCLI, []string{"--justify", why}, true, "USAGE", ""},
+		{"no terminal, no quote", humanCLI, []string{"--confirm", tok}, false, "APPROVAL_QUOTE_REQUIRED", ""},
+		{"app and quote", humanCLI, []string{"--confirm", tok, "--via", "app", "--quote", "y"}, true, "USAGE", ""},
 	} {
 		withTTY(t, c.tty)
-		if code, out, e := run(t, c.env, append([]string{"approve", o}, c.args...)...); code == 0 || !strings.Contains(e, `"error_code":"`+c.code+`"`) {
+		if code, out, e := run(t, c.env, append([]string{"approve", o}, c.args...)...); code == 0 || !strings.Contains(e, `"error_code":"`+c.code+`"`) || !strings.Contains(e, c.msg) {
 			t.Errorf("%s: %d %s %s", c.name, code, out, e)
 		}
 	}
@@ -208,6 +209,43 @@ func TestApproveOutputChangedAfterVerify(t *testing.T) {
 	_ = os.Chtimes(out, future, future)
 	if c, res, e := run(t, humanCLI, "approve", o, "--confirm", tok); c != 0 || jsonMap(t, res)["status"] != board.StatusReleased {
 		t.Fatalf("%d %s %s", c, res, e)
+	}
+}
+
+// A run folder swapped for a link, even to the same files, is no run folder: RUN_FOLDER_INVALID,
+// and nothing is recorded.
+func TestApproveOutputRunFolderSwapped(t *testing.T) {
+	reg, _ := folderFactory(t, folderWorker, "test -s out.txt", "")
+	outputVerbs(reg)
+	tk := heldTask(t, "w", "scan")
+	o := "output:" + tk.TaskID
+	tok := token(t, o)
+	moved := tk.Workspace + ".moved"
+	if err := os.Rename(tk.Workspace, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, tk.Workspace); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, e := run(t, humanCLI, "approve", o, "--confirm", tok); c == 0 || !strings.Contains(e, `"error_code":"RUN_FOLDER_INVALID"`) {
+		t.Fatalf("%d %s", c, e)
+	}
+	if got := task(t, tk.TaskID); got.Status != board.StatusVerifiedPass || len(boardOf(t).Effects) != 0 || exists(filepath.Join("outputs", "scan", "latest")) {
+		t.Fatalf("%+v %v", got, boardOf(t).Effects)
+	}
+}
+
+// A rejection carries the applied retries.max_attempts: with 1, the first rejection leaves the
+// task blocked_human.
+func TestRejectOutputHonoursMaxAttempts(t *testing.T) {
+	reg, _ := folderFactory(t, folderWorker, "test -s out.txt", "retries:\n  max_attempts: 1\n")
+	outputVerbs(reg)
+	tk := heldTask(t, "w", "scan")
+	if c, out, e := run(t, humanCLI, "reject", "output:"+tk.TaskID); c != 0 || jsonMap(t, out)["status"] != board.StatusBlockedHuman {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	if got := task(t, tk.TaskID); got.Status != board.StatusBlockedHuman || got.LastError != board.OutputRejected {
+		t.Fatalf("%+v", got)
 	}
 }
 
@@ -353,6 +391,25 @@ func TestRejectOutputRetries(t *testing.T) {
 	}
 }
 
+// emitHuman appends evs in one write as the human (the reducer holds output approval effects to
+// a human), standing in for an approve that stopped between its events.
+func emitHuman(t *testing.T, evs ...func(tx *store.Tx) error) {
+	t.Helper()
+	ctx := context.Background()
+	s := store.Open(".factory", store.Options{})
+	defer func() { _ = s.Close(ctx) }()
+	if err := s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "human", ID: "u"}}, func(tx *store.Tx) error {
+		for _, f := range evs {
+			if err := f(tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A rejection denies an output effect an interrupted approval left open, so nothing stale stays
 // approvable.
 func TestRejectDeniesInterruptedApproval(t *testing.T) {
@@ -360,7 +417,7 @@ func TestRejectDeniesInterruptedApproval(t *testing.T) {
 	outputVerbs(reg)
 	tk := heldTask(t, "w", "scan")
 	eid := "output-" + tk.TaskID + "-a1"
-	emitT(t, em("effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: tk.TaskID}, EffectID: eid, Kind: OutputKind, NeedsYes: true, RequiresHuman: true}))
+	emitHuman(t, em("effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: tk.TaskID}, EffectID: eid, Kind: OutputKind, NeedsYes: true, RequiresHuman: true}))
 	if c, out, e := run(t, humanCLI, "reject", "output:"+tk.TaskID); c != 0 {
 		t.Fatal(out, e)
 	}
@@ -380,19 +437,7 @@ func TestApproveOutputResumesInterruptedApproval(t *testing.T) {
 		if approved {
 			evs = append(evs, em("effect_approved", eventlog.EffectData{EffectID: eid, Approval: eventlog.Approval{ApprovedVia: "tty", Confirm: "x"}}))
 		}
-		ctx := context.Background()
-		s := store.Open(".factory", store.Options{})
-		if err := s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "human", ID: "u"}}, func(tx *store.Tx) error {
-			for _, f := range evs {
-				if err := f(tx); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		_ = s.Close(ctx)
+		emitHuman(t, evs...)
 		o := "output:" + tk.TaskID
 		if c, out, e := run(t, humanCLI, "approve", o, "--confirm", token(t, o)); c != 0 {
 			t.Fatal(approved, out, e)

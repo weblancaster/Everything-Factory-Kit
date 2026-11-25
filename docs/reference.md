@@ -137,8 +137,9 @@ factory without `mode:` is a code factory. Everything below keys on the applied 
   autonomous plan covers it, and a worker or an agent's `--justify` gets `APPROVAL_FROM_WORKER`.
   The approval is recorded with the existing effect events (`effect_proposed`, `effect_approved`
   with your proof, `effect_executed`) of effect `output-<task>-a<attempt>`, kind `output.approve`,
-  whose `output` field names the run folder; no pack registers that kind, so nothing else ever
-  executes it, and `efk effects --list` shows it. A task that `depends_on` a folder task waits
+  whose `output` field names the run folder. No pack registers that kind, so nothing else executes
+  it, and the event log accepts its proposal, its yes and its execution only from a human (never a
+  self-approval). `efk effects --list` shows it. A task that `depends_on` a folder task waits
   until that output is approved.
 - **Or reject it.** `efk reject output:<task> [--reason R]` fails the task with `OUTPUT_REJECTED`
   (`verified_fail`): the daemon redoes it in the same run folder (the retry's capsule says the
