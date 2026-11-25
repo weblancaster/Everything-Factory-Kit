@@ -403,6 +403,10 @@ func (d *daemon) tick(ctx context.Context) error {
 			if t.Stage == "PLAN" {
 				continue // the draft plan it produced waits for a human; nothing to release
 			}
+			if applied.Folder() {
+				d.holdOutput(t) // a folder factory never releases: the output waits for the human
+				continue
+			}
 			if d.waitApproval(b, applied, id) != "" {
 				continue // waits for the human's yes: no release, no GitHub call
 			}
@@ -737,6 +741,22 @@ func (d *daemon) waitApproval(b board.Board, applied *config.Config, id string) 
 		d.log("waiting", id, nil, map[string]any{"waiting_on": []string{"effect:" + eid}})
 	}
 	return eid
+}
+
+// holdOutput logs, once per task and process, that a folder factory's verified output is held:
+// it stays in its run folder for the human, and the daemon never releases it (no push, no PR, no
+// merge, no skip mark).
+func (d *daemon) holdOutput(t *board.Task) {
+	d.mu.Lock()
+	if d.waiting == nil {
+		d.waiting = map[string]bool{}
+	}
+	first := !d.waiting["held:"+t.TaskID]
+	d.waiting["held:"+t.TaskID] = true
+	d.mu.Unlock()
+	if first {
+		d.log("held", t.TaskID, nil, map[string]any{"workspace": t.Workspace, "verified_sha": t.VerifiedSHA})
+	}
 }
 
 // dependentBase is the base branch t builds on (see dependencyBase). A task that can never be

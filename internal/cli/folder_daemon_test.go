@@ -24,14 +24,21 @@ const folderWorker = `echo done > out.txt && echo '{"summary":"did it"}' > {run_
 func folderFactory(t *testing.T, workerCmd, gate, extra string) (*effect.Registry, *gitCalls) {
 	t.Helper()
 	root := t.TempDir()
-	t.Chdir(root)
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+	return folderFactoryAt(t, root, workerCmd, gate, extra)
+}
+
+// folderFactoryAt is folderFactory in folder root (which may sit inside a git repo).
+func folderFactoryAt(t *testing.T, root, workerCmd, gate, extra string) (*effect.Registry, *gitCalls) {
+	t.Helper()
+	t.Chdir(root)
 	git := refuseGit(t)
 	reg := effect.NewRegistry()
 	_ = sdlc.Register(reg, nil)
 	for v, f := range map[string]VerbFunc{"pending": Pending(reg), "apply": Apply(reg), "plan": Plan(reg), "board": Board,
 		"daemon": Daemon(reg, sdlc.PRGates{}), "approve": Approve(reg), "next": Next(reg), "verify": Verify(reg),
-		"release": Release(reg, sdlc.PRGates{}), "ask": Ask(reg), "requeue": TaskVerb("requeue")} {
+		"release": Release(reg, sdlc.PRGates{}), "ask": Ask(reg), "requeue": TaskVerb("requeue"),
+		"diagnostics": Diagnostics(reg), "uninstall": Teardown("uninstall"), "reset": Teardown("reset")} {
 		Register(v, f)
 	}
 	if err := os.MkdirAll(".factory", 0o755); err != nil {

@@ -3,11 +3,36 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 )
+
+// With sandbox.mask_credentials on, a folder factory's worker and gates run through the mask
+// prefix like a code factory's.
+func TestFolderRunsMasked(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("credential masking is Linux-only")
+	}
+	marker := filepath.Join(t.TempDir(), "runs")
+	_, git := folderFactory(t, folderWorker+" && echo worker=${EFK_TEST_MASKED:-0} >> "+marker,
+		"test -s out.txt && echo gate=${EFK_TEST_MASKED:-0} >> "+marker, maskOn)
+	log := fakeBwrap(t, false)
+	id := addWorkflowTask(t, "w", "scan")
+	daemonOnce(t) // produce
+	daemonOnce(t) // verify
+	if tk := task(t, id); tk.Status != board.StatusVerifiedPass {
+		t.Fatalf("%+v", tk)
+	}
+	if b, _ := os.ReadFile(marker); string(b) != "worker=1\ngate=1\n" {
+		t.Fatalf("runs: %q (bwrap %q)", b, bwrapCalls(log))
+	}
+	if git.n() != 0 {
+		t.Fatal(git.list())
+	}
+}
 
 // AC-7 (file present): folder verify runs the gate in the run folder and records verified_pass
 // with the run folder's output hash as the verified sha; no git runs.

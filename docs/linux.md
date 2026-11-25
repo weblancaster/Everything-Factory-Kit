@@ -64,6 +64,9 @@ What reaches the processes EFK starts:
 | Gate command | `PATH`, `HOME`, `TMPDIR` and `LANG` of the process running `efk` (`gateEnv` in `internal/cli/work.go`); under bubblewrap with [credential masking](#credential-masking) on |
 | Daemon service | The PATH of the shell that ran `efk daemon install` |
 
+In a folder factory (`mode: folder`) workers and gates get the same environment; their working
+directory is the task's run folder under `outputs/` ([Folder factories](reference.md#folder-factories)).
+
 An agent's tool shell often carries its own PATH entries, a private `TMPDIR` and harness
 variables (`efk diagnostics` warns when any `HERMES_*` is set). From an agent, run efk with a
 clean environment and an explicit PATH:
