@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { PlanProgress } from "./PlanProgress";
 import { PREVIEW_PLANNER, previewPlanLive } from "./plan.fixtures";
+import { taskLiveOf } from "../task/useTaskLive";
 import { staticPlanLive } from "./usePlanLive";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
@@ -40,3 +41,11 @@ test("a plan still drafting (PLAN_NOT_FOUND) shows the planner; other errors sho
   const broken = staticPlanLive("x", { status: "error", error: { code: "EFK_FAILED", message: "boom" } }, null, null);
   expect(text(html(<PlanProgress live={broken} />))).toContain("EFK_FAILED");
 });
+
+test("a planner read that fails (not TASK_NOT_FOUND) shows its error, open, before the plan exists", () => {
+  const live = { ...staticPlanLive("x", { status: "error", error: { code: "PLAN_NOT_FOUND", message: "no plan" } }, null, null), planner: taskLiveOf({ status: "error", error: { code: "EFK_FAILED", message: "sidecar down" } }) };
+  const out = html(<PlanProgress live={live} />);
+  expect(text(out)).toContain("EFK_FAILED");
+  expect(out).toMatch(/data-step="draft"[^>]*data-state="open"|data-state="open"[^>]*data-step="draft"/);
+});
+

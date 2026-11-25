@@ -59,6 +59,11 @@ function PlanQueue({ rows, onOpenTask }: { rows: PlanTaskRow[]; onOpenTask?: (ta
   );
 }
 
+/** A step not started yet whose planner or reviewer read failed: shown as an error, open, so the failure is not hidden. */
+function failedRead(step: PlanStep, live: PlanLive): boolean {
+  const sub = step.key === "draft" ? live.planner : step.key === "review" ? live.review : null;
+  return step.status === "pending" && sub?.show.status === "error";
+}
 function body(step: PlanStep, live: PlanLive, rows: PlanTaskRow[], onOpenTask?: (id: string) => void): ReactNode {
   if (step.status === "pending") return null;
   if (step.key === "draft") return live.planner ? <Subtask live={live.planner} /> : null;
@@ -83,9 +88,10 @@ export function PlanProgress({ live, revising, onOpenTask }: { live: PlanLive; r
       <p aria-live="polite" className="sr-only">{announceOf(l.steps)}</p>
       <RefreshNote error={live.refreshError} />
       <Trace>
-        {l.steps.map((s) => (
-          <StepRow key={`${s.key}:${s.status}`} step={s} body={body(s, live, l.tasks, onOpenTask)} />
-        ))}
+        {l.steps.map((step) => {
+          const s = failedRead(step, live) ? { ...step, status: "error" as const } : step;
+          return <StepRow key={`${s.key}:${s.status}`} step={s} body={body(s, live, l.tasks, onOpenTask)} />;
+        })}
       </Trace>
     </section>
   );
