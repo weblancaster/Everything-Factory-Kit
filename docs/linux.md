@@ -162,6 +162,8 @@ EFK_MASK_SMOKE_CMD='hermes -z "Reply with the single word OK"' go test ./interna
 
 ## Desktop app
 
+In a source checkout with the hook installed (`sh scripts/hooks/install.sh`), every update of main builds the .deb, installs the app without sudo into `~/.local/lib/efk-desktop` and syncs `~/.efk/bin/efk`, as [dogfood.md](dogfood.md#keeping-the-desktop-app-and-the-daemons-efk-current) describes; the package install below is the way without the hook.
+
 Build the bundles per [desktop/README.md](../desktop/README.md), then install the Debian package:
 
 ```sh
@@ -190,6 +192,8 @@ login profile applied on top of the app's own PATH.
 - After the app updates, rerun the PATH check above and `efk diagnostics`.
 - Sync log: `~/.local/share/io.everythingfactory.efk/logs/efk-sync.log`. Factory registry:
   `~/.config/efk/factories.json` (`efk factories --json`).
+- An app older than `~/.efk/bin/efk` puts its older efk back at launch, so with the hook remove an
+  apt-installed copy once with `sudo apt remove efk`, then check `efk diagnostics` (row `daemon_efk`).
 
 ## GitHub Actions runner
 

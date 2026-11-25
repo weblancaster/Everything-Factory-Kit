@@ -16,6 +16,48 @@ EFK's own factory runs from the main checkout with the Go binary (`efk`), state 
 
 `approval_recorded` events in `.factory/events.jsonl` (hash-chained; `efk verify-log`).
 
+## Keeping the desktop app and the daemons' efk current
+
+Install the hook once from the main checkout: `sh scripts/hooks/install.sh`.
+
+On macOS the hook installs EFK.app; see [CONTRIBUTING.md](../CONTRIBUTING.md#local-git-hooks).
+
+What one update of main does on Linux:
+
+1. The CLI is rebuilt and installed to `~/.local/bin/efk`.
+2. A background job builds the `.deb` (`bun run tauri:build --bundles deb`) in a detached worktree.
+3. The app is extracted without sudo into `~/.local/lib/efk-desktop` (`$EFK_DESKTOP_INSTALL_DIR/efk-desktop`
+   when set), with a menu entry `~/.local/share/applications/EFK.desktop` and the link `~/.local/bin/efk-desktop`.
+4. The installed app's efk runs `install-self --to ~/.efk/bin --skills none --restart-daemons`.
+   Idle daemons restart on that efk; busy ones keep running and switch at their next restart.
+
+Prerequisites: `go`, `bun`, `cargo`, `dpkg-deb` and the WebKitGTK packages named in
+[desktop/README.md](../desktop/README.md). Without one of the four tools the hook logs
+`desktop: skipped (<tool> not found)`. `$HOME` and the install dir must be absolute paths made of
+`A-Za-z0-9_@%+=:,./-`; anything else is skipped.
+
+Log: `<git-common-dir>/efk-hook-desktop.log`. Rebuild by hand from the repo root:
+
+```sh
+sh scripts/hooks/post-merge.sh --desktop-worker "$(git rev-parse HEAD)"
+```
+
+A failed run ends with `desktop: FAILED <sha> (<step>)` in the log, `<step>` being `build`, `bundle`,
+`install` or `sync`; a good run ends with `desktop: done <sha>`. Nothing retries: the next update of
+main or the manual rebuild tries again. A failed build or install leaves the previous app in place.
+
+If the apt package is installed, remove it once: `sudo apt remove efk`. The hook never runs sudo and
+logs this command when it finds the package. The reason: launching an app copies its own efk into
+`~/.efk/bin` whenever the two differ, so an app older than `~/.efk/bin/efk` (the apt package) puts its
+older efk back.
+
+Check the result with `efk diagnostics` (row `daemon_efk`) and `efk daemon status` (field `efk_bin`),
+and run the fix command they print when they report a difference.
+
+The hook never replaces a file it did not write: a menu entry without the line
+`X-EFK-Managed=post-merge-hook`, or a `~/.local/bin/efk-desktop` that is not the hook's link, is kept
+and logged as `desktop: kept <path> (not written by this hook)`.
+
 ## Migrating a v2 (TypeScript) factory
 
 `efk import-v2 --from <old .factory> --to <new dir>` replays a v2 log into the Go format. Keep the
