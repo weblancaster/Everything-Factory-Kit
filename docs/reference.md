@@ -195,6 +195,7 @@ key: changing it later goes through `efk apply`), no `sdlc` block and no `git.*`
 | `NOT_A_FACTORY` | Run from a factory root or pass --dir; create one with `efk interview start`, then `efk init`. |
 | `MODE_REQUIRED` | Ask the human which mode: code (a git repo; each change ships as a pull request) or folder (plain files, no git; they approve each output). Then rerun `efk init --mode code` or `efk init --mode folder`. Never choose for them. |
 | `NOT_A_GIT_REPO` | --mode code needs a git repo: run `efk init --mode code` inside a git checkout, or `efk init --mode folder` to keep plain files without git. |
+| `RUN_FOLDER_INVALID` | A folder factory task runs only in its own run folder outputs/<workflow>/<UTC time>-<task>/ (real folders, no links), which `efk daemon` makes. Fix or remove what the message names (outputs/ must be a folder), then let the daemon retry or `efk requeue <task>`. |
 | `DAEMON_INSTALLED` | Run `efk daemon uninstall` in that factory first. |
 | `FACTORY_UNKNOWN` | Run `efk factories --json` to list registered factories. |
 | `PORT_IN_USE` | Close some local listeners and retry. |

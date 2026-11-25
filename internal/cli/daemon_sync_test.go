@@ -70,7 +70,7 @@ func (e *syncEnv) advance(t *testing.T, branch, file string) string {
 func (e *syncEnv) produce(t *testing.T) error {
 	t.Helper()
 	tk := task(t, "r.a")
-	_, err := e.d.produce(&tk)
+	_, err := e.d.produce(&tk, false)
 	return err
 }
 

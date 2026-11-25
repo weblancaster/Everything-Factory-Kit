@@ -106,6 +106,10 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			return err
 		}
 		dir, _ := filepath.Abs(e.dir)
+		// A folder factory's PRODUCE task runs only in its own run folder (the daemon makes it).
+		folder, froot := applied.Folder(), filepath.Dir(dir)
+		produce := r.Stage == "" || r.Stage == "PRODUCE"
+		var fold *worker.CapsuleFolder
 		tok, tokSHA, err := worker.MintToken()
 		if err != nil {
 			return err
@@ -131,6 +135,13 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			if task == nil {
 				return nil
 			}
+			if folder && produce {
+				if !isRunFolder(froot, task, root) {
+					return efkerr.New("RUN_FOLDER_INVALID", fmt.Sprintf("--workspace %s is not a run folder of task %s (%s/<UTC time>-%s/); `efk daemon` makes it",
+						root, task.TaskID, filepath.Join(froot, folderOutputs, taskWorkflow(task)), task.TaskID))
+				}
+				fold = &worker.CapsuleFolder{Root: froot, Reused: task.Workspace == root}
+			}
 			d, err := config.ClaimFields(eff, appliedSHA, ov, *role, e.blobs())
 			if err != nil {
 				return err
@@ -141,7 +152,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			} else {
 				desc += planContextSection(tx.Board, e.blobs(), task)
 			}
-			if r.Stage == "" || r.Stage == "PRODUCE" {
+			if produce && !folder {
 				syncBase = taskBaseBranch(tx.Board, applied, task)
 			}
 			kitIDs = installedKit(tx.Board)
@@ -166,7 +177,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		if r.Stage == "" || r.Stage == "PRODUCE" {
 			checks = gateChecks(eff)
 		}
-		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout)
+		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, fold, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout)
 		if err != nil {
 			return err
 		}
@@ -290,8 +301,9 @@ func newRunID() string {
 
 // spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,
 // interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN. A
-// non-nil prefix (worker.MaskPrefix) wraps the process.
-func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, checks []string, prior *worker.PriorAttempt, prefix, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration, efkDir ...string) (worker.Result, error) {
+// non-nil prefix (worker.MaskPrefix) wraps the process. A non-nil folder is a folder factory's
+// run: root is its run folder, and no git is run (no branch).
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, checks []string, prior *worker.PriorAttempt, folder *worker.CapsuleFolder, prefix, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration, efkDir ...string) (worker.Result, error) {
 	factory := e.absDir()
 	if len(efkDir) == 1 {
 		factory = efkDir[0] // shadow runs: a throwaway EFK_DIR, so `efk` inside reaches no real board
@@ -305,10 +317,14 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	if desc == "" {
 		desc = "Task " + t.TaskID + "."
 	}
+	branch := ""
+	if folder == nil {
+		branch = branchFor(r, root)
+	}
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role, RoleBody: roleBody,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
-		Branch: branchFor(r, root), Review: r.Stage == "PLAN_REVIEW", Skills: installedSkills(e, kitIDs, r.Stage, runDir),
-		Intent: intentFor(r.Stage, e.absDir()), Checks: checks, Prior: prior}.Render()
+		Branch: branch, Review: r.Stage == "PLAN_REVIEW", Skills: installedSkills(e, kitIDs, r.Stage, runDir),
+		Intent: intentFor(r.Stage, e.absDir()), Checks: checks, Prior: prior, Folder: folder}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}

@@ -54,7 +54,12 @@ Approved by the human from earlier runs. Follow each one; if one conflicts with 
 
 ## Workspace
 
+{{if .Folder -}}
+Work in {{.Workspace}}: this task's run folder. The files you leave in it are the task's output: EFK runs the checks there, then the human approves the folder as it is. Nothing is committed, pushed or copied. The factory folder {{.Folder.Root}} holds the human's own files: read what the task needs, and never change anything outside the run folder.
+{{- if .Folder.Reused}} This run folder may hold files from a previous attempt: keep, fix or remove them so that it holds exactly this task's output.{{end}} Write the files under Deliver at these exact absolute paths, even though they are outside the workspace; the result path is also $EFK_RESULT_PATH.
+{{- else -}}
 Work (read code, run commands) in {{.Workspace}}. Write the files under Deliver at these exact absolute paths, even though they are outside the workspace; the result path is also $EFK_RESULT_PATH{{if .Review}} and the review path $EFK_REVIEW_PATH{{end}}.
+{{- end}}
 
 ## Deliver
 {{if .Review}}
@@ -66,6 +71,23 @@ Work (read code, run commands) in {{.Workspace}}. Write the files under Deliver 
   ```
 
 - No title, branch, commits or effects: a plan review changes nothing.
+{{- else if .Folder}}
+- Leave the task's output files in the run folder {{.Workspace}}: the checks run on it and the human approves it.
+- Write {{.ResultPath}}:
+
+  ```json
+  {"title": "<one line naming this output>", "summary": "<what you produced and from what, 1-5 lines>", "artifacts": ["<output files, relative to the run folder>"]}
+  ```
+
+- No git: never commit, branch or push. A folder factory has no `effects`: omit them.
+- If your tool shows token usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
+- Notes go in {{.ArtifactsDir}}/progress.md (never shown to the verifier, and not part of the output).
+{{- if .Checks}}
+- Checks that will run in the run folder:
+{{- range .Checks}}
+  - {{.}}
+{{- end}}
+{{- end}}
 {{- else}}
 - Write artifacts under {{.ArtifactsDir}}/
 - Write {{.ResultPath}}:
