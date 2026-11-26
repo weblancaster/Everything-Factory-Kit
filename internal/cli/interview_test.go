@@ -116,6 +116,7 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 		"wf.ship-pr.checked_by": "me",
 		"wf.ship-pr.ships_to":   "main",
 		"wf.ship-pr.example":    "none",
+		"wf.ship-pr.schedule":   "none",
 	}
 	_, out, _ = run(t, nil, "interview", "next")
 	answered := 0
@@ -132,8 +133,8 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if answered != 7 {
-		t.Fatalf("answered %d gaps, want 7", answered)
+	if answered != 8 {
+		t.Fatalf("answered %d gaps, want 8", answered)
 	}
 	// Before follow-up pass, done is refused.
 	if c, _, e := run(t, nil, "interview", "done"); c == 0 || !strings.Contains(e, "INTERVIEW_WORKFLOW_UNPROBED") {
@@ -258,5 +259,75 @@ func interviewDone(t *testing.T, harnessAnswer string) {
 	finishWorkflows(t, "ship-pr")
 	if c, _, e := run(t, nil, "interview", "done"); c != 0 {
 		t.Fatal(e)
+	}
+}
+
+// AC-1..AC-3 through the CLI: a workflow whose step 1 is EFK's gets the optional schedule question
+// right after its example; a bad answer exits 1 with WORKFLOW_INVALID and is not stored; a cron
+// plus zone lands in intent.yaml as schedule and timezone.
+func TestInterviewScheduleGap(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearHarnessEnv(t)
+	Register("interview", Interview)
+	ans := map[string]string{"packs": "sdlc", "goals": "ship small PRs", "constraints": "none", "never": "force-push",
+		"metrics": "", "amb.metrics": "PRs merged", "cadence": "on request", "harness": "", "sdlc.repo": "", "sdlc.merge": "REVIEWED"}
+	c, out, e := run(t, nil, "interview", "start")
+	for i := 0; c == 0 && !ivNext(t, out).Done; i++ {
+		id := ivNext(t, out).Question.ID
+		a, ok := ans[id]
+		if !ok || i > 20 {
+			t.Fatalf("unexpected %s", id)
+		}
+		c, out, e = run(t, nil, "interview", "answer", id, a)
+	}
+	if c != 0 {
+		t.Fatal(e)
+	}
+	_ = os.WriteFile("wf.yaml", []byte("id: scan\nname: Morning scan\ntrigger: Every weekday at 08:30 New York time\ndone_when: shortlist saved\nsteps:\n  - do: pull movers\n    human_decides: false\n"), 0o644)
+	if c, _, e := run(t, nil, "interview", "workflow", "wf.yaml"); c != 0 {
+		t.Fatal(e)
+	}
+	_, out, _ = run(t, nil, "interview", "next")
+	prev := ""
+	for i := 0; ; i++ {
+		o := ivNext(t, out)
+		if o.Done || i > 10 {
+			t.Fatalf("no schedule question after %s: %s", prev, out)
+		}
+		if o.Question.ID == "wf.scan.schedule" {
+			if prev != "wf.scan.example" || !o.Question.Optional {
+				t.Fatalf("after %s: %+v", prev, o.Question)
+			}
+			break
+		}
+		prev = o.Question.ID
+		if c, out, e = run(t, nil, "interview", "answer", prev, "none"); c != 0 {
+			t.Fatal(e)
+		}
+	}
+	for answer, want := range map[string]string{"every weekday": `"message":"scan: schedule: `, "30 8 * * 1-5 Mars/Base": `"message":"scan: timezone: `} {
+		c, _, e := run(t, nil, "interview", "answer", "wf.scan.schedule", answer)
+		if c != 1 || !strings.Contains(e, `"error_code":"WORKFLOW_INVALID"`) || !strings.Contains(e, want) || strings.Contains(e, "SCHEDULE_INVALID:") {
+			t.Fatalf("%q: %d %s", answer, c, e)
+		}
+		if _, out, _ := run(t, nil, "interview", "next"); ivNext(t, out).Question == nil || ivNext(t, out).Question.ID != "wf.scan.schedule" {
+			t.Fatalf("%q was stored: %s", answer, out)
+		}
+	}
+	if c, _, e := run(t, nil, "interview", "answer", "wf.scan.schedule", "30 8 * * 1-5 America/New_York"); c != 0 {
+		t.Fatal(e)
+	}
+	_ = os.WriteFile("none.json", []byte(`{"questions":[]}`), 0o644)
+	if c, _, e := run(t, nil, "interview", "clarify", "--workflow", "scan", "none.json"); c != 0 {
+		t.Fatal(e)
+	}
+	if c, _, e := run(t, nil, "interview", "done"); c != 0 {
+		t.Fatal(e)
+	}
+	b, _ := os.ReadFile(".factory/intent.yaml")
+	in, err := interview.ParseIntent(b)
+	if err != nil || len(in.Workflows) != 1 || in.Workflows[0].Schedule != "30 8 * * 1-5" || in.Workflows[0].Timezone != "America/New_York" ||
+		!strings.Contains(string(b), "schedule: 30 8 * * 1-5\n") || !strings.Contains(string(b), "timezone: America/New_York\n") {
+		t.Fatalf("%v\n%s", err, b)
 	}
 }

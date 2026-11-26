@@ -1,9 +1,12 @@
 package interview
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 )
 
 func validWF() Workflow {
@@ -81,5 +84,35 @@ func TestAtMostTenWorkflows(t *testing.T) {
 	w.Name = "Replaced"
 	if err := s.PutWorkflow(w); err != nil || len(s.Workflows) != 10 {
 		t.Fatal(err, len(s.Workflows))
+	}
+}
+
+// Schedule and timezone are checked whenever set, with the schedule package's message (no second
+// code inside it); a zone without a schedule is accepted and ignored until a schedule is set.
+func TestValidateWorkflowSchedule(t *testing.T) {
+	w := validWF()
+	w.Schedule, w.Timezone = "30 8 * * 1-5", "America/New_York"
+	if err := ValidateWorkflow(w); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ schedule, zone, want string }{
+		{"every weekday", "", `morning-watchlist: schedule: cron "every weekday" has 2 fields, want 5`},
+		{"61 8 * * *", "", "morning-watchlist: schedule: "},
+		{"30 8 * * 1-5", "Mars/Base", `morning-watchlist: timezone: timezone "Mars/Base": not an IANA zone name`},
+		{"30 8 * * 1-5", "Local", `morning-watchlist: timezone: timezone "Local": use an IANA name`},
+		{"", "Mars/Base", "morning-watchlist: timezone: "},
+	} {
+		w := validWF()
+		w.Schedule, w.Timezone = c.schedule, c.zone
+		err := ValidateWorkflow(w)
+		var e *efkerr.Error
+		if !errors.As(err, &e) || e.Code != "WORKFLOW_INVALID" || !strings.HasPrefix(e.Message, c.want) || strings.Contains(e.Message, "SCHEDULE_INVALID") {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	w = validWF()
+	w.Timezone = "Europe/Paris"
+	if err := ValidateWorkflow(w); err != nil {
+		t.Fatalf("zone without schedule: %v", err)
 	}
 }

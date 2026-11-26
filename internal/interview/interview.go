@@ -37,7 +37,7 @@ type Question struct {
 	// Routing for workflow gap questions; not serialised (gap questions are recomputed).
 	wf   string // workflow id
 	step int    // 1-based step, 0 = workflow-level
-	slot string // inputs|outputs|who|checked_by|ships_to|example
+	slot string // inputs|outputs|who|checked_by|ships_to|example|schedule
 }
 
 // Set is the question set of one pack ("generic" is asked first, always).

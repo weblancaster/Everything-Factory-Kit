@@ -27,7 +27,7 @@ while :; do
   case "$id" in
     packs) a=sdlc ;; goals) a="ship small PRs" ;; amb.metrics) a="PRs merged" ;; sdlc.merge) a=REVIEWED ;;
     constraints|never|metrics|cadence|harness|sdlc.repo|amb.never) a="" ;;
-    wf.*.inputs|wf.*.outputs|wf.*.checked_by|wf.*.ships_to|wf.*.example) a=none ;;
+    wf.*.inputs|wf.*.outputs|wf.*.checked_by|wf.*.ships_to|wf.*.example|wf.*.schedule) a=none ;;
     wf.*.who) a=efk ;;
     *) echo "interview-defaults: unknown question $id" >&2; exit 1 ;;
   esac
