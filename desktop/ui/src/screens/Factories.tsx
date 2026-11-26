@@ -9,7 +9,7 @@ export const COPY = {
   title: "All factories",
   registered: (n: number) => `${n} registered`,
   emptyTitle: "No factories yet",
-  emptyBody: "Open a repo in a terminal and run `efk interview start`, then `efk daemon install` to register it here.",
+  emptyBody: "Open a repo in a terminal and run `efk interview start`, then `efk init` and `efk daemon install` to register it here.",
   errorTitle: (code: string) => `Couldn't read the factory list. ${code}`,
   notice: "That factory isn't registered any more.",
 } as const;
@@ -21,10 +21,12 @@ export type FactoriesViewProps = {
   notice?: boolean;
   onOpen?: (id: string) => void;
   onRetry?: () => void;
+  /** Opens the New factory sheet; the header shows the button only when given. */
+  onNewFactory?: () => void;
 };
 
 /** Pure All-factories view: every state is a function of these props. */
-export function FactoriesView({ rows, error, loading, notice, onOpen, onRetry }: FactoriesViewProps) {
+export function FactoriesView({ rows, error, loading, notice, onOpen, onRetry, onNewFactory }: FactoriesViewProps) {
   let body;
   if (!rows && error)
     body = <EmptyState tone="error" title={COPY.errorTitle(error.code)} description={error.remediation ?? error.message} action={onRetry && <Button size="sm" onClick={onRetry}>Retry</Button>} />;
@@ -42,13 +44,16 @@ export function FactoriesView({ rows, error, loading, notice, onOpen, onRetry }:
       </ul>
     );
   return (
-    <main className="flex min-h-screen min-w-0 flex-col gap-6 bg-canvas p-6 text-ink">
-      <header className="flex min-w-0 flex-col">
-        <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">{COPY.title}</h1>
-        {rows && <p className="m-0 text-label text-ink-2">{COPY.registered(rows.length)}</p>}
+    <div className="flex min-w-0 flex-col gap-6 text-ink">
+      <header className="flex min-w-0 items-end gap-4">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">{COPY.title}</h1>
+          {rows && <p className="m-0 text-label text-ink-2">{COPY.registered(rows.length)}</p>}
+        </div>
+        {onNewFactory && <Button size="sm" variant="primary" onClick={onNewFactory}>New factory</Button>}
       </header>
       {notice && <p role="status" className="m-0 rounded-lg bg-warn-fill px-4 py-2 text-label text-warn-ink">{COPY.notice}</p>}
       <Panel title="Factories" subtitle="In flight, waiting on you and released in the last 7 days">{body}</Panel>
-    </main>
+    </div>
   );
 }

@@ -179,5 +179,8 @@ test("pipeline screen has no breadcrumb: no 'All factories' link or factory swit
   }
   expect(text(out)).toContain("Board");
   expect(out).not.toContain('aria-label="Breadcrumb"');
-  expect(out).not.toContain(">All factories<");
+  // "All factories" lives in the sidebar now; the main column (where the breadcrumb sat) has none.
+  const main = out.slice(out.indexOf("<main"));
+  expect(main).not.toContain("All factories");
+  expect(out.match(/All factories/g)?.length).toBe(1);
 });

@@ -60,3 +60,48 @@ test("notifications toggle renders in the server render with its label", () => {
   const out = html(<AppShell {...base}><p /></AppShell>);
   expect(out).toContain("Notifications: On. Click to change.");
 });
+
+test("brand: factory mark + Everything Factory wordmark, no EFK text (AC-7)", () => {
+  const out = html(<AppShell {...base}><p /></AppShell>);
+  expect(out).toContain('d="M3 21V10l5 3V10l5 3V6l8 4v11z"');
+  expect(out).toContain('stroke="var(--accent)"');
+  expect(out).toContain(">Everything Factory<");
+  expect(out).not.toContain(">EFK<");
+});
+
+test("factories nav: All factories link then New factory button above the caption (AC-1, AC-2)", () => {
+  const out = html(<AppShell {...base} onNewFactory={() => undefined}><p /></AppShell>);
+  const nav = out.match(/aria-label="Factories"[\s\S]*?<\/nav>/)![0];
+  expect(out.match(/href="#factories"/g)?.length).toBe(1);
+  const all = nav.indexOf('href="#factories"'), add = nav.indexOf("New factory"), cap = nav.indexOf(">Factories<"), row = nav.indexOf("Alpha");
+  expect(all).toBeGreaterThan(-1);
+  expect(all < add && add < cap && cap < row).toBe(true);
+  expect(nav).toMatch(/<button type="button"[^>]*>[\s\S]*?New factory/);
+  expect(nav.match(/<a[^>]*href="#factories"[^>]*>/)![0]).not.toContain("aria-current");
+});
+
+test("All factories is current when no factory is selected; no Views nav, no per-factory rows (AC-1, AC-4)", () => {
+  const out = html(<AppShell factories={base.factories} current={null}><p /></AppShell>);
+  expect(out.match(/<a[^>]*href="#factories"[^>]*>/)![0]).toContain('aria-current="page"');
+  expect(out).not.toContain('aria-label="Views"');
+  expect(out).not.toContain("Daemon");
+  expect(out).not.toContain("Killswitch");
+  expect(out).toContain("Notifications: On. Click to change.");
+  expect(out).toContain("Theme");
+});
+
+test("no New factory button without a handler; empty registry shows a caption only", () => {
+  expect(html(<AppShell {...base}><p /></AppShell>)).not.toContain("New factory");
+  const out = html(<AppShell factories={[]} current={null} onNewFactory={() => undefined}><p /></AppShell>);
+  expect(out).toContain(">No factories yet<");
+  expect(out.match(/New factory/g)?.length).toBe(1);
+});
+
+test("About this app: a button in the card only with onAbout, also without controls (AC-3)", () => {
+  expect(html(<AppShell {...base}><p /></AppShell>)).not.toContain("About this app");
+  for (const props of [base, { factories: [], current: null }]) {
+    const out = html(<AppShell {...props} onAbout={() => undefined}><p /></AppShell>);
+    expect(out.match(/About this app/g)?.length).toBe(1);
+    expect(out).toMatch(/<button type="button"[^>]*>[\s\S]*?About this app/);
+  }
+});
