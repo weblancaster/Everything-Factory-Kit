@@ -158,3 +158,26 @@ test("a plan being revised renders in Planning with a Revising badge", () => {
   expect(t).toContain("Plan X");
   expect(t).toContain("Revising");
 });
+
+test("pipeline screen has no breadcrumb: no 'All factories' link or factory switcher above the title", async () => {
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { OverviewScreen } = await import("./OverviewScreen");
+  const store = new Map<string, string>();
+  const localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+  const g = globalThis as Record<string, unknown>;
+  const had = "window" in g;
+  g.window = { localStorage, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {}, location: { hash: "#board" } };
+  let out: string;
+  try {
+    out = html(
+      <QueryClientProvider client={new QueryClient()}>
+        <OverviewScreen hash="#board" previewState="full" />
+      </QueryClientProvider>,
+    );
+  } finally {
+    if (!had) delete g.window;
+  }
+  expect(text(out)).toContain("Board");
+  expect(out).not.toContain('aria-label="Breadcrumb"');
+  expect(out).not.toContain(">All factories<");
+});

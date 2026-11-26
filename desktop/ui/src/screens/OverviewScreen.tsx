@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
-import { FactorySwitcher } from "@/components/ds/FactorySwitcher";
-import { REASON_COPY } from "@/components/ds/FactoryRow";
 import { FailureStreak, useOverview, type OverviewError, type OverviewItem, type StageId } from "@/overview";
 import { createRunner, daemonInstallArgv } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory } from "@/components/shell/AppShell";
 import { isTypingTarget, needsYouCount, newRequestKey, type RowAction } from "@/inbox";
 import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
-import { activityHash, boardHashFor, factoriesHash, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, type Resolved } from "@/routes";
-import { AboutDialog } from "./About";
+import { activityHash, boardHashFor, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, writeLastFactory, type Resolved } from "@/routes";
 import { ActivityView } from "./Activity";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 import { HealthView } from "./Health";
@@ -71,38 +67,6 @@ export function previewProps(state: string) {
 export function previewData(state: string): Overview | undefined {
   const p = previewProps(state);
   return "data" in p ? p.data : undefined;
-}
-
-/** Breadcrumb "All factories › <factory switcher>", shown above the Overview and Board titles. */
-export function FactoryNav({ route, rows }: { route: FactoryRoute; rows: FactoryRow[] }) {
-  const [about, setAbout] = useState(false);
-  const cur = rows.find((r) => r.id === route.id);
-  const options = rows.map((r) => ({
-    id: r.id,
-    name: factoryName(r),
-    disabledReason: r.missing ? REASON_COPY.missing : !r.valid ? REASON_COPY.invalid : undefined,
-  }));
-  return (
-    <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="m-0 flex min-w-0 list-none items-center gap-1 p-0 text-label">
-        <li className="shrink-0">
-          <a href={factoriesHash} className="rounded-sm text-ink-2 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus">All factories</a>
-        </li>
-        <li aria-hidden="true" className="flex shrink-0 items-center text-ink-2"><ChevronRight className="stroke-icon size-4" /></li>
-        <li className="min-w-0">
-          <FactorySwitcher
-            className="max-w-xs"
-            current={{ id: route.id, name: cur ? factoryName(cur) : route.id }}
-            options={options}
-            onSelect={(id) => { writeLastFactory(id); go(switchHash(route, id)); }}
-            onAll={() => go(factoriesHash)}
-            onAbout={inTauri() ? () => setAbout(true) : undefined}
-          />
-          {about && <AboutDialog onClose={() => setAbout(false)} />}
-        </li>
-      </ol>
-    </nav>
-  );
 }
 
 type InboxRowAction = (item: OverviewItem, act: RowAction["act"]) => void;
@@ -197,8 +161,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   if (route.kind === "routines") return shell("routines", <LiveRoutines ctx={inner} />);
   if (route.kind === "settings") return shell("settings", <LiveConfig ctx={inner} />);
   if (route.kind === "board") {
-    const nav = <FactoryNav route={route} rows={rows} />;
-    return shell("pipeline", <BoardView nav={nav} actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} />);
+    return shell("pipeline", <BoardView actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} />);
   }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
@@ -296,8 +259,7 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
   if (kind === "settings") return <AppShell factories={factories} current={id} views={views} view="settings" controls={controls}><ConfigView factoryId={id} {...previewConfig(state)} /></AppShell>;
   if (kind === "routines") return <AppShell factories={factories} current={id} views={views} view="routines" controls={controls}><RoutinesView rows={[]} zone="UTC" /></AppShell>;
   if (kind === "board") {
-    const nav = <FactoryNav route={{ kind: "board", id, stages }} rows={rows} />;
-    return <AppShell factories={factories} current={id} views={views} view="pipeline" controls={controls}><BoardView nav={nav} stages={stages} onStages={(next) => go(`#board${next.length ? `?stage=${next.join(",")}` : ""}${state ? `${next.length ? "&" : "?"}state=${state}` : ""}`)} onBack={() => go("#inbox")} data={previewData(state)} /></AppShell>;
+    return <AppShell factories={factories} current={id} views={views} view="pipeline" controls={controls}><BoardView stages={stages} onStages={(next) => go(`#board${next.length ? `?stage=${next.join(",")}` : ""}${state ? `${next.length ? "&" : "?"}state=${state}` : ""}`)} onBack={() => go("#inbox")} data={previewData(state)} /></AppShell>;
   }
   const body = FactoryBody({
     kind, factoryId: id, factoryName: factoryName(rows[0]), data, onNewRequest: () => setSheet(true), hasDraft: nr?.draft ?? false, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,

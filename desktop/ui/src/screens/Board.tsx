@@ -32,8 +32,6 @@ export type BoardViewProps = {
   loading?: boolean;
   /** "Back to overview" button; omitted inside the sidebar shell. */
   onBack?: () => void;
-  /** Header navigation: "All factories" link + factory switcher. */
-  nav?: ReactNode;
   /** Overview / Board / Routines tab strip, under the title. */
   tabs?: ReactNode;
   /** Task actions and the read-only drawer; absent in the browser preview. */
@@ -106,7 +104,7 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
  * Board filtered to a set of stages. Items come straight from the overview payload's
  * stage buckets (Go `internal/overview` classifies; nothing is re-derived here).
  */
-export function BoardView({ stages, onStages, data, error, loading, onBack, nav, tabs, actions, awaitingPostAsk, onRetry }: BoardViewProps) {
+export function BoardView({ stages, onStages, data, error, loading, onBack, tabs, actions, awaitingPostAsk, onRetry }: BoardViewProps) {
   const selected = STAGE_IDS.filter((id) => stages.includes(id));
   const shown = selected.length ? selected : STAGE_IDS;
   const back = onBack && (
@@ -155,7 +153,6 @@ export function BoardView({ stages, onStages, data, error, loading, onBack, nav,
     );
   return (
     <div className="flex min-w-0 flex-col gap-6 text-ink">
-      {nav}
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Board</h1>
