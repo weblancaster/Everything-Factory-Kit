@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { AppShell } from "./AppShell";
+import type { OverviewResources } from "@/overview";
 
 const base = {
   factories: [{ id: "a", name: "Alpha", needsYou: 3, href: "#f/a/inbox" }, { id: "b", name: "Beta", needsYou: 0, href: "#f/b/inbox" }],
@@ -97,12 +98,13 @@ test("no New factory button without a handler; empty registry shows a caption on
   expect(out.match(/New factory/g)?.length).toBe(1);
 });
 
-test("About this app: a button in the card only with onAbout, also without controls (AC-3)", () => {
-  expect(html(<AppShell {...base}><p /></AppShell>)).not.toContain("About this app");
+test("About: a button in the card only with onAbout, also without controls; its text is exactly About (AC-3, AC-13)", () => {
+  expect(html(<AppShell {...base}><p /></AppShell>)).not.toContain(">About<");
   for (const props of [base, { factories: [], current: null }]) {
     const out = html(<AppShell {...props} onAbout={() => undefined}><p /></AppShell>);
-    expect(out.match(/About this app/g)?.length).toBe(1);
-    expect(out).toMatch(/<button type="button"[^>]*>[\s\S]*?About this app/);
+    expect(out.match(/>About</g)?.length).toBe(1);
+    expect(out).not.toContain("About this app");
+    expect(out).toMatch(/<button type="button" data-status-row="about"[^>]*>[\s\S]*?<span class="min-w-0 truncate">About<\/span><\/button>/);
   }
 });
 
@@ -133,4 +135,68 @@ test("nav scroll area keeps 4px inside its clip on every side, so the first/last
   const cls = out.match(/data-sidebar-scroll[^>]*class="([^"]*)"/)![1].split(" ");
   // 2px focus width + 2px offset: horizontal room comes from px-4, vertical from py-1 (offset by -my-1 so layout is unchanged).
   for (const c of ["-mx-4", "px-4", "-my-1", "py-1"]) expect(cls).toContain(c);
+});
+
+// ---- Resources group (plan: sidebar factory resources) ----
+const RES: OverviewResources = { sampled_at: "2026-11-26T19:50:00Z", cpu_pct: 3.4, mem_bytes: 431996928, processes: 7, workspaces_bytes: 1861306100, workspaces_sampled_at: "2026-11-26T19:49:30Z" };
+const NULLS: OverviewResources = { sampled_at: null, cpu_pct: null, mem_bytes: null, processes: null, workspaces_bytes: null, workspaces_sampled_at: null };
+const withRes = (daemon: "running" | "stopped" | "not_installed" | "unknown", resources: OverviewResources | null | undefined) =>
+  card(html(<AppShell {...base} controls={{ daemon, killswitch: false, resources }} onAbout={() => undefined}><p /></AppShell>));
+const resRows = (out: string) => [...out.matchAll(/data-resource-row="([^"]+)"[^>]*>[\s\S]*?<dt[^>]*>([^<]+)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)].map((m) => [m[1], m[2], m[3].replace(/<[^>]+>/g, "|")]);
+const dividers = (out: string) => out.match(/data-status-divider/g)?.length ?? 0;
+
+test("AC-9 fresh sample: CPU, Memory, Workspaces in a <dl>, process count as the CPU row tooltip", () => {
+  const out = withRes("running", RES);
+  expect(out).toContain(">Resources<");
+  expect(resRows(out)).toEqual([["cpu", "CPU", "3%"], ["memory", "Memory", "412 MB"], ["workspaces", "Workspaces", "1.7 GB"]]);
+  expect(out).toMatch(/data-resource-row="cpu"[^>]*title="7 processes"|title="7 processes"[^>]*data-resource-row="cpu"/);
+  expect(dividers(out)).toBe(2);
+  expect(out).not.toMatch(/data-status-row="(cpu|memory|workspaces)"/);
+});
+test("AC-9 first sample only (fresh sampled_at, cpu_pct null): CPU and Memory show … named Measuring", () => {
+  const out = withRes("running", { ...NULLS, sampled_at: new Date().toISOString() });
+  expect(resRows(out)).toEqual([["cpu", "CPU", "|…||Measuring|"], ["memory", "Memory", "|…||Measuring|"]]);
+  expect(out).toContain('<span aria-hidden="true">…</span><span class="sr-only">Measuring</span>');
+});
+test("Q-4 running but no sample file (sampled_at null): — named No recent sample, not Measuring forever", () => {
+  const out = withRes("running", NULLS);
+  expect(resRows(out)).toEqual([["cpu", "CPU", "|—||No recent sample|"], ["memory", "Memory", "|—||No recent sample|"]]);
+  expect(out).not.toContain("Measuring");
+});
+test("AC-9 hung daemon: a sample older than 15 s shows — named No recent sample", () => {
+  const out = withRes("running", { ...RES, sampled_at: "2020-01-01T00:00:00Z", cpu_pct: null, mem_bytes: null, processes: null });
+  expect(resRows(out)).toEqual([["cpu", "CPU", "|—||No recent sample|"], ["memory", "Memory", "|—||No recent sample|"], ["workspaces", "Workspaces", "1.7 GB"]]);
+});
+test("AC-9 daemon stopped or not installed: only Workspaces", () => {
+  for (const d of ["stopped", "not_installed"] as const) expect(resRows(withRes(d, RES))).toEqual([["workspaces", "Workspaces", "1.7 GB"]]);
+});
+test("AC-9 every visible value null: no group, no second divider", () => {
+  const out = withRes("stopped", NULLS);
+  expect(out).not.toContain("Resources");
+  expect(dividers(out)).toBe(1);
+});
+test("AC-7: no resources in the payload (older efk, Windows): no group, no second divider", () => {
+  for (const r of [undefined, null]) {
+    const out = withRes("running", r);
+    expect(out).not.toContain("Resources");
+    expect(out).not.toContain("<dl");
+    expect(dividers(out)).toBe(1);
+  }
+});
+test("AC-9 no factory selected: no group", () => {
+  const out = card(html(<AppShell factories={base.factories} current={null} onAbout={() => undefined}><p /></AppShell>));
+  expect(out).not.toContain("Resources");
+});
+test("AC-14: the Resources group comes last, after the About button and a second divider", () => {
+  const out = withRes("running", RES);
+  const about = out.indexOf('data-status-row="about"'), second = out.lastIndexOf("data-status-divider"), dl = out.indexOf("<dl");
+  expect(about).toBeGreaterThan(-1);
+  expect(about < second && second < dl).toBe(true);
+  expect(out.slice(dl)).not.toContain("data-status-row");
+});
+test("resource rows: caption size, label truncates, value right-aligned and never shrinks", () => {
+  const out = withRes("running", RES);
+  for (const m of out.matchAll(/data-resource-row="[^"]+" [^>]*class="([^"]*)"|class="([^"]*)"[^>]*data-resource-row/g)) expect(m[1] ?? m[2]).toMatch(/\btext-caption\b/);
+  expect(out.match(/<dt class="[^"]*\bmin-w-0 truncate\b/g)?.length).toBe(3);
+  expect(out.match(/<dd class="[^"]*\bml-auto shrink-0\b[^"]*\btabular-nums\b/g)?.length).toBe(3);
 });

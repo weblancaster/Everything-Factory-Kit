@@ -22,6 +22,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/schedule"
 )
 
 // GitignoreLines are what `efk init` appends: runtime state stays out of git.
@@ -94,9 +95,22 @@ func Init(reg *effect.Registry) VerbFunc {
 		if err := kitGate(d, intent); err != nil {
 			return err
 		}
-		paths, err := writeFactory(d, cfg, body, compile.WorkflowPlans(in))
+		files := compile.WorkflowPlans(in)
+		routines, skipped := compile.WorkflowRoutines(in, schedule.LocalZone())
+		for n, b := range routines {
+			files[n] = b
+		}
+		paths, err := writeFactory(d, cfg, body, files)
 		if err != nil {
 			return err
+		}
+		var planPaths, routinePaths []string
+		for _, p := range paths {
+			if strings.HasSuffix(p, ".routine.yaml") {
+				routinePaths = append(routinePaths, p)
+			} else {
+				planPaths = append(planPaths, p)
+			}
 		}
 		picked := compile.DetectHarnesses(in.Harnesses, env.LookPath)
 		res := map[string]any{"config": cfg, "mode": m, "harnesses": picked, "detected_harness": caller,
@@ -121,10 +135,17 @@ func Init(reg *effect.Registry) VerbFunc {
 				res["repo"] = in.Pack["sdlc"]["repo"]
 			}
 		}
-		if len(paths) > 0 {
-			res["workflow_plans"] = paths
-			res["next"] = "review " + cfg + " with the human; setup ends here. When the human asks: efk apply; efk plan add " + paths[0] +
+		if len(planPaths) > 0 {
+			res["workflow_plans"] = planPaths
+			res["next"] = "review " + cfg + " with the human; setup ends here. When the human asks: efk apply; efk plan add " + planPaths[0] +
 				"; later parts only after the human finished their step (see each file's context); efk daemon --once"
+		}
+		if len(routinePaths) > 0 {
+			res["workflow_routines"] = routinePaths
+			res["next"] = res["next"].(string) + "; to run it on its schedule: efk routine add " + routinePaths[0] + ", then the human approves it in efk pending"
+		}
+		if len(skipped) > 0 {
+			res["routines_skipped"] = skipped
 		}
 		if caller != "" && !slices.Contains(picked, caller) {
 			using := "no supported harness on PATH, see " + cfg
@@ -171,13 +192,13 @@ func initMode(flagged string, errw io.Writer) (string, error) {
 	}
 }
 
-// writeFactory writes the workflow plan templates, then efk.yaml last. It refuses (FACTORY_EXISTS)
-// before touching anything when a template destination exists; on any later error it removes
-// every file this run created. It returns the template paths, sorted.
-func writeFactory(d, cfg string, body []byte, plans map[string][]byte) ([]string, error) {
+// writeFactory writes files (the workflow plan templates and routine drafts) into <d>/workflows,
+// then efk.yaml last. It refuses (FACTORY_EXISTS) before touching anything when a destination
+// exists; on any later error it removes every file this run created. It returns their paths, sorted.
+func writeFactory(d, cfg string, body []byte, files map[string][]byte) ([]string, error) {
 	wd := filepath.Join(d, "workflows")
-	names := make([]string, 0, len(plans))
-	for n := range plans {
+	names := make([]string, 0, len(files))
+	for n := range files {
 		names = append(names, n)
 	}
 	sort.Strings(names)
@@ -207,7 +228,7 @@ func writeFactory(d, cfg string, body []byte, plans map[string][]byte) ([]string
 		for _, n := range names {
 			tmp := filepath.Join(wd, "."+n+".tmp")
 			made = append(made, tmp)
-			if err := os.WriteFile(tmp, plans[n], 0o644); err != nil {
+			if err := os.WriteFile(tmp, files[n], 0o644); err != nil {
 				return fail(err)
 			}
 		}

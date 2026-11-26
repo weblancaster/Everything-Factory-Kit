@@ -1,6 +1,6 @@
 // Overview fixtures for tests and the browser preview (`#overview?state=<name>`).
 import type { PlanShow, TaskShow } from "@/actions";
-import { OFF_PATH_IDS, STAGE_IDS, type Overview, type OverviewActivity, type OverviewItem, type OverviewRecent } from "@/overview";
+import { OFF_PATH_IDS, STAGE_IDS, type Overview, type OverviewActivity, type OverviewItem, type OverviewRecent, type OverviewResources } from "@/overview";
 
 const DAYS = ["2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17"];
 const item = (id: string, title: string, status: string, kind = "task", since: string | null = "2026-11-17T20:00:00Z"): OverviewItem => {
@@ -39,6 +39,12 @@ const ACTIVITY: OverviewActivity[] = [
   act("2026-11-17T22:30:00Z", "task", "submitted", "self.t105", "feat(desktop): activity feed chips"),
   act("2026-11-17T22:00:00Z", "factory", "killswitch_released", "killswitch", "Killswitch released"),
 ];
+
+/** A fresh daemon resource sample (plan: sidebar factory resources). */
+export const RESOURCES: OverviewResources = {
+  sampled_at: "2026-11-17T23:51:20Z", cpu_pct: 3.4, mem_bytes: 431996928, processes: 7, workspaces_bytes: 1861306100, workspaces_sampled_at: "2026-11-17T23:50:30Z",
+};
+const NO_SAMPLE: OverviewResources = { sampled_at: null, cpu_pct: null, mem_bytes: null, processes: null, workspaces_bytes: null, workspaces_sampled_at: null };
 
 export const FULL: Overview = {
   v: 1,
@@ -79,7 +85,7 @@ export const FULL: Overview = {
   },
   recent: RECENT,
   activity: ACTIVITY,
-  daemon: { installed: true, label: "dev.efk.daemon", running: true },
+  daemon: { installed: true, label: "dev.efk.daemon", running: true, resources: RESOURCES },
   autonomy: { plans: ["self"] },
   plans: { self: { title: "EFK self-improvement", status: "approved" } },
 };
@@ -160,3 +166,17 @@ export const CLEAR: Overview = {
   ...FULL,
   off_path: FULL.off_path.map((b) => (b.id === "needs_you" ? { ...b, count: 0, task_count: 0, items: [] } : b)),
 };
+
+/** Preview states of the sidebar Resources group (`#<view>?state=<name>`); `full` is the fresh sample. */
+export const RESOURCE_STATES = ["resmeasuring", "resstale", "resstopped", "resnone"] as const;
+export function resourcesFixture(state: (typeof RESOURCE_STATES)[number]): Overview {
+  const stale: OverviewResources = { ...RESOURCES, sampled_at: "2026-11-17T23:40:00Z", cpu_pct: null, mem_bytes: null, processes: null };
+  const daemon = {
+    // The daemon's first sample: written just now with the workspace walk, no CPU window yet.
+    resmeasuring: { running: true, resources: { ...RESOURCES, sampled_at: new Date().toISOString(), workspaces_sampled_at: new Date().toISOString(), cpu_pct: null, mem_bytes: null, processes: null } },
+    resstale: { running: true, resources: stale },
+    resstopped: { running: false, resources: stale },
+    resnone: { running: false, resources: NO_SAMPLE },
+  }[state];
+  return { ...FULL, daemon: { ...FULL.daemon, ...daemon } };
+}

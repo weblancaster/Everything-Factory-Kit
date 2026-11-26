@@ -17,7 +17,13 @@ import (
 // harnesses only, so nothing can reach git but the gitExec seam. It returns the folder.
 func folderInitSetup(t *testing.T) string {
 	t.Helper()
-	intent, err := os.ReadFile("../compile/testdata/workflow.intent.yaml")
+	return folderInitSetupFrom(t, "workflow")
+}
+
+// folderInitSetupFrom is folderInitSetup with the compile package's <name>.intent.yaml.
+func folderInitSetupFrom(t *testing.T, name string) string {
+	t.Helper()
+	intent, err := os.ReadFile("../compile/testdata/" + name + ".intent.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

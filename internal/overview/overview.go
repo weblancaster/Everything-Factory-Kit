@@ -41,6 +41,8 @@ type Daemon struct {
 	Label     string `json:"label"`
 	// Running is whether a daemon holds locks/daemon.lock; null when it cannot be determined.
 	Running *bool `json:"running"`
+	// Resources is the daemon's last resource sample; omitted where no sampler exists (Windows).
+	Resources *Resources `json:"resources,omitempty"`
 }
 
 // Input is everything Build needs. Title and PR are lazy so only displayed items pay for a blob read.

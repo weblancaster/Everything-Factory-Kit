@@ -18,6 +18,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/overview"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/procstat"
 )
 
 // Overview implements `efk overview --json`: a read-only pipeline summary for the desktop app.
@@ -94,6 +95,14 @@ func Overview(reg *effect.Registry) VerbFunc {
 		}
 		if held, perr := lock.Probe(filepath.Join(filepath.Clean(e.dir), "locks", "daemon.lock")); perr == nil {
 			dm.Running = &held
+		}
+		if procstat.Supported { // one small file read: overview never walks the disk or sleeps
+			var rf *procstat.File
+			if f, ok := procstat.Read(procstat.Path(e.dir)); ok {
+				rf = &f
+			}
+			folder := applied.Folder() || (applied == nil && file.Folder())
+			dm.Resources = overview.ResourcesFrom(rf, now, folder)
 		}
 		ov := overview.Build(overview.Input{
 			Board: b, Events: events, Now: now, Pending: pend, Daemon: dm,

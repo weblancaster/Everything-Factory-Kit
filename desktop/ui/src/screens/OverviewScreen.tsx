@@ -32,7 +32,7 @@ import { previewConfig } from "./config.fixtures";
 import { NewRequestComposer, NewRequestView, type NewRequestPhase } from "./NewRequest";
 import { draftStore, hasDraft } from "@/draft";
 import type { Overview } from "@/overview";
-import { CLEAR, EMPTY, FULL, LEGACY, PARTIAL, PREVIEW_PENDING_TASK, PREVIEW_PLAN_SHOW, PREVIEW_TASK_SHOW } from "./overview.fixtures";
+import { CLEAR, EMPTY, FULL, LEGACY, PARTIAL, PREVIEW_PENDING_TASK, PREVIEW_PLAN_SHOW, PREVIEW_TASK_SHOW, resourcesFixture } from "./overview.fixtures";
 import { previewInvoke, previewRows } from "./factories.fixtures";
 
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -61,6 +61,7 @@ export function previewProps(state: string) {
     case "nrempty": return { data: EMPTY };
     case "revise": case "reviseinbox": case "revising": return { data: reviseFixture(state) };
     case "stuck": case "stuckpanel": return { data: stuckFixture() };
+    case "resmeasuring": case "resstale": case "resstopped": case "resnone": return { data: resourcesFixture(state) };
     default: return { data: FULL };
   }
 }

@@ -1,0 +1,18 @@
+id: wf-trail
+schedule: 0 17 * * 5
+timezone: America/Los_Angeles
+tier: HUMAN
+tasks:
+    - id: s1
+      role: wf-trail-s1
+      description: 'list open positions. Produces: positions.csv.'
+      workflow: trail
+    - id: s2
+      role: wf-trail-s2
+      description: 'propose trailing stops. Starts from: positions.csv. Produces: stops.md.'
+      depends_on:
+        - s1
+      workflow: trail
+title: Friday trail — part 1
+context: |
+    Workflow "Friday trail", triggered Fridays after the close. Done when: stops moved.

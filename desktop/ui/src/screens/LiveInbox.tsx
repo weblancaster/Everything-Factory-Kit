@@ -20,9 +20,12 @@ export function toShellControls(c: FactoryControls | undefined): ShellControls {
   return { daemon: c.daemon.installed ? (c.daemon.running ? "running" : "stopped") : "not_installed", killswitch: c.killswitch };
 }
 
-/** Sidebar/banner controls: payload daemon + autonomy win over `loadControls` when present (older efk falls back). */
+/**
+ * Sidebar/banner controls: payload daemon + autonomy win over `loadControls` when present (older efk falls back).
+ * Resources come only from the payload (absent from older efk and on Windows: the group hides).
+ */
 export function mergeControls(ov: Overview | undefined, controls: ShellControls): ShellControls {
-  return { ...controls, daemon: daemonState(ov, controls.daemon), autonomy: autonomyLabel(ov) };
+  return { ...controls, daemon: daemonState(ov, controls.daemon), autonomy: autonomyLabel(ov), resources: ov?.daemon?.resources };
 }
 
 /** Browser preview controls per state (R6). */

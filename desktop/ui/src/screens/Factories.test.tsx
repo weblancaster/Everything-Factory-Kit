@@ -125,3 +125,17 @@ test("#factories renders inside the AppShell: sidebar, no Views nav, one <main> 
   expect(out.match(/<a[^>]*href="#factories"[^>]*>/)![0]).toContain('aria-current="page"');
   expect(out.match(/New factory/g)?.length).toBe(2);
 });
+
+test("New factory button looks like the Inbox New request button: same classes, Plus icon (AC-6)", async () => {
+  const { InboxView } = await import("./Inbox");
+  const { EMPTY } = await import("./overview.fixtures");
+  const btn = (out: string, label: string) => [...out.matchAll(/<button[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => b.includes(label))!;
+  const nf = btn(html(<FactoriesView rows={[]} onNewFactory={() => undefined} />), "New factory");
+  const nr = btn(html(<InboxView factoryId="f" factoryName="F" data={EMPTY} controls={{ daemon: "running", killswitch: false }} selected={null} onSelect={() => undefined} lastVisit={null} now={new Date(0)} onNewRequest={() => undefined} />), "New request");
+  const cls = (b: string) => b.match(/^<button[^>]*class="([^"]*)"/)![1];
+  expect(cls(nf)).toBe(cls(nr));
+  expect(nf).toContain("lucide-plus");
+  expect(nr).toContain("lucide-plus");
+  const header = html(<FactoriesView rows={[]} onNewFactory={() => undefined} />).match(/<header[^>]*>/)![0];
+  expect(header).toContain('class="flex items-start justify-between gap-3"');
+});

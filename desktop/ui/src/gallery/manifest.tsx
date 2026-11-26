@@ -4,6 +4,7 @@ import { Badge, type BadgeTone } from "@/components/ds/Badge";
 import { FactoryRow, type FactoryRowProps } from "@/components/ds/FactoryRow";
 import { FactorySwitcher } from "@/components/ds/FactorySwitcher";
 import { BrandMark } from "@/components/ds/BrandMark";
+import { CopyButton } from "@/components/ds/CopyButton";
 import { Button, type ButtonSize, type ButtonVariant } from "@/components/ds/Button";
 import { EmptyState } from "@/components/ds/EmptyState";
 import { IconButton } from "@/components/ds/IconButton";
@@ -112,6 +113,9 @@ export const GALLERY: GalleryEntry[] = [
   entry("FactoryRow", "invalid", "-", "disabled", () => frow({ id: "i", kind: "invalid", name: "old-repo", inFlight: null, needsYou: null, released: null, daemon: null })),
   entry("FactoryRow", "missing", "-", "disabled", () => frow({ id: "m", kind: "missing", name: "gone", inFlight: null, needsYou: null, released: null, daemon: null })),
   entry("FactoryRow", "-", "-", "overflow", () => frow({ id: "o", name: LONG, root: LONG, inFlight: 1234567, needsYou: 1234567, released: 1234567 })),
+  entry("CopyButton", "idle", "-", "default", () => <CopyButton text="efk init" what="command" />),
+  entry("CopyButton", "copied", "-", "default", () => <CopyButton text="efk init" initialState="copied" />),
+  entry("CopyButton", "failed", "-", "error", () => <CopyButton text="efk init" initialState="failed" />),
   entry("BrandMark", "-", "-", "default", () => <div className="w-48"><BrandMark /></div>),
   entry("FactorySwitcher", "closed", "-", "default", () => <FactorySwitcher current={SWITCH_OPTS[0]} options={SWITCH_OPTS} onSelect={() => undefined} onAll={() => undefined} />),
   entry("FactorySwitcher", "open", "-", "default", () => <div className="h-64"><FactorySwitcher current={SWITCH_OPTS[0]} options={SWITCH_OPTS} onSelect={() => undefined} onAll={() => undefined} defaultOpen /></div>),
