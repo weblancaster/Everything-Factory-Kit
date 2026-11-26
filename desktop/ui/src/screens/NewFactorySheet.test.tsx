@@ -25,7 +25,7 @@ test("agent tab: just the prompt and one Copy button (AC-1)", () => {
 });
 
 test("the prompt is self-contained and keeps approvals human (AC-2)", () => {
-  for (const s of ["efk skills install", "efk skills install --harness <your id>", "claude-code, codex, hermes, pi or antigravity", "efk skills list", "dir of your harness", "efk/SKILL.md", "one at a time", "never answer for me", "efk init", "efk daemon install", "Do not approve the config or run efk apply for me"]) {
+  for (const s of ["efk skills install", "efk skills install --harness <your id>", "claude-code, codex, hermes or pi", "efk skills list", "dir of your harness", "efk/SKILL.md", "one at a time", "never answer for me", "efk init", "efk daemon install", "Do not approve the config or run efk apply for me"]) {
     expect(AGENT_REQUEST).toContain(s);
   }
 });
@@ -40,4 +40,11 @@ test("terminal tab: four CLI steps in order, each with a Copy button (AC-7)", ()
   expect(out.match(/>Copy</g)?.length).toBe(4);
   expect(out.match(/<span class="sr-only"> command<\/span>/g)?.length).toBe(4);
   expect(text(out)).not.toContain(AGENT_REQUEST);
+});
+
+test("names only agents EFK can install the skill into: no Antigravity (no skills dir)", () => {
+  const out = html(<NewFactorySheet onClose={() => undefined} />);
+  expect(AGENT_REQUEST.toLowerCase()).not.toContain("antigravity");
+  expect(text(out).toLowerCase()).not.toContain("antigravity");
+  expect(text(out)).toContain("Claude Code, Codex, Hermes or Pi");
 });
