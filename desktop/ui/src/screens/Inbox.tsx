@@ -11,13 +11,12 @@ import type { Status } from "@/components/ds/status";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { cn } from "@/lib/utils";
 import { planIdOf, releaseTaskIdOf, type ActionError } from "@/actions";
-import { KIND_META, decisionKind, decisionLabel, decisions, firstRun, needsYouCount, planChipFor, planLabel, releaseView, rowActionsFor, stageHint, type DecisionKind, type RowAction } from "@/inbox";
+import { KIND_META, decisionKind, decisionLabel, decisions, firstRun, isRevising, needsYouCount, planChipFor, planLabel, rowActionsFor, stageHint, type DecisionKind, type RowAction } from "@/inbox";
 import { STAGE_IDS, type Overview, type OverviewError, type OverviewItem } from "@/overview";
 import { boardHashFor } from "@/routes";
 import { ago } from "@/time";
 import { ActivityList } from "./ActivityList";
 import { ErrorLine } from "./NeedsYouActions";
-import { DecisionPane, type DecisionActions, type DecisionDetails } from "./DecisionPane";
 import { PlanChip } from "./PlanChip";
 import { STAGE_META, fmtCount } from "./Overview";
 
@@ -31,13 +30,11 @@ export type InboxViewProps = {
   /** Highlighted row (j/k); never opens anything by itself. */
   selected: string | null;
   onSelect: (id: string) => void;
-  /** Row open (click / Enter / Review…): opens the slide-over. */
+  /** Details (button or Enter): opens the decision's page. */
   onOpen?: (id: string) => void;
-  /** Open row: keeps aria-current while its panel is up. */
-  open?: string | null;
   /** Plan chip click. */
   onOpenPlan?: (planId: string) => void;
-  /** Inline no-input row actions (Unblock, Cancel, Turn off…). */
+  /** Inline no-input row actions (Unblock, Cancel, Turn off). */
   onRowAction?: (item: OverviewItem, act: RowAction["act"]) => void;
   /** Busy row id while an inline action runs. */
   busyRow?: string | null;
@@ -86,7 +83,7 @@ function Banners({ controls, onTurnOffKillswitch, onDaemon }: Pick<InboxViewProp
     <>
       {controls.killswitch === true && (
         <Banner tone="bad" icon={Power} title="Killswitch is on" body="Irreversible and financial effects are denied. Building and verifying continue."
-          action={<Button size="sm" variant="destructive" onClick={onTurnOffKillswitch}>Turn off…</Button>} />
+          action={<Button size="sm" variant="destructive" onClick={onTurnOffKillswitch}>Turn off</Button>} />
       )}
       {down && (
         <Banner tone="warn" icon={Server} title={controls.daemon === "stopped" ? "Daemon is not running" : "Daemon is not installed"}
@@ -122,16 +119,16 @@ function RowButtons({ item, kind, busy, onOpen, onRowAction }: { item: OverviewI
   return (
     <>
       {rowActionsFor(kind).map((a) => (
-        <Button key={a.act} size="sm" variant={a.variant ?? "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id)}
-          onClick={() => (a.act === "open" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
-          {a.label}
+        <Button key={a.act} size="sm" variant={a.variant ?? "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id) || (a.act === "revise" && isRevising(item))}
+          onClick={() => (a.act === "details" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
+          {a.label}<span className="sr-only">{` ${item.title || item.id}`}</span>
         </Button>
       ))}
     </>
   );
 }
 
-function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAction, busyRow, rowError }: Pick<InboxViewProps, "selected" | "open" | "onSelect" | "onOpen" | "onOpenPlan" | "onRowAction" | "busyRow" | "rowError"> & { data: Overview }) {
+function NeedsYou({ data, selected, onSelect, onOpen, onOpenPlan, onRowAction, busyRow, rowError }: Pick<InboxViewProps, "selected" | "onSelect" | "onOpen" | "onOpenPlan" | "onRowAction" | "busyRow" | "rowError"> & { data: Overview }) {
   const items = decisions(data);
   const total = needsYouCount(data);
   return (
@@ -144,7 +141,7 @@ function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAct
           const sub = k === "plan-blocked" ? `${planIdOf(it.id)} · ${it.status === "revising" ? "revising" : `${it.blockers ?? 0} blockers`}` : k === "plan" ? planIdOf(it.id) : k === "release" ? releaseTaskIdOf(it.id) : k === "plan-stuck" ? `${it.plan_id ?? it.id} · ${it.error_code ?? it.status}` : it.id;
           const pid = planChipFor(it);
           return (
-            <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected || it.id === open} className="px-2" title={it.title || it.id}
+            <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected} className="px-2" title={it.title || it.id}
               subtitle={when ? `${sub} · ${when}` : sub} media={<I aria-hidden="true" className="stroke-icon size-4 text-ink-2" />}
               trailing={
                 <>
@@ -153,7 +150,7 @@ function NeedsYou({ data, selected, open, onSelect, onOpen, onOpenPlan, onRowAct
                   <RowButtons item={it} kind={k} busy={busyRow === it.id} onOpen={onOpen} onRowAction={onRowAction} />
                 </>
               }
-              onClick={() => { onSelect(it.id); onOpen?.(it.id); }} />
+              onClick={() => onSelect(it.id)} />
           );
         })}
       </ul>
@@ -234,7 +231,7 @@ export function InboxView(p: InboxViewProps) {
       <Banners controls={p.controls} onTurnOffKillswitch={p.onTurnOffKillswitch} onDaemon={p.onDaemon} />
       <PipelineStrip data={data} factoryId={p.factoryId} />
       {first && <GetStartedPane controls={p.controls} onDaemon={p.onDaemon} />}
-      {hasDecisions ? <NeedsYou data={data} selected={p.selected} open={p.open} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} rowError={p.rowError} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} hasDraft={p.hasDraft} /> : null) : p.allClearDismissed ? null : <AllClear onDismiss={p.onDismissAllClear} />}
+      {hasDecisions ? <NeedsYou data={data} selected={p.selected} onSelect={p.onSelect} onOpen={p.onOpen} onOpenPlan={p.onOpenPlan} onRowAction={p.onRowAction} busyRow={p.busyRow} rowError={p.rowError} /> : first ? (p.onNewRequest ? <NothingToDecide onNewRequest={p.onNewRequest} hasDraft={p.hasDraft} /> : null) : p.allClearDismissed ? null : <AllClear onDismiss={p.onDismissAllClear} />}
       {!first && <InFlightPane data={data} onOpenPlan={p.onOpenPlan} />}
       <ActivityList data={data} lastVisit={p.lastVisit} now={now} limit={INBOX_ACTIVITY_ROWS} viewAllHref={p.activityHref} grow={!hasDecisions} onOpenPlan={p.onOpenPlan} />
     </>
@@ -291,19 +288,4 @@ export function GetStartedPane({ controls, onDaemon }: { controls: ShellControls
       </ol>
     </Panel>
   );
-}
-
-/** The open decision's slide-over, or nothing (no permanent right column). */
-export function InboxDecision({ data, decision, details, actions, now, onClose, onOpenPlan }: {
-  data: Overview;
-  now: Date;
-  decision: OverviewItem | null;
-  details: DecisionDetails;
-  actions: DecisionActions;
-  onClose: () => void;
-  onOpenPlan?: (planId: string) => void;
-}) {
-  if (!decision) return null;
-  const release = details.kind === "effect" && details.taskId.status === "ready" ? releaseView(data, details.taskId.data, now) : null;
-  return <DecisionPane item={decision} details={details} actions={actions} release={release} plans={data.plans} onOpenPlan={onOpenPlan} onClose={onClose} />;
 }

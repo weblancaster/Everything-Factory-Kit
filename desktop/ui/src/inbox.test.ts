@@ -190,16 +190,7 @@ test("autonomy label and daemon state (AC-10, AC-11, AC-12)", () => {
 });
 
 // ---- slide-over panel (plan 2026-11-20-slide-over-panel) ----
-import { detailsTarget, inboxKey, panelAfterRefetch, planChipFor, planLabel, rowActionsFor, slideBack, slidePush, type SlideEntry } from "./inbox";
-const D = (id: string): SlideEntry => ({ type: "decision", id });
-test("AC-10: panelAfterRefetch keeps an open decision that is still there, closes one that left", () => {
-  expect(panelAfterRefetch(items, [D("plan:billing")])).toEqual([D("plan:billing")]);
-  expect(panelAfterRefetch(items, [D("gone")])).toEqual([]);
-  expect(panelAfterRefetch(items, [D("gone"), { type: "plan", id: "self" }])).toEqual([]);
-  expect(panelAfterRefetch([], [])).toEqual([]);
-  const chip: SlideEntry[] = [{ type: "plan", id: "self" }];
-  expect(panelAfterRefetch([], chip)).toBe(chip);
-});
+import { inboxKey, planChipFor, planLabel, rowActionsFor } from "./inbox";
 test("AC-9: inboxKey: j/k move the highlight only, Enter opens it, dialogs/typing are no-ops", () => {
   const s = { items, selected: "self.t101", open: null, typing: false, dialogOpen: false };
   expect(inboxKey(s, "j")).toEqual({ selected: "plan:billing", open: null, preventDefault: true });
@@ -209,20 +200,6 @@ test("AC-9: inboxKey: j/k move the highlight only, Enter opens it, dialogs/typin
   expect(inboxKey({ ...s, typing: true }, "Enter")).toEqual({ selected: "self.t101", open: null, preventDefault: false });
   expect(inboxKey({ ...s, items: [], selected: null }, "Enter")).toEqual({ selected: null, open: null, preventDefault: false });
   expect(inboxKey(s, "x")).toEqual({ selected: "self.t101", open: null, preventDefault: false });
-});
-test("AC-8: detailsTarget is null until a decision is open; plan/task entries load nothing via it", () => {
-  expect(detailsTarget(items, [])).toBe(null);
-  expect(detailsTarget(items, [D("eff-9")])?.id).toBe("eff-9");
-  expect(detailsTarget(items, [D("self.t101"), { type: "plan", id: "self" }])).toBe(null);
-  expect(detailsTarget(items, [D("gone")])).toBe(null);
-});
-test("AC-18: slide stack push/back/close", () => {
-  const a: SlideEntry[] = [{ type: "task", id: "self.t101" }];
-  const b = slidePush(a, { type: "plan", id: "self" });
-  expect(b).toEqual([{ type: "task", id: "self.t101" }, { type: "plan", id: "self" }]);
-  expect(slidePush(b, { type: "plan", id: "self" })).toBe(b);
-  expect(slideBack(b)).toEqual(a);
-  expect(slideBack(a)).toEqual([]);
 });
 test("AC-15: plan chip only for rows with a plan_id; title from plans{} else the id; plan rows get none", () => {
   const ov = { ...FULL, plans: { self: { title: "EFK self-improvement", status: "approved" }, x: { title: "", status: "draft" } } };
@@ -236,19 +213,18 @@ test("AC-15: plan chip only for rows with a plan_id; title from plans{} else the
   expect(planChipFor(row("task", ""))).toBe(null);
   for (const k of ["plan", "plan-blocked", "killswitch", "config", "improve"]) expect(planChipFor(row(k, "self"))).toBe(null);
 });
-test("AC-7/AC-8: inline row actions per kind; no inline Approve/Apply", () => {
-  const k = (kind: string) => rowActionsFor(kind).map((a) => a.label);
-  expect(k("task")).toEqual(["Unblock", "Cancel"]);
-  expect(k("killswitch")).toEqual(["Turn off…"]);
-  for (const x of ["plan", "plan-blocked", "config", "effect"]) expect(k(x)).toEqual(["Review…"]);
-  expect(k("improve")).toEqual(["Details"]);
-  expect(k("release")).toEqual(["Release", "Review…"]);
-  expect(rowActionsFor("release").map((a) => a.act)).toEqual(["release", "open"]);
+test("rev 2: verb-only quick actions per kind (no object, no …), Details last on every kind", () => {
+  const k = (kind: string) => rowActionsFor(kind).map((a) => `${a.label}/${a.act}/${a.variant}`);
+  expect(k("task")).toEqual(["Unblock/unblock/secondary", "Cancel/cancel/destructive-outline", "Details/details/ghost"]);
+  expect(k("release")).toEqual(["Release/release/secondary", "Details/details/ghost"]);
+  expect(k("plan")).toEqual(["Approve/approve/secondary", "Reject/reject/destructive-outline", "Details/details/ghost"]);
+  expect(k("plan-blocked")).toEqual(["Revise/revise/secondary", "Reject/reject/destructive-outline", "Details/details/ghost"]);
+  expect(k("plan-stuck")).toEqual(["Retry/unblock/secondary", "Details/details/ghost"]);
+  expect(k("config")).toEqual(["Apply/approve/secondary", "Details/details/ghost"]);
+  expect(k("effect")).toEqual(["Approve/approve/destructive", "Details/details/ghost"]);
+  expect(k("killswitch")).toEqual(["Turn off/killswitch/destructive", "Details/details/ghost"]);
+  expect(k("improve")).toEqual(["Copy/copy/secondary", "Details/details/ghost"]);
   expect(k("mystery")).toEqual([]);
-  expect(rowActionsFor("task").map((a) => a.act)).toEqual(["unblock", "cancel"]);
-  expect(rowActionsFor("task").map((a) => a.variant)).toEqual(["secondary", "destructive-outline"]);
-  expect(rowActionsFor("killswitch").map((a) => a.variant)).toEqual(["destructive"]);
-  expect(rowActionsFor("plan").map((a) => a.variant)).toEqual(["ghost"]);
 });
 import { activityPlanChip } from "./inbox";
 import { releaseTaskIdOf } from "./actions";

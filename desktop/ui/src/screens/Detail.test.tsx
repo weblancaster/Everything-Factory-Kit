@@ -38,7 +38,7 @@ test("AC-17: task panel: Progress, then Description and Plan; Plan lists every s
   expect(text(plan)).toContain("Not queued");
   expect(text(plan)).toContain("PASS · 0 blockers · 3 notes");
   expect(text(plan)).toContain("Read JSON only.");
-  expect(plan).toContain(">Open plan<");
+  expect(plan).toContain('>Open<span class="sr-only"> plan ');
   const t = text(out);
   expect(t).toContain("Last error · PR_CONFLICT");
   expect(t).toContain("attempt 3");
@@ -53,7 +53,7 @@ test("AC-17: no plan / old efk: Plan section says so; no invented description", 
   const { plan: _p, ...old } = TASK;
   const out = task(old);
   expect(text(out)).toContain("Not part of a plan");
-  expect(out).not.toContain(">Open plan<");
+  expect(out).not.toContain(">Open<");
   expect(out).not.toContain('aria-label="Description"');
   expect(html(<TaskFull live={taskLiveOf({ status: "loading" })} onOpenPlan={() => {}} />)).toContain("Loading task");
   const noRuns = task({ ...TASK, status: "queued", last_error: "", runs: [] });
@@ -132,4 +132,14 @@ test("planFromTask carries findings so a task-opened plan renders like plan show
   expect(p.notes).toEqual(BLOCKED.notes);
   expect(p.prior_blockers?.[0].id).toBe("B9");
   expect(planOut(p)).toContain("no rollback");
+});
+
+test("plan task rows are buttons only when onOpenTask is given and the task is on the board", async () => {
+  const { TaskPlanSection } = await import("./Detail");
+  expect(task()).not.toMatch(/<button[^>]*>self\.t100<\/button>/);
+  const out = html(<TaskPlanSection t={TASK} onOpenTask={() => {}} />);
+  expect(out).toMatch(/<button type="button"[^>]*>self\.t100<\/button>/);
+  expect(out).not.toMatch(/<button[^>]*>self\.t102<\/button>/); // not queued: no task show yet (AC-15)
+  expect(out).toMatch(/<span[^>]*>self\.t102<\/span>/);
+  expect(out).toMatch(/aria-current="true"[\s\S]*?self\.t101/);
 });

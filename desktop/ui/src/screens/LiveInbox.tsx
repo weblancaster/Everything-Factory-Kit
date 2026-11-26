@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
-  approveArgv, cancelArgv, createAutonomousApproval, createReleaseFlow, createRunner, createStore, planIdOf, releaseTaskIdOf, type ReleaseState, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, unblockArgv,
+  approveArgv, cancelArgv, createAutonomousApproval, improveCommand, createReleaseFlow, createRunner, createStore, planIdOf, releaseTaskIdOf, type ReleaseState, loadBinding, loadPendingTaskId, loadControls, normalizeError, rejectArgv, unblockArgv,
   type ActionError, type Binding, type Call, type FactoryControls,
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
-import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, detailsTarget, inboxKey, isTypingTarget, keepDecision, needsYouCount, panelAfterRefetch, allClearOnPayload, readAllClearDismissed, writeAllClearDismissed, readLastVisit, slideBack, slidePush, writeLastVisit, type RowAction, type SlideEntry } from "@/inbox";
+import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, inboxKey, isTypingTarget, keepDecision, needsYouCount, allClearOnPayload, readAllClearDismissed, writeAllClearDismissed, readLastVisit, writeLastVisit, type RowAction } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
 import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash, settingsHash } from "@/routes";
 import { ApprovalDialog, AutonomousApproveDialog, ConfirmDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
@@ -135,7 +135,7 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   useEffect(() => { runner.reset(); setDialog(null); }, [item?.id, runner]);
   useEffect(() => { if (cancelState.status === "success") setDialog(null); }, [cancelState.status]);
   const rel = useReleaseAction(ctx);
-  // "Approve and run autonomously…": one flow per open plan decision (preview → confirm dialog → approve).
+  // "Run autonomously": one flow per open plan decision (preview → confirm dialog → approve).
   const autoPlan = item && decisionKind(item) === "plan" ? planIdOf(item.id) : "";
   const auto = useMemo(() => createAutonomousApproval(ctx.call, ctx.factory, autoPlan, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone, autoPlan]);
   const autoState = useStore(auto.store);
@@ -174,19 +174,16 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   ) : item && dialog === "revise" ? (
     <ReviseDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "cancel" ? (
-    <ConfirmDialog title={`Cancel ${cancelTarget(item).id}?`} tone="destructive" confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(cancelTarget(item).id, cancelTarget(item).status))} onClose={() => setDialog(null)} />
+    <ConfirmDialog title={`Cancel ${cancelTarget(item).id}?`} tone="destructive" confirmLabel="Cancel" state={cancelState} run={() => void cancelRunner.run(cancelArgv(cancelTarget(item).id, cancelTarget(item).status))} onClose={() => setDialog(null)} />
   ) : null);
   return { actions, dialogs };
 }
 
-/** Highlight (j/k), open panel stack (click / Enter / chip), and last visit (AC-14) for one factory's inbox. */
-export function useInboxState(factory: string, data: Overview | undefined) {
+/** Highlight (j/k), Enter on the highlight opens its page (`onOpen`), and last visit (AC-14) for one factory's inbox. */
+export function useInboxState(factory: string, data: Overview | undefined, active = true, onOpen?: (id: string) => void) {
   const [selected, setSelected] = useState<string | null>(null);
-  const [rawStack, setStack] = useState<SlideEntry[]>([]);
   const items = useMemo(() => (data ? decisions(data) : []), [data]);
   const sel = keepDecision(items, selected);
-  const stack = data ? panelAfterRefetch(items, rawStack) : rawStack;
-  useEffect(() => { if (stack !== rawStack) setStack(stack); }, [stack, rawStack]);
   const [lastVisit] = useState(() => readLastVisit(factory, window.localStorage));
   const latest = useRef<string | null>(null);
   latest.current = data?.generated_at ?? latest.current;
@@ -203,50 +200,43 @@ export function useInboxState(factory: string, data: Overview | undefined) {
   selRef.current = sel;
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const openRef = useRef(onOpen);
+  openRef.current = onOpen;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!activeRef.current || e.metaKey || e.ctrlKey || e.altKey) return;
       const el = document.activeElement;
-      // Enter on a focused button/link is that control's own click, not "open the highlight".
-      if (e.key === "Enter" && (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement)) return;
-      const r = inboxKey({ items: itemsRef.current, selected: selRef.current, open: null, typing: isTypingTarget(el as HTMLElement | null), dialogOpen: !!document.querySelector("dialog[open]") }, e.key);
+      const rowId = el instanceof HTMLButtonElement && el.id.startsWith("decision-") ? el.id.slice("decision-".length) : null;
+      // Enter on any other focused button/link is that control's own click, not "open the highlight".
+      if (e.key === "Enter" && !rowId && (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement)) return;
+      const r = inboxKey({ items: itemsRef.current, selected: rowId ?? selRef.current, open: null, typing: isTypingTarget(el as HTMLElement | null), dialogOpen: !!document.querySelector("dialog[open]") }, e.key);
       if (!r.preventDefault) return;
       e.preventDefault();
       setSelected(r.selected);
-      if (r.open) {
-        // Focus the row so the panel returns focus to it on close (AC-5/AC-9).
-        document.getElementById(`decision-${r.open}`)?.focus();
-        setStack([{ type: "decision", id: r.open }]);
-      } else if (r.selected) document.getElementById(`decision-${r.selected}`)?.scrollIntoView({ block: "nearest" });
+      if (r.open) openRef.current?.(r.open);
+      else if (r.selected) document.getElementById(`decision-${r.selected}`)?.scrollIntoView({ block: "nearest" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const select = useCallback((id: string) => setSelected(id), []);
-  const openItem = useCallback((id: string) => { setSelected(id); setStack([{ type: "decision", id }]); }, []);
-  const openPlan = useCallback((id: string) => setStack((s) => slidePush(s, { type: "plan", id })), []);
-  const openTask = useCallback((id: string) => setStack((s) => slidePush(s, { type: "task", id })), []);
-  const back = useCallback(() => setStack((s) => slideBack(s)), []);
-  const close = useCallback(() => setStack([]), []);
-  const root = stack[0];
-  return {
-    selected: sel, select, lastVisit, allClearDismissed, dismissAllClear, stack, openItem, openPlan, openTask, back, close,
-    open: root?.type === "decision" ? root.id : null,
-    /** The decision whose evidence loads: the open one (top of the stack), never the highlight (AC-8). */
-    item: detailsTarget(items, stack),
-  };
+  return { selected: sel, select, lastVisit, allClearDismissed, dismissAllClear };
 }
 
-/** Inline row actions (no extra input): Unblock runs at once; Cancel and Turn off… use their confirm dialogs. */
+/** Inline row actions: Unblock / Retry / Release run at once; Cancel, Reject and Turn off confirm first; Approve / Apply open the approval modal (binding shown); Revise its note dialog; Copy copies. */
 export function useRowActions(ctx: ActionsCtx) {
   const runner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const run = useStore(runner.store);
   const cancelRunner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const cancelState = useStore(cancelRunner.store);
+  const rejectRunner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
+  const rejectState = useStore(rejectRunner.store);
   const rel = useReleaseAction(ctx);
   const [busy, setBusy] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<{ kind: "cancel" | "killswitch"; item: OverviewItem } | null>(null);
-  useEffect(() => { if (cancelState.status === "success") setDialog(null); }, [cancelState.status]);
+  const [dialog, setDialog] = useState<{ kind: "cancel" | "killswitch" | "approve" | "reject" | "revise"; item: OverviewItem } | null>(null);
+  useEffect(() => { if (cancelState.status === "success" || rejectState.status === "success") setDialog(null); }, [cancelState.status, rejectState.status]);
   useEffect(() => { if (run.status !== "pending") setBusy(null); }, [run.status]);
   const onRowAction = useCallback((item: OverviewItem, act: RowAction["act"]) => {
     if (act === "unblock") {
@@ -254,13 +244,21 @@ export function useRowActions(ctx: ActionsCtx) {
       setBusy(item.id); void runner.run(unblockArgv({ id: item.id, kind: item.kind, title: item.title, task_id: item.task_id }));
     }
     else if (act === "cancel") { cancelRunner.reset(); setDialog({ kind: "cancel", item }); }
-    else if (act === "killswitch") setDialog({ kind: "killswitch", item });
+    else if (act === "reject") { rejectRunner.reset(); setDialog({ kind: "reject", item }); }
+    else if (act === "killswitch" || act === "approve" || act === "revise") setDialog({ kind: act, item });
     else if (act === "release") rel.start(releaseTaskIdOf(item.id));
-  }, [runner, cancelRunner, rel.start]);
+    else if (act === "copy") void navigator.clipboard?.writeText(improveCommand(item));
+  }, [runner, cancelRunner, rejectRunner, rel.start]);
+  const ref = dialog && { id: dialog.item.id, kind: dialog.item.kind, title: dialog.item.title };
+  const close = () => setDialog(null);
   const dialogs = dialog?.kind === "cancel" ? (
-    <ConfirmDialog title={`Cancel ${dialog.item.id}?`} tone="destructive" confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(dialog.item.id, dialog.item.status))} onClose={() => setDialog(null)} />
-  ) : dialog?.kind === "killswitch" ? (
-    <ApprovalDialog ctx={ctx} item={{ id: dialog.item.id, kind: dialog.item.kind, title: dialog.item.title }} onClose={() => setDialog(null)} />
+    <ConfirmDialog title={`Cancel ${dialog.item.id}?`} tone="destructive" confirmLabel="Cancel" state={cancelState} run={() => void cancelRunner.run(cancelArgv(dialog.item.id, dialog.item.status))} onClose={close} />
+  ) : dialog?.kind === "reject" && ref ? (
+    <ConfirmDialog title={`Reject plan ${planIdOf(dialog.item.id)}?`} tone="destructive" confirmLabel="Reject" state={rejectState} run={() => void rejectRunner.run(rejectArgv(ref))} onClose={close} />
+  ) : (dialog?.kind === "killswitch" || dialog?.kind === "approve") && ref ? (
+    <ApprovalDialog ctx={ctx} item={ref} onClose={close} />
+  ) : dialog?.kind === "revise" && ref ? (
+    <ReviseDialog ctx={ctx} item={ref} onClose={close} />
   ) : rel.approval;
   const busyRow = run.status === "pending" ? busy : rel.busy && rel.taskId ? `release:${rel.taskId}` : null;
   const error = run.status === "error" ? (run.error as ActionError) : rel.error;

@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
-import type { PlanFinding, PlanReview, PlanShow, PlanTask, TaskPlan } from "@/actions";
+import type { PlanReview, PlanShow, PlanTask, TaskPlan, TaskShow } from "@/actions";
 import { recentStatus } from "./Overview";
 import { ErrorLine, ReviewFindings } from "./NeedsYouActions";
 import type { Load } from "./TaskActions";
@@ -25,13 +25,13 @@ export function Section({ title, defaultOpen = true, children }: { title: string
 }
 
 const Muted = ({ children }: { children: ReactNode }) => <p className="m-0 text-label text-ink-2">{children}</p>;
-const Loading = ({ what }: { what: string }) => <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />{`Loading ${what}`}</p>;
+export const Loading = ({ what }: { what: string }) => <p role="status" className="m-0 flex items-center gap-2 text-body text-ink-2"><Spinner size="sm" decorative />{`Loading ${what}`}</p>;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const reviewLine = (r?: PlanReview) => (r ? `${r.verdict ?? "none"} · ${plural(r.blocker_count ?? 0, "blocker")} · ${plural(r.note_count ?? 0, "note")}` : "No review yet");
 /** Live state of a plan task; absent = not on the board yet. Never invented. */
 const taskState = (s?: string) => (s ? recentStatus(s).label : "Not queued");
 
-function PlanTaskList({ planId, list, states, current }: { planId: string; list: PlanTask[]; states?: Record<string, string>; current?: string }) {
+function PlanTaskList({ planId, list, states, current, onOpenTask }: { planId: string; list: PlanTask[]; states?: Record<string, string>; current?: string; onOpenTask?: (taskId: string) => void }) {
   return (
     <ol aria-label="Plan tasks" className="m-0 flex flex-col gap-2 p-0">
       {list.map((t) => {
@@ -40,7 +40,11 @@ function PlanTaskList({ planId, list, states, current }: { planId: string; list:
         return (
           <li key={t.id} aria-current={me ? "true" : undefined} className={`flex list-none flex-col gap-1 rounded-md border p-3 ${me ? "border-accent bg-accent-fill" : "border-line"}`}>
             <div className="flex min-w-0 items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-label font-medium text-ink">{full}</span>
+              {onOpenTask && states?.[t.id] !== undefined ? (
+                <button type="button" onClick={() => onOpenTask(full)} className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-label font-medium text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus">{full}</button>
+              ) : (
+                <span className="min-w-0 truncate text-label font-medium text-ink">{full}</span>
+              )}
               <Badge tone={states?.[t.id] ? recentStatus(states[t.id]).status : "neutral"}>{taskState(states?.[t.id])}</Badge>
             </div>
             {t.description && <p className="m-0 line-clamp-3 whitespace-pre-wrap break-words text-label text-ink-2">{t.description}</p>}
@@ -52,15 +56,9 @@ function PlanTaskList({ planId, list, states, current }: { planId: string; list:
   );
 }
 
-/** Full task view: status, progress (stages with their logs and gates), description, plan. */
-export function TaskFull({ live, onOpenPlan }: { live: TaskLive; onOpenPlan?: (planId: string) => void }) {
-  const show = live.show;
-  if (show.status === "loading") return <Loading what="task" />;
-  if (show.status === "error") return <ErrorLine error={show.error} />;
-  const t = show.data;
+/** Status, attempt, auto-approve and last error. */
+export function TaskHead({ t }: { t: TaskShow }) {
   const st = recentStatus(t.status);
-  const p = t.plan;
-  const mine = p?.task_list?.find((x) => `${p.id}.${x.id}` === t.id);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -69,18 +67,47 @@ export function TaskFull({ live, onOpenPlan }: { live: TaskLive; onOpenPlan?: (p
       </div>
       {t.auto_approve?.enabled === true && <p className="m-0 text-label text-ink-2">{`Auto-approve: on, up to ${t.auto_approve.ceiling ?? "reversible"}`}</p>}
       {t.last_error && <p className="m-0 break-words text-label text-bad-ink">{`Last error · ${t.last_error}`}</p>}
+    </>
+  );
+}
+
+const planTaskOf = (t: TaskShow) => t.plan?.task_list?.find((x) => `${t.plan?.id}.${x.id}` === t.id);
+
+/** The task's description from its plan; nothing when the plan has none. */
+export function TaskDescription({ t }: { t: TaskShow }) {
+  const mine = planTaskOf(t);
+  return mine?.description ? <Section title="Description"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{mine.description}</p></Section> : null;
+}
+
+/** The task's plan: status line, context, every sibling task (current marked), Open plan. */
+export function TaskPlanSection({ t, onOpenPlan, onOpenTask }: { t: TaskShow; onOpenPlan?: (planId: string) => void; onOpenTask?: (taskId: string) => void }) {
+  const p = t.plan;
+  return (
+    <Section title={p ? `Plan · ${p.title || p.id}` : "Plan"}>
+      {p ? (
+        <>
+          <Muted>{[p.status, p.tier, reviewLine(p.review)].filter(Boolean).join(" · ")}</Muted>
+          {p.context && <p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.context}</p>}
+          {p.task_list && <PlanTaskList planId={p.id} list={p.task_list} states={p.tasks} current={t.id} onOpenTask={onOpenTask} />}
+          {onOpenPlan && <div><Button size="sm" variant="secondary" onClick={() => onOpenPlan(p.id)}>Open<span className="sr-only">{` plan ${p.id}`}</span></Button></div>}
+        </>
+      ) : <Muted>Not part of a plan (or this efk does not report plans).</Muted>}
+    </Section>
+  );
+}
+
+/** Full task view in one column (the Needs-you decision panel): status, progress, description, plan. */
+export function TaskFull({ live, onOpenPlan }: { live: TaskLive; onOpenPlan?: (planId: string) => void }) {
+  const show = live.show;
+  if (show.status === "loading") return <Loading what="task" />;
+  if (show.status === "error") return <ErrorLine error={show.error} />;
+  const t = show.data;
+  return (
+    <>
+      <TaskHead t={t} />
       <TaskLifecycle t={t} live={live} />
-      {mine?.description && <Section title="Description"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{mine.description}</p></Section>}
-      <Section title={p ? `Plan · ${p.title || p.id}` : "Plan"}>
-        {p ? (
-          <>
-            <Muted>{[p.status, p.tier, reviewLine(p.review)].filter(Boolean).join(" · ")}</Muted>
-            {p.context && <p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.context}</p>}
-            {p.task_list && <PlanTaskList planId={p.id} list={p.task_list} states={p.tasks} current={t.id} />}
-            {onOpenPlan && <div><Button size="sm" variant="secondary" onClick={() => onOpenPlan(p.id)}>Open plan</Button></div>}
-          </>
-        ) : <Muted>Not part of a plan (or this efk does not report plans).</Muted>}
-      </Section>
+      <TaskDescription t={t} />
+      <TaskPlanSection t={t} onOpenPlan={onOpenPlan} />
     </>
   );
 }
@@ -88,21 +115,34 @@ export function TaskFull({ live, onOpenPlan }: { live: TaskLive; onOpenPlan?: (p
 /** `task show`'s plan object → the plan view's shape (used when `plan show` is not needed). */
 export const planFromTask = (p: TaskPlan): PlanShow => ({ title: p.title, status: p.status, plan: { id: p.id, tasks: p.task_list ?? [], tier: p.tier, context: p.context }, tasks: p.tasks, review: p.review, blockers: p.blockers, notes: p.notes, prior_review: p.prior_review, prior_blockers: p.prior_blockers, prior_notes: p.prior_notes, findings_unavailable: p.findings_unavailable });
 
-/** Full plan view: summary, context, review (blockers, notes), every task with its live state. */
+export const PlanMeta = ({ p }: { p: PlanShow }) => <Muted>{[p.status, p.plan.tier, p.revision ? `revision ${p.revision}` : ""].filter(Boolean).join(" · ")}</Muted>;
+
+export const PlanContextSection = ({ p }: { p: PlanShow }) =>
+  p.plan.context ? <Section title="Context"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.plan.context}</p></Section> : null;
+
+export const PlanReviewSection = ({ p, revising }: { p: PlanShow; revising?: boolean }) => (
+  <Section title="Review">
+    <ReviewFindings show={p} revising={revising} />
+  </Section>
+);
+
+export const PlanTasksSection = ({ p, onOpenTask }: { p: PlanShow; onOpenTask?: (taskId: string) => void }) => (
+  <Section title={`Tasks · ${p.plan.tasks.length}`}>
+    {p.plan.tasks.length === 0 ? <Muted>No tasks.</Muted> : <PlanTaskList planId={p.plan.id} list={p.plan.tasks} states={p.tasks} onOpenTask={onOpenTask} />}
+  </Section>
+);
+
+/** Full plan view in one column: summary, context, review (blockers, notes), every task with its live state. */
 export function PlanFull({ show, revising }: { show: Load<PlanShow>; revising?: boolean }) {
   if (show.status === "loading") return <Loading what="plan" />;
   if (show.status === "error") return <ErrorLine error={show.error} />;
   const p = show.data;
   return (
     <>
-      <Muted>{[p.status, p.plan.tier, p.revision ? `revision ${p.revision}` : ""].filter(Boolean).join(" · ")}</Muted>
-      {p.plan.context && <Section title="Context"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.plan.context}</p></Section>}
-      <Section title="Review">
-        <ReviewFindings show={p} revising={revising} />
-      </Section>
-      <Section title={`Tasks · ${p.plan.tasks.length}`}>
-        {p.plan.tasks.length === 0 ? <Muted>No tasks.</Muted> : <PlanTaskList planId={p.plan.id} list={p.plan.tasks} states={p.tasks} />}
-      </Section>
+      <PlanMeta p={p} />
+      <PlanContextSection p={p} />
+      <PlanReviewSection p={p} revising={revising} />
+      <PlanTasksSection p={p} />
     </>
   );
 }

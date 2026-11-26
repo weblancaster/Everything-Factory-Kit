@@ -46,9 +46,11 @@ test("stageItems, defaultStage, keepSelection, nextTab (AC-5, AC-6)", () => {
   expect(nextTab(3, "x")).toBe(3);
 });
 
-test("ItemDrawer routes by kind; planIdOf strips the plan: prefix", async () => {
+test("planIdOf strips the plan: and plan-blocked: prefixes; plan show takes the bare id", async () => {
   const { planIdOf } = await import("./TaskActions");
   expect(planIdOf("plan:p1")).toBe("p1");
   expect(planIdOf("p1")).toBe("p1");
   expect(planIdOf("plan-blocked:billing")).toBe("billing");
+  const { planShowArgv } = await import("@/actions");
+  expect(planShowArgv(planIdOf("plan-blocked:billing"))).toEqual(["plan", "show", "billing"]);
 });

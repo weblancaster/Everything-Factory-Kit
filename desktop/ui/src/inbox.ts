@@ -212,32 +212,6 @@ export function daemonState(ov: Overview | undefined, fallback: ShellControls["d
   return d.running === null ? "unknown" : d.running ? "running" : "stopped";
 }
 
-// ---- slide-over panel: highlight vs open, the panel stack, plan chips, inline row actions ----
-
-/** One slide-over page: a Needs-you decision, a task's full detail, or a plan's full detail. */
-export type SlideEntry = { type: "decision" | "task" | "plan"; id: string };
-
-/** Open a page on top; opening the page already on top is a no-op. */
-export function slidePush(stack: SlideEntry[], e: SlideEntry): SlideEntry[] {
-  const top = stack[stack.length - 1];
-  return top && top.type === e.type && top.id === e.id ? stack : [...stack, e];
-}
-/** "Back to task": drop the top page; an empty stack means the panel is closed. */
-export const slideBack = (stack: SlideEntry[]): SlideEntry[] => stack.slice(0, -1);
-
-/** After a refetch: a panel opened on a decision closes when that decision is gone; others stay. */
-export function panelAfterRefetch(items: OverviewItem[], stack: SlideEntry[]): SlideEntry[] {
-  const root = stack[0];
-  if (root?.type === "decision" && !items.some((i) => i.id === root.id)) return [];
-  return stack;
-}
-
-/** The decision whose evidence (binding / task show / pending) should load: the open one, never the highlight. */
-export function detailsTarget(items: OverviewItem[], stack: SlideEntry[]): OverviewItem | null {
-  const top = stack[stack.length - 1];
-  return top?.type === "decision" ? items.find((i) => i.id === top.id) ?? null : null;
-}
-
 /** Inbox keys: j/k move the highlight, Enter opens it; nothing while typing or a dialog is open. */
 export function inboxKey(
   s: { items: OverviewItem[]; selected: string | null; open: string | null; typing: boolean; dialogOpen: boolean },
@@ -259,16 +233,20 @@ export const planChipFor = (row: { kind: string; plan_id?: string }): string | n
 /** Chip text: the plan's `# Title` from `overview.plans`, else its id. */
 export const planLabel = (ov: Pick<Overview, "plans">, id: string): string => ov.plans?.[id]?.title || id;
 
-export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "release" | "open"; label: string; variant: ButtonVariant };
-/** Row buttons: no-input actions run inline; anything needing review opens the panel. */
+export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "release" | "approve" | "reject" | "revise" | "copy" | "details"; label: string; variant: ButtonVariant };
+const DETAILS: RowAction = { act: "details", label: "Details", variant: "ghost" };
+/** Row buttons: verb-only labels (the row names the object; screen readers get it from an sr-only suffix). Quick actions run inline or open a centered confirm / approval modal; Details opens the page. */
 export function rowActionsFor(kind: string): RowAction[] {
   switch (kind) {
-    case "task": return [{ act: "unblock", label: "Unblock", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }];
-    case "killswitch": return [{ act: "killswitch", label: "Turn off…", variant: "destructive" }];
-    case "release": return [{ act: "release", label: "Release", variant: "secondary" }, { act: "open", label: "Review…", variant: "ghost" }];
-    case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…", variant: "ghost" }];
-    case "plan-stuck": return [{ act: "open", label: "Details…", variant: "ghost" }, { act: "unblock", label: "Retry", variant: "secondary" }];
-    case "improve": return [{ act: "open", label: "Details", variant: "ghost" }];
+    case "task": return [{ act: "unblock", label: "Unblock", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }, DETAILS];
+    case "release": return [{ act: "release", label: "Release", variant: "secondary" }, DETAILS];
+    case "plan": return [{ act: "approve", label: "Approve", variant: "secondary" }, { act: "reject", label: "Reject", variant: "destructive-outline" }, DETAILS];
+    case "plan-blocked": return [{ act: "revise", label: "Revise", variant: "secondary" }, { act: "reject", label: "Reject", variant: "destructive-outline" }, DETAILS];
+    case "plan-stuck": return [{ act: "unblock", label: "Retry", variant: "secondary" }, DETAILS];
+    case "config": return [{ act: "approve", label: "Apply", variant: "secondary" }, DETAILS];
+    case "effect": return [{ act: "approve", label: "Approve", variant: "destructive" }, DETAILS];
+    case "killswitch": return [{ act: "killswitch", label: "Turn off", variant: "destructive" }, DETAILS];
+    case "improve": return [{ act: "copy", label: "Copy", variant: "secondary" }, DETAILS];
     default: return [];
   }
 }

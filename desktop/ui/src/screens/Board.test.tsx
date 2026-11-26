@@ -108,38 +108,17 @@ test("error and loading states unchanged with chips", () => {
 const rowButtons = (out: string) => [...out.matchAll(/<button[^>]*data-row-button[^>]*>/g)].map((m) => m[0]);
 const actionsCtx = { call: async () => ({}), factory: "f", onDone: () => {} };
 
-test("planning plan rows are native buttons named 'Open plan <title>'; absent without actions (AC1, AC4)", () => {
-  const withActions = html(<BoardView data={FULL} stages={["planning"]} actions={actionsCtx} />);
-  const btns = rowButtons(withActions);
-  const plans = FULL.stages.find((s) => s.id === "planning")!.items.filter((i) => i.kind === "plan");
-  expect(plans.length).toBeGreaterThan(0);
-  expect(btns.length).toBe(plans.length);
-  for (const p of plans) expect(btns.some((b) => b.includes(`aria-label="Open plan ${p.title || p.id}"`) && b.includes('type="button"') && b.includes("focus-visible:ring-accent"))).toBe(true);
-  expect(rowButtons(html(<BoardView data={FULL} stages={["planning"]} />)).length).toBe(0);
-  expect(rowButtons(html(<BoardView data={FULL} stages={["queued"]} actions={actionsCtx} />)).length).toBe(0);
-  expect(text(withActions)).toContain("Details"); // task row controls survive
-});
-
-test("plan sheet: titled 'Plan <id>', Loading plan, read-only, argv plan show <bare id> (AC1-3)", async () => {
-  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
-  const { ItemDrawer } = await import("./TaskActions");
-  const { planShowArgv, planIdOf } = await import("@/actions");
-  const out = html(
-    <QueryClientProvider client={new QueryClient()}>
-      <ItemDrawer ctx={actionsCtx} item={{ id: "plan:billing", kind: "plan", title: "billing", status: "reviewed" }} onClose={() => {}} />
-    </QueryClientProvider>,
-  );
-  expect(text(out)).toContain("Plan billing");
-  expect(text(out)).toContain("Loading plan");
-  expect(out).toContain(`aria-label="Close"`); // header X (SlideOver); no text Close since #460
-  expect(out).not.toMatch(/Approve|Revise/);
-  expect(planShowArgv(planIdOf("plan:billing"))).toEqual(["plan", "show", "billing"]);
-});
-
-test("plan sheet error state shows the ErrorLine without throwing (AC2)", async () => {
-  const { PlanDrawerBody } = await import("./TaskActions");
-  const out = html(<PlanDrawerBody show={{ isPending: false, error: { code: "COMMAND_FAILED", message: "boom" } }} />);
-  expect(text(out)).toContain("COMMAND_FAILED");
+const detailsButtons = (out: string) => [...out.matchAll(/<button[^>]*id="(board-row-[^"]+)"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => [m[1], text(m[2]).trim()]);
+test("task and plan rows get a Details button that opens their page; rows are not buttons", () => {
+  const out = html(<BoardView data={FULL} stages={["planning"]} actions={actionsCtx} onOpen={() => {}} />);
+  expect(detailsButtons(out)).toEqual([
+    ["board-row-plan-desktop-logs", "Details desktop-logs"],
+    ["board-row-plan-billing", "Details billing"],
+    ["board-row-task-ops.review", "Details Review plan ops"],
+  ]);
+  expect(rowButtons(out)).toEqual([]);
+  expect(detailsButtons(html(<BoardView data={FULL} stages={["planning"]} actions={actionsCtx} />))).toEqual([]);
+  expect(detailsButtons(html(<BoardView data={FULL} stages={["queued"]} onOpen={() => {}} />)).length).toBe(3);
 });
 
 test("planning bucket lists a planner task by its readable request title (not empty)", () => {

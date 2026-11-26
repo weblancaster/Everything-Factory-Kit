@@ -18,13 +18,16 @@ export type ButtonProps = VariantProps<typeof buttonVariants> & {
   primaryAction?: boolean;
   /** Toggle state; renders aria-pressed. Omit for plain buttons. */
   pressed?: boolean;
+  /** DOM id (e.g. a Board row's Details button, focused again on return). */
+  id?: string;
 };
 
 /** Pill button. Loading keeps the label for width, sets aria-busy/aria-disabled, and ignores clicks. */
-export function Button({ variant, size, children, onClick, disabled, loading, trailingIcon, type = "button", className, primaryAction, pressed }: ButtonProps) {
+export function Button({ variant, size, children, onClick, disabled, loading, trailingIcon, type = "button", className, primaryAction, pressed, id }: ButtonProps) {
   const inert = Boolean(loading || disabled);
   return (
     <UiButton
+      id={id}
       type={type}
       disabled={disabled}
       variant={variant}

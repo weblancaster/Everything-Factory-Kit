@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { boardHashFor, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, switchHash, writeLastFactory, LAST_FACTORY_KEY } from "./routes";
+import { boardHashFor, detailHash, inboxHash, overviewHash, parseRoute, previewDetailHash, readLastFactory, resolveRoute, switchHash, writeLastFactory, LAST_FACTORY_KEY, NO_LIST, type DetailFrom, type DetailTarget } from "./routes";
+import { previewStateFor } from "./App";
 import { activityHash, healthHash } from "./routes";
 import type { FactoryRow } from "./factories";
 
@@ -91,4 +92,42 @@ test("activity and health routes (T12b, R7)", () => {
   expect(resolveRoute({ kind: "health", id: null }, rows, null)).toEqual({ kind: "health", id: "x" });
   expect(activityHash("a b")).toBe("#f/a%20b/activity");
   expect(healthHash("x")).toBe("#f/x/health");
+});
+
+describe("detail routes", () => {
+  const D = (id: string | null, type: DetailTarget["type"], tid: string, from: DetailFrom = NO_LIST) => ({ kind: "detail" as const, id, target: { type, id: tid }, from });
+  test("task, plan and decision pages parse with the list they were opened from", () => {
+    expect(parseRoute("#f/a/task/self.t101?from=board&stage=queued,building")).toEqual(D("a", "task", "self.t101", { list: "board", stages: ["queued", "building"] }));
+    expect(parseRoute("#f/a/task/self.t101?from=board")).toEqual(D("a", "task", "self.t101", { list: "board", stages: [] }));
+    expect(parseRoute("#f/a/task/self.t101?from=plan&plan=self")).toEqual(D("a", "task", "self.t101", { list: "plan", planId: "self" }));
+    expect(parseRoute("#f/a/plan/billing?from=inbox")).toEqual(D("a", "plan", "billing", { list: "inbox" }));
+    expect(parseRoute("#f/a/decision/eff-9")).toEqual(D("a", "decision", "eff-9"));
+    expect(parseRoute("#f/a/task/x?from=plan")).toEqual(D("a", "task", "x"));
+    expect(parseRoute("#f/a/task/x?from=nope")).toEqual(D("a", "task", "x"));
+    expect(parseRoute("#task/self.t101?from=board&stage=queued&state=taskbuilding")).toEqual(D(null, "task", "self.t101", { list: "board", stages: ["queued"] }));
+    expect(parseRoute("#decision/eff-9?from=inbox&state=full")).toEqual(D(null, "decision", "eff-9", { list: "inbox" }));
+    expect(parseRoute("#f/a/task/%E0%A4%A")).toEqual({ kind: "factories" });
+    expect(parseRoute("#f/%E0%A4%A/task/x")).toEqual({ kind: "factories" });
+    expect(previewStateFor("#task/self.t101?from=board&stage=queued&state=taskbuilding")).toBe("taskbuilding");
+  });
+  test("builders round-trip unicode and reserved ids", () => {
+    for (const id of ["日本語-factory", "a b?c&d/e"]) {
+      for (const t of ["self.t1", "x/y&z?", "plan:billing"]) {
+        expect(parseRoute(detailHash(id, { type: "task", id: t }, { list: "plan", planId: "p&q" }))).toEqual(D(id, "task", t, { list: "plan", planId: "p&q" }));
+        expect(parseRoute(detailHash(id, { type: "decision", id: t }, { list: "inbox" }))).toEqual(D(id, "decision", t, { list: "inbox" }));
+      }
+    }
+    expect(detailHash("a", { type: "task", id: "self.t1" }, { list: "board", stages: [] })).toBe("#f/a/task/self.t1?from=board");
+    expect(detailHash("a", { type: "task", id: "self.t1" }, { list: "board", stages: ["queued", "building"] })).toBe("#f/a/task/self.t1?from=board&stage=queued,building");
+    expect(detailHash("a", { type: "plan", id: "billing" })).toBe("#f/a/plan/billing");
+    expect(previewDetailHash({ type: "task", id: "self.t1" }, { list: "board", stages: ["queued"] }, "taskbuilding")).toBe("#task/self.t1?from=board&stage=queued&state=taskbuilding");
+    expect(previewDetailHash({ type: "plan", id: "self" }, NO_LIST, "planrunning")).toBe("#plan/self?state=planrunning");
+  });
+  test("resolveRoute keeps target and list; unknown factory → notice; switching factory → its inbox", () => {
+    const r = { kind: "detail" as const, id: null, target: { type: "plan" as const, id: "p" }, from: NO_LIST };
+    expect(resolveRoute({ ...r, id: "a" }, [A, B], null)).toEqual({ ...r, id: "a" });
+    expect(resolveRoute(r, [A, B], "b")).toEqual({ ...r, id: "b" });
+    expect(resolveRoute({ ...r, id: "zzz" }, [A], null)).toEqual({ kind: "factories", notice: true });
+    expect(switchHash({ ...r, id: "a" }, "b")).toBe("#f/b/inbox");
+  });
 });
