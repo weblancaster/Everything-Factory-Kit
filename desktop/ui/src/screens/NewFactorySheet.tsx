@@ -59,7 +59,8 @@ export function NewFactorySheet({ onClose, defaultMode = "agent" }: { onClose: (
   const [status, setStatus] = useState<CopyOutcome | null>(null);
   const copy = (text: string) => { void copyText(text).then(setStatus); };
   return (
-    <SlideOver labelId="new-factory-title" title="New factory" subtitle="Set it up with your AI agent, or run the steps yourself in a terminal." onClose={onClose}>
+    <SlideOver labelId="new-factory-title" title="New factory" subtitle="Set it up with your AI agent, or run the steps yourself in a terminal." onClose={onClose}
+      footer={<p role="status" className="m-0 min-h-5 text-label text-ink-2">{status ? COPY_STATUS[status] : ""}</p>}>
       <Tabs defaultValue={defaultMode} onValueChange={() => setStatus(null)}>
         <TabsList aria-label="Setup method">
           <TabsTrigger value="agent" className="flex items-center gap-2">With your AI agent<Badge tone="accent">Recommended</Badge></TabsTrigger>
@@ -91,7 +92,6 @@ export function NewFactorySheet({ onClose, defaultMode = "agent" }: { onClose: (
           <p className="m-0 text-label text-ink-2">{APPEARS}</p>
         </TabsContent>
       </Tabs>
-      <p role="status" className="m-0 min-h-5 text-label text-ink-2">{status ? COPY_STATUS[status] : ""}</p>
     </SlideOver>
   );
 }

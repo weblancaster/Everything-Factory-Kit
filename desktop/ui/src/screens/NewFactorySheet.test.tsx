@@ -22,6 +22,11 @@ test("opens on the agent tab, marked Recommended, with the skill command and the
   expect(t).not.toContain("efk interview start");
 });
 
+test("copy status sits in the sticky footer, visible at any scroll (AC-7)", () => {
+  const out = html(<NewFactorySheet onClose={() => undefined} />);
+  expect(out).toMatch(/<footer[^>]*>\s*<p role="status"/);
+});
+
 test("the request keeps every approval with the human (AC-4)", () => {
   for (const s of ["efk skill", "one at a time", "never answer for me", "efk init", "efk daemon install", "Do not approve the config or run efk apply for me"]) {
     expect(AGENT_REQUEST).toContain(s);
