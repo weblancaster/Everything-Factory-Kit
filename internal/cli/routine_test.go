@@ -85,7 +85,13 @@ func TestRoutineAddPendingZoneAndErrors(t *testing.T) {
 		t.Fatalf("%+v plans=%d", r, len(b.Plans))
 	}
 	_, out, _ := run(t, map[string]string{"EFK_RUN_ID": unset}, "pending")
-	if !strings.Contains(out, `"routine:r1"`) || !strings.Contains(out, `"task_count":2`) || !strings.Contains(out, `"tier":"AUTO"`) {
+	if !strings.Contains(out, `"routine:r1"`) || !strings.Contains(out, `"task_count":2`) || !strings.Contains(out, `"tier":"AUTO"`) ||
+		!strings.Contains(out, "approve routine r1 (Every Monday at 09:00, America/Los_Angeles,") {
+		t.Fatal(out)
+	}
+	addRoutine(t, routineFile("wd", "30 8 * * 1-5", ""))
+	_, out, _ = run(t, map[string]string{"EFK_RUN_ID": unset}, "pending")
+	if !strings.Contains(out, "approve routine wd (Every weekday (Mon–Fri) at 08:30, America/Los_Angeles,") {
 		t.Fatal(out)
 	}
 	n := evCount(t)
@@ -137,6 +143,10 @@ func TestRoutinePreviewListShow(t *testing.T) {
 		Next []string
 	}
 	if c != 0 || json.Unmarshal([]byte(out), &pv) != nil || pv.Text != "Every Monday at 09:00" || len(pv.Next) != 3 {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	c, out, e = run(t, nil, "routine", "preview", "--schedule", "30 8 * * 1-5", "--timezone", "America/New_York", "--json")
+	if c != 0 || json.Unmarshal([]byte(out), &pv) != nil || pv.Text != "Every weekday (Mon–Fri) at 08:30" || len(pv.Next) != 3 {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
 	if c, _, e := run(t, nil, "routine", "preview", "--schedule", "x"); c == 0 || !strings.Contains(e, "SCHEDULE_INVALID") {
