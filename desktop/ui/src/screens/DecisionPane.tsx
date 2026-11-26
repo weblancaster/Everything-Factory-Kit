@@ -6,7 +6,6 @@ import { Spinner } from "@/components/ds/Spinner";
 import { canApproveDecision, improveCommand, isHumanTierPlan, releaseTaskIdOf, type ActionError, type Binding, planIdOf } from "@/actions";
 import { KIND_META, decisionKind, decisionLabel, isRevising, evidenceLines, planChipFor, planLabel, releaseView, type ReleaseView } from "@/inbox";
 import type { Overview, OverviewItem } from "@/overview";
-import { SlideOver } from "@/components/shell/SlideOver";
 import { TaskFull } from "./Detail";
 import { PlanChip } from "./PlanChip";
 import { StatusIcon } from "@/components/ds/StatusIcon";
@@ -139,7 +138,7 @@ export type DecisionPaneProps = {
   onOpenPlan?: (planId: string) => void;
 };
 
-/** The open decision as slide-over parts: title, subtitle (kind, id, plan chip), body, footer actions. */
+/** A decision's page parts: title, subtitle (kind, id, plan chip), body (evidence + extras), binding line, footer actions. */
 export function decisionParts({ item, details, actions, release, plans, onOpenPlan = () => {} }: DecisionPaneProps) {
   const k = decisionKind(item);
   const s = spec(item, details, actions, onOpenPlan);
@@ -188,13 +187,6 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
     </>
   );
   return { title: item.title || item.id, subtitle, body, evidence, extras, binding: s.binding ?? null, footer };
-}
-
-/** The open decision in the slide-over (R1: the pane is never a permanent column). */
-export function DecisionPane(props: DecisionPaneProps & { onClose: () => void }) {
-  const p = decisionParts(props);
-  if (!p) return null;
-  return <SlideOver title={p.title} subtitle={p.subtitle} footer={p.footer} onClose={props.onClose}>{p.body}</SlideOver>;
 }
 
 /** Release evidence for an effect decision whose task is known (the merge of a passed task); else null. */

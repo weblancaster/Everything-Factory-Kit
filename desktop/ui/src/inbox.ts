@@ -212,32 +212,6 @@ export function daemonState(ov: Overview | undefined, fallback: ShellControls["d
   return d.running === null ? "unknown" : d.running ? "running" : "stopped";
 }
 
-// ---- slide-over panel: highlight vs open, the panel stack, plan chips, inline row actions ----
-
-/** One slide-over page: a Needs-you decision, a task's full detail, or a plan's full detail. */
-export type SlideEntry = { type: "decision" | "task" | "plan"; id: string };
-
-/** Open a page on top; opening the page already on top is a no-op. */
-export function slidePush(stack: SlideEntry[], e: SlideEntry): SlideEntry[] {
-  const top = stack[stack.length - 1];
-  return top && top.type === e.type && top.id === e.id ? stack : [...stack, e];
-}
-/** "Back to task": drop the top page; an empty stack means the panel is closed. */
-export const slideBack = (stack: SlideEntry[]): SlideEntry[] => stack.slice(0, -1);
-
-/** After a refetch: a panel opened on a decision closes when that decision is gone; others stay. */
-export function panelAfterRefetch(items: OverviewItem[], stack: SlideEntry[]): SlideEntry[] {
-  const root = stack[0];
-  if (root?.type === "decision" && !items.some((i) => i.id === root.id)) return [];
-  return stack;
-}
-
-/** The decision whose evidence (binding / task show / pending) should load: the open one, never the highlight. */
-export function detailsTarget(items: OverviewItem[], stack: SlideEntry[]): OverviewItem | null {
-  const top = stack[stack.length - 1];
-  return top?.type === "decision" ? items.find((i) => i.id === top.id) ?? null : null;
-}
-
 /** Inbox keys: j/k move the highlight, Enter opens it; nothing while typing or a dialog is open. */
 export function inboxKey(
   s: { items: OverviewItem[]; selected: string | null; open: string | null; typing: boolean; dialogOpen: boolean },

@@ -190,16 +190,7 @@ test("autonomy label and daemon state (AC-10, AC-11, AC-12)", () => {
 });
 
 // ---- slide-over panel (plan 2026-11-20-slide-over-panel) ----
-import { detailsTarget, inboxKey, panelAfterRefetch, planChipFor, planLabel, rowActionsFor, slideBack, slidePush, type SlideEntry } from "./inbox";
-const D = (id: string): SlideEntry => ({ type: "decision", id });
-test("AC-10: panelAfterRefetch keeps an open decision that is still there, closes one that left", () => {
-  expect(panelAfterRefetch(items, [D("plan:billing")])).toEqual([D("plan:billing")]);
-  expect(panelAfterRefetch(items, [D("gone")])).toEqual([]);
-  expect(panelAfterRefetch(items, [D("gone"), { type: "plan", id: "self" }])).toEqual([]);
-  expect(panelAfterRefetch([], [])).toEqual([]);
-  const chip: SlideEntry[] = [{ type: "plan", id: "self" }];
-  expect(panelAfterRefetch([], chip)).toBe(chip);
-});
+import { inboxKey, planChipFor, planLabel, rowActionsFor } from "./inbox";
 test("AC-9: inboxKey: j/k move the highlight only, Enter opens it, dialogs/typing are no-ops", () => {
   const s = { items, selected: "self.t101", open: null, typing: false, dialogOpen: false };
   expect(inboxKey(s, "j")).toEqual({ selected: "plan:billing", open: null, preventDefault: true });
@@ -209,20 +200,6 @@ test("AC-9: inboxKey: j/k move the highlight only, Enter opens it, dialogs/typin
   expect(inboxKey({ ...s, typing: true }, "Enter")).toEqual({ selected: "self.t101", open: null, preventDefault: false });
   expect(inboxKey({ ...s, items: [], selected: null }, "Enter")).toEqual({ selected: null, open: null, preventDefault: false });
   expect(inboxKey(s, "x")).toEqual({ selected: "self.t101", open: null, preventDefault: false });
-});
-test("AC-8: detailsTarget is null until a decision is open; plan/task entries load nothing via it", () => {
-  expect(detailsTarget(items, [])).toBe(null);
-  expect(detailsTarget(items, [D("eff-9")])?.id).toBe("eff-9");
-  expect(detailsTarget(items, [D("self.t101"), { type: "plan", id: "self" }])).toBe(null);
-  expect(detailsTarget(items, [D("gone")])).toBe(null);
-});
-test("AC-18: slide stack push/back/close", () => {
-  const a: SlideEntry[] = [{ type: "task", id: "self.t101" }];
-  const b = slidePush(a, { type: "plan", id: "self" });
-  expect(b).toEqual([{ type: "task", id: "self.t101" }, { type: "plan", id: "self" }]);
-  expect(slidePush(b, { type: "plan", id: "self" })).toBe(b);
-  expect(slideBack(b)).toEqual(a);
-  expect(slideBack(a)).toEqual([]);
 });
 test("AC-15: plan chip only for rows with a plan_id; title from plans{} else the id; plan rows get none", () => {
   const ov = { ...FULL, plans: { self: { title: "EFK self-improvement", status: "approved" }, x: { title: "", status: "draft" } } };

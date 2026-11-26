@@ -6,7 +6,7 @@ import {
 } from "@/actions";
 import { AppShell, type ShellControls, type ShellFactory, type ShellView } from "@/components/shell/AppShell";
 import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/factories";
-import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, detailsTarget, inboxKey, isTypingTarget, keepDecision, needsYouCount, panelAfterRefetch, allClearOnPayload, readAllClearDismissed, writeAllClearDismissed, readLastVisit, slideBack, slidePush, writeLastVisit, type RowAction, type SlideEntry } from "@/inbox";
+import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, inboxKey, isTypingTarget, keepDecision, needsYouCount, allClearOnPayload, readAllClearDismissed, writeAllClearDismissed, readLastVisit, writeLastVisit, type RowAction } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
 import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash, settingsHash } from "@/routes";
 import { ApprovalDialog, AutonomousApproveDialog, ConfirmDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
@@ -179,14 +179,11 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   return { actions, dialogs };
 }
 
-/** Highlight (j/k), open panel stack (click / Enter / chip), and last visit (AC-14) for one factory's inbox. */
-export function useInboxState(factory: string, data: Overview | undefined, active = true) {
+/** Highlight (j/k), Enter on the highlight opens its page (`onOpen`), and last visit (AC-14) for one factory's inbox. */
+export function useInboxState(factory: string, data: Overview | undefined, active = true, onOpen?: (id: string) => void) {
   const [selected, setSelected] = useState<string | null>(null);
-  const [rawStack, setStack] = useState<SlideEntry[]>([]);
   const items = useMemo(() => (data ? decisions(data) : []), [data]);
   const sel = keepDecision(items, selected);
-  const stack = data ? panelAfterRefetch(items, rawStack) : rawStack;
-  useEffect(() => { if (stack !== rawStack) setStack(stack); }, [stack, rawStack]);
   const [lastVisit] = useState(() => readLastVisit(factory, window.localStorage));
   const latest = useRef<string | null>(null);
   latest.current = data?.generated_at ?? latest.current;
@@ -205,38 +202,27 @@ export function useInboxState(factory: string, data: Overview | undefined, activ
   itemsRef.current = items;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const openRef = useRef(onOpen);
+  openRef.current = onOpen;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!activeRef.current || e.metaKey || e.ctrlKey || e.altKey) return;
       const el = document.activeElement;
-      // Enter on a focused button/link is that control's own click, not "open the highlight".
-      if (e.key === "Enter" && (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement)) return;
-      const r = inboxKey({ items: itemsRef.current, selected: selRef.current, open: null, typing: isTypingTarget(el as HTMLElement | null), dialogOpen: !!document.querySelector("dialog[open]") }, e.key);
+      const rowId = el instanceof HTMLButtonElement && el.id.startsWith("decision-") ? el.id.slice("decision-".length) : null;
+      // Enter on any other focused button/link is that control's own click, not "open the highlight".
+      if (e.key === "Enter" && !rowId && (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement)) return;
+      const r = inboxKey({ items: itemsRef.current, selected: rowId ?? selRef.current, open: null, typing: isTypingTarget(el as HTMLElement | null), dialogOpen: !!document.querySelector("dialog[open]") }, e.key);
       if (!r.preventDefault) return;
       e.preventDefault();
       setSelected(r.selected);
-      if (r.open) {
-        // Focus the row so the panel returns focus to it on close (AC-5/AC-9).
-        document.getElementById(`decision-${r.open}`)?.focus();
-        setStack([{ type: "decision", id: r.open }]);
-      } else if (r.selected) document.getElementById(`decision-${r.selected}`)?.scrollIntoView({ block: "nearest" });
+      if (r.open) openRef.current?.(r.open);
+      else if (r.selected) document.getElementById(`decision-${r.selected}`)?.scrollIntoView({ block: "nearest" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const select = useCallback((id: string) => setSelected(id), []);
-  const openItem = useCallback((id: string) => { setSelected(id); setStack([{ type: "decision", id }]); }, []);
-  const openPlan = useCallback((id: string) => setStack((s) => slidePush(s, { type: "plan", id })), []);
-  const openTask = useCallback((id: string) => setStack((s) => slidePush(s, { type: "task", id })), []);
-  const back = useCallback(() => setStack((s) => slideBack(s)), []);
-  const close = useCallback(() => setStack([]), []);
-  const root = stack[0];
-  return {
-    selected: sel, select, lastVisit, allClearDismissed, dismissAllClear, stack, openItem, openPlan, openTask, back, close,
-    open: root?.type === "decision" ? root.id : null,
-    /** The decision whose evidence loads: the open one (top of the stack), never the highlight (AC-8). */
-    item: detailsTarget(items, stack),
-  };
+  return { selected: sel, select, lastVisit, allClearDismissed, dismissAllClear };
 }
 
 /** Inline row actions: Unblock / Retry / Release run at once; Cancel, Reject and Turn off confirm first; Approve / Apply open the approval modal (binding shown); Revise its note dialog; Copy copies. */

@@ -81,7 +81,7 @@ test("loading and error", () => {
   expect(err).toContain("Retry");
 });
 
-import { DecisionPageView, type DecisionActions, type DecisionDetails } from "./DecisionPane";
+import { DecisionPageView, decisionRelease, type DecisionActions, type DecisionDetails } from "./DecisionPane";
 import type { Binding } from "@/actions";
 import { staticTaskLive, taskLiveOf } from "./task/useTaskLive";
 
@@ -155,12 +155,9 @@ test("AC-12 (rev 2): a decision is a page: evidence in main, actions in data-det
   expect(out.slice(out.indexOf("data-detail-actions"))).toContain(">Approve<");
 });
 
-import { InboxDecision } from "./Inbox";
 import type { ShellControls } from "@/components/shell/AppShell";
 const aside = (data: typeof FULL, _decision: null, controls: ShellControls = p.controls) => html(<InboxView {...p} controls={controls} data={data} />);
 test("AC-11: In flight and Get started are main-column panels; no decision open = no panel (AC-2)", () => {
-  expect(html(<InboxDecision data={FULL} now={now} decision={null} details={{ kind: "item" }} actions={acts} onClose={() => {}} />)).toBe("");
-  expect(html(<InboxDecision data={FULL} now={now} decision={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} onClose={() => {}} />)).toContain("data-slideover");
   const full = html(<InboxView {...p} data={FULL} />);
   expect(full).not.toContain("data-slideover");
   expect(full).not.toContain("<aside");
@@ -284,8 +281,7 @@ test("AC-6 (#391): pipeline strip draws no track behind counts; pipeline CSS kee
 });
 
 const relNow = new Date("2026-11-17T23:51:26Z");
-const effectAside = (data: typeof FULL, taskId: string | null) =>
-  html(<InboxDecision data={data} now={relNow} decision={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "ready", data: taskId } }} actions={acts} onClose={() => {}} />);
+const effectAside = (data: typeof FULL, taskId: string | null) => { const details: DecisionDetails = { kind: "effect", taskId: { status: "ready", data: taskId } }; return html(<DecisionPageView item={it("effect", "eff-9")} details={details} actions={acts} release={decisionRelease(data, details, relNow)} plans={data.plans} top={null} />); };
 const evidence = (out: string) => out.match(/aria-label="Release evidence"[\s\S]*?<\/ul>/)?.[0] ?? "";
 test("release decision shows the evidence checklist and Auto-releases (AC-5, AC-9)", () => {
   const out = effectAside(FULL, "self.t102");
@@ -305,11 +301,11 @@ test("merge not checked never reads clean; no Auto-releases without the plan (AC
   expect(out).not.toContain("Auto-releases");
 });
 test("no evidence / older binary: effect pane unchanged (AC-8)", () => {
-  const plain = html(<InboxDecision data={LEGACY} now={relNow} decision={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} onClose={() => {}} />);
+  const plain = html(<DecisionPageView item={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} plans={LEGACY.plans} top={null} />);
   expect(effectAside(LEGACY, "self.t102")).toBe(plain);
   expect(effectAside(FULL, null)).toBe(plain);
   expect(effectAside(FULL, "self.t999")).toBe(plain);
-  const loading = html(<InboxDecision data={FULL} now={relNow} decision={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "loading" } }} actions={acts} onClose={() => {}} />);
+  const loading = html(<DecisionPageView item={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "loading" } }} actions={acts} release={decisionRelease(FULL, { kind: "effect", taskId: { status: "loading" } }, relNow)} plans={FULL.plans} top={null} />);
   expect(loading).toBe(plain);
   expect(plain).not.toContain(">Evidence<");
 });
@@ -380,10 +376,10 @@ test("AC-15: activity feed rows: chips only for task/plan/effect events with pla
   expect(rows.find((r) => r.includes("Tighten review prompt"))).not.toContain("data-plan-chip");
   expect(rows.find((r) => r.includes("limits.max_workers"))).not.toContain("data-plan-chip");
 });
-test("AC-9: open row keeps aria-current; long unicode titles stay one truncated line", () => {
+test("AC-9: the highlighted row keeps aria-current; long unicode titles stay one truncated line", () => {
   const ov = structuredClone(FULL);
   ov.off_path.find((b) => b.id === "needs_you")!.items[0].title = LONG_UNICODE;
-  const out = html(<InboxView {...p} data={ov} open="eff-9" />);
+  const out = html(<InboxView {...p} data={ov} selected="eff-9" />);
   expect(rowOf(out, "eff-9")).toContain('aria-current="true"');
   expect(out).toContain("日本語のタイトル");
   expect(out).toMatch(/title="feat\(ui\): 日本語[^"]*" class="truncate/);
@@ -450,18 +446,6 @@ test("release row: busy disables its buttons; a row action error shows code and 
   expect(row.match(/disabled/g)?.length).toBeGreaterThanOrEqual(2);
   expect(out).toContain("CHECKS_PENDING. Wait for checks.");
 });
-test("plan-blocked drawer asks `plan show <bare id>`, never the prefixed id (AC5)", async () => {
-  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
-  const { ItemDrawer } = await import("./TaskActions");
-  const calls: unknown[] = [];
-  const ctx = { call: (async (_c: string, a: { argv: string[] }) => { calls.push(a.argv); return {}; }) as never, factory: "f", onDone: () => {} };
-  const qc = new QueryClient();
-  const out = html(<QueryClientProvider client={qc}><ItemDrawer ctx={ctx} item={{ id: "plan-blocked:billing", kind: "plan-blocked", title: "Billing", status: "draft" }} onClose={() => {}} /></QueryClientProvider>);
-  expect(out).toContain("Plan billing");
-  const { planShowArgv, planIdOf } = await import("@/actions");
-  expect(planShowArgv(planIdOf("plan-blocked:billing"))).toEqual(["plan", "show", "billing"]);
-});
-
 test("plan-blocked pane shows the reviewer's notes and, when revising, the revision line", () => {
   const show = { title: "Plan x", plan: { id: "x", tasks: [] }, review: { verdict: "BLOCK", blocker_count: 1, note_count: 0 }, blockers: [{ id: "B1", text: "no rollback", line: 4 }] };
   const b: Binding = { status: "ready", token: "t", details: { kind: "plan", show } };
