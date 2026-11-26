@@ -57,3 +57,4 @@ The runner executes workflow code from any branch of this repository as the owne
 ## local-ci
 
 `scripts/local-ci.sh` ([local-ci.md](local-ci.md)) is a manual fallback that posts a `local-ci` commit status without Actions. Its timer `sweep` skips any commit whose `ci` check passed or is queued or running; `run <pr>` does not.
+<!-- probe T3: kanban review-lane test; PR will be closed unmerged -->
