@@ -1,0 +1,119 @@
+package procstat
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// clockTicks is USER_HZ, 100 on every Linux the daemon runs on.
+const clockTicks = 100
+
+// parseStat reads /proc/<pid>/stat. comm may hold spaces and parens, so fields are split after
+// the last ')'. CPU is utime+stime+cutime+cstime.
+func parseStat(b []byte, pageSize int64) (Proc, error) {
+	open, end := bytes.IndexByte(b, '('), bytes.LastIndexByte(b, ')')
+	if open < 1 || end < open {
+		return Proc{}, errors.New("procstat: malformed stat")
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b[:open])))
+	if err != nil {
+		return Proc{}, err
+	}
+	f := strings.Fields(string(b[end+1:]))
+	// f[0] is field 3 (state): field n is f[n-3].
+	if len(f) < 22 {
+		return Proc{}, errors.New("procstat: short stat")
+	}
+	num := func(n int) uint64 { v, _ := strconv.ParseUint(f[n-3], 10, 64); return v }
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return Proc{}, err
+	}
+	ticks := num(14) + num(15) + num(16) + num(17)
+	rss, _ := strconv.ParseInt(f[24-3], 10, 64)
+	return Proc{PID: pid, PPID: ppid, Start: num(22), RSS: rss * pageSize, CPU: time.Duration(ticks) * time.Second / clockTicks}, nil
+}
+
+// cgroupPath is the cgroup v2 path in /proc/self/cgroup when its last element is unit; else "".
+func cgroupPath(b []byte, unit string) string {
+	if unit == "" {
+		return ""
+	}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		p, ok := strings.CutPrefix(sc.Text(), "0::")
+		if ok && p != "/" && p[strings.LastIndexByte(p, '/')+1:] == unit {
+			return p
+		}
+	}
+	return ""
+}
+
+// statField is the value of key in a flat-keyed cgroup file (cpu.stat, memory.stat).
+func statField(b []byte, key string) (int64, bool) {
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), " ")
+		if ok && k == key {
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			return n, err == nil
+		}
+	}
+	return 0, false
+}
+
+// parsePS reads `ps -axo pid=,ppid=,rss=,time=` (rss in KiB). Bad lines are skipped.
+func parsePS(b []byte) []Proc {
+	var out []Proc
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) != 4 {
+			continue
+		}
+		pid, e1 := strconv.Atoi(f[0])
+		ppid, e2 := strconv.Atoi(f[1])
+		rss, e3 := strconv.ParseInt(f[2], 10, 64)
+		cpu, ok := parsePSTime(f[3])
+		if e1 != nil || e2 != nil || e3 != nil || !ok {
+			continue
+		}
+		out = append(out, Proc{PID: pid, PPID: ppid, RSS: rss * 1024, CPU: cpu})
+	}
+	return out
+}
+
+// parsePSTime reads ps cputime: [[dd-]hh:]mm:ss[.cc].
+func parsePSTime(s string) (time.Duration, bool) {
+	var days int64
+	if d, rest, ok := strings.Cut(s, "-"); ok {
+		n, err := strconv.ParseInt(d, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		days, s = n, rest
+	}
+	parts := strings.Split(s, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, false
+	}
+	sec, err := strconv.ParseFloat(parts[len(parts)-1], 64)
+	if err != nil {
+		return 0, false
+	}
+	total := time.Duration(sec * float64(time.Second))
+	mult := time.Minute
+	for i := len(parts) - 2; i >= 0; i-- {
+		n, err := strconv.ParseInt(parts[i], 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		total += time.Duration(n) * mult
+		mult *= 60
+	}
+	return total + time.Duration(days)*24*time.Hour, true
+}
