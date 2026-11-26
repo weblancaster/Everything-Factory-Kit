@@ -360,6 +360,6 @@ Recording a workflow adds deterministic questions to `efk interview next` for an
 | `CheckedBy==""` | `wf.<id>.checked_by` | text | — | yes | `CheckedBy` |
 | `ShipsTo==""` | `wf.<id>.ships_to` | text | — | yes | `ShipsTo` |
 | `len(Examples)==0` | `wf.<id>.example` | text | — | yes | `Examples = [answer]` |
-| `Schedule==""` and step 1 not the human's (`human_decides` not true, `wf.<id>.1.who` not `me`) | `wf.<id>.schedule` | text | — | yes | 5 fields → `Schedule`; a 6th field → `Timezone`; `none` keeps both; any other field count fails `WORKFLOW_INVALID` |
+| `Schedule==""` and step 1 not the human's (`human_decides` not true, `wf.<id>.1.who` not `me`) | `wf.<id>.schedule` | text | — | yes | 5 fields → `Schedule`; a 6th field → `Timezone`; `none` leaves `Schedule` empty and `Timezone` as recorded; any other field count fails `WORKFLOW_INVALID` |
 
 Answers fold into the workflow in `intent.yaml`. `human_decides: false` means EFK does the step; leave it out and the interview asks. Re-recording a changed workflow resets its gaps and follow-ups; an identical re-record keeps existing answers.
