@@ -15,6 +15,8 @@ permissions:
 # GitHub-hosted first. When GitHub never starts ci-github (Actions minutes or spending limit hit,
 # failed payment, hosted outage), the `ci` job runs the same gates on the owner's self-hosted
 # runner, label efk-ms-a2. Read the `ci` check. See docs/ci.md; internal/ciworkflow pins this shape.
+# setup-go caches only on GitHub-hosted runners. The self-hosted runner already keeps its Go caches
+# on disk, and saving them there uploaded the whole build cache (3.8 GB), taking about 15 minutes.
 jobs:
   github:
     name: ci-github
@@ -29,6 +31,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }}
       - name: Lint, test, build
         run: make lint test build docs-check
       - name: e2e-fresh (init → apply → plan → daemon --once → released, fake gh)
@@ -56,6 +59,7 @@ jobs:
         if: ${{ steps.route.outputs.fallback == 'true' }}
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }}
       - name: Lint, test, build
         if: ${{ steps.route.outputs.fallback == 'true' }}
         run: make lint test build docs-check

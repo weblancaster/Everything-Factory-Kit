@@ -34,6 +34,7 @@ Health: `systemctl --user is-active efk-actions-runner.service`, `du -sh ~/actio
 | Name / labels | `michaellancaster-MS-A2` / `self-hosted, Linux, X64, efk-ms-a2` |
 | Service | `~/.config/systemd/user/efk-actions-runner.service`, runs `bin/runsvc.sh` (nice 10, `background.slice`) |
 | PATH for jobs | `~/actions-runner/efk/.path` = system PATH; `actions/setup-go` installs Go per job |
+| Go caches | The owner's `~/.cache/go-build` and `~/go/pkg/mod`, kept on disk between jobs. `actions/setup-go` restores and saves its cache only on GitHub-hosted runners (`cache: ${{ runner.environment == 'github-hosted' }}`). On this runner a save uploaded the whole build cache, 3.8 GB at about 4 MB/s, which pushed `ci` close to its 20-minute timeout |
 | Keeps running while logged out | `loginctl enable-linger "$USER"` (check: `Linger=yes`) |
 
 ```sh
