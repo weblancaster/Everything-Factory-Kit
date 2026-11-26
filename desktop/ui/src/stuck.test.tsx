@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { actionKind, approveArgv, unblockArgv } from "./actions";
 import { KIND_META, decisionKind, decisions, planChipFor, rowActionsFor } from "./inbox";
-import { DecisionPane, type DecisionActions } from "./screens/DecisionPane";
+import { DecisionPageView, type DecisionActions } from "./screens/DecisionPane";
 import { InboxView } from "./screens/Inbox";
 import { BoardView } from "./screens/Board";
 import { FULL } from "./screens/overview.fixtures";
@@ -48,7 +48,7 @@ test("AC11/AC13: Retry is `efk unblock <task_id>`, never an approve or a concate
 });
 
 test("AC12: the slide-over shows the error, first log line, note and Retry review / Cancel task; never 'twice'", () => {
-  const out = html(<DecisionPane item={stuck()} details={{ kind: "task", live: taskLiveOf({ status: "loading" }) }} actions={{ ...acts, onPrimary: () => {}, onSecondary: () => {} }} onClose={() => {}} />);
+  const out = html(<DecisionPageView item={stuck()} details={{ kind: "task", live: taskLiveOf({ status: "loading" }) }} actions={{ ...acts, onPrimary: () => {}, onSecondary: () => {} }} top={null} />);
   const t = text(out);
   expect(t).toContain("Review stuck");
   expect(t).toContain("review-stuck:billing");
@@ -61,10 +61,10 @@ test("AC12: the slide-over shows the error, first log line, note and Retry revie
 });
 
 test("log line: empty is omitted, long and unicode lines render whole and wrap", () => {
-  const none = text(html(<DecisionPane item={stuck({ log_line: "" })} details={{ kind: "item" }} actions={acts} onClose={() => {}} />));
+  const none = text(html(<DecisionPageView item={stuck({ log_line: "" })} details={{ kind: "item" }} actions={acts} top={null} />));
   expect(none).not.toContain("First log line");
   const long = "日本語のログ " + "x".repeat(400) + " 🚀";
-  const out = html(<DecisionPane item={stuck({ log_line: long })} details={{ kind: "item" }} actions={acts} onClose={() => {}} />);
+  const out = html(<DecisionPageView item={stuck({ log_line: long })} details={{ kind: "item" }} actions={acts} top={null} />);
   expect(out).toContain(long);
   expect(out).toContain("break-words");
 });
