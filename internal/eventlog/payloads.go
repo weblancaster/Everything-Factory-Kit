@@ -48,6 +48,9 @@ type EffectData struct {
 	// Basis (the attempting effect_approved of an execution with no recorded yes, approved_via
 	// "policy") says why policy needed none: "tier" or "task_grant" (a human-set auto-approve).
 	Basis string `json:"basis,omitempty"`
+	// Output (effect_proposed and effect_executed of a folder factory's output approval) is the
+	// approved run folder, relative to the factory folder: outputs/<workflow>/<run folder>.
+	Output string `json:"output,omitempty"`
 	Approval
 }
 

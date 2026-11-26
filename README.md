@@ -22,7 +22,7 @@ One Go binary, `efk`. Website: https://everythingfactory.io
 | PLAN_REVIEW | Worker (`plan_reviewer` role, written by `efk init`) | Reviews each added plan and writes `review.json`; PASS queues the tasks, BLOCK waits for you. Remove the role to opt out |
 | PRODUCE | Worker (harness run in `.worktrees/<task>`) | Commits on `efk/<task>`, writes `result.json` |
 | VERIFY | EFK | Runs `gates.commands` on the worker's branch |
-| RELEASE | EFK effects | `gh.pr_create` (push + PR), then `git.merge_pr` per its tier |
+| RELEASE | EFK effects | `gh.pr_create` (push + PR), then `git.merge_pr` per its tier. A folder factory releases nothing: you approve each output where it is |
 
 ## Install
 
@@ -51,6 +51,21 @@ efk board                    # where every task is
 ```
 
 `efk daemon install` runs the daemon as a launchd agent (macOS) or systemd user unit (Linux), as you.
+
+No git repo? A folder factory keeps plain files: each task writes into its own run folder, and you
+approve every output where it is ([Folder factories](docs/reference.md#folder-factories)).
+
+```sh
+cd any-folder                # no git or GitHub needed
+efk interview start          # then efk discover, as above
+efk init --mode folder       # tasks write into outputs/<workflow>/<UTC time>-<task>/
+efk pending                  # approve the config: efk apply --confirm <token>
+efk plan add .factory/workflows/<wf>.part1.plan.yaml
+efk daemon --once            # PRODUCE → VERIFY; the verified output waits for you
+efk pending                  # output:<task>  approve output outputs/<wf>/<run folder>  (verified <sha7>)
+efk approve output:<task> --confirm <token>   # or: efk reject output:<task> --reason "<why>"
+ls outputs/<wf>/latest/      # the output you approved last; every run folder stays
+```
 `scripts/e2e-fresh.sh` runs this whole flow in a temp repo with a fake worker and fake `gh`.
 
 ## Kit

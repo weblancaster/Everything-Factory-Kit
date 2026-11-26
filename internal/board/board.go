@@ -160,6 +160,9 @@ type Effect struct {
 	// RequiresHuman (from effect_proposed): the kind's floor demanded the yes, so only a human
 	// approval clears it; the reducer refuses a self-approval.
 	RequiresHuman bool `json:"requires_human,omitempty"`
+	// Output is the run folder an output approval approved (from effect_proposed; folder
+	// factories only), relative to the factory folder.
+	Output string `json:"output,omitempty"`
 	// Set by the yes: "tty" | "chat" (human) or "self" (agent, with its justification).
 	ApprovedVia         string `json:"approved_via,omitempty"`
 	ApprovedBy          string `json:"approved_by,omitempty"`

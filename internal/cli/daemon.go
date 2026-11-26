@@ -743,19 +743,21 @@ func (d *daemon) waitApproval(b board.Board, applied *config.Config, id string) 
 	return eid
 }
 
-// holdOutput logs, once per task and process, that a folder factory's verified output is held:
-// it stays in its run folder for the human, and the daemon never releases it (no push, no PR, no
-// merge, no skip mark).
+// holdOutput logs, once per task attempt and process, that a folder factory's verified output is
+// held: it stays in its run folder for the human (efk approve or efk reject output:<task>), and the
+// daemon never releases it (no push, no PR, no merge, no skip mark). A rejected output that passes
+// verify again is a new attempt, so its hold is logged again.
 func (d *daemon) holdOutput(t *board.Task) {
+	key := fmt.Sprintf("held:%s:%d", t.TaskID, t.Attempt)
 	d.mu.Lock()
 	if d.waiting == nil {
 		d.waiting = map[string]bool{}
 	}
-	first := !d.waiting["held:"+t.TaskID]
-	d.waiting["held:"+t.TaskID] = true
+	first := !d.waiting[key]
+	d.waiting[key] = true
 	d.mu.Unlock()
 	if first {
-		d.log("held", t.TaskID, nil, map[string]any{"workspace": t.Workspace, "verified_sha": t.VerifiedSHA})
+		d.log("held", t.TaskID, nil, map[string]any{"workspace": t.Workspace, "verified_sha": t.VerifiedSHA, "attempt": t.Attempt})
 	}
 }
 

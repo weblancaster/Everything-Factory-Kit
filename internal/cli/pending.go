@@ -62,7 +62,8 @@ func configItem(file *config.Config, n int) pendingItem {
 
 // pendingItems lists every item awaiting approval. file may be nil (no/invalid config). An effect
 // is listed while effect.NeedsYesNow holds: its recorded requirement or the applied policy
-// (applied's floors) asks for a yes. reg and blobs resolve its kind and params.
+// (applied's floors) asks for a yes. reg and blobs resolve its kind and params. A folder factory's
+// held outputs are output:<task> items (outputItems); their approval effects are never listed.
 func pendingItems(b board.Board, file, applied *config.Config, reg *effect.Registry, blobs eventlog.Blobs) []pendingItem {
 	var items []pendingItem
 	if file != nil {
@@ -80,6 +81,9 @@ func pendingItems(b board.Board, file, applied *config.Config, reg *effect.Regis
 		if t := b.Tasks[ef.TaskID]; t != nil && t.Status == board.StatusBlockedHuman {
 			continue
 		}
+		if ef.Kind == OutputKind {
+			continue // approved only as its output:<task> item, never as an effect
+		}
 		if effect.NeedsYesNow(*ef, reg, blobs, b, pol) {
 			c := []byte(id + ":" + ef.ParamsSHA256)
 			effects = append(effects, pendingItem{ID: "effect:" + id, What: "execute " + ef.Kind + " " + id, TaskID: ef.TaskID, Token: approve.Token(c), content: c})
@@ -91,7 +95,7 @@ func pendingItems(b board.Board, file, applied *config.Config, reg *effect.Regis
 	}
 	items = append(append(items, blockedItems(b)...), draftPlanItems(b, applied)...)
 	items = append(items, reviewStuckItems(b, applied)...)
-	return append(items, append(routineItems(b), effects...)...)
+	return append(items, append(append(routineItems(b), outputItems(b, applied)...), effects...)...)
 }
 
 // reviewStuckItems lists each draft plan whose review task is blocked (e.g. NO_RESULT after the
@@ -213,11 +217,14 @@ func Pending(reg *effect.Registry) VerbFunc {
 
 // Approve implements `efk approve effect:<id> --confirm T [--quote Q]` for a human, and
 // `efk approve effect:<id> --justify "<why>"` for an agent approving its own effect (only where
-// the APPLIED config allows self-approval for the kind; see config.SelfApproveAllowed).
+// the APPLIED config allows self-approval for the kind; see config.SelfApproveAllowed). A folder
+// factory's held output is approved by a human only: `efk approve output:<task> --confirm T`
+// (approveOutput); an agent's --justify on it is APPROVAL_FROM_WORKER.
 func Approve(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		usage := efkerr.New("USAGE", "efk approve effect:<id> --confirm <token> [--quote \"<human words>\" | --via app] | effect:<id> --justify \"<why>\" (agents)  (config: efk apply; killswitch: efk killswitch off)")
-		if len(args) == 0 || !strings.HasPrefix(args[0], "effect:") {
+		usage := efkerr.New("USAGE", "efk approve effect:<id> --confirm <token> [--quote \"<human words>\" | --via app] | effect:<id> --justify \"<why>\" (agents) | output:<task> --confirm <token> [--quote \"<human words>\" | --via app]  (config: efk apply; killswitch: efk killswitch off)")
+		output := len(args) > 0 && strings.HasPrefix(args[0], outputPrefix)
+		if len(args) == 0 || (!strings.HasPrefix(args[0], "effect:") && !output) || args[0] == outputPrefix {
 			return usage
 		}
 		e := &cfgEnv{reg: reg}
@@ -238,6 +245,12 @@ func Approve(reg *effect.Registry) VerbFunc {
 		self := strings.TrimSpace(*justify) != ""
 		if self && who.Kind != "agent" {
 			return efkerr.New("USAGE", "--justify is for agents approving their own effect; a human approves with --confirm <token> from `efk pending`")
+		}
+		if output {
+			if self {
+				return efkerr.New("APPROVAL_FROM_WORKER", args[0]+": an output is approved only by a human, never with --justify")
+			}
+			return approveOutput(e, s, who, strings.TrimPrefix(args[0], outputPrefix), approve.Input{Confirm: *confirm, Quote: *quote, Via: *via}, out)
 		}
 		blobs := e.blobs()
 		// The applied baseline (never the file: an invalid working file must not block a yes)

@@ -58,7 +58,9 @@ until then.
 
 ## 4) Draft the config, then stop
 
-In the human's repo (a git checkout with a GitHub `origin`):
+Ask the human which mode, and never choose for them: `code` (a git repo; each change ships as a
+pull request) or `folder` (plain files, no git; they approve each output). In the human's repo (a
+git checkout with a GitHub `origin`), or any folder for `--mode folder`:
 
 ```sh
 efk init --mode code             # compiles .factory/efk.yaml from the interview (--mode folder: plain files, no git)
@@ -78,6 +80,9 @@ config, add plans, start the daemon or add tools unless the human asks for that 
   `efk daemon --once` and `efk board`.
 - Let the planner write the plan: `efk ask "<request>"`, `efk daemon --once` twice,
   `efk plan show <id>`, then the human approves via `efk pending`.
+- Folder factory: each verified output waits in `efk pending` as `output:<task>`. Show the human
+  its run folder; they run `efk approve output:<task> --confirm <token>`, or
+  `efk reject output:<task>` to have it redone. `outputs/<workflow>/latest` is the one approved last.
 - Always-on: `efk daemon install`. Tools: `efk kit suggest`, `efk kit add <id>`.
   Role tuning: `efk improve propose <file>`, `efk improve run`.
 

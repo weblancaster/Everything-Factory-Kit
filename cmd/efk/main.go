@@ -20,6 +20,7 @@ func main() {
 	cli.Register("apply", cli.Apply(effects))
 	cli.Register("pending", cli.Pending(effects))
 	cli.Register("approve", cli.Approve(effects))
+	cli.Register("reject", cli.Reject(effects))
 	cli.Register("approvals", cli.Approvals)
 	cli.Register("routine", cli.Routine(effects))
 	cli.Register("next", cli.Next(effects))
