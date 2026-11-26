@@ -25,6 +25,10 @@ import (
 // routineStdin is what `-` reads; tests swap it.
 var routineStdin io.Reader = os.Stdin
 
+// routineNow stamps a routine's approve and resume events, whose time is the cursor the first
+// firing counts from; nil is the store's clock. A test seam, like daemon.now.
+var routineNow func() time.Time
+
 // routineItems lists routines awaiting a human yes: a draft (approve) or a paused one (resume).
 // The token binds id, file sha, status and the routine's latest event seq, so any edit or state
 // change retires it.
@@ -86,6 +90,8 @@ type routineView struct {
 	LastRunStatus *string     `json:"last_run_status"`
 	LastSkip      *string     `json:"last_skip_reason"`
 	Text          string      `json:"text,omitempty"`
+	Title         string      `json:"title,omitempty"`
+	Context       string      `json:"context,omitempty"`
 	Tasks         []plan.Task `json:"tasks,omitempty"`
 }
 
@@ -218,7 +224,7 @@ func Routine(reg *effect.Registry) VerbFunc {
 			if err := json.Unmarshal(raw, &f); err != nil {
 				return err
 			}
-			v.Tasks = f.Tasks
+			v.Tasks, v.Title, v.Context = f.Tasks, f.Title, f.Context
 			return writeJSON(out, v)
 		case "pause":
 			s := e.store()
@@ -318,7 +324,7 @@ func (e *cfgEnv) decideRoutine(verb, id, confirm, quote, via string, out io.Writ
 	s := e.store()
 	defer func() { _ = s.Close(ctx) }()
 	want, typ := map[string]string{"approve": "draft", "resume": "paused"}[verb], "routine_"+map[string]string{"approve": "approved", "resume": "resumed"}[verb]
-	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s), Now: routineNow}, func(tx *store.Tx) error {
 		r := tx.Board.Routines[id]
 		if r == nil {
 			return efkerr.New("ROUTINE_NOT_FOUND", "no routine "+id)

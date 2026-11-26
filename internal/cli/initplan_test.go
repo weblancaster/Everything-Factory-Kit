@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -253,5 +255,79 @@ func TestInitExplicitHarnessWins(t *testing.T) {
 	out, eng := initEngineer(t)
 	if eng != "codex" || strings.Contains(out, "harness_note") {
 		t.Fatalf("engineer %s: %s", eng, out)
+	}
+}
+
+// AC-7, AC-8, AC-10: init --mode folder writes a routine draft beside the plan templates for each
+// scheduled workflow EFK can start on its own (zone: the workflow's, else this machine's), lists
+// them and the skipped ones, and its next step says how to add one. Nothing runs git.
+func TestInitWritesWorkflowRoutines(t *testing.T) {
+	goldens, _ := filepath.Abs("../compile/testdata")
+	folderInitSetupFrom(t, "scheduled")
+	t.Setenv("TZ", "America/Los_Angeles")
+	git := refuseGit(t)
+	c, out, e := run(t, nil, "init", "--mode", "folder", "--from-intent", ".factory/intent.yaml")
+	if c != 0 {
+		t.Fatal(c, out, e)
+	}
+	var res struct {
+		Plans    []string                            `json:"workflow_plans"`
+		Routines []string                            `json:"workflow_routines"`
+		Skipped  []struct{ Workflow, Reason string } `json:"routines_skipped"`
+		Next     string                              `json:"next"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err, out)
+	}
+	wd := filepath.Join(".factory", "workflows")
+	scan, trail := filepath.Join(wd, "scan.routine.yaml"), filepath.Join(wd, "trail.routine.yaml")
+	var plans []string
+	for _, n := range []string{"late.part1.plan.yaml", "manual.plan.yaml", "scan.plan.yaml", "split.part1.plan.yaml", "split.part2.plan.yaml", "trail.part1.plan.yaml"} {
+		plans = append(plans, filepath.Join(wd, n))
+	}
+	if !slices.Equal(res.Routines, []string{scan, trail}) || !slices.Equal(res.Plans, plans) {
+		t.Fatalf("%s", out)
+	}
+	if got := fmt.Sprint(res.Skipped); got != "[{late step 1 is yours; start this workflow yourself, then add its plan} {mine no step for EFK} "+
+		"{split EFK works again after one of your steps; only workflows with one EFK part run on a schedule}]" {
+		t.Fatal(got)
+	}
+	if !strings.Contains(res.Next, "efk plan add "+plans[0]+"; ") ||
+		!strings.HasSuffix(res.Next, "; efk daemon --once; to run it on its schedule: efk routine add "+scan+", then the human approves it in efk pending") {
+		t.Fatal(res.Next)
+	}
+	for _, p := range []string{scan, trail} {
+		got, _ := os.ReadFile(p)
+		want, err := os.ReadFile(filepath.Join(goldens, filepath.Base(p)+".golden"))
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("%s differs from its golden (%v):\n%s", p, err, got)
+		}
+	}
+	if entries, _ := os.ReadDir(wd); len(entries) != len(plans)+2 {
+		t.Fatalf("%d files in %s", len(entries), wd)
+	}
+	if n := git.n(); n != 0 {
+		t.Fatalf("%d git calls: %v", n, git.list())
+	}
+}
+
+// A routine draft already at its destination refuses init before anything is written.
+func TestInitRefusesExistingWorkflowRoutine(t *testing.T) {
+	folderInitSetupFrom(t, "scheduled")
+	refuseGit(t)
+	p := filepath.Join(".factory", "workflows", "scan.routine.yaml")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, _, e := run(t, nil, "init", "--mode", "folder", "--from-intent", ".factory/intent.yaml")
+	if c == 0 || !strings.Contains(e, "FACTORY_EXISTS") || !strings.Contains(e, p) {
+		t.Fatal(c, e)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(p))
+	if b, _ := os.ReadFile(p); string(b) != "mine\n" || len(entries) != 1 || exists(".factory/efk.yaml") {
+		t.Fatalf("%q, %d files in workflows/", b, len(entries))
 	}
 }

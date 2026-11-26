@@ -1,6 +1,7 @@
 package interview
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/schedule"
 )
 
 // Step is one thing the user does inside a workflow.
@@ -25,6 +27,8 @@ type Workflow struct {
 	ID        string   `yaml:"id" json:"id"`
 	Name      string   `yaml:"name" json:"name"`
 	Trigger   string   `yaml:"trigger" json:"trigger"`
+	Schedule  string   `yaml:"schedule,omitempty" json:"schedule,omitempty"` // 5-field cron; efk init compiles a routine draft
+	Timezone  string   `yaml:"timezone,omitempty" json:"timezone,omitempty"` // IANA zone of Schedule (default: init's machine)
 	Steps     []Step   `yaml:"steps" json:"steps"`
 	CheckedBy string   `yaml:"checked_by,omitempty" json:"checked_by,omitempty"`
 	DoneWhen  string   `yaml:"done_when" json:"done_when"`
@@ -62,6 +66,16 @@ func ValidateWorkflow(w Workflow) error {
 	case len(w.Clarifications) > 20:
 		return bad("at most 20 clarifications")
 	}
+	if w.Schedule != "" {
+		if _, err := schedule.Parse(w.Schedule); err != nil {
+			return bad("schedule: " + message(err))
+		}
+	}
+	if w.Timezone != "" {
+		if _, err := schedule.ValidZone(w.Timezone); err != nil {
+			return bad("timezone: " + message(err))
+		}
+	}
 	for i, s := range w.Steps {
 		if !req(s.Do, 200) || !opt(s.Tool, 120) {
 			return bad(fmt.Sprintf("step %d: do is required (≤200 chars), tool ≤120", i+1))
@@ -83,6 +97,15 @@ func ValidateWorkflow(w Workflow) error {
 		}
 	}
 	return nil
+}
+
+// message is err's text without its code, so a wrapped error does not carry two codes.
+func message(err error) string {
+	var e *efkerr.Error
+	if errors.As(err, &e) {
+		return e.Message
+	}
+	return err.Error()
 }
 
 func validateWorkflows(ws []Workflow) error {

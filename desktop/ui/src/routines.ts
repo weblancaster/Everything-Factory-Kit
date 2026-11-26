@@ -18,8 +18,8 @@ export type RoutineRow = {
   last_run_status: "running" | "released" | "blocked" | "cancelled" | null;
   last_skip_reason: string | null;
 };
-export type RoutineTask = { id: string; role?: string; description?: string; depends_on?: string[] };
-export type RoutineShow = RoutineRow & { tasks?: RoutineTask[] };
+export type RoutineTask = { id: string; role?: string; description?: string; depends_on?: string[]; workflow?: string };
+export type RoutineShow = RoutineRow & { tasks?: RoutineTask[]; title?: string; context?: string };
 export type RoutinePreview = { text: string; next: string[] };
 
 export const TIERS = ["AUTO", "REVIEWED", "HUMAN"] as const;
@@ -59,35 +59,74 @@ export function producerRoles(roles: ConfigRoles | null | undefined): string[] {
 }
 
 // ---- form ----
-export type TaskForm = { id: string; role: string; description: string; after: string };
-export type RoutineForm = { id: string; cron: string; tier: Tier; tasks: TaskForm[] };
+/** A task row of the form. `workflow` and `extraDependsOn` (its dependencies after the first, the
+ * form's "After") are not shown; they ride on the row, so renaming the task keeps them. */
+export type TaskForm = { id: string; role: string; description: string; after: string; workflow?: string; extraDependsOn?: string[] };
+/** What an edit keeps but the form does not show: the routine's title, context and time zone, and
+ * the workflow every task shares (a task added in the form gets it). */
+export type RoutineBase = {
+  title?: string;
+  context?: string;
+  timezone?: string;
+  workflow?: string;
+};
+export type RoutineForm = { id: string; cron: string; tier: Tier; tasks: TaskForm[]; base?: RoutineBase };
+
+/** The zone a form's times are in: the routine's own for an edit, else the machine's. */
+export const formZone = (form: RoutineForm, machine: string): string => form.base?.timezone || machine;
 
 export const emptyTask = (role = ""): TaskForm => ({ id: "", role, description: "", after: "" });
 export const emptyForm = (role = ""): RoutineForm => ({ id: "", cron: "0 9 * * *", tier: "AUTO", tasks: [emptyTask(role)] });
 
 export function formFromShow(s: RoutineShow): RoutineForm {
   const tier = (TIERS as readonly string[]).includes(s.tier) ? (s.tier as Tier) : "AUTO";
+  const tasks = s.tasks ?? [];
+  const workflows = new Set(tasks.map((t) => t.workflow ?? ""));
+  const [only] = workflows;
+  const base: RoutineBase = {
+    ...(s.title ? { title: s.title } : {}),
+    ...(s.context ? { context: s.context } : {}),
+    ...(s.timezone ? { timezone: s.timezone } : {}),
+    ...(workflows.size === 1 && only ? { workflow: only } : {}),
+  };
   return {
     id: s.id,
     cron: s.schedule,
     tier,
-    tasks: (s.tasks ?? []).map((t) => ({ id: t.id, role: t.role ?? "", description: t.description ?? "", after: t.depends_on?.[0] ?? "" })),
+    tasks: tasks.map((t) => ({
+      id: t.id, role: t.role ?? "", description: t.description ?? "", after: t.depends_on?.[0] ?? "",
+      ...(t.workflow ? { workflow: t.workflow } : {}),
+      extraDependsOn: (t.depends_on ?? []).slice(1),
+    })),
+    base,
   };
 }
 
-/** The routine file body (JSON is valid YAML, which the CLI parses). */
-export function routineFormToFile(form: RoutineForm, zone: string): string {
+/** The routine file body (JSON is valid YAML, which the CLI parses). An edit keeps what `base` holds,
+ * including the routine's own zone (`machine` is used only for a new routine); a task's dependencies
+ * are its After, then its hidden ones, each once, naming only other tasks still in the form. */
+export function routineFormToFile(form: RoutineForm, machine: string): string {
+  const base = form.base;
+  const ids = new Set(form.tasks.map((t) => t.id.trim()));
   return JSON.stringify({
     id: form.id.trim(),
     schedule: form.cron.trim(),
-    timezone: zone,
+    timezone: formZone(form, machine),
     tier: form.tier,
-    tasks: form.tasks.map((t) => ({
-      id: t.id.trim(),
-      ...(t.role ? { role: t.role } : {}),
-      ...(t.description.trim() ? { description: t.description.trim() } : {}),
-      ...(t.after ? { depends_on: [t.after] } : {}),
-    })),
+    tasks: form.tasks.map((t) => {
+      const id = t.id.trim();
+      const deps = [...new Set([t.after, ...(t.extraDependsOn ?? [])].map((d) => d.trim()))].filter((d) => d && d !== id && ids.has(d));
+      const workflow = t.workflow ?? base?.workflow;
+      return {
+        id,
+        ...(t.role ? { role: t.role } : {}),
+        ...(t.description.trim() ? { description: t.description.trim() } : {}),
+        ...(deps.length ? { depends_on: deps } : {}),
+        ...(workflow ? { workflow } : {}),
+      };
+    }),
+    ...(base?.title ? { title: base.title } : {}),
+    ...(base?.context ? { context: base.context } : {}),
   });
 }
 

@@ -22,13 +22,18 @@ const MaxFileBytes = 64 << 10
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// File is the routine file: {id, schedule, timezone?, tier, tasks}. JSON and YAML both parse.
+// File is the routine file: {id, schedule, timezone?, tier, tasks, title?, context?}. JSON and YAML
+// both parse.
 type File struct {
 	ID       string      `yaml:"id" json:"id"`
 	Schedule string      `yaml:"schedule" json:"schedule"`
 	Timezone string      `yaml:"timezone,omitempty" json:"timezone,omitempty"`
 	Tier     string      `yaml:"tier,omitempty" json:"tier,omitempty"`
 	Tasks    []plan.Task `yaml:"tasks" json:"tasks"`
+	// Title and Context go into every plan the routine fires. Omitted when empty, so a file without
+	// them keeps its canonical bytes, sha256 and approval token.
+	Title   string `yaml:"title,omitempty" json:"title,omitempty"`
+	Context string `yaml:"context,omitempty" json:"context,omitempty"`
 }
 
 func invalid(format string, a ...any) error {
@@ -102,9 +107,9 @@ func Canonical(f File) []byte {
 	return b
 }
 
-// Template is the plan a firing queues: f's tasks under planID.
+// Template is the plan a firing queues: f's title, context and tasks under planID.
 func Template(f File, planID string) plan.Plan {
-	return plan.Plan{ID: planID, Tier: f.Tier, Tasks: f.Tasks}
+	return plan.Plan{ID: planID, Title: f.Title, Context: f.Context, Tier: f.Tier, Tasks: f.Tasks}
 }
 
 const stamp = "20060102T1504"

@@ -1,15 +1,18 @@
 package compile
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/routine"
 )
 
 func keys(m map[string][]byte) []string {
@@ -131,5 +134,143 @@ func TestWorkflowRoleIDsNeverCollideWithPackRoles(t *testing.T) {
 				t.Fatal(r)
 			}
 		}
+	}
+}
+
+// wfRoles reports every wf-* role as an existing producer, as the config compiled from the same
+// intent has them (I-5).
+func wfRoles(r string) (bool, bool) {
+	ok := strings.HasPrefix(r, "wf-")
+	return ok, ok
+}
+
+// golden compares b with testdata/<name>.golden (go test -update rewrites it).
+func golden(t *testing.T, name string, b []byte) {
+	t.Helper()
+	gp := filepath.Join("testdata", name+".golden")
+	if *update {
+		_ = os.WriteFile(gp, b, 0o644)
+	}
+	if want, _ := os.ReadFile(gp); string(b) != string(want) {
+		t.Fatalf("%s golden mismatch (go test -update):\n%s", name, b)
+	}
+}
+
+// AC-7..AC-10: one routine draft per scheduled workflow whose EFK steps form one part that starts at
+// step 1, with that part's tier, title, context and tasks (I-2) and a file routine.Parse accepts
+// (I-5); a scheduled workflow that cannot run on a schedule is skipped with its reason; an
+// unscheduled one gets neither.
+func TestWorkflowRoutines(t *testing.T) {
+	in := intent(t, "scheduled")
+	got, skips := WorkflowRoutines(in, "America/Los_Angeles")
+	if want := []string{"scan.routine.yaml", "trail.routine.yaml"}; !reflect.DeepEqual(keys(got), want) {
+		t.Fatal(keys(got))
+	}
+	for name, b := range got {
+		golden(t, name, b)
+	}
+	want := []RoutineSkip{
+		{Workflow: "late", Reason: "step 1 is yours; start this workflow yourself, then add its plan"},
+		{Workflow: "mine", Reason: "no step for EFK"},
+		{Workflow: "split", Reason: "EFK works again after one of your steps; only workflows with one EFK part run on a schedule"},
+	}
+	if !reflect.DeepEqual(skips, want) {
+		t.Fatalf("%+v", skips)
+	}
+	plans := WorkflowPlans(in)
+	for name, part1 := range map[string]string{"scan.routine.yaml": "scan.plan.yaml", "trail.routine.yaml": "trail.part1.plan.yaml"} {
+		f, err := routine.Parse(got[name], "", wfRoles)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, got[name])
+		}
+		p := parsePlan(t, part1, plans[part1])
+		ft, _ := json.Marshal(f.Tasks)
+		pt, _ := json.Marshal(p.Tasks)
+		if string(ft) != string(pt) || f.ID != "wf-"+strings.TrimSuffix(name, ".routine.yaml") || f.Tier != p.Tier || f.Title != p.Title || f.Context != p.Context {
+			t.Fatalf("%s vs %s:\n%s\n%s\n%+v\n%+v", name, part1, ft, pt, f, p)
+		}
+	}
+	scan, _ := routine.Parse(got["scan.routine.yaml"], "", wfRoles)
+	trail, _ := routine.Parse(got["trail.routine.yaml"], "", wfRoles)
+	if scan.Schedule != "30 8 * * 1-5" || scan.Timezone != "America/New_York" || scan.Tier != "REVIEWED" || scan.Title != "Morning watchlist scan" ||
+		len(scan.Tasks) != 1 || scan.Tasks[0].Workflow != "scan" || !strings.Contains(scan.Context, "Clarified: What if Finviz is down? → use Yahoo") {
+		t.Fatalf("%+v", scan)
+	}
+	if trail.Timezone != "America/Los_Angeles" || trail.Tier != "HUMAN" || trail.Title != "Friday trail — part 1" || len(trail.Tasks) != 2 ||
+		trail.Tasks[0].ID != "s1" || trail.Tasks[1].ID != "s2" || !reflect.DeepEqual(trail.Tasks[1].DependsOn, []string{"s1"}) {
+		t.Fatalf("%+v", trail)
+	}
+	if r, s := WorkflowRoutines(intent(t, "workflow"), "UTC"); len(r) != 0 || len(s) != 0 {
+		t.Fatalf("unscheduled workflows: %v %+v", keys(r), s)
+	}
+}
+
+// The eligibility rules apply in order: no EFK step, then step 1 the human's, then a second EFK part.
+func TestWorkflowRoutinesEligibility(t *testing.T) {
+	const noEFK, mineFirst, twoParts = "no step for EFK", "step 1 is yours; start this workflow yourself, then add its plan",
+		"EFK works again after one of your steps; only workflows with one EFK part run on a schedule"
+	for owners, reason := range map[string]string{"m": noEFK, "mm": noEFK, "me": mineFirst, "meme": mineFirst, "eme": twoParts, "emme": twoParts, "e": "", "ee": "", "eem": "", "emm": ""} {
+		in := wfOf("a", "", owners)
+		in.Workflows[0].Schedule = "0 9 * * 1"
+		got, skips := WorkflowRoutines(in, "UTC")
+		switch {
+		case reason == "" && (len(skips) != 0 || len(got) != 1 || got["a.routine.yaml"] == nil):
+			t.Errorf("%s: %v %+v", owners, keys(got), skips)
+		case reason != "" && (len(got) != 0 || !reflect.DeepEqual(skips, []RoutineSkip{{Workflow: "a", Reason: reason}})):
+			t.Errorf("%s: %v %+v", owners, keys(got), skips)
+		}
+	}
+}
+
+// I-5 / AC-9: the longest workflow the interview accepts (120-rune name, 19 EFK steps with full
+// do/inputs/outputs, a trailing human step that makes the title "<name> — part 1", 20
+// clarifications of 1200 ASCII runes) still compiles into a routine file routine.Parse accepts.
+func TestWorkflowRoutinesMaxLengthParses(t *testing.T) {
+	efk, me := false, true
+	w := interview.Workflow{ID: strings.Repeat("m", 48), Name: strings.Repeat("n", 120), Trigger: strings.Repeat("t", 200), DoneWhen: strings.Repeat("d", 300),
+		Schedule: "0 9 * * 1", CheckedBy: strings.Repeat("c", 120), ShipsTo: strings.Repeat("s", 120)}
+	for i := 0; i < 20; i++ {
+		st := interview.Step{Do: strings.Repeat("x", 200), Inputs: []string{strings.Repeat("i", 120)}, Outputs: []string{strings.Repeat("o", 120)}, HumanDecides: &efk}
+		if i == 19 {
+			st.HumanDecides = &me
+		}
+		w.Steps = append(w.Steps, st)
+		w.Clarifications = append(w.Clarifications, strings.Repeat(string(rune('a'+i)), 1200))
+	}
+	if err := interview.ValidateWorkflow(w); err != nil {
+		t.Fatal(err)
+	}
+	got, skips := WorkflowRoutines(interview.Intent{Workflows: []interview.Workflow{w}}, "UTC")
+	b := got[w.ID+".routine.yaml"]
+	if b == nil || len(skips) != 0 {
+		t.Fatalf("%v %+v", keys(got), skips)
+	}
+	f, err := routine.Parse(b, "", wfRoles)
+	if err != nil {
+		t.Fatalf("%v (%d bytes)", err, len(b))
+	}
+	if utf8.RuneCountInString(f.Title) != 129 || len(f.Tasks) != 19 || len(f.Context) < 24000 {
+		t.Fatalf("title %d runes, %d tasks, context %d bytes", utf8.RuneCountInString(f.Title), len(f.Tasks), len(f.Context))
+	}
+}
+
+// A scheduled workflow whose routine file would pass routine.MaxFileBytes (20 clarifications of
+// 1200 three-byte runes) is skipped with the reason, never written.
+func TestWorkflowRoutinesOverSizeSkipped(t *testing.T) {
+	in := wfOf("big", "", "e")
+	w := &in.Workflows[0]
+	w.Schedule = "0 9 * * 1"
+	for i := 0; i < 20; i++ {
+		w.Clarifications = append(w.Clarifications, strings.Repeat("€", 1200))
+	}
+	if err := interview.ValidateWorkflow(*w); err != nil {
+		t.Fatal(err)
+	}
+	got, skips := WorkflowRoutines(in, "UTC")
+	if len(got) != 0 || !reflect.DeepEqual(skips, []RoutineSkip{{Workflow: "big", Reason: "routine file would be over 64 KB; shorten the workflow's clarifications"}}) {
+		t.Fatalf("%v %+v", keys(got), skips)
+	}
+	if len(WorkflowPlans(in)["big.plan.yaml"]) <= routine.MaxFileBytes {
+		t.Fatal("fixture is not over the cap")
 	}
 }

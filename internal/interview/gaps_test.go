@@ -1,10 +1,13 @@
 package interview
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 )
 
 func ids(qs []Question) []string {
@@ -36,7 +39,7 @@ func TestWorkflowGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ids(s.workflowGaps())
-	want := []string{"wf.scan.1.inputs", "wf.scan.1.outputs", "wf.scan.1.who", "wf.scan.checked_by", "wf.scan.ships_to", "wf.scan.example"}
+	want := []string{"wf.scan.1.inputs", "wf.scan.1.outputs", "wf.scan.1.who", "wf.scan.checked_by", "wf.scan.ships_to", "wf.scan.example", "wf.scan.schedule"}
 	if len(got) != len(want) {
 		t.Fatalf("%v", got)
 	}
@@ -47,7 +50,7 @@ func TestWorkflowGaps(t *testing.T) {
 	}
 	full := w
 	full.Steps = []Step{w.Steps[1]}
-	full.CheckedBy, full.ShipsTo, full.Examples = "me", "notes", []string{"monday"}
+	full.CheckedBy, full.ShipsTo, full.Examples, full.Schedule = "me", "notes", []string{"monday"}, "0 9 * * 1"
 	_ = s.PutWorkflow(full)
 	if g := s.workflowGaps(); len(g) != 0 {
 		t.Fatalf("complete workflow has gaps %v", ids(g))
@@ -59,7 +62,7 @@ func TestWorkflowGapAnswersFold(t *testing.T) {
 	s.Answers["packs"] = "sdlc"
 	_ = s.PutWorkflow(Workflow{ID: "scan", Name: "Scan", Trigger: "daily", DoneWhen: "list", Steps: []Step{{Do: "pull movers"}}})
 	for id, a := range map[string]string{"wf.scan.1.inputs": "watchlist.csv, finviz", "wf.scan.1.outputs": "none",
-		"wf.scan.1.who": "EFK", "wf.scan.checked_by": "me", "wf.scan.ships_to": "none", "wf.scan.example": "Mon: 40 movers -> 5"} {
+		"wf.scan.1.who": "EFK", "wf.scan.checked_by": "me", "wf.scan.ships_to": "none", "wf.scan.example": "Mon: 40 movers -> 5", "wf.scan.schedule": "none"} {
 		if err := s.Answer(id, a); err != nil {
 			t.Fatal(id, err)
 		}
@@ -159,5 +162,99 @@ func TestWorkflowFollowUps(t *testing.T) {
 	_ = s.PutWorkflow(Workflow{ID: "scan", Name: "Scan v2", Trigger: "daily", DoneWhen: "list", Steps: []Step{{Do: "pull"}}})
 	if s.Answers["wf.scan.checked_by"] != "me" {
 		t.Fatal("identical re-record wiped answers")
+	}
+}
+
+// scheduleGap is workflow scan's schedule question, or nil when it is not asked.
+func scheduleGap(s *State) *Question {
+	for _, q := range s.workflowGaps() {
+		if q.ID == "wf.scan.schedule" {
+			return &q
+		}
+	}
+	return nil
+}
+
+// AC-1, AC-4: the schedule question is optional, comes after the example, and is asked only while
+// step 1 is not the human's; its answer folds into schedule and, when it names a zone, timezone
+// (AC-2); a bad answer is refused with the schedule package's message and not stored (AC-3).
+func TestWorkflowScheduleGap(t *testing.T) {
+	me := true
+	scan := Workflow{ID: "scan", Name: "Scan", Trigger: "weekdays 08:30 New York time", DoneWhen: "list", Steps: []Step{{Do: "pull movers"}}}
+	s := NewState()
+	if err := s.PutWorkflow(scan); err != nil {
+		t.Fatal(err)
+	}
+	got := ids(s.workflowGaps())
+	q := scheduleGap(s)
+	if q == nil || got[len(got)-1] != "wf.scan.schedule" || got[len(got)-2] != "wf.scan.example" || !q.Optional || q.Kind != "text" ||
+		!strings.HasPrefix(q.Text, `Should EFK start "Scan" on its own on a schedule? Give a 5-field cron (minute hour day month weekday)`) ||
+		!strings.Contains(q.Text, `"30 8 * * 1-5 America/New_York"`) || !strings.Contains(q.Text, `efk routine preview --schedule "<cron>" --timezone <zone>`) ||
+		!strings.HasSuffix(q.Text, "Answer 'none' if you start it yourself.") {
+		t.Fatalf("%v %+v", got, q)
+	}
+	mine := scan
+	mine.Steps = []Step{{Do: "pull movers", HumanDecides: &me}}
+	s2 := NewState()
+	if err := s2.PutWorkflow(mine); err != nil {
+		t.Fatal(err)
+	}
+	if scheduleGap(s2) != nil {
+		t.Fatal("asked although step 1 is recorded as the human's")
+	}
+	if err := s.Answer("wf.scan.1.who", "Me"); err != nil {
+		t.Fatal(err)
+	}
+	if scheduleGap(s) != nil {
+		t.Fatal("asked after step 1 was answered me")
+	}
+	if err := s.Answer("wf.scan.1.who", "efk"); err != nil {
+		t.Fatal(err)
+	}
+	if scheduleGap(s) == nil {
+		t.Fatal("not asked after step 1 became EFK's again")
+	}
+	for _, c := range []struct{ answer, schedule, zone string }{
+		{" 30  8 * * 1-5 ", "30 8 * * 1-5", ""},
+		{"30 8 * * 1-5 America/New_York", "30 8 * * 1-5", "America/New_York"},
+		{"none", "", ""},
+		{"", "", ""},
+	} {
+		if err := s.Answer("wf.scan.schedule", c.answer); err != nil {
+			t.Fatalf("%q: %v", c.answer, err)
+		}
+		if w := s.Intent().Workflows[0]; w.Schedule != c.schedule || w.Timezone != c.zone {
+			t.Fatalf("%q: %+v", c.answer, w)
+		}
+	}
+	// "none" leaves a recorded zone alone (ignored while there is no schedule).
+	zoned := scan
+	zoned.Timezone = "Europe/Paris"
+	s3 := NewState()
+	if err := s3.PutWorkflow(zoned); err != nil {
+		t.Fatal(err)
+	}
+	if err := s3.Answer("wf.scan.schedule", "none"); err != nil {
+		t.Fatal(err)
+	}
+	if w := s3.Intent().Workflows[0]; w.Schedule != "" || w.Timezone != "Europe/Paris" {
+		t.Fatalf("%+v", w)
+	}
+	if err := s.Answer("wf.scan.schedule", "30 8 * * 1-5 America/New_York"); err != nil {
+		t.Fatal(err)
+	}
+	for answer, want := range map[string]string{
+		"every weekday":                   `scan: schedule: cron "every weekday" has 2 fields, want 5`,
+		"30 8 * * 1-5 Mars/Base":          `scan: timezone: timezone "Mars/Base": not an IANA zone name`,
+		"30 8 * * 1-5 America/New_York x": "scan: schedule: ",
+	} {
+		err := s.Answer("wf.scan.schedule", answer)
+		var e *efkerr.Error
+		if !errors.As(err, &e) || e.Code != "WORKFLOW_INVALID" || !strings.HasPrefix(e.Message, want) || strings.Contains(e.Message, "SCHEDULE_INVALID") {
+			t.Errorf("%q: %v", answer, err)
+		}
+		if s.Answers["wf.scan.schedule"] != "30 8 * * 1-5 America/New_York" {
+			t.Errorf("%q: stored %q", answer, s.Answers["wf.scan.schedule"])
+		}
 	}
 }
