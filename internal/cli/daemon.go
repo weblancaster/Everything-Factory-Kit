@@ -167,7 +167,11 @@ var gitRun = gitRunExec
 func gitRunExec(name string, args ...string) ([]byte, error) {
 	gitMu.Lock()
 	defer gitMu.Unlock()
-	if len(args) > 0 && args[0] == "status" {
+	verb := args
+	for len(verb) >= 2 && verb[0] == "-C" { // `git -C <dir> status` is still a status
+		verb = verb[2:]
+	}
+	if len(verb) > 0 && verb[0] == "status" {
 		return gitOutput(context.Background(), "", args...)
 	}
 	return gitCombined(context.Background(), "", args...)

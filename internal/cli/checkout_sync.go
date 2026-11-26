@@ -27,6 +27,8 @@ var (
 	// re-check that precedes the fast-forward and the hook.
 	checkoutBeforeMerge func()
 	checkoutBeforeHook  func()
+	// checkoutBoard reads the board right after a release step (test seam).
+	checkoutBoard = func(ctx context.Context, d *daemon) (board.Board, error) { return d.e.store().Board(ctx) }
 )
 
 const (
@@ -102,7 +104,7 @@ func (d *daemon) syncNewMerges(ctx context.Context, b board.Board) error {
 // syncAfterRelease runs right after a release step, whatever the release call returned: it
 // reads the board, and a task that is now an EFK merge syncs the checkout on its own.
 func (d *daemon) syncAfterRelease(ctx context.Context, id string) error {
-	b, err := d.e.store().Board(ctx)
+	b, err := checkoutBoard(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -132,8 +134,10 @@ func ckFirst(s string) string {
 	return strings.TrimRight(s, "\r")
 }
 
-func ckGit(args ...string) (string, *gitErr, error) {
-	out, err := gitRun("git", args...)
+// ckGit runs git in the factory checkout (`git -C <root> ...`), never in the process's working
+// directory. A failure's gitErr names the arguments without the -C.
+func (d *daemon) ckGit(args ...string) (string, *gitErr, error) {
+	out, err := gitRun("git", append([]string{"-C", repoRoot(d.e.dir)}, args...)...)
 	if err != nil {
 		return string(out), &gitErr{args: args, out: string(out)}, err
 	}
@@ -142,8 +146,8 @@ func ckGit(args ...string) (string, *gitErr, error) {
 
 // ckState reads the branch ("" when detached), HEAD and the first line of the tracked
 // porcelain status.
-func ckState() (branch, head, dirty string, ge *gitErr) {
-	out, ge, err := ckGit("symbolic-ref", "--short", "-q", "HEAD")
+func (d *daemon) ckState() (branch, head, dirty string, ge *gitErr) {
+	out, ge, err := d.ckGit("symbolic-ref", "--short", "-q", "HEAD")
 	if err != nil {
 		var ee *exec.ExitError
 		if !(errors.As(err, &ee) && ee.ExitCode() == 1 && strings.TrimSpace(out) == "") {
@@ -151,11 +155,11 @@ func ckState() (branch, head, dirty string, ge *gitErr) {
 		}
 	}
 	branch = strings.TrimSpace(out)
-	if out, ge, err = ckGit("rev-parse", "HEAD"); err != nil {
+	if out, ge, err = d.ckGit("rev-parse", "HEAD"); err != nil {
 		return "", "", "", ge
 	}
 	head = strings.TrimSpace(out)
-	if out, ge, err = ckGit("status", "--porcelain", "--untracked-files=no"); err != nil {
+	if out, ge, err = d.ckGit("status", "--porcelain", "--untracked-files=no"); err != nil {
 		return "", "", "", ge
 	}
 	if strings.TrimSpace(out) != "" {
@@ -180,7 +184,7 @@ func changed(branch, head, nbranch, nhead, ndirty string) string {
 	return ""
 }
 
-// checkoutSync fast-forwards the factory checkout (the daemon's working directory) when every
+// checkoutSync fast-forwards the factory checkout (repoRoot of the factory dir) when every
 // guard holds, then runs the post-merge hook. Nothing is logged when there is nothing to do.
 func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 	if ctx.Err() != nil {
@@ -207,13 +211,13 @@ func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 	}
 	failed := func(ge *gitErr) { skip("git_failed", ge.detail()) }
 
-	if out, _, err := ckGit("rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(out) != "true" {
+	if out, _, err := d.ckGit("rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(out) != "true" {
 		return nil
 	}
-	if _, _, err := ckGit("remote", "get-url", "origin"); err != nil {
+	if _, _, err := d.ckGit("remote", "get-url", "origin"); err != nil {
 		return nil
 	}
-	out, ge, err := ckGit("symbolic-ref", "--short", "-q", "HEAD")
+	out, ge, err := d.ckGit("symbolic-ref", "--short", "-q", "HEAD")
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && ee.ExitCode() == 1 && strings.TrimSpace(out) == "" {
@@ -234,7 +238,7 @@ func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 		skip("not_base_branch", "")
 		return nil
 	}
-	if out, ge, err = ckGit("status", "--porcelain", "--untracked-files=no"); err != nil {
+	if out, ge, err = d.ckGit("status", "--porcelain", "--untracked-files=no"); err != nil {
 		failed(ge)
 		return nil
 	}
@@ -242,12 +246,12 @@ func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 		skip("dirty", ckFirst(out))
 		return nil
 	}
-	if _, ge, err = ckGit("fetch", "origin", branch); err != nil {
+	if _, ge, err = d.ckGit("fetch", "origin", branch); err != nil {
 		skip("fetch_failed", ge.detail())
 		return nil
 	}
 	ref := "origin/" + branch
-	if out, ge, err = ckGit("rev-list", "--count", ref+"..HEAD"); err != nil {
+	if out, ge, err = d.ckGit("rev-list", "--count", ref+"..HEAD"); err != nil {
 		failed(ge)
 		return nil
 	}
@@ -260,12 +264,12 @@ func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 		skip("local_commits", strconv.Itoa(n))
 		return nil
 	}
-	if out, ge, err = ckGit("rev-parse", "HEAD"); err != nil {
+	if out, ge, err = d.ckGit("rev-parse", "HEAD"); err != nil {
 		failed(ge)
 		return nil
 	}
 	oldHead := strings.TrimSpace(out)
-	if out, ge, err = ckGit("rev-parse", ref); err != nil {
+	if out, ge, err = d.ckGit("rev-parse", ref); err != nil {
 		failed(ge)
 		return nil
 	}
@@ -276,7 +280,7 @@ func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 	if checkoutBeforeMerge != nil {
 		checkoutBeforeMerge()
 	}
-	nb, nh, nd, ge := ckState()
+	nb, nh, nd, ge := d.ckState()
 	if ge != nil {
 		failed(ge)
 		return nil
@@ -285,27 +289,28 @@ func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 		skip("checkout_changed", c)
 		return nil
 	}
-	if _, ge, err = ckGit("-c", "core.hooksPath=/dev/null", "merge", "--ff-only", ref); err != nil {
+	if _, ge, err = d.ckGit("-c", "core.hooksPath=/dev/null", "merge", "--ff-only", ref); err != nil {
 		skip("merge_failed", ge.detail())
 		return nil
 	}
 	d.logGlobal("checkout_synced", map[string]any{"branch": branch, "old_head": short(oldHead), "new_head": short(newHead), "released": released})
-	d.checkoutHook(ctx, branch, released, failed)
+	d.checkoutHook(ctx, branch, newHead, released, failed)
 	return nil
 }
 
 // checkoutHook runs the post-merge hook the way git would have (git's hooks were off for the
 // fast-forward): the file `git rev-parse --git-path hooks/post-merge` prints, when it exists and
 // is executable, from the repo root with argument 0. The fast-forward stands whatever happens.
-func (d *daemon) checkoutHook(ctx context.Context, branch string, released []string, failed func(*gitErr)) {
-	out, ge, err := ckGit("rev-parse", "--git-path", "hooks/post-merge")
+// Right before it runs, the branch, HEAD (still newHead) and tracked cleanliness are re-checked.
+func (d *daemon) checkoutHook(ctx context.Context, branch, newHead string, released []string, failed func(*gitErr)) {
+	out, ge, err := d.ckGit("rev-parse", "--git-path", "hooks/post-merge")
 	if err != nil {
 		failed(ge)
 		return
 	}
-	hook, err := filepath.Abs(strings.TrimSpace(out))
-	if err != nil {
-		return
+	hook := strings.TrimSpace(out)
+	if !filepath.IsAbs(hook) { // git prints it relative to the checkout it ran in
+		hook = filepath.Join(repoRoot(d.e.dir), hook)
 	}
 	st, err := os.Stat(hook)
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o111 == 0 {
@@ -314,12 +319,12 @@ func (d *daemon) checkoutHook(ctx context.Context, branch string, released []str
 	if checkoutBeforeHook != nil {
 		checkoutBeforeHook()
 	}
-	nb, _, nd, ge := ckState()
+	nb, nh, nd, ge := d.ckState()
 	if ge != nil {
 		failed(ge)
 		return
 	}
-	if c := changed(branch, "", nb, "", nd); c != "" {
+	if c := changed(branch, newHead, nb, nh, nd); c != "" {
 		d.logGlobal("checkout_hook", map[string]any{"hook": hook, "reason": "checkout_changed", "detail": c, "output": ""})
 		return
 	}
@@ -331,7 +336,7 @@ func (d *daemon) checkoutHook(ctx context.Context, branch string, released []str
 func runHook(ctx context.Context, hook, dir string) map[string]any {
 	tail := &tailBuf{}
 	cmd := exec.Command(hook, "0")
-	cmd.Dir = dir
+	cmd.Dir = dir // the factory checkout, whatever the daemon's own working directory is
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 2 * time.Second
 	setHookGroup(cmd)
