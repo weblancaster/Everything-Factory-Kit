@@ -35,6 +35,8 @@ Next, recommend tools and ask the human about each one: `efk discover --json`. I
 
 `skill:` items are audited and vendored into `.factory/kit/skills/` and shown to PRODUCE workers. For `mcp:` items show the server url, ask the human for the command, and run `efk kit add mcp:<slug> --command <bin> [--arg a]...`; the server is recorded for this factory but not yet given to workers. On `SKILL_AUDIT_WARNINGS`, show the human every warning and every script path with its sha256, ask again, and rerun with `--accept-warnings` only on an explicit yes (else decline). If an `install` fails for good (`SKILL_AUDIT_FAILED`, `KIT_NOT_OFFICIAL`), tell the human why and record it with `efk kit decline <id>`. Remove with `efk kit remove <id>` (that counts as a decline). `discover` installs nothing; `kit add` and `kit decline` are refused to workers and never touch harness config.
 
+A workflow whose step 1 is not the human's gets a schedule question (`wf.<id>.schedule`): turn the human's words into a 5-field cron and an IANA zone, run `efk routine preview --schedule "<cron>" --timezone <zone>`, read its `text` and next runs back, and answer `"<cron> <zone>"` only on their yes, or `none` if they start it themselves. `efk init` then writes a routine draft `.factory/workflows/<wf>.routine.yaml` for it.
+
 Lost your place: `efk interview next --json`. You may add follow-up questions (never answers or config): `efk interview clarify --prompt`, run that prompt yourself, then `efk interview clarify reply.json`.
 
 ## Init and config review
@@ -69,6 +71,7 @@ Ask the human to run `efk apply --confirm <token>` in their terminal. Never run 
 
 - Plan file: one `## <task-id>: <title>` heading per task, the body is the task description. `efk plan add plan.md`.
 - One task: `efk task add <id> "<description>"`.
+- A workflow on its schedule: `efk routine add .factory/workflows/<wf>.routine.yaml`, then the human approves `routine:wf-<wf>` from `efk pending`; it fires only after that yes (`efk routine list` shows the next run).
 - Let the planner write the plan: `efk ask "<request>"`, run `efk daemon --once` twice, check `efk plan show <id>`, then get the human's yes with `efk pending` → `efk plan approve <id> --confirm <token>`.
 
 ## Run

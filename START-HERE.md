@@ -41,6 +41,15 @@ efk interview clarify --workflow <id> reply.json   # {"questions":[]} is fine
 efk interview done                                 # writes .factory/intent.yaml
 ```
 
+When `efk interview next` asks a workflow's schedule (`wf.<id>.schedule`), turn the human's words
+into a 5-field cron and an IANA zone, check it, and read its `text` and next runs back to them:
+
+```sh
+efk routine preview --schedule "30 8 * * 1-5" --timezone America/New_York
+```
+
+Answer `"30 8 * * 1-5 America/New_York"` only on their yes, or `none` if they start it themselves.
+
 You may add follow-up questions (never answers or config): `efk interview clarify --prompt`,
 run that prompt yourself, then `efk interview clarify reply.json`.
 
@@ -80,6 +89,9 @@ config, add plans, start the daemon or add tools unless the human asks for that 
   `efk daemon --once` and `efk board`.
 - Let the planner write the plan: `efk ask "<request>"`, `efk daemon --once` twice,
   `efk plan show <id>`, then the human approves via `efk pending`.
+- Run a workflow on its schedule: `efk init` wrote `.factory/workflows/<wf>.routine.yaml` for it.
+  Run `efk routine add .factory/workflows/<wf>.routine.yaml`; the human approves `routine:wf-<wf>`
+  from `efk pending` (`efk routine approve wf-<wf> --confirm <token>`). Nothing fires before that yes.
 - Folder factory: each verified output waits in `efk pending` as `output:<task>`. Show the human
   its run folder; they run `efk approve output:<task> --confirm <token>`, or
   `efk reject output:<task>` to have it redone. `outputs/<workflow>/latest` is the one approved last.
