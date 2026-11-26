@@ -133,3 +133,13 @@ test("planFromTask carries findings so a task-opened plan renders like plan show
   expect(p.prior_blockers?.[0].id).toBe("B9");
   expect(planOut(p)).toContain("no rollback");
 });
+
+test("plan task rows are buttons only when onOpenTask is given and the task is on the board", async () => {
+  const { TaskPlanSection } = await import("./Detail");
+  expect(task()).not.toMatch(/<button[^>]*>self\.t100<\/button>/);
+  const out = html(<TaskPlanSection t={TASK} onOpenTask={() => {}} />);
+  expect(out).toMatch(/<button type="button"[^>]*>self\.t100<\/button>/);
+  expect(out).not.toMatch(/<button[^>]*>self\.t102<\/button>/); // not queued: no task show yet (AC-15)
+  expect(out).toMatch(/<span[^>]*>self\.t102<\/span>/);
+  expect(out).toMatch(/aria-current="true"[\s\S]*?self\.t101/);
+});
