@@ -1,6 +1,6 @@
 import type { OverviewResources } from "./overview";
 
-/** How old a sample may be while the daemon is still "Measuring" rather than "No recent sample". */
+/** How old a first sample may be while the daemon is still "Measuring" rather than "No recent sample". */
 const FRESH_MS = 15_000;
 const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
@@ -39,7 +39,8 @@ export type ResourceRow = { id: "cpu" | "memory" | "workspaces"; label: string; 
 
 /**
  * The Resources group's rows; empty hides the group. CPU and Memory show only while the daemon runs
- * (`…` before the first window, `—` once the sample is over 15 s old); Workspaces whenever it is known.
+ * (`…` when a fresh first sample exists but no CPU window yet, `—` when the sample is over 15 s old
+ * or the daemon has written none); Workspaces whenever it is known.
  */
 export function resourceRows(r: OverviewResources | null | undefined, daemon: "running" | "stopped" | "not_installed" | "unknown", now: number = Date.now()): ResourceRow[] {
   if (!r) return [];
@@ -50,8 +51,10 @@ export function resourceRows(r: OverviewResources | null | undefined, daemon: "r
       rows.push({ id: "memory", label: "Memory", value: formatBytes(r.mem_bytes) });
     } else {
       const at = r.sampled_at ? Date.parse(r.sampled_at) : NaN;
-      const hung = Number.isFinite(at) && now - at > FRESH_MS;
-      const [value, aria] = hung ? ["—", "No recent sample"] : ["…", "Measuring"];
+      // Measuring only while a fresh first sample exists; no sample file at all (an older daemon
+      // binary, or a sampler that never wrote) reads like a stale one instead of measuring forever.
+      const measuring = Number.isFinite(at) && now - at <= FRESH_MS;
+      const [value, aria] = measuring ? ["…", "Measuring"] : ["—", "No recent sample"];
       rows.push({ id: "cpu", label: "CPU", value, aria }, { id: "memory", label: "Memory", value, aria });
     }
   }

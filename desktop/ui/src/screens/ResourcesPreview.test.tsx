@@ -22,7 +22,8 @@ test("mergeControls carries daemon.resources from the payload; older efk has non
 test("preview states, one per Resources state (AC-9)", () => {
   expect(rows(card("full"))).toEqual(["cpu", "memory", "workspaces"]);
   expect(card("full")).toMatch(/>CPU<[\s\S]*?>3%<[\s\S]*?>Memory<[\s\S]*?>412 MB<[\s\S]*?>Workspaces<[\s\S]*?>1.7 GB</);
-  expect(rows(card("resmeasuring"))).toEqual(["cpu", "memory"]);
+  // First sample written (fresh sampled_at, workspaces walked), no CPU window yet.
+  expect(rows(card("resmeasuring"))).toEqual(["cpu", "memory", "workspaces"]);
   expect(card("resmeasuring")).toContain(">Measuring<");
   expect(rows(card("resstale"))).toEqual(["cpu", "memory", "workspaces"]);
   expect(card("resstale")).toContain(">No recent sample<");

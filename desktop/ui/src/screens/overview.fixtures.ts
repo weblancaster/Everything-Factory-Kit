@@ -172,7 +172,8 @@ export const RESOURCE_STATES = ["resmeasuring", "resstale", "resstopped", "resno
 export function resourcesFixture(state: (typeof RESOURCE_STATES)[number]): Overview {
   const stale: OverviewResources = { ...RESOURCES, sampled_at: "2026-11-17T23:40:00Z", cpu_pct: null, mem_bytes: null, processes: null };
   const daemon = {
-    resmeasuring: { running: true, resources: NO_SAMPLE },
+    // The daemon's first sample: written just now with the workspace walk, no CPU window yet.
+    resmeasuring: { running: true, resources: { ...RESOURCES, sampled_at: new Date().toISOString(), workspaces_sampled_at: new Date().toISOString(), cpu_pct: null, mem_bytes: null, processes: null } },
     resstale: { running: true, resources: stale },
     resstopped: { running: false, resources: stale },
     resnone: { running: false, resources: NO_SAMPLE },

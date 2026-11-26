@@ -153,10 +153,15 @@ test("AC-9 fresh sample: CPU, Memory, Workspaces in a <dl>, process count as the
   expect(dividers(out)).toBe(2);
   expect(out).not.toMatch(/data-status-row="(cpu|memory|workspaces)"/);
 });
-test("AC-9 no sample yet: CPU and Memory show … named Measuring", () => {
-  const out = withRes("running", NULLS);
+test("AC-9 first sample only (fresh sampled_at, cpu_pct null): CPU and Memory show … named Measuring", () => {
+  const out = withRes("running", { ...NULLS, sampled_at: new Date().toISOString() });
   expect(resRows(out)).toEqual([["cpu", "CPU", "|…||Measuring|"], ["memory", "Memory", "|…||Measuring|"]]);
   expect(out).toContain('<span aria-hidden="true">…</span><span class="sr-only">Measuring</span>');
+});
+test("Q-4 running but no sample file (sampled_at null): — named No recent sample, not Measuring forever", () => {
+  const out = withRes("running", NULLS);
+  expect(resRows(out)).toEqual([["cpu", "CPU", "|—||No recent sample|"], ["memory", "Memory", "|—||No recent sample|"]]);
+  expect(out).not.toContain("Measuring");
 });
 test("AC-9 hung daemon: a sample older than 15 s shows — named No recent sample", () => {
   const out = withRes("running", { ...RES, sampled_at: "2020-01-01T00:00:00Z", cpu_pct: null, mem_bytes: null, processes: null });

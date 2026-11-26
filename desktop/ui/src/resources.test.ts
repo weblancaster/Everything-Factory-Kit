@@ -30,7 +30,15 @@ test("AC-9: rows per state", () => {
   expect(resourceRows(fresh, "running", NOW)[0].title).toBe("7 processes");
   const measuring = { ...fresh, cpu_pct: null, mem_bytes: null, processes: null, workspaces_bytes: null, workspaces_sampled_at: null };
   expect(pick(resourceRows(measuring, "running", NOW))).toEqual([["CPU", "…", "Measuring"], ["Memory", "…", "Measuring"]]);
-  expect(pick(resourceRows({ ...measuring, sampled_at: null }, "running", NOW))).toEqual([["CPU", "…", "Measuring"], ["Memory", "…", "Measuring"]]);
+});
+
+test("Q-4: running with no sample file (sampled_at null, e.g. an older daemon) reads — named No recent sample, never Measuring", () => {
+  const none: OverviewResources = { sampled_at: null, cpu_pct: null, mem_bytes: null, processes: null, workspaces_bytes: null, workspaces_sampled_at: null };
+  expect(pick(resourceRows(none, "running", NOW))).toEqual([["CPU", "—", "No recent sample"], ["Memory", "—", "No recent sample"]]);
+  expect(pick(resourceRows({ ...none, sampled_at: "not a date" }, "running", NOW))).toEqual([["CPU", "—", "No recent sample"], ["Memory", "—", "No recent sample"]]);
+});
+
+test("AC-9: rows per state (stale and stopped)", () => {
   const stale = { ...fresh, sampled_at: "2026-11-26T19:49:40Z", cpu_pct: null, mem_bytes: null, processes: null };
   expect(pick(resourceRows(stale, "running", NOW))).toEqual([["CPU", "—", "No recent sample"], ["Memory", "—", "No recent sample"], ["Workspaces", "1.7 GB", null]]);
   for (const d of ["stopped", "not_installed", "unknown"] as const) {
