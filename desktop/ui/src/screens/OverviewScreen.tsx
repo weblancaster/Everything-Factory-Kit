@@ -166,6 +166,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   if (route.kind === "board") {
     return shell("pipeline", <BoardView actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} />);
   }
+  if (route.kind === "detail") return shell("inbox", null); // LiveDetail, Task 6
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
     loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, planLive, taskLive: top?.type === "task" ? topTask : null, rows: rowActions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), onNewRequest: () => setComposer(true), hasDraft: draftSaved, call: ctx.call,
@@ -360,6 +361,7 @@ function ShellRoute({ parsed, reg, tauri, previewState, call, onNewFactory }: {
 
   // Browser preview of the single-factory fixture states (`#inbox?state=killswitch`, `#board?stage=x&state=y`).
   if (!tauri && parsed.kind !== "factories" && parsed.kind !== "default" && parsed.id === null) {
+    if (parsed.kind === "detail") return null; // PreviewDetail, Task 8
     return <PreviewFactory kind={parsed.kind} state={previewState} stages={parsed.kind === "board" ? parsed.stages : []} />;
   }
 
