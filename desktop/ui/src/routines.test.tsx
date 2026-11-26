@@ -7,7 +7,7 @@ import { FULL } from "./screens/overview.fixtures";
 import { parseRoute, resolveRoute, routinesHash, switchHash } from "./routes";
 import { approveArgv } from "./actions";
 import {
-  emptyForm, emptyTask, fmtWhen, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
+  emptyForm, emptyTask, fmtWhen, formZone, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
   type RoutineForm, type RoutineRow, type RoutineShow,
 } from "./routines";
 
@@ -240,4 +240,26 @@ test("AC-11: a task added to a one-workflow routine files its output under that 
   const body = saved({ ...mixed, tasks: [...mixed.tasks, { ...emptyTask("engineer"), id: "y" }] });
   expect(body.tasks.map((t) => t.workflow ?? null)).toEqual(["scan", null, null]);
   expect(saved(emptyForm("engineer")).title).toBeUndefined();
+});
+
+// QA-1 (#518): an edit keeps the routine's own zone; only a new routine takes the machine's.
+test("an edited routine keeps its stored time zone; a new routine takes the machine zone", () => {
+  const edited = JSON.parse(routineFormToFile(formFromShow(COMPILED), "America/Los_Angeles")) as { timezone: string };
+  expect(edited.timezone).toBe("America/New_York");
+  const fresh = JSON.parse(routineFormToFile({ ...emptyForm("engineer"), id: "n", tasks: [{ ...emptyTask("engineer"), id: "a" }] }, "America/Los_Angeles")) as { timezone: string };
+  expect(fresh.timezone).toBe("America/Los_Angeles");
+  expect(formZone(formFromShow(COMPILED), "America/Los_Angeles")).toBe("America/New_York");
+  expect(formZone(emptyForm("engineer"), "America/Los_Angeles")).toBe("America/Los_Angeles");
+});
+
+test("the routine sheet names the zone its times are in", () => {
+  const out = html(<RoutineSheetView mode="edit" form={formFromShow(COMPILED)} roles={["wf-scan-s0"]} zone="America/New_York" preview={{ text: "30 8 * * 1-5", next: ["2026-11-30T13:30:00Z"] }} />);
+  expect(text(out)).toContain(`Times in ${zoneLongName("America/New_York")}`);
+  expect(text(out)).toContain("Mon 30 Nov, 08:30");
+});
+
+// QA-2 (#518): renaming a task keeps its own hidden dependencies and workflow.
+test("renaming a task keeps its hidden dependencies and its workflow", () => {
+  const body = saved(withTask(formFromShow(COMPILED), "s3", { id: "s3-final" }));
+  expect(body.tasks.find((t) => t.id === "s3-final")).toEqual({ id: "s3-final", role: "wf-scan-s3", description: "Write the journal.", depends_on: ["s1", "s2"], workflow: "scan" });
 });

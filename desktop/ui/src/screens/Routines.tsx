@@ -12,7 +12,7 @@ import { normalizeError, runAction, type ActionError } from "@/actions";
 import {
   PRESETS, RUN_LABEL, STATUS_PILL, TIERS, emptyForm, emptyTask, fmtRelative, fmtWhen, formFromShow, loadRoutines, lockScroll, machineZone,
   presetCron, producerRoles, routineAddArgv, routineEditArgv, routineFormToFile, routinePauseArgv, routinePreviewArgv, routineShowArgv,
-  onlyNonEmpty, sendRoutineFile, toFieldError, zoneLongName, type ConfigRoles, type FieldError, type Preset, type RoutineForm, type RoutinePreview, type RoutineRow, type RoutineShow,
+  formZone, onlyNonEmpty, sendRoutineFile, toFieldError, zoneLongName, type ConfigRoles, type FieldError, type Preset, type RoutineForm, type RoutinePreview, type RoutineRow, type RoutineShow,
 } from "@/routines";
 import { EFK_UPDATE_COPY } from "@/efkUpdate";
 import { Input } from "@/components/ui/input";
@@ -260,6 +260,7 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
             {previewError ? <span className="text-bad-ink">{previewError}</span> : preview ? (
               <>
                 <span className="font-medium">{`${preview.text} · ${form.cron}`}</span>
+                <span className="text-caption text-ink-2">{`Times in ${zoneLongName(zone)}`}</span>
                 <ul aria-label="Next runs" className="m-0 flex list-none flex-col gap-0.5 p-0 text-ink-2">
                   {preview.next.map((n) => <li key={n}>{fmtWhen(Math.floor(Date.parse(n) / 1000), zone)}</li>)}
                 </ul>
@@ -311,6 +312,8 @@ export function RoutineSheet({ ctx, mode, initial, roles, zone, onClose }: { ctx
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [error, setError] = useState<FieldError | null>(null);
   const [saving, setSaving] = useState(false);
+  // An edit previews and saves in the routine's own zone; a new routine in the machine's.
+  const formTz = formZone(form, zone);
   useEffect(() => lockScroll(), []);
   const seq = useRef(0);
   useEffect(() => {
@@ -318,12 +321,12 @@ export function RoutineSheet({ ctx, mode, initial, roles, zone, onClose }: { ctx
     setPreview(null);
     setPreviewError(null);
     const t = setTimeout(() => {
-      runAction(ctx.call, ctx.factory, routinePreviewArgv(form.cron.trim(), zone))
+      runAction(ctx.call, ctx.factory, routinePreviewArgv(form.cron.trim(), formTz))
         .then((v) => { if (mine === seq.current) setPreview(v as RoutinePreview); })
         .catch((e) => { if (mine === seq.current) setPreviewError(remediationFor(normalizeError(e))); });
     }, 250);
     return () => clearTimeout(t);
-  }, [form.cron, zone, ctx.call, ctx.factory]);
+  }, [form.cron, formTz, ctx.call, ctx.factory]);
   async function save() {
     if (saving) return;
     setSaving(true);
@@ -340,7 +343,7 @@ export function RoutineSheet({ ctx, mode, initial, roles, zone, onClose }: { ctx
   return (
     <>
       <div aria-hidden="true" data-scrim className="fixed inset-0 z-40 bg-ink/40" onClick={onClose} />
-      <RoutineSheetView mode={mode} form={form} roles={roles} zone={zone} preview={preview} previewError={previewError} error={error} saving={saving} onChange={setForm} onCancel={onClose} onSave={() => void save()} />
+      <RoutineSheetView mode={mode} form={form} roles={roles} zone={formTz} preview={preview} previewError={previewError} error={error} saving={saving} onChange={setForm} onCancel={onClose} onSave={() => void save()} />
     </>
   );
 }
