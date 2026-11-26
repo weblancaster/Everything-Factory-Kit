@@ -166,8 +166,8 @@ func runSteps(t *testing.T, cores int, steps []step) {
 }
 
 // Q-3 (a): a worker (direct child, reaped by the daemon) is killed with its process group; its
-// children die unreaped by the daemon. What they used before the previous sample is not
-// subtracted: the window reads the live processes' use exactly.
+// children die unreaped. Their past, taken out of the daemon's children figure, never goes below
+// 0 there, and the live processes' use still reads exactly.
 func TestSamplerKilledSubtreeNotSubtracted(t *testing.T) {
 	root := Proc{PID: 4100, PPID: 1, Start: 1}
 	runSteps(t, 1, []step{
@@ -217,6 +217,39 @@ func TestSamplerPIDReuseIsNewProcess(t *testing.T) {
 			{PID: 4101, PPID: 4100, Start: 10, Age: time.Minute + time.Second},
 			{PID: 4102, PPID: 4101, Start: 150, CPU: ms(100), Age: ms(500)},
 		}, cpu: pct(10)},
+	})
+}
+
+// A worker's whole chain exits normally in one window: the harness (60 s seen already) is reaped
+// by its shell, the shell by the daemon, so RUSAGE_CHILDREN re-reports the harness's past. Only
+// the window's 110 ms counts, not the harness's whole life again.
+func TestSamplerChainReapedInOneWindowCountedOnce(t *testing.T) {
+	root := Proc{PID: 4100, PPID: 1, Start: 1}
+	runSteps(t, 16, []step{
+		{at: 0, procs: []Proc{root,
+			{PID: 4101, PPID: 4100, Start: 10, CPU: ms(10), Age: time.Hour},           // sh -c
+			{PID: 4102, PPID: 4101, Start: 11, CPU: 60 * time.Second, Age: time.Hour}, // harness
+			{PID: 4103, PPID: 4102, Start: 12, CPU: 4 * time.Second, Age: time.Hour},  // tool
+		}},
+		// tool +40 ms reaped by the harness, harness +60 ms reaped by sh, sh +10 ms reaped by the
+		// daemon: RUSAGE_CHILDREN grows by sh's whole figure.
+		{at: 5 * time.Second, children: 64*time.Second + ms(10+110), procs: []Proc{root}, cpu: pct(0.1)},
+	})
+}
+
+// The same with a live worker as the reaper: its figure grows by the gone chain's whole life.
+func TestSamplerChainReapedByLiveWorkerCountedOnce(t *testing.T) {
+	root := Proc{PID: 4100, PPID: 1, Start: 1}
+	runSteps(t, 1, []step{
+		{at: 0, procs: []Proc{root,
+			{PID: 4101, PPID: 4100, Start: 10, CPU: ms(1000), Age: time.Hour},
+			{PID: 4102, PPID: 4101, Start: 11, CPU: ms(500), Age: time.Hour},
+			{PID: 4103, PPID: 4102, Start: 12, CPU: ms(2000), Age: time.Hour},
+		}},
+		// 4103 +100 ms reaped by 4102; 4102 +100 ms reaped by 4101; 4101 +100 ms of its own.
+		{at: time.Second, procs: []Proc{root,
+			{PID: 4101, PPID: 4100, Start: 10, CPU: ms(1000 + 100 + 600 + 2100), Age: time.Hour},
+		}, cpu: pct(30)},
 	})
 }
 

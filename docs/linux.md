@@ -64,11 +64,14 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   (so a reused pid is a new process): a process seen in both samples adds the growth of its
   `/proc/<pid>/stat` times (its own plus its reaped children's), one born in the window adds all of
   its time, the daemon adds its `getrusage` self and children growth. Time already counted for a
-  process that was reaped since (by the daemon, or by a live process in the tree) is taken back out
-  of the reaper's figure, so it is counted once; a process that disappeared never has its past
-  subtracted. Residual limitation: when a process dies without a live process in the tree reaping
-  it (for example a worker's process group killed on timeout or cancel), the CPU it used between
-  the last sample and its death is not counted: at most one 5 s window of that process. macOS
+  process that disappeared since is taken back out of its nearest live ancestor's figure (the
+  daemon's, or a live process's in the tree), where reaping re-reports it, so it is counted once
+  even when a whole chain (a worker's shell, its harness, their tools) exits in one window.
+  Residual limitation: when a process dies without a live process in the tree reaping it (for
+  example a worker's process group killed on timeout or cancel), the CPU it used between the last
+  sample and its death is not counted, and the time taken back out of the ancestor's figure was
+  never re-reported, so that figure reads low for the window (never below 0): at most one 5 s
+  window. macOS
   works the same way with `ps -S` and `lstart`.
 - After each EFK merge, the daemon fast-forwards the checkout it runs in and runs the post-merge hook
   (see [dogfood.md](dogfood.md)); a checkout on another branch, with local changes or with local

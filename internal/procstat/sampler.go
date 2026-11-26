@@ -88,12 +88,16 @@ const newSlack = time.Second
 //     (a pid the previous read missed; its deltas count from the next window);
 //   - a process that disappeared adds nothing more and its past is never subtracted;
 //   - the daemon adds Δ RUSAGE_SELF and Δ RUSAGE_CHILDREN minus the last-observed time of each
-//     direct child that disappeared (re-reported there on reaping, already counted), at least 0;
-//   - likewise a live process's growth is reduced by the last-observed time of each child of it
-//     that disappeared (its figure includes reaped children), at least 0.
+//     process that disappeared whose nearest live ancestor is the daemon (re-reported there when
+//     it and the gone processes above it were reaped, already counted), at least 0;
+//   - likewise a live process's growth is reduced by the last-observed time of each process that
+//     disappeared below it with no live process in between (its figure includes reaped
+//     children), at least 0.
 //
 // CPU a process used between the previous sample and its death is lost when no live process in
 // the tree reaps it (e.g. a worker's process group killed on cancel): at most one window of it.
+// The time subtracted then was never re-reported, so the reaper's figure for that window reads
+// low (at least 0): again at most one window.
 // A failed read yields a null sample and restarts the window.
 func (s *Sampler) Sample(now time.Time) Sample {
 	out := Sample{At: now}
@@ -148,16 +152,31 @@ func (s *Sampler) Sample(now time.Time) Sample {
 
 // treeCPU is the off-cgroup CPU time of the window from prev to cur (see Sample).
 func (s *Sampler) treeCPU(prev, cur *point, live []Proc, window time.Duration) time.Duration {
-	reaped := map[procKey]time.Duration{} // live parent → last-observed time of its gone children
+	reaped := map[procKey]time.Duration{} // live ancestor → last-observed time of its gone descendants
 	var daemonReaped time.Duration
 	for k, r := range prev.procs {
 		if _, ok := cur.procs[k]; ok {
 			continue
 		}
-		if r.parent.pid == s.Root {
-			daemonReaped += r.cpu
-		} else if _, ok := cur.procs[r.parent]; ok {
-			reaped[r.parent] += r.cpu
+		// A gone process's time resurfaces in the nearest live ancestor when every gone process
+		// between them was reaped by its parent (a worker's shell waits for the harness, the
+		// harness for its tools): walk up through the gone ones.
+		up, seen := r.parent, map[procKey]bool{k: true}
+		for {
+			if up.pid == s.Root {
+				daemonReaped += r.cpu
+				break
+			}
+			if _, ok := cur.procs[up]; ok {
+				reaped[up] += r.cpu
+				break
+			}
+			pr, ok := prev.procs[up]
+			if !ok || seen[up] {
+				break
+			}
+			seen[up] = true
+			up = pr.parent
 		}
 	}
 	cpu := max(0, cur.self-prev.self) + max(0, cur.kids-prev.kids-daemonReaped)
