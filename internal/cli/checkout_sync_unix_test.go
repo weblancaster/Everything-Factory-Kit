@@ -114,7 +114,7 @@ func TestCheckoutSyncHookCancelled(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
-	if err := e.d.tick(ctx); err != nil {
+	if err := e.tryTick(t, ctx); err != nil {
 		t.Fatal(err)
 	}
 	cancelled := time.Now()

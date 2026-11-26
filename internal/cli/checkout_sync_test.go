@@ -33,13 +33,15 @@ func ckSetup(t *testing.T) *ckEnv {
 	t.Helper()
 	e := &ckEnv{syncEnv: syncSetup(t), adv: map[string]string{}, wsHeads: map[string]string{}}
 	e.root, _ = filepath.Abs(".")
-	gitIn(t, ".", "add", "p.md") // the plan file daemonSetup leaves untracked: status starts empty
+	e.d.e.dir = filepath.Join(e.root, ".factory") // absolute: the daemon runs with another working directory
+	gitIn(t, ".", "add", "p.md")                  // the plan file daemonSetup leaves untracked: status starts empty
 	gitIn(t, ".", "commit", "-qm", "plan")
 	gitIn(t, ".", "push", "-q", "origin", "main")
-	oldRun, oldM, oldH, oldT := gitRun, checkoutBeforeMerge, checkoutBeforeHook, checkoutHookTimeout
+	oldRun, oldM, oldH, oldT, oldB := gitRun, checkoutBeforeMerge, checkoutBeforeHook, checkoutHookTimeout, checkoutBoard
 	t.Cleanup(func() {
-		gitRun, checkoutBeforeMerge, checkoutBeforeHook, checkoutHookTimeout = oldRun, oldM, oldH, oldT
+		gitRun, checkoutBeforeMerge, checkoutBeforeHook, checkoutHookTimeout, checkoutBoard = oldRun, oldM, oldH, oldT, oldB
 	})
+	e.stubGit(t)
 	e.start(t)
 	return e
 }
@@ -52,16 +54,118 @@ func (e *ckEnv) start(t *testing.T) {
 		waiting: map[string]bool{}, worker: old.worker, release: old.release}
 	tk := task(t, "r.a") // the retry task of syncSetup is not part of these cases
 	e.d.skip["r.a"] = skipKey(tk.Status, tk.Attempt)
-	if err := e.d.recordBaseline(context.Background()); err != nil {
+	e.outside(t, func() {
+		if err := e.d.recordBaseline(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// gitVerb is the git subcommand of args, after any leading `-C <dir>` and `-c <k=v>` pairs.
+func gitVerb(args []string) string {
+	for len(args) >= 2 && (args[0] == "-C" || args[0] == "-c") {
+		args = args[2:]
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	return args[0]
+}
+
+// stubGit makes the daemon's git commands independent of the process's working directory in
+// these tests: a checkout sync command must carry its own `-C <checkout>` (one that does not is
+// a test failure, and fails like git outside a repository); the daemon's other commands
+// (worktree add, fetch) run from the daemon's working directory in production and get the
+// checkout here.
+func (e *ckEnv) stubGit(t *testing.T) {
+	t.Helper()
+	real := gitRun
+	gitRun = func(name string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "-C" {
+			return real(name, args...)
+		}
+		switch v := gitVerb(args); v {
+		case "rev-parse", "remote", "symbolic-ref", "rev-list", "merge":
+			t.Errorf("checkout sync ran git %v without -C", args)
+			return []byte("fatal: not a git repository"), errors.New("exit status 128")
+		case "status":
+			if strings.Contains(strings.Join(args, " "), "--untracked-files=no") {
+				t.Errorf("checkout sync ran git %v without -C", args)
+				return []byte("fatal: not a git repository"), errors.New("exit status 128")
+			}
+		}
+		return real(name, append([]string{"-C", e.root}, args...)...)
+	}
+}
+
+// outside runs f, which drives the daemon, with the process's working directory outside the
+// repo. The seams the daemon calls (release, worker, the checkout seams) run helpers that read
+// the factory through relative paths, so they get the repo as working directory for their own
+// duration only.
+func (e *ckEnv) outside(t *testing.T, f func()) {
+	t.Helper()
+	other := t.TempDir()
+	prev, err := os.Getwd()
+	if err != nil {
 		t.Fatal(err)
 	}
+	inRoot := func(g func()) {
+		if err := os.Chdir(prev); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := os.Chdir(other); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		g()
+	}
+	rel, wk, bm, bh, bd := e.d.release, e.d.worker, checkoutBeforeMerge, checkoutBeforeHook, checkoutBoard
+	if rel != nil {
+		e.d.release = func(args []string, o, er io.Writer) (err error) {
+			inRoot(func() { err = rel(args, o, er) })
+			return err
+		}
+	}
+	if wk != nil {
+		e.d.worker = func(tk *board.Task, ws string) (m map[string]any, err error) {
+			inRoot(func() { m, err = wk(tk, ws) })
+			return m, err
+		}
+	}
+	if bm != nil {
+		checkoutBeforeMerge = func() { inRoot(bm) }
+	}
+	if bh != nil {
+		checkoutBeforeHook = func() { inRoot(bh) }
+	}
+	checkoutBoard = func(ctx context.Context, d *daemon) (b board.Board, err error) {
+		inRoot(func() { b, err = bd(ctx, d) })
+		return b, err
+	}
+	if err := os.Chdir(other); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Chdir(prev); err != nil {
+			t.Fatal(err)
+		}
+		e.d.release, e.d.worker, checkoutBeforeMerge, checkoutBeforeHook, checkoutBoard = rel, wk, bm, bh, bd
+	}()
+	f()
 }
 
 func (e *ckEnv) tick(t *testing.T) {
 	t.Helper()
-	if err := e.d.tick(context.Background()); err != nil {
+	if err := e.tryTick(t, context.Background()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (e *ckEnv) tryTick(t *testing.T, ctx context.Context) (err error) {
+	t.Helper()
+	e.outside(t, func() { err = e.d.tick(ctx) })
+	return err
 }
 
 func (e *ckEnv) co(t *testing.T) string { return gitIn(t, ".", "rev-parse", "HEAD") }
@@ -331,14 +435,16 @@ func TestCheckoutSyncOnceOwnReleaseRunsHook(t *testing.T) {
 }
 
 func TestCheckoutSyncBaselineBoardReadFailureStopsDaemon(t *testing.T) {
-	ckSetup(t)
+	e := ckSetup(t)
 	f, err := os.OpenFile(".factory/events.jsonl", os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, _ = f.WriteString("not json\n")
 	_ = f.Close()
-	c, out, errs := run(t, nil, "daemon", "--once")
+	dir := filepath.Join(e.root, ".factory")
+	t.Chdir(t.TempDir())
+	c, out, errs := run(t, nil, "daemon", "--once", "--dir", dir)
 	if c == 0 || !strings.Contains(errs, "EVENT_LOG_CORRUPT") {
 		t.Fatalf("exit %d stderr %q", c, errs)
 	}
@@ -451,6 +557,90 @@ func TestCheckoutSyncChangedBeforeHook(t *testing.T) {
 	}
 }
 
+func TestCheckoutSyncCleanCommitBeforeHook(t *testing.T) {
+	e := ckSetup(t)
+	old := e.co(t)
+	marker := filepath.Join(t.TempDir(), "marker")
+	hook := e.installHook(t, "#!/bin/sh\necho ran > '"+marker+"'\n")
+	var moved string
+	checkoutBeforeHook = func() { // a clean commit: the tree stays clean, HEAD is no longer the fast-forwarded commit
+		gitIn(t, ".", "commit", "-q", "--allow-empty", "-m", "raced")
+		moved = e.co(t)
+	}
+	e.terminalRelease(t, "c.a")
+	e.tick(t)
+	e.wantCk(t, e.synced(t, old, e.adv["c.a"], "c.a"),
+		ckWant("checkout_hook", "hook", hook, "reason", "checkout_changed", "detail", "head "+short(moved), "output", ""))
+	if e.co(t) != moved || gitIn(t, ".", "status", "--porcelain") != "" {
+		t.Fatal("checkout moved or dirty")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the hook ran")
+	}
+}
+
+// A task whose merge a crash left in flight (verified_pass, merge attempted, not yet executed) is not
+// in the baseline; the next release step settles it (effect.Recover runs inside `efk release`), and the
+// sync follows once, before a later task gets its worktree.
+func TestCheckoutSyncCrashSettledMergeSyncsOnce(t *testing.T) {
+	e := ckSetup(t)
+	old := e.co(t)
+	verifiedPass(t, "s.a")
+	d := eventlog.EffectData{EffectID: "merge-s.a", Kind: MergeKind, TaskRef: eventlog.TaskRef{TaskID: "s.a"}, Base: "main"}
+	emitT(t, em("effect_proposed", d), em("effect_approved", eventlog.EffectData{EffectID: "merge-s.a", Attempting: true}))
+	queue(t, "s.z")
+	e.d.release = func(args []string, _, _ io.Writer) error { // what effect.Recover does inside the release verb
+		e.adv[args[0]] = e.advance(t, "main", args[0]+".txt")
+		emitT(t, em("effect_executed", d))
+		return nil
+	}
+	e.d.worker = func(tk *board.Task, ws string) (map[string]any, error) {
+		e.wsHeads[tk.TaskID] = gitIn(t, ws, "rev-parse", "HEAD")
+		return nil, nil
+	}
+	e.start(t) // the baseline: no executed merge yet
+	e.tick(t)
+	if tk := task(t, "s.a"); tk.Status != board.StatusReleased {
+		t.Fatalf("seed: %+v", tk)
+	}
+	e.wantCk(t, e.synced(t, old, e.adv["s.a"], "s.a"))
+	if e.wsHeads["s.z"] != e.adv["s.a"] {
+		t.Fatalf("s.z worktree at %s, want %s", e.wsHeads["s.z"], e.adv["s.a"])
+	}
+	e.tick(t)
+	e.wantCk(t, e.synced(t, old, e.adv["s.a"], "s.a"))
+}
+
+// A board read that fails right after a release fails the tick and leaves the seen set alone: the
+// next tick syncs the same merge exactly once.
+func TestCheckoutSyncBoardReadFailureAtTriggerPoint(t *testing.T) {
+	e := ckSetup(t)
+	old := e.co(t)
+	verifiedPass(t, "s.a")
+	e.releaseWith(t, MergeKind, nil)
+	fail := true
+	checkoutBoard = func(ctx context.Context, d *daemon) (board.Board, error) {
+		if fail {
+			fail = false
+			return board.Board{}, errors.New("board unreadable")
+		}
+		return d.e.store().Board(ctx)
+	}
+	var err error
+	e.outside(t, func() { err = e.d.tick(context.Background()) })
+	if err == nil || !strings.Contains(err.Error(), "board unreadable") {
+		t.Fatalf("tick error = %v", err)
+	}
+	e.wantCk(t)
+	if len(e.d.seen) != 0 {
+		t.Fatalf("seen set changed: %v", e.d.seen)
+	}
+	e.tick(t)
+	e.wantCk(t, e.synced(t, old, e.adv["s.a"], "s.a"))
+	e.tick(t)
+	e.wantCk(t, e.synced(t, old, e.adv["s.a"], "s.a"))
+}
+
 func TestCheckoutSyncGuards(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -473,7 +663,7 @@ func TestCheckoutSyncGuards(t *testing.T) {
 		{"git_failed", "git_failed", "main", "status --porcelain --untracked-files=no: boom", func(t *testing.T, e *ckEnv) {
 			real := gitRun
 			gitRun = func(name string, args ...string) ([]byte, error) {
-				if len(args) > 0 && args[0] == "status" {
+				if gitVerb(args) == "status" {
 					return []byte("boom\nsecond line"), errors.New("exit status 128")
 				}
 				return real(name, args...)
