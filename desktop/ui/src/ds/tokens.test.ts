@@ -26,7 +26,7 @@ export const APP_TOKENS: Record<string, string> = {
   "space-1": "4px", "space-2": "8px", "space-3": "12px", "space-4": "16px", "space-5": "24px", "space-6": "32px", "space-7": "48px",
   "text-caption": "12px", "text-label": "13px", "text-body": "14px", "text-heading": "20px",
   "text-title": "28px", "text-display": "40px", "text-metric": "48px",
-  "leading-tight": "1.1", "leading-body": "1.45", "tracking-tight": "-0.02em",
+  "leading-tight": "1.1", "leading-body": "1.45", "tracking-tight": "-0.02em", "tracking-brand": "0.12em",
   "weight-regular": "400", "weight-medium": "500", "weight-strong": "600",
   "motion-fast": "120ms", "motion-base": "200ms", "motion-slow": "280ms",
   "motion-move-fast": "120ms", "motion-move-base": "200ms", "motion-move-slow": "280ms",

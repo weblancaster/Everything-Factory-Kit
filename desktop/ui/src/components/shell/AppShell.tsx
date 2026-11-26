@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
-import { Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Power, Server, Settings, Workflow } from "lucide-react";
+import { createContext, useContext, type ReactNode } from "react";
+import { Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Info, LayoutGrid, Plus, Power, Server, Settings, Workflow } from "lucide-react";
 import { IconButton } from "@/components/ds/IconButton";
 import { useThemePreference, THEME_LABEL, type ThemePreference } from "@/theme";
 import { useNotifyEnabled } from "@/notifySetting";
 import { Badge } from "@/components/ds/Badge";
+import { BrandMark } from "@/components/ds/BrandMark";
 import { cn } from "@/lib/utils";
 
 export type ShellFactory = { id: string; name: string; needsYou: number | null; href: string; disabled?: boolean };
@@ -50,23 +51,47 @@ export function NotificationsToggle({ enabled, onToggle }: { enabled: boolean; o
   );
 }
 
-export function AppShell({ factories, current, views, view, controls, children }: {
+export type ShellActions = { onNewFactory?: () => void; onAbout?: () => void };
+/** App-level sidebar actions (New factory, About), provided once by OverviewScreen for every AppShell. */
+export const ShellActionsContext = createContext<ShellActions>({});
+
+const ALL_FACTORIES_HREF = "#factories";
+
+/**
+ * Sidebar + main column. `current` null = no factory selected (All factories): no Views nav and no per-factory
+ * status rows; the app-level rows (Notifications, Theme, About) always render.
+ */
+export function AppShell({ factories, current = null, views, view, controls, onNewFactory, onAbout, children }: {
   factories: ShellFactory[];
-  current: string;
-  views: ShellView[];
-  view: ShellView["id"];
-  controls: ShellControls;
+  current?: string | null;
+  views?: ShellView[];
+  view?: ShellView["id"];
+  controls?: ShellControls | null;
   children: ReactNode;
-}) {
+} & ShellActions) {
+  const ctx = useContext(ShellActionsContext);
+  const newFactory = onNewFactory ?? ctx.onNewFactory;
+  const about = onAbout ?? ctx.onAbout;
   const [preference, cycle] = useThemePreference();
   const [notify, setNotify] = useNotifyEnabled();
   return (
     <div className="relative flex h-screen overflow-hidden bg-canvas text-ink">
       <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-panel p-4">
         <div data-tauri-drag-region aria-hidden="true" className="hidden mac:block h-10 shrink-0 -mx-4 -mt-4" />
-        <p className="m-0 text-heading font-semibold tracking-tight text-ink">EFK</p>
+        <BrandMark />
         <nav aria-label="Factories" className="flex flex-col gap-1">
-          <p className="m-0 px-2 text-caption text-ink-2">Factories</p>
+          <a href={ALL_FACTORIES_HREF} aria-current={current === null ? "page" : undefined} className={item(current === null)}>
+            <LayoutGrid aria-hidden="true" className="stroke-icon size-4" />
+            <span className="flex-1">All factories</span>
+          </a>
+          {newFactory && (
+            <button type="button" onClick={newFactory} className={cn(item(false), "w-full text-left")}>
+              <Plus aria-hidden="true" className="stroke-icon size-4" />
+              <span className="flex-1">New factory</span>
+            </button>
+          )}
+          <p className="m-0 mt-3 px-2 text-caption text-ink-2">Factories</p>
+          {factories.length === 0 && <p className="m-0 px-2 text-label text-ink-2">No factories yet</p>}
           {factories.map((f) => (
             <a key={f.id} href={f.disabled ? undefined : f.href} aria-current={f.id === current ? "page" : undefined} aria-disabled={f.disabled || undefined} className={item(f.id === current)}>
               <span title={f.name} className="min-w-0 flex-1 truncate">{f.name}</span>
@@ -74,7 +99,7 @@ export function AppShell({ factories, current, views, view, controls, children }
             </a>
           ))}
         </nav>
-        <nav aria-label="Views" className="flex flex-col gap-1">
+        {views?.length ? <nav aria-label="Views" className="flex flex-col gap-1">
           <p className="m-0 px-2 text-caption text-ink-2">Views</p>
           {views.map((v) => {
             const I = VIEW_ICON[v.id];
@@ -86,23 +111,16 @@ export function AppShell({ factories, current, views, view, controls, children }
               </a>
             );
           })}
-        </nav>
+        </nav> : null}
         <section aria-label="Factory status" className="mt-auto flex flex-col gap-2 rounded-lg bg-card p-3 shadow-1">
-          <div className="flex items-center gap-2 text-label">
-            <Server aria-hidden="true" className="stroke-icon size-4 shrink-0" />Daemon<span className="ml-auto">{DAEMON[controls.daemon]}</span>
-          </div>
-          <div className="flex items-center gap-2 text-label">
-            <Power aria-hidden="true" className="stroke-icon size-4 shrink-0" />Killswitch
-            <span className="ml-auto">{controls.killswitch === null ? <Badge>Unknown</Badge> : controls.killswitch ? <Badge tone="bad" dot>On</Badge> : <Badge tone="ok" dot>Off</Badge>}</span>
-          </div>
-          {controls.autonomy != null && (
-            <div className="flex items-center gap-2 text-label">
-              <Bot aria-hidden="true" className="stroke-icon size-4 shrink-0" />Autonomy
-              <span className="ml-auto">{controls.autonomy === "Off" ? <Badge>Off</Badge> : <Badge tone="accent">{controls.autonomy}</Badge>}</span>
-            </div>
-          )}
+          {controls && <FactoryControls controls={controls} />}
           <NotificationsToggle enabled={notify} onToggle={() => setNotify(!notify)} />
           <ThemeToggle preference={preference} onCycle={cycle} />
+          {about && (
+            <button type="button" onClick={about} className="flex items-center gap-2 rounded-md text-left text-label text-ink hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-focus">
+              <Info aria-hidden="true" className="stroke-icon size-4 shrink-0" />About this app
+            </button>
+          )}
         </section>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col gap-6 relative overflow-y-auto p-6 *:shrink-0">
@@ -110,5 +128,26 @@ export function AppShell({ factories, current, views, view, controls, children }
         {children}
       </main>
     </div>
+  );
+}
+
+/** Per-factory status rows; absent when no factory is selected. */
+function FactoryControls({ controls }: { controls: ShellControls }) {
+  return (
+    <>
+      <div className="flex items-center gap-2 text-label">
+        <Server aria-hidden="true" className="stroke-icon size-4 shrink-0" />Daemon<span className="ml-auto">{DAEMON[controls.daemon]}</span>
+      </div>
+      <div className="flex items-center gap-2 text-label">
+        <Power aria-hidden="true" className="stroke-icon size-4 shrink-0" />Killswitch
+        <span className="ml-auto">{controls.killswitch === null ? <Badge>Unknown</Badge> : controls.killswitch ? <Badge tone="bad" dot>On</Badge> : <Badge tone="ok" dot>Off</Badge>}</span>
+      </div>
+      {controls.autonomy != null && (
+        <div className="flex items-center gap-2 text-label">
+          <Bot aria-hidden="true" className="stroke-icon size-4 shrink-0" />Autonomy
+          <span className="ml-auto">{controls.autonomy === "Off" ? <Badge>Off</Badge> : <Badge tone="accent">{controls.autonomy}</Badge>}</span>
+        </div>
+      )}
+    </>
   );
 }

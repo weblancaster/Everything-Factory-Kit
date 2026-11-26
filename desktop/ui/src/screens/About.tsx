@@ -41,6 +41,9 @@ export function AboutView({ state, now, onRetry, onReload, onClose }: { state: A
   );
 }
 
+/** Sidebar "About this app" handler: the dialog reads Tauri UI status, so the row exists only in Tauri. */
+export const aboutHandler = (tauri: boolean, open: () => void): (() => void) | undefined => (tauri ? open : undefined);
+
 export function AboutDialog({ onClose }: { onClose: () => void }) {
   const q = useQuery({ queryKey: ["ui_status"], queryFn: () => loadUiStatus(), retry: false, gcTime: 0 });
   const [pending, setPending] = useState(false);

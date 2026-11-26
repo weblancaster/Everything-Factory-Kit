@@ -92,6 +92,7 @@
   --leading-tight: var(--leading-tight);
   --leading-body: var(--leading-body);
   --tracking-tight: var(--tracking-tight);
+  --tracking-brand: var(--tracking-brand);
 
   /* Layout: Overview main | Needs-you column. Side = 0.85 x the old 2/5 track measured
      at a 1280px window (478.4px -> 406.64px of the 1208px fr space). */

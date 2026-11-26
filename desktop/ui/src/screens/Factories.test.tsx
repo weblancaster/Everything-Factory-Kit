@@ -19,7 +19,7 @@ test("loading registry: 3 skeleton rows, aria-busy", () => {
 test("empty registry copy", () => {
   const out = html(<FactoriesView rows={[]} />);
   expect(out).toContain("No factories yet");
-  expect(out).toContain(esc("Open a repo in a terminal and run `efk interview start`, then `efk daemon install` to register it here."));
+  expect(out).toContain(esc("Open a repo in a terminal and run `efk interview start`, then `efk init` and `efk daemon install` to register it here."));
   expect(out).toContain("0 registered");
 });
 
@@ -87,4 +87,41 @@ test("preview fixtures: 3 factories incl. one erroring and one invalid", async (
   await expect(call("overview", { id: "site" })).rejects.toMatchObject({ code: "NOT_A_FACTORY" });
   expect(await call("overview", { id: "efk-self" })).toBe(FULL);
   await expect(previewInvoke("error")("factories")).rejects.toMatchObject({ code: "NOT_INSTALLED" });
+});
+
+test("New factory: one header button in every state, never inside the empty state; no own <main> (AC-5, AC-4)", () => {
+  const f = () => undefined;
+  const states = [
+    <FactoriesView rows={[ok("a", "Alpha")]} onNewFactory={f} />,
+    <FactoriesView rows={[]} onNewFactory={f} />,
+    <FactoriesView loading onNewFactory={f} />,
+    <FactoriesView error={{ code: "NOT_INSTALLED", message: "m" }} onNewFactory={f} />,
+  ];
+  for (const el of states) {
+    const out = html(el);
+    expect(out.match(/New factory/g)?.length).toBe(1);
+    expect(out.match(/<header[\s\S]*?<\/header>/)![0]).toContain("New factory");
+    expect(out).not.toContain("<main");
+  }
+  expect(html(<FactoriesView rows={[]} />)).not.toContain("New factory");
+});
+
+test("#factories renders inside the AppShell: sidebar, no Views nav, one <main> (AC-4)", async () => {
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { OverviewScreen } = await import("./OverviewScreen");
+  const store = new Map<string, string>();
+  const g = globalThis as Record<string, unknown>;
+  const had = "window" in g;
+  g.window = { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {}, location: { hash: "#factories" } };
+  let out: string;
+  try {
+    out = html(<QueryClientProvider client={new QueryClient()}><OverviewScreen hash="#factories" previewState="many" /></QueryClientProvider>);
+  } finally {
+    if (!had) delete g.window;
+  }
+  expect(out).toContain('aria-label="Sidebar"');
+  expect(out).not.toContain('aria-label="Views"');
+  expect(out.match(/<main/g)?.length).toBe(1);
+  expect(out.match(/<a[^>]*href="#factories"[^>]*>/)![0]).toContain('aria-current="page"');
+  expect(out.match(/New factory/g)?.length).toBe(2);
 });

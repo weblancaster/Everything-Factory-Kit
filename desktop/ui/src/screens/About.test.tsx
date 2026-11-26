@@ -42,3 +42,10 @@ test("About menu item sits after the separator and before All factories, only wh
   expect(out.indexOf("About this app")).toBeLessThan(out.indexOf(">All factories<"));
   expect(html(<FactorySwitcher {...props} />)).not.toContain("About this app");
 });
+
+test("aboutHandler: the sidebar About row exists only in Tauri (AC-3)", async () => {
+  const { aboutHandler } = await import("./About");
+  const open = () => undefined;
+  expect(aboutHandler(true, open)).toBe(open);
+  expect(aboutHandler(false, open)).toBeUndefined();
+});

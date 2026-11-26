@@ -77,6 +77,8 @@
   --leading-tight: 1.1;
   --leading-body: 1.45;
   --tracking-tight: -0.02em;
+  /* Sidebar wordmark: 12px caps fit the 191px sidebar content box with the 22px mark (plan AC-7). */
+  --tracking-brand: 0.12em;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;

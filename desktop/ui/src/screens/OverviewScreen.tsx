@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { FailureStreak, useOverview, type OverviewError, type OverviewItem, type StageId } from "@/overview";
 import { createRunner, daemonInstallArgv } from "@/actions";
-import { AppShell, type ShellControls, type ShellFactory } from "@/components/shell/AppShell";
+import { AppShell, ShellActionsContext, type ShellActions, type ShellControls, type ShellFactory } from "@/components/shell/AppShell";
 import { isTypingTarget, needsYouCount, newRequestKey, type RowAction } from "@/inbox";
 import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
@@ -24,6 +24,8 @@ import { ApprovalDialog, AutonomousApproveDialog, type ActionsCtx } from "./Need
 import { BoardView } from "./Board";
 import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
 import { FactoriesView } from "./Factories";
+import { NewFactorySheet } from "./NewFactorySheet";
+import { AboutDialog, aboutHandler } from "./About";
 import { LiveRoutines, RoutinesView } from "./Routines";
 import { ConfigView, LiveConfig } from "./Config";
 import { previewConfig } from "./config.fixtures";
@@ -256,10 +258,11 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
   const taskLive = previewTaskLive(state);
   const factories: ShellFactory[] = rows.map((r) => ({ id: r.id, name: factoryName(r), needsYou: r.id === id && data ? needsYouCount(data) : null, href: inboxHash(r.id), disabled: !isUsable(r) }));
   const views = shellViews(id, data);
-  if (kind === "settings") return <AppShell factories={factories} current={id} views={views} view="settings" controls={controls}><ConfigView factoryId={id} {...previewConfig(state)} /></AppShell>;
-  if (kind === "routines") return <AppShell factories={factories} current={id} views={views} view="routines" controls={controls}><RoutinesView rows={[]} zone="UTC" /></AppShell>;
+  const shell = (view: ShellKind, main: ReactNode) => <AppShell factories={factories} current={id} views={views} view={view} controls={controls}>{main}</AppShell>;
+  if (kind === "settings") return shell("settings", <ConfigView factoryId={id} {...previewConfig(state)} />);
+  if (kind === "routines") return shell("routines", <RoutinesView rows={[]} zone="UTC" />);
   if (kind === "board") {
-    return <AppShell factories={factories} current={id} views={views} view="pipeline" controls={controls}><BoardView stages={stages} onStages={(next) => go(`#board${next.length ? `?stage=${next.join(",")}` : ""}${state ? `${next.length ? "&" : "?"}state=${state}` : ""}`)} onBack={() => go("#inbox")} data={previewData(state)} /></AppShell>;
+    return shell("pipeline", <BoardView stages={stages} onStages={(next) => go(`#board${next.length ? `?stage=${next.join(",")}` : ""}${state ? `${next.length ? "&" : "?"}state=${state}` : ""}`)} onBack={() => go("#inbox")} data={previewData(state)} />);
   }
   const body = FactoryBody({
     kind, factoryId: id, factoryName: factoryName(rows[0]), data, onNewRequest: () => setSheet(true), hasDraft: nr?.draft ?? false, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,
@@ -267,7 +270,7 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
   });
   return (
     <>
-      <AppShell factories={factories} current={id} views={views} view={kind} controls={controls}>{body.main}</AppShell>
+      {shell(kind, body.main)}
       {body.overlay}
       {state === "slideauto" && inbox.item && <AutonomousApproveDialog title="Billing rework" what="approve plan billing and run it autonomously: its tasks are queued now and agents approve their own effects up to reversible without asking you; kinds pinned to a human still wait for you" pending={false} onConfirm={() => undefined} onClose={() => go("#inbox?state=slidedecision")} />}
       {nr && sheet && <NewRequestView factoryId={id} text={nr.text} planId="" phase={nr.phase} hasPlanRole={nr.role} daemon={controls.daemon} touched onClose={() => setSheet(false)} planner={nr.phase.kind === "success" ? previewPlannerLive() : null} />}
@@ -301,7 +304,8 @@ export function previewNewRequest(state: string): NrPreview | null {
 }
 
 /** All factories: one overview query per usable row (shared key with the Overview screen, 15 s poll). */
-function LiveFactories({ rows, notice, call }: { rows: FactoryRow[]; notice: boolean; call?: Invoke }) {
+function LiveFactories({ rows, notice, call, onNewFactory }: { rows: FactoryRow[]; notice: boolean; call?: Invoke; onNewFactory: () => void }) {
+  const factories = useShellFactories(rows, call);
   const streaks = useRef(new Map<string, FailureStreak>());
   const streak = (id: string) => {
     let s = streaks.current.get(id);
@@ -315,7 +319,11 @@ function LiveFactories({ rows, notice, call }: { rows: FactoryRow[]; notice: boo
     const q = byId.get(r.id);
     return toRowModel(r, { data: q?.data, error: (q?.error as OverviewError | null) ?? null, failures: streak(r.id).count });
   });
-  return <FactoriesView rows={models} notice={notice} onOpen={(id) => { writeLastFactory(id); go(overviewHash(id)); }} />;
+  return (
+    <AppShell factories={factories}>
+      <FactoriesView rows={models} notice={notice} onNewFactory={onNewFactory} onOpen={(id) => { writeLastFactory(id); go(overviewHash(id)); }} />
+    </AppShell>
+  );
 }
 
 /** App shell below the gallery: registry → route → All factories / Overview / Board. */
@@ -323,7 +331,30 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
   const tauri = inTauri();
   const call = useMemo<Invoke | undefined>(() => (tauri ? undefined : previewInvoke(previewState)), [tauri, previewState]);
   const reg = useQuery({ ...factoriesQueryOptions(call), queryKey: ["factories", tauri ? "" : previewState] as const });
+  const [newFactory, setNewFactory] = useState(false);
+  const [about, setAbout] = useState(false);
+  const actions = useMemo<ShellActions>(() => ({ onNewFactory: () => setNewFactory(true), onAbout: aboutHandler(tauri, () => setAbout(true)) }), [tauri]);
   const parsed = parseRoute(hash);
+  if (parsed.kind === "gallery") return null;
+  // One mount point for the sidebar's app-level sheets: factory views return early (board/routines/settings).
+  return (
+    <ShellActionsContext.Provider value={actions}>
+      <ShellRoute parsed={parsed} reg={reg} tauri={tauri} previewState={previewState} call={call} onNewFactory={() => setNewFactory(true)} />
+      {newFactory && <NewFactorySheet onClose={() => setNewFactory(false)} />}
+      {about && <AboutDialog onClose={() => setAbout(false)} />}
+    </ShellActionsContext.Provider>
+  );
+}
+
+/** Registry → route → All factories / factory views. */
+function ShellRoute({ parsed, reg, tauri, previewState, call, onNewFactory }: {
+  parsed: ReturnType<typeof parseRoute>;
+  reg: { data?: FactoryRow[]; error: unknown; refetch: () => unknown };
+  tauri: boolean;
+  previewState: string;
+  call?: Invoke;
+  onNewFactory: () => void;
+}) {
   if (parsed.kind === "gallery") return null;
 
   // Browser preview of the single-factory fixture states (`#inbox?state=killswitch`, `#board?stage=x&state=y`).
@@ -331,8 +362,14 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
     return <PreviewFactory kind={parsed.kind} state={previewState} stages={parsed.kind === "board" ? parsed.stages : []} />;
   }
 
-  if (!reg.data) return <FactoriesView loading={!reg.error} error={(reg.error as OverviewError | null) ?? null} onRetry={() => void reg.refetch()} />;
+  if (!reg.data) {
+    return (
+      <AppShell factories={[]}>
+        <FactoriesView loading={!reg.error} error={(reg.error as OverviewError | null) ?? null} onRetry={() => void reg.refetch()} onNewFactory={onNewFactory} />
+      </AppShell>
+    );
+  }
   const route = resolveRoute(parsed, reg.data, readLastFactory());
-  if (route.kind === "factories") return <LiveFactories rows={reg.data} notice={route.notice} call={call} />;
+  if (route.kind === "factories") return <LiveFactories rows={reg.data} notice={route.notice} call={call} onNewFactory={onNewFactory} />;
   return <LiveFactory key={route.id} route={route} rows={reg.data} call={call} />;
 }
