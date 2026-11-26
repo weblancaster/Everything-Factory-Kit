@@ -53,6 +53,26 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   command (`efk install-self --to ~/.efk/bin --restart-daemons`), which installs this efk for the
   daemons and restarts each idle one, a stopped one included; a busy one is deferred, so run it
   again later.
+- The daemon samples its own resource use every 5 s into `.factory/locks/daemon.resources.json`
+  (`internal/procstat`, shown by `efk overview` as `daemon.resources` and in the desktop app's
+  sidebar). When `/proc/self/cgroup` ends in the factory's own unit (`<label>.service`), CPU is the
+  cgroup's `cpu.stat` `usage_usec`, memory its `memory.stat` `anon` and the process count its
+  `cgroup.procs`, so processes that left the tree with `setsid` still count. Otherwise (a daemon
+  started by hand, or another cgroup layout) it walks `/proc/<pid>/task/*/children` from its own
+  pid: memory is the summed resident pages (`/proc/<pid>/statm`) of the tree (an upper bound), and
+  CPU over each window is the sum of per-process growth, each process keyed by pid and start time
+  (so a reused pid is a new process): a process seen in both samples adds the growth of its
+  `/proc/<pid>/stat` times (its own plus its reaped children's), one born in the window adds all of
+  its time, the daemon adds its `getrusage` self and children growth. Time already counted for a
+  process that disappeared since is taken back out of its nearest live ancestor's figure (the
+  daemon's, or a live process's in the tree), where reaping re-reports it, so it is counted once
+  even when a whole chain (a worker's shell, its harness, their tools) exits in one window.
+  Residual limitation: when a process dies without a live process in the tree reaping it (for
+  example a worker's process group killed on timeout or cancel), the CPU it used between the last
+  sample and its death is not counted, and the time taken back out of the ancestor's figure was
+  never re-reported, so that figure reads low for the window (never below 0): at most one 5 s
+  window. macOS
+  works the same way with `ps -S` and `lstart`.
 - After each EFK merge, the daemon fast-forwards the checkout it runs in and runs the post-merge hook
   (see [dogfood.md](dogfood.md)); a checkout on another branch, with local changes or with local
   commits, is left alone, and `checkout_sync_skipped` in `.factory/daemon.log` says why.

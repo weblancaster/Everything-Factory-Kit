@@ -91,11 +91,25 @@ export type OverviewActivity = {
   plan_id?: string;
 };
 
+/** The daemon's last resource sample (`efk overview` daemon.resources); see docs/reference.md. */
+export type OverviewResources = {
+  sampled_at: string | null;
+  /** Share of the whole machine (all cores = 100); null when the sample is over 15 s old or not yet taken. */
+  cpu_pct: number | null;
+  mem_bytes: number | null;
+  processes: number | null;
+  /** Apparent size of <repo>/.worktrees/ (code factories); last walk, any age. */
+  workspaces_bytes: number | null;
+  workspaces_sampled_at: string | null;
+};
+
 export type OverviewDaemon = {
   installed: boolean;
   label: string;
   /** Daemon lock held (efk ≥ daemon-running slice); null = could not be determined; absent from older binaries. */
   running?: boolean | null;
+  /** Resource sample (efk ≥ resources slice); absent from older binaries and on Windows. */
+  resources?: OverviewResources;
 };
 
 /** Plans approved with autonomy: they release on their own. */
