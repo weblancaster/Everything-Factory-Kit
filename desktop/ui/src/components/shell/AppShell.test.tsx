@@ -105,3 +105,32 @@ test("About this app: a button in the card only with onAbout, also without contr
     expect(out).toMatch(/<button type="button"[^>]*>[\s\S]*?About this app/);
   }
 });
+
+const card = (out: string) => out.slice(out.indexOf('aria-label="Factory status"'), out.indexOf("</section>"));
+test("status card: every row is one h-8 line, label truncates and the right slot never shrinks", () => {
+  const out = card(html(<AppShell {...base} controls={{ ...base.controls, autonomy: "1 plan" }} onAbout={() => undefined}><p /></AppShell>));
+  const rows = [...out.matchAll(/data-status-row="([^"]+)"[^>]*class="([^"]*)"|class="([^"]*)"[^>]*data-status-row="([^"]+)"/g)];
+  const names = rows.map((m) => m[1] ?? m[4]);
+  expect(names).toEqual(["daemon", "killswitch", "autonomy", "notifications", "theme", "about"]);
+  for (const m of rows) expect(m[2] ?? m[3]).toMatch(/\bh-8\b/);
+  expect(out.match(/<span class="min-w-0 truncate">/g)?.length).toBe(6);
+  expect(out.match(/<span class="ml-auto shrink-0[^"]*">/g)?.length).toBe(5);
+});
+test("status card: a divider separates factory rows from app rows, only when a factory is selected", () => {
+  expect(card(html(<AppShell {...base}><p /></AppShell>))).toMatch(/Killswitch[\s\S]*data-status-divider[\s\S]*Notifications/);
+  expect(card(html(<AppShell factories={[]} current={null}><p /></AppShell>))).not.toContain("data-status-divider");
+});
+test("only the navs scroll: the status card sits outside the scroll area, pinned at the bottom", () => {
+  const out = html(<AppShell {...base}><p /></AppShell>);
+  expect(out).toMatch(/<aside[^>]*class="[^"]*\boverflow-hidden\b/);
+  const scroll = out.slice(out.indexOf("data-sidebar-scroll"), out.indexOf('aria-label="Factory status"'));
+  expect(scroll).toMatch(/class="[^"]*\bmin-h-0 flex-1[^"]*overflow-y-auto/);
+  expect(scroll).toContain('aria-label="Views"');
+  expect(out.slice(out.indexOf('aria-label="Factory status"'))).not.toContain("data-sidebar-scroll");
+});
+test("nav scroll area keeps 4px inside its clip on every side, so the first/last item's focus ring and shadow show", () => {
+  const out = html(<AppShell {...base}><p /></AppShell>);
+  const cls = out.match(/data-sidebar-scroll[^>]*class="([^"]*)"/)![1].split(" ");
+  // 2px focus width + 2px offset: horizontal room comes from px-4, vertical from py-1 (offset by -my-1 so layout is unchanged).
+  for (const c of ["-mx-4", "px-4", "-my-1", "py-1"]) expect(cls).toContain(c);
+});

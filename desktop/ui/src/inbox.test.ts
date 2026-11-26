@@ -176,8 +176,8 @@ test("autonomy label and daemon state (AC-10, AC-11, AC-12)", () => {
   expect(autonomyLabel(undefined)).toBe(null);
   expect(autonomyLabel(LEGACY)).toBe(null);
   expect(autonomyLabel({ ...FULL, autonomy: { plans: [] } })).toBe("Off");
-  expect(autonomyLabel(FULL)).toBe("1 plan auto");
-  expect(autonomyLabel({ ...FULL, autonomy: { plans: ["a", "b"] } })).toBe("2 plans auto");
+  expect(autonomyLabel(FULL)).toBe("1 plan");
+  expect(autonomyLabel({ ...FULL, autonomy: { plans: ["a", "b"] } })).toBe("2 plans");
   const d = (running: boolean | null | undefined, installed = true) => ({ ...FULL, daemon: { installed, label: "x", running } });
   expect(daemonState(undefined, "stopped")).toBe("stopped");
   expect(daemonState(LEGACY, "stopped")).toBe("stopped");
