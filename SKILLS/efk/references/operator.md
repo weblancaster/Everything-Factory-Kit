@@ -39,10 +39,13 @@ Lost your place: `efk interview next --json`. You may add follow-up questions (n
 
 ## Init and config review
 
-In the human's repo (a git checkout with a GitHub `origin`):
+Ask the human which mode, and never choose for them: `code` (a git repo; each change ships as a pull request) or `folder` (plain files, no git or GitHub; each task writes into its own run folder `outputs/<workflow>/<UTC time>-<task>/` and they approve each output). Without `--mode`, init fails `MODE_REQUIRED`.
+
+In the human's repo (a git checkout with a GitHub `origin`), or for a folder factory in any folder:
 
 ```sh
-efk init --mode code   # needs a finished interview; refuses if .factory/efk.yaml exists
+efk init --mode code     # needs a finished interview; refuses if .factory/efk.yaml exists
+efk init --mode folder   # plain files: no git, no gh, no .gitignore
 ```
 
 It also refuses until the human has decided every `efk discover` recommendation for that intent (`DISCOVER_REQUIRED`, `KIT_UNDECIDED`; see above).
@@ -78,6 +81,18 @@ efk daemon uninstall
 ```
 
 One daemon per factory.
+
+## Approve outputs (folder factory)
+
+A folder factory releases nothing. Each verified output waits in `efk pending` as `output:<task>`:
+
+```sh
+efk pending                                    # {"id":"output:<task>","what":"approve output outputs/<wf>/<run> (verified <sha7>)","token":...}
+efk approve output:<task> --confirm <token>    # the human, in their terminal (relay a yes with --quote "<their words>")
+efk reject output:<task> --reason "<why>"      # their no: the task is redone in the same run folder
+```
+
+Show the human the run folder before asking. Approval hashes the folder again: an edit since verify is `OUTPUT_CHANGED` (put it back, or reject). After an approval `outputs/<workflow>/latest` points at that run folder (a link, or a text file holding its name where links cannot be made); `efk task show <task>` prints `output` and `latest`. Old run folders stay. Never approve or reject an output for the human; an agent's `--justify` is refused (`APPROVAL_FROM_WORKER`).
 
 ## Inspect
 

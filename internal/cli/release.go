@@ -68,7 +68,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 			return err
 		}
 		if applied.Folder() {
-			return efkerr.New("FOLDER_MODE_APPROVE", fmt.Sprintf("task %s: a folder factory pushes, opens and merges nothing; its verified output stays in its run folder for your approval", id))
+			return efkerr.New("FOLDER_MODE_APPROVE", fmt.Sprintf("task %s: a folder factory pushes, opens and merges nothing; its verified output stays in its run folder for your approval (efk pending: %s%s)", id, outputPrefix, id))
 		}
 		eff, _, err := config.Effective(file, applied, nil)
 		if err != nil {

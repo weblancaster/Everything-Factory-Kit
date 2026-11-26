@@ -110,7 +110,7 @@ func readTask(ctx context.Context, s store.Store, id string) (*taskRead, error) 
 			if ev.Type == "effect_proposed" && d.Kind == MergeKind && d.TaskID == id {
 				r.merges = append(r.merges, mergeRef{ev.Seq, d.ParamsSHA256})
 			}
-			if ef := b.Effects[d.EffectID]; ev.Type == "effect_executed" && ef != nil && ef.Kind == MergeKind && ef.TaskID == id {
+			if ef := b.Effects[d.EffectID]; ev.Type == "effect_executed" && ef != nil && (ef.Kind == MergeKind || ef.Kind == OutputKind) && ef.TaskID == id {
 				r.releasedAt = at
 			}
 			return nil
@@ -196,6 +196,10 @@ func taskShow(args []string, out, errw io.Writer) error {
 	}
 	if pr := mergePR(blobs, r.merges); pr != nil {
 		res["pr"] = *pr
+	}
+	// A folder factory task: its run folder, and whether outputs/<workflow>/latest names it.
+	if rel, latest, ok := taskOutput(*dir, t); ok {
+		res["output"], res["latest"] = rel, latest
 	}
 	if b, berr := s.Board(ctx); berr == nil {
 		res["auto_approve"] = taskAutoApproveView(b.Tasks[id])

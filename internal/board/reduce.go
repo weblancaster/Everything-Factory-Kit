@@ -170,7 +170,7 @@ var taskMoves = map[string]struct {
 	"submitted":         {[]string{StatusClaimed}, StatusSubmitted},
 	"checkpoint_passed": {[]string{StatusSubmitted}, StatusSubmitted},
 	"verified_pass":     {[]string{StatusSubmitted}, StatusVerifiedPass},
-	"verified_fail":     {[]string{StatusSubmitted}, StatusVerifiedFail},
+	"verified_fail":     {[]string{StatusSubmitted, StatusVerifiedPass}, StatusVerifiedFail},
 	"requeued":          {[]string{StatusClaimed, StatusSubmitted, StatusVerifiedFail, StatusBlocked}, StatusQueued},
 	"blocked":           {[]string{StatusQueued, StatusClaimed, StatusSubmitted, StatusVerifiedFail}, StatusBlocked},
 	"blocked_human":     {[]string{StatusQueued, StatusClaimed, StatusSubmitted, StatusVerifiedPass, StatusVerifiedFail, StatusBlocked}, StatusBlockedHuman},
@@ -185,6 +185,18 @@ var taskMoves = map[string]struct {
 // task's derived base is no longer usable (BASE_NOT_ALLOWED, DEPENDENCY_BASE_UNKNOWN,
 // DEPENDENCY_BASE_MISMATCH).
 var prParkCodes = []string{"PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED", "DEPENDENCY_BASE_UNKNOWN", "DEPENDENCY_BASE_MISMATCH"}
+
+// OutputRejected is the only error code that moves a verified_pass task to verified_fail: a human
+// rejected a folder factory's held output (`efk reject output:<task>`). No efk wrote that move
+// before it, so every older log replays unchanged.
+const OutputRejected = "OUTPUT_REJECTED"
+
+// OutputKind is the effect kind that records a human's approval of a folder factory's held output
+// (`efk approve output:<task>`); no pack registers it. Whatever the proposal says, the reducer
+// holds it to a human: only a human proposes it, for a task at verified_pass, needing a human yes;
+// only a human approves it (never self, never an attempting marker) and records its execution,
+// which releases the task. No efk wrote this kind before these rules.
+const OutputKind = "output.approve"
 
 // ImportActorID is the actor of events written by `efk import-v2`. Only those events may use
 // legacyFrom: moves the v2 reducer allowed (it set status from the event) that live v3 refuses.
@@ -250,6 +262,9 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if e.Type == "blocked_human" && t.Status == StatusVerifiedPass && !imported(b, e) && !slices.Contains(prParkCodes, d.ErrorCode) {
 		return fmt.Errorf("task %s: illegal from %s without a PR park code (%s)", id, t.Status, strings.Join(prParkCodes, ", "))
 	}
+	if e.Type == "verified_fail" && t.Status == StatusVerifiedPass && (d.ErrorCode != OutputRejected || e.Actor.Kind != "human" || imported(b, e)) {
+		return fmt.Errorf("task %s: illegal from %s: only a human's %s fails a verified task (%s actor %q, code %q)", id, t.Status, OutputRejected, e.Actor.Kind, e.Actor.ID, d.ErrorCode)
+	}
 	prev, prevStatus := t.LastError, t.Status
 	t.Status = mv.to
 	setIf(&t.RunID, d.RunID)
@@ -277,6 +292,9 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	case "verified_pass":
 		t.VerifiedSHA, t.Merge = d.VerifiedSHA, mergeOf(d)
 	case "verified_fail":
+		if prevStatus == StatusVerifiedPass {
+			t.VerifiedSHA, t.Merge = "", nil // a rejected output is no longer verified
+		}
 		limit := d.MaxAttempts
 		if limit <= 0 {
 			limit = DefaultMaxAttempts
@@ -337,12 +355,26 @@ func applyEffect(b *Board, e eventlog.Event, d eventlog.EffectData) error {
 		if ef != nil {
 			return fmt.Errorf("effect %s already %s", id, ef.Status)
 		}
+		if d.Kind == OutputKind {
+			if e.Actor.Kind != "human" || !d.NeedsYes || !d.RequiresHuman {
+				return fmt.Errorf("effect %s: an output approval is proposed only by a human, needing a human yes (%s actor %q)", id, e.Actor.Kind, e.Actor.ID)
+			}
+			if t := b.Tasks[d.TaskID]; t == nil || t.Status != StatusVerifiedPass {
+				return fmt.Errorf("effect %s: task %q holds no verified output", id, d.TaskID)
+			}
+		}
 		b.Effects[id] = &Effect{EffectID: id, Kind: d.Kind, TaskID: d.TaskID, Status: EffectProposed,
-			NeedsYes: d.NeedsYes, ParamsSHA256: d.ParamsSHA256, Reasons: d.Reasons, Base: d.Base, RequiresHuman: d.RequiresHuman}
+			NeedsYes: d.NeedsYes, ParamsSHA256: d.ParamsSHA256, Reasons: d.Reasons, Base: d.Base, RequiresHuman: d.RequiresHuman, Output: d.Output}
 		return nil
 	}
 	if ef == nil {
 		return fmt.Errorf("unknown effect %s", id)
+	}
+	if ef.Kind == OutputKind && e.Type != "effect_denied" && (e.Actor.Kind != "human" || d.Attempting || d.ApprovedVia == "self") {
+		return fmt.Errorf("effect %s: only a human approves an output and records its release (%s actor %q, via %q)", id, e.Actor.Kind, e.Actor.ID, d.ApprovedVia)
+	}
+	if ef.Kind == OutputKind && d.TaskID != "" && d.TaskID != ef.TaskID {
+		return fmt.Errorf("effect %s approves the output of task %q, not of task %q", id, ef.TaskID, d.TaskID)
 	}
 	switch e.Type {
 	case "effect_denied":
