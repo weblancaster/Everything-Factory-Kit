@@ -99,6 +99,9 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 				}
 			}
 		}()
+		if !*once { // resource samples need a window; one tick has none
+			defer startResources(ctx, e)()
+		}
 		if err := d.recordBaseline(ctx); err != nil { // EFK merges already on the board never sync
 			return err
 		}
