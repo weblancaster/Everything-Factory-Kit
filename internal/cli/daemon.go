@@ -99,6 +99,9 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 				}
 			}
 		}()
+		if err := d.recordBaseline(ctx); err != nil { // EFK merges already on the board never sync
+			return err
+		}
 		d.sweep(ctx, sweepOpts{Gates: true}) // reclaim runs orphaned by a crash, restart or kill
 		for {
 			if err := d.tick(ctx); err != nil {
@@ -147,6 +150,9 @@ type daemon struct {
 	worker func(t *board.Task, ws string) (map[string]any, error)
 	// release is the release verb a verified_pass task runs; nil means the real `efk release` (test seam).
 	release VerbFunc
+	// seen is the set of EFK merges (ids of executed git.merge_pr effects) this process has
+	// observed; only the tick goroutine and the Daemon verb's startup touch it.
+	seen map[string]bool
 }
 
 // gitMu serializes git commands the daemon runs on the main repo (worktree add/remove/prune,
@@ -161,7 +167,11 @@ var gitRun = gitRunExec
 func gitRunExec(name string, args ...string) ([]byte, error) {
 	gitMu.Lock()
 	defer gitMu.Unlock()
-	if len(args) > 0 && args[0] == "status" {
+	verb := args
+	for len(verb) >= 2 && verb[0] == "-C" { // `git -C <dir> status` is still a status
+		verb = verb[2:]
+	}
+	if len(verb) > 0 && verb[0] == "status" {
 		return gitOutput(context.Background(), "", args...)
 	}
 	return gitCombined(context.Background(), "", args...)
@@ -331,6 +341,9 @@ func (d *daemon) tick(ctx context.Context) error {
 	if b, err = d.e.store().Board(ctx); err != nil {
 		return err
 	}
+	if err := d.syncNewMerges(ctx, b); err != nil { // merges released outside this daemon
+		return err
+	}
 	ids := make([]string, 0, len(b.Tasks))
 	for id := range b.Tasks {
 		ids = append(ids, id)
@@ -425,6 +438,11 @@ func (d *daemon) tick(ctx context.Context) error {
 		d.finish(step, id, "", err, res)
 		if err != nil && !isChecksPending(err) && !isDiskLow(err) && !isReceiptWriteFailed(err) {
 			d.markSkip(t)
+		}
+		if step == "release" { // right after the release, whatever it returned: no later start sees the pre-merge HEAD
+			if err := d.syncAfterRelease(ctx, id); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
