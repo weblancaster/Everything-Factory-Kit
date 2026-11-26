@@ -70,3 +70,14 @@ func TestParsePS(t *testing.T) {
 		t.Fatalf("%+v", ps[2])
 	}
 }
+
+func TestParseStatm(t *testing.T) {
+	if n, ok := parseStatm([]byte("436080 38 37 11423 0 160321 0\n")); !ok || n != 38 {
+		t.Fatalf("%d %v", n, ok)
+	}
+	for _, bad := range []string{"", "12", "12 x"} {
+		if _, ok := parseStatm([]byte(bad)); ok {
+			t.Fatalf("%q: want not ok", bad)
+		}
+	}
+}

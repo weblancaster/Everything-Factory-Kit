@@ -39,8 +39,17 @@ func (s *linuxSource) Procs(root int) ([]Proc, error) {
 		return nil, err
 	}
 	if _, err := os.Stat(filepath.Join("/proc", strconv.Itoa(root), "task", strconv.Itoa(root), "children")); err != nil {
-		return s.scan()
+		all, err := s.scan()
+		if err != nil {
+			return nil, err
+		}
+		out := tree(all, root)
+		for i := range out {
+			s.exactRSS(&out[i])
+		}
+		return out, nil
 	}
+	s.exactRSS(&rp)
 	out := []Proc{rp}
 	queue := []int{root}
 	seen := map[int]bool{root: true}
@@ -57,12 +66,26 @@ func (s *linuxSource) Procs(root int) ([]Proc, error) {
 				continue // exited since the parent listed it
 			}
 			if p, err := parseStat(b, s.page); err == nil {
+				s.exactRSS(&p)
 				out = append(out, p)
 				queue = append(queue, k)
 			}
 		}
 	}
 	return out, nil
+}
+
+// exactRSS replaces p.RSS with /proc/<pid>/statm resident pages when readable. The stat field is
+// the kernel's per-CPU-cached approximation (get_mm_rss): on many-core hosts it drifts by
+// megabytes per process either way, while statm, status VmRSS and ps report the exact sum.
+func (s *linuxSource) exactRSS(p *Proc) {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(p.PID), "statm"))
+	if err != nil {
+		return
+	}
+	if pages, ok := parseStatm(b); ok {
+		p.RSS = pages * s.page
+	}
 }
 
 // children lists pid's child processes from every thread's children file.

@@ -38,6 +38,16 @@ func parseStat(b []byte, pageSize int64) (Proc, error) {
 	return Proc{PID: pid, PPID: ppid, Start: num(22), RSS: rss * pageSize, CPU: time.Duration(ticks) * time.Second / clockTicks}, nil
 }
 
+// parseStatm is the resident pages field (the second) of /proc/<pid>/statm.
+func parseStatm(b []byte) (int64, bool) {
+	f := strings.Fields(string(b))
+	if len(f) < 2 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(f[1], 10, 64)
+	return n, err == nil && n >= 0
+}
+
 // cgroupPath is the cgroup v2 path in /proc/self/cgroup when its last element is unit; else "".
 func cgroupPath(b []byte, unit string) string {
 	if unit == "" {
