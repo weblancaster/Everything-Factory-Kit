@@ -7,7 +7,7 @@ import { AppShell, ShellActionsContext, type ShellActions, type ShellControls, t
 import { isTypingTarget, needsYouCount, newRequestKey, type RowAction } from "@/inbox";
 import { inTauri } from "@/runtime";
 import { factoriesQueryOptions, factoryName, isUsable, listOverviewOptions, toRowModel, type FactoryRow } from "@/factories";
-import { activityHash, boardHashFor, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, writeLastFactory, type Resolved } from "@/routes";
+import { activityHash, boardHashFor, inboxHash, overviewHash, parseRoute, readLastFactory, resolveRoute, writeLastFactory, detailHash, type DetailTarget, type Resolved } from "@/routes";
 import { ActivityView } from "./Activity";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 import { HealthView } from "./Health";
@@ -22,6 +22,9 @@ import { usePlanLive, type PlanLive } from "./plan/usePlanLive";
 import { PREVIEW_PLAN_STATES, previewPlanLive, previewPlannerLive } from "./plan/plan.fixtures";
 import { ApprovalDialog, AutonomousApproveDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
+import { LiveDetail } from "./detail/LiveDetail";
+import { useReturnFocus } from "./detail/returnFocus";
+import { pendingDecisionFor, rowDomId, type SeqEntry } from "@/detailNav";
 import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
 import { FactoriesView } from "./Factories";
 import { NewFactorySheet } from "./NewFactorySheet";
@@ -130,9 +133,13 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   const awaitingPostAsk = useAwaitingPostAsk(route.id);
   // The first successful fetch after an ask consumes the flag, whatever it contains.
   useEffect(() => { if (awaitingPostAsk && q.data) postAskFlags.clear(route.id); }, [awaitingPostAsk, q.data, route.id]);
-  const inbox = useInboxState(route.id, q.data);
-  const { details, reload } = useDecisionDetails(inner, route.kind === "inbox" ? inbox.item : null);
-  const { actions, dialogs } = useDecisionActions(inner, route.kind === "inbox" ? inbox.item : null, details, reload);
+  const inbox = useInboxState(route.id, q.data, route.kind === "inbox");
+  const pageDecision = route.kind === "detail" ? pendingDecisionFor(q.data, route.target) : null;
+  const decisionItem = route.kind === "inbox" ? inbox.item : pageDecision;
+  const { details, reload } = useDecisionDetails(inner, decisionItem);
+  const { actions, dialogs } = useDecisionActions(inner, decisionItem, details, reload);
+  const lastList = useRef<{ key: string; list: SeqEntry[] }>({ key: "", list: [] });
+  useReturnFocus(route.kind === "board" || route.kind === "inbox", !!q.data);
   const [ks, setKs] = useState(false);
   const daemonRunner = useMemo(() => createRunner(inner.call, inner.factory, inner.onDone), [inner]);
   // No `daemon start` verb exists; `daemon install` (re)loads the agent for both stopped and not installed.
@@ -164,9 +171,24 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   if (route.kind === "routines") return shell("routines", <LiveRoutines ctx={inner} />);
   if (route.kind === "settings") return shell("settings", <LiveConfig ctx={inner} />);
   if (route.kind === "board") {
-    return shell("pipeline", <BoardView actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} />);
+    return shell("pipeline", <BoardView actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} onOpen={(t: DetailTarget) => go(detailHash(route.id, t, { list: "board", stages: route.stages }))} />);
   }
-  if (route.kind === "detail") return shell("inbox", null); // LiveDetail, Task 6
+  if (route.kind === "detail") {
+    const from = route.from;
+    const rowIdFor = (t: DetailTarget): string | null => {
+      if (from.list === "board") return rowDomId(t);
+      const d = from.list === "inbox" ? pendingDecisionFor(q.data, t) : null;
+      return d ? `decision-${d.id}` : null;
+    };
+    return (
+      <>
+        {shell(from.list === "board" ? "pipeline" : "inbox",
+          <LiveDetail key={`${route.target.type}:${route.target.id}`} route={route} ctx={inner} data={q.data}
+            decision={pageDecision ? { item: pageDecision, details, actions } : null} lastList={lastList} rowIdFor={rowIdFor} />)}
+        {dialogs}
+      </>
+    );
+  }
   const body = FactoryBody({
     kind: route.kind, factoryId: route.id, factoryName: row ? factoryName(row) : route.id, data: q.data, error: q.error as OverviewError | null,
     loading: q.isPending, stale: q.stale, staleMinutes: Math.floor((Date.now() - q.dataUpdatedAt) / 60000), controls, inbox, details, actions, planLive, taskLive: top?.type === "task" ? topTask : null, rows: rowActions, onRetry: () => void q.refetch(), onDaemon, onTurnOffKillswitch: () => setKs(true), onNewRequest: () => setComposer(true), hasDraft: draftSaved, call: ctx.call,

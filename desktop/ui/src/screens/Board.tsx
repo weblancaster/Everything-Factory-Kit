@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ArrowLeft, FileText } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
@@ -7,7 +7,9 @@ import { ListRow } from "@/components/ds/ListRow";
 import { Panel } from "@/components/ds/Panel";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import { STAGE_IDS, type Overview, type OverviewItem, type OverviewError, type StageId } from "@/overview";
-import { ItemDrawer, TaskRowControls } from "./TaskActions";
+import { TaskActions } from "./TaskActions";
+import { rowDomId, rowTarget } from "@/detailNav";
+import type { DetailTarget } from "@/routes";
 import type { ActionsCtx } from "./NeedsYouActions";
 import { STAGE_META, ago, fmtCount } from "./Overview";
 import { itemStatus } from "@/time";
@@ -40,6 +42,8 @@ export type BoardViewProps = {
   awaitingPostAsk?: boolean;
   /** Retry button on the post-ask error state. */
   onRetry?: () => void;
+  /** Details button on task and plan rows; absent = no Details. */
+  onOpen?: (target: DetailTarget) => void;
 };
 
 /** Next selection after toggling `id`; deselecting the last chip (or picking everything) resets to All ([]). */
@@ -52,9 +56,8 @@ export function toggleStage(current: StageId[], id: StageId): StageId[] {
   return next.length === STAGE_IDS.length ? [] : next;
 }
 
-function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][number]; data: Overview; actions?: ActionsCtx }) {
+function StageSection({ bucket, data, actions, onOpen }: { bucket: Overview["stages"][number]; data: Overview; actions?: ActionsCtx; onOpen?: (target: DetailTarget) => void }) {
   const meta = STAGE_META[bucket.id];
-  const [open, setOpen] = useState<OverviewItem | null>(null);
   return (
     <Panel title={meta.label} subtitle={`${meta.sub} · ${fmtCount(bucket.count)} items`}>
       {bucket.count === 0 ? (
@@ -66,33 +69,33 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
               const st = itemStatus(bucket.id, it);
               const kind = it.kind === "task" ? it.id : it.kind;
               const when = ago(it.since, data.generated_at);
-              const openable = !!actions && bucket.id === "planning" && it.kind === "plan";
-              const label = it.title || it.id;
+              const target = onOpen ? rowTarget(it) : null;
+              const details = target && onOpen ? <Button id={rowDomId(target)} size="sm" variant="ghost" onClick={() => onOpen(target)}>Details<span className="sr-only">{` ${it.title || it.id}`}</span></Button> : null;
               return (
                 <ListRow
                   key={it.id}
-                  onClick={openable ? () => setOpen(it) : undefined}
-                  ariaLabel={openable ? `Open plan ${label}` : undefined}
                   title={it.title || it.id}
                   subtitle={when ? `${kind} · ${when}` : kind}
                   media={<FileText aria-hidden="true" className="stroke-icon size-4" />}
                   trailing={
                     it.kind === "task" ? (
                       <>
-                        {actions && <TaskRowControls ctx={actions} taskId={it.id} status={it.status} />}
+                        {actions && <TaskActions ctx={actions} taskId={it.id} status={it.status} />}
+                        {details}
                         <StatusIcon status={st.status} label={st.label} />
                       </>
-                    ) : it.kind === "plan" && it.status === "review_stuck" ? (
-                      <Badge tone="bad">Review stuck</Badge>
-                    ) : it.kind === "plan" && it.status === "revising" ? (
-                      <Badge tone="running">Revising</Badge>
-                    ) : undefined
+                    ) : (
+                      <>
+                        {it.kind === "plan" && it.status === "review_stuck" && <Badge tone="bad">Review stuck</Badge>}
+                        {it.kind === "plan" && it.status === "revising" && <Badge tone="running">Revising</Badge>}
+                        {details}
+                      </>
+                    )
                   }
                 />
               );
             })}
           </ul>
-          {actions && open && <ItemDrawer ctx={actions} item={open} onClose={() => setOpen(null)} />}
           {bucket.count > bucket.items.length && <p className="m-0 text-caption text-ink-2">{`Showing ${bucket.items.length} of ${fmtCount(bucket.count)}`}</p>}
         </>
       )}
@@ -104,7 +107,7 @@ function StageSection({ bucket, data, actions }: { bucket: Overview["stages"][nu
  * Board filtered to a set of stages. Items come straight from the overview payload's
  * stage buckets (Go `internal/overview` classifies; nothing is re-derived here).
  */
-export function BoardView({ stages, onStages, data, error, loading, onBack, tabs, actions, awaitingPostAsk, onRetry }: BoardViewProps) {
+export function BoardView({ stages, onStages, data, error, loading, onBack, tabs, actions, awaitingPostAsk, onRetry, onOpen }: BoardViewProps) {
   const selected = STAGE_IDS.filter((id) => stages.includes(id));
   const shown = selected.length ? selected : STAGE_IDS;
   const back = onBack && (
@@ -147,7 +150,7 @@ export function BoardView({ stages, onStages, data, error, loading, onBack, tabs
       <>
         {shown.map((id) => {
           const bucket = data.stages.find((s) => s.id === id);
-          return bucket ? <StageSection key={id} bucket={bucket} data={data} actions={actions} /> : null;
+          return bucket ? <StageSection key={id} bucket={bucket} data={data} actions={actions} onOpen={onOpen} /> : null;
         })}
       </>
     );

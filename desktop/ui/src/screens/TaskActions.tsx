@@ -5,7 +5,7 @@ import { Button } from "@/components/ds/Button";
 import { Spinner } from "@/components/ds/Spinner";
 import {
   createReleaseFlow, createRunner, normalizeError, planIdOf, planShowArgv, requeueArgv, taskActionsFor, unblockArgv,
-  type ActionError, type ItemRef, type PlanShow,
+  type ActionError, type ItemRef, type PlanShow, type TaskAction,
 } from "@/actions";
 import { TaskFull } from "./Detail";
 import type { DrawerSnapshot } from "./overviewLayout";
@@ -13,8 +13,8 @@ import { useTaskLive, type TaskLive } from "./task/useTaskLive";
 import { CancelTask, ErrorLine, ItemActions, PlanDetails, QuickAction, ReleaseTask, hasItemActions, useStore, type ActionsCtx } from "./NeedsYouActions";
 
 /** Only the actions the CLI accepts in this task state (see `taskActionsFor`). */
-export function TaskActions({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: string; status: string }) {
-  const actions = taskActionsFor(status);
+export function TaskActions({ ctx, taskId, status, skip }: { ctx: ActionsCtx; taskId: string; status: string; skip?: TaskAction[] }) {
+  const actions = taskActionsFor(status).filter((a) => !skip?.includes(a));
   return (
     <>
       {actions.includes("requeue") && <QuickAction ctx={ctx} label="Requeue" argv={requeueArgv(taskId)} />}

@@ -104,3 +104,12 @@ test("plan page loading, error and PLAN_NOT_FOUND", () => {
   expect(text(html(<PlanPageView planId="p" title="p" live={staticPlanLive("p", notFound, null, null)} top={top} />))).toContain("PLAN_NOT_FOUND");
   expect(text(html(<PlanPageView planId="self" title="self" live={staticPlanLive("self", notFound, PREVIEW_PLANNER("claimed"), null)} top={top} />))).not.toContain("PLAN_NOT_FOUND.");
 });
+
+import { skipFor } from "./LiveDetail";
+test("a pending decision keeps the task actions it does not cover", () => {
+  const d = (kind: string) => ({ id: "x", kind, title: "x", status: "s", since: null });
+  expect(skipFor(null)).toEqual([]);
+  expect(skipFor(d("release"))).toEqual(["release"]);
+  expect(skipFor(d("task"))).toEqual(["unblock", "cancel"]);
+  expect(skipFor(d("plan-stuck"))).toEqual(["unblock", "cancel"]);
+});

@@ -239,11 +239,12 @@ test("AC-2: each action shows only in the states the CLI accepts", () => {
   expect(taskActionsFor("queued")).toEqual(["cancel"]);
 });
 
-test("AC-2: Board task rows get Details + actions only when actions are wired", () => {
+test("AC-2 (rev 2): Board task rows get actions when wired and a Details button when pages open", () => {
   const withA = text(html(<BoardView data={FULL} stages={["queued"]} actions={ctx} onBack={() => {}} />));
-  expect(withA).toContain("Details");
   expect(withA).toContain("Cancel task");
-  expect(text(html(<BoardView data={FULL} stages={["queued"]} onBack={() => {}} />))).not.toContain("Details");
+  expect(withA).not.toContain("Details");
+  expect(text(html(<BoardView data={FULL} stages={["queued"]} onBack={() => {}} />))).not.toContain("Cancel task");
+  expect(text(html(<BoardView data={FULL} stages={["queued"]} actions={ctx} onOpen={() => {}} onBack={() => {}} />))).toContain("Details");
 });
 
 test("AC-3: cancel sends --expect-status only after the confirm; closing runs nothing", async () => {

@@ -180,7 +180,7 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
 }
 
 /** Highlight (j/k), open panel stack (click / Enter / chip), and last visit (AC-14) for one factory's inbox. */
-export function useInboxState(factory: string, data: Overview | undefined) {
+export function useInboxState(factory: string, data: Overview | undefined, active = true) {
   const [selected, setSelected] = useState<string | null>(null);
   const [rawStack, setStack] = useState<SlideEntry[]>([]);
   const items = useMemo(() => (data ? decisions(data) : []), [data]);
@@ -203,9 +203,11 @@ export function useInboxState(factory: string, data: Overview | undefined) {
   selRef.current = sel;
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!activeRef.current || e.metaKey || e.ctrlKey || e.altKey) return;
       const el = document.activeElement;
       // Enter on a focused button/link is that control's own click, not "open the highlight".
       if (e.key === "Enter" && (el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement)) return;
