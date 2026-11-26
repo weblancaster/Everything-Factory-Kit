@@ -216,9 +216,12 @@ func Describe(expr string) string {
 }
 
 // Describe returns plain English for common shapes; otherwise expr unchanged.
-// Described: every hour; a fixed time every day, on a set of weekdays, or on
-// one day of the month. Anything else (steps, several times, months, both
-// day fields) keeps the cron text.
+// Described: every hour; a fixed time every day, on a set of weekdays (any
+// day-of-week field without a leading '*', steps such as 1-5/2 included), or
+// on one restricted day of the month. Anything else keeps the cron text:
+// several times, a month field, both day fields, or a day field that starts
+// with '*' but is not '*' alone (*/31 leaves the day unrestricted, so it fires
+// daily however few values its step selects).
 func (s Schedule) Describe(expr string) string {
 	f := strings.Fields(expr)
 	if len(f) != 5 {
@@ -247,7 +250,7 @@ func (s Schedule) Describe(expr string) string {
 			return "Every weekday (Mon–Fri) " + at
 		}
 		return "Every " + dayList(s.dow) + " " + at
-	case f[4] == "*":
+	case f[4] == "*" && s.domRestricted:
 		if d, ok := single(s.dom); ok {
 			return fmt.Sprintf("On day %d of every month %s", d, at)
 		}
