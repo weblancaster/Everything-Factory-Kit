@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -76,13 +77,16 @@ func statField(b []byte, key string) (int64, bool) {
 	return 0, false
 }
 
-// parsePS reads `ps -axo pid=,ppid=,rss=,time=` (rss in KiB). Bad lines are skipped.
-func parsePS(b []byte) []Proc {
+// parsePS reads `ps -axo pid=,ppid=,rss=,time=,lstart=` (rss in KiB; lstart in the C locale,
+// e.g. "Thu Nov 26 19:50:00 2026", local time). lstart becomes Start (Unix seconds, which keys
+// the process across samples) and Age (now - lstart). Rows without lstart keep both 0; bad lines
+// are skipped.
+func parsePS(b []byte, now time.Time) []Proc {
 	var out []Proc
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) != 4 {
+		if len(f) != 4 && len(f) != 9 {
 			continue
 		}
 		pid, e1 := strconv.Atoi(f[0])
@@ -92,9 +96,35 @@ func parsePS(b []byte) []Proc {
 		if e1 != nil || e2 != nil || e3 != nil || !ok {
 			continue
 		}
-		out = append(out, Proc{PID: pid, PPID: ppid, RSS: rss * 1024, CPU: cpu})
+		p := Proc{PID: pid, PPID: ppid, RSS: rss * 1024, CPU: cpu}
+		if len(f) == 9 {
+			st, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(f[4:], " "), time.Local)
+			if err != nil {
+				continue
+			}
+			p.Start, p.Age = uint64(st.Unix()), max(0, now.Sub(st))
+		}
+		out = append(out, p)
 	}
 	return out
+}
+
+// parseUptime is the first field of /proc/uptime: seconds since boot.
+func parseUptime(b []byte) (time.Duration, bool) {
+	f := strings.Fields(string(b))
+	if len(f) < 1 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(f[0], 64)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return time.Duration(math.Round(v*1000)) * time.Millisecond, true
+}
+
+// ageAt is how long a process that started at start (clock ticks since boot) has run at uptime.
+func ageAt(uptime time.Duration, start uint64) time.Duration {
+	return max(0, uptime-time.Duration(start)*time.Second/clockTicks)
 }
 
 // parsePSTime reads ps cputime: [[dd-]hh:]mm:ss[.cc].

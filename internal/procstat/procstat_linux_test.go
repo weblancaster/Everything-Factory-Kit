@@ -4,9 +4,11 @@ package procstat
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // The tree's RSS is the exact resident count (statm, as ps and VmRSS report it), not the stat
@@ -53,4 +55,27 @@ func TestLinuxProcsRSSIsStatm(t *testing.T) {
 		return
 	}
 	t.Skip("memory never settled between reads")
+}
+
+// Each process carries its start time (the pid-reuse key) and its age from /proc/uptime: a child
+// started just now is younger than one window.
+func TestLinuxProcsStartAndAge(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	procs, err := NewSource("").Procs(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range procs {
+		if p.PID == cmd.Process.Pid {
+			if p.Start == 0 || p.Age > 5*time.Second {
+				t.Fatalf("child start=%d age=%v", p.Start, p.Age)
+			}
+			return
+		}
+	}
+	t.Fatalf("child %d not in %+v", cmd.Process.Pid, procs)
 }

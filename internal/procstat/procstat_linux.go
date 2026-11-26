@@ -28,8 +28,23 @@ type linuxSource struct {
 func (s *linuxSource) Rusage() (time.Duration, time.Duration, error) { return rusage() }
 
 // Procs walks root's descendants through /proc/<pid>/task/<tid>/children, falling back to every
-// /proc/<pid>/stat when the kernel lacks those files.
+// /proc/<pid>/stat when the kernel lacks those files. Each process's Age comes from /proc/uptime.
 func (s *linuxSource) Procs(root int) ([]Proc, error) {
+	out, err := s.procs(root)
+	if err != nil {
+		return nil, err
+	}
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		if up, ok := parseUptime(b); ok {
+			for i := range out {
+				out[i].Age = ageAt(up, out[i].Start)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *linuxSource) procs(root int) ([]Proc, error) {
 	rootStat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(root), "stat"))
 	if err != nil {
 		return nil, err
