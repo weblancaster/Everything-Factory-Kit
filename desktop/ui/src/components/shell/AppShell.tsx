@@ -6,6 +6,8 @@ import { useNotifyEnabled } from "@/notifySetting";
 import { Badge } from "@/components/ds/Badge";
 import { BrandMark } from "@/components/ds/BrandMark";
 import { cn } from "@/lib/utils";
+import type { OverviewResources } from "@/overview";
+import { resourceRows, type ResourceRow } from "@/resources";
 
 export type ShellFactory = { id: string; name: string; needsYou: number | null; href: string; disabled?: boolean };
 export type ShellView = { id: "inbox" | "pipeline" | "routines" | "activity" | "health" | "settings"; label: string; href: string; count?: number };
@@ -14,6 +16,8 @@ export type ShellControls = {
   killswitch: boolean | null;
   /** Sidebar autonomy badge text (`1 plan` / `Off`); null/absent hides the row (older efk). */
   autonomy?: string | null;
+  /** Payload daemon.resources; null/absent hides the Resources group (older efk, Windows). */
+  resources?: OverviewResources | null;
 };
 
 const VIEW_ICON = { inbox: Inbox, pipeline: Workflow, routines: CalendarClock, activity: Activity, health: HeartPulse, settings: Settings } as const;
@@ -144,9 +148,10 @@ export function AppShell({ factories, current = null, views, view, controls, onN
           {about && (
             <button type="button" data-status-row="about" onClick={about} className="flex h-8 min-w-0 items-center gap-2 rounded-md text-left text-label text-ink hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-focus">
               <Info aria-hidden="true" className="stroke-icon size-4 shrink-0" />
-              <span className="min-w-0 truncate">About this app</span>
+              <span className="min-w-0 truncate">About</span>
             </button>
           )}
+          {controls && <ResourcesGroup rows={resourceRows(controls.resources, controls.daemon)} />}
         </section>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col gap-6 relative overflow-y-auto p-6 *:shrink-0">
@@ -154,6 +159,30 @@ export function AppShell({ factories, current = null, views, view, controls, onN
         {children}
       </main>
     </div>
+  );
+}
+
+/**
+ * Last in the card, after a second divider: caption-size value rows in a <dl>. Rows carry data-resource-row (not
+ * data-status-row): they are passive values, not h-8 controls. No rows → no group and no divider.
+ */
+function ResourcesGroup({ rows }: { rows: ResourceRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <>
+      <div data-status-divider aria-hidden="true" className="my-1.5 h-px shrink-0 bg-line" />
+      <p className="m-0 text-caption text-ink-2">Resources</p>
+      <dl aria-label="Resources" className="m-0 flex flex-col gap-0.5 pt-1 pb-1">
+        {rows.map((r) => (
+          <div key={r.id} data-resource-row={r.id} title={r.title} className="flex min-w-0 items-baseline gap-2 text-caption">
+            <dt className="min-w-0 truncate text-ink-2">{r.label}</dt>
+            <dd className="m-0 ml-auto shrink-0 tabular-nums text-ink">
+              {r.aria ? <><span aria-hidden="true">{r.value}</span><span className="sr-only">{r.aria}</span></> : r.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </>
   );
 }
 
