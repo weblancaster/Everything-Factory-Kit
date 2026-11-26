@@ -86,6 +86,8 @@ type routineView struct {
 	LastRunStatus *string     `json:"last_run_status"`
 	LastSkip      *string     `json:"last_skip_reason"`
 	Text          string      `json:"text,omitempty"`
+	Title         string      `json:"title,omitempty"`
+	Context       string      `json:"context,omitempty"`
 	Tasks         []plan.Task `json:"tasks,omitempty"`
 }
 
@@ -218,7 +220,7 @@ func Routine(reg *effect.Registry) VerbFunc {
 			if err := json.Unmarshal(raw, &f); err != nil {
 				return err
 			}
-			v.Tasks = f.Tasks
+			v.Tasks, v.Title, v.Context = f.Tasks, f.Title, f.Context
 			return writeJSON(out, v)
 		case "pause":
 			s := e.store()

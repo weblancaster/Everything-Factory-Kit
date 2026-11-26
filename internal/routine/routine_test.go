@@ -1,6 +1,7 @@
 package routine
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -45,5 +46,42 @@ func TestLatestDueCollapses(t *testing.T) {
 	}
 	if _, ok := LatestDue(s, loc, due.Unix(), now); ok {
 		t.Fatal("refired")
+	}
+}
+
+// AC-5 / I-4: a routine file without title and context keeps its canonical bytes, so its sha256 and
+// the approval tokens bound to it stay valid, and the plans it fires hash as before. Both goldens
+// were recorded at a324dd0, before the fields existed.
+func TestCanonicalWithoutTitleContextUnchanged(t *testing.T) {
+	body := "id: r\nschedule: '0 9 * * 1'\ntimezone: America/Los_Angeles\ntier: REVIEWED\ntasks:\n  - {id: a, role: eng, description: do a, workflow: scan}\n  - {id: b, role: eng, depends_on: [a]}\n"
+	f, err := Parse([]byte(body), "eng", roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const file = `{"id":"r","schedule":"0 9 * * 1","timezone":"America/Los_Angeles","tier":"REVIEWED","tasks":[{"id":"a","role":"eng","description":"do a","workflow":"scan"},{"id":"b","role":"eng","depends_on":["a"]}]}`
+	const fired = `{"id":"r-20261130T1330","tier":"REVIEWED","tasks":[{"id":"a","role":"eng","description":"do a","workflow":"scan"},{"id":"b","role":"eng","depends_on":["a"]}]}`
+	if got := string(Canonical(f)); got != file {
+		t.Fatalf("canonical file changed:\n%s", got)
+	}
+	if got, _ := json.Marshal(Template(f, "r-20261130T1330")); string(got) != fired {
+		t.Fatalf("fired plan changed:\n%s", got)
+	}
+}
+
+// AC-6: title and context parse, survive the stored canonical JSON (firing reads it back), and go
+// into every plan the routine fires.
+func TestTitleContextReachTheFiredPlan(t *testing.T) {
+	body := "id: r\nschedule: '0 9 * * 1'\ntasks:\n  - {id: a, role: eng}\ntitle: Morning scan\ncontext: |\n  Workflow \"Morning scan\".\n  Clarified: x\n"
+	f, err := Parse([]byte(body), "eng", roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored File
+	if err := json.Unmarshal(Canonical(f), &stored); err != nil {
+		t.Fatal(err)
+	}
+	p := Template(stored, "r-20261130T1330")
+	if p.ID != "r-20261130T1330" || p.Title != "Morning scan" || p.Context != "Workflow \"Morning scan\".\nClarified: x\n" || len(p.Tasks) != 1 || p.Tier != "AUTO" {
+		t.Fatalf("%+v", p)
 	}
 }

@@ -143,14 +143,20 @@ func TestRoutinePreviewListShow(t *testing.T) {
 		t.Fatal(e)
 	}
 	addRoutine(t, routineFile("b", "0 9 * * 1", ""))
-	addRoutine(t, routineFile("a", "0 9 * * 1", ""))
+	addRoutine(t, routineFile("a", "0 9 * * 1", "title: Morning scan\ncontext: |\n  Workflow scan.\n"))
 	_, out, _ = run(t, nil, "routine", "list", "--json")
 	var l []map[string]any
 	if json.Unmarshal([]byte(out), &l) != nil || len(l) != 2 || l[0]["id"] != "a" || l[0]["last_run_status"] != nil || l[0]["next_unix"] != nil {
 		t.Fatal(out)
 	}
+	if strings.Contains(out, `"title"`) || strings.Contains(out, `"context"`) {
+		t.Fatal("list shows title or context:", out)
+	}
 	_, out, _ = run(t, nil, "routine", "show", "a", "--json")
-	if !strings.Contains(out, `"tasks"`) {
+	if !strings.Contains(out, `"tasks"`) || !strings.Contains(out, `"title":"Morning scan"`) || !strings.Contains(out, `"context":"Workflow scan.\n"`) {
+		t.Fatal(out)
+	}
+	if _, out, _ = run(t, nil, "routine", "show", "b", "--json"); strings.Contains(out, `"title"`) || strings.Contains(out, `"context"`) {
 		t.Fatal(out)
 	}
 	if c, _, e := run(t, nil, "routine", "show", "zz", "--json"); c == 0 || !strings.Contains(e, "ROUTINE_NOT_FOUND") {
@@ -367,5 +373,27 @@ func TestRoutineFiringIsCrashSafe(t *testing.T) {
 		if nf != 1 || nq != 2 {
 			t.Fatalf("fail=%d: fired=%d queued=%d", fail, nf, nq)
 		}
+	}
+}
+
+// AC-6: a routine's title and context reach the plan each firing queues.
+func TestRoutineTitleContextReachFiredPlan(t *testing.T) {
+	reg := routineSetup(t)
+	Register("plan", Plan(reg))
+	addRoutine(t, routineFile("a", "0 9 * * 1", "title: T\ncontext: C\n"))
+	approveRoutine(t, "a")
+	now := time.Now().UTC().AddDate(0, 0, 10)
+	d, applied := newDaemon(t, reg, &now, nil)
+	if err := d.fireRoutines(context.Background(), applied); err != nil {
+		t.Fatal(err)
+	}
+	id := routineBoard(t).Routines["a"].LastPlanID
+	c, out, e := run(t, nil, "plan", "show", id)
+	var res struct {
+		Title string
+		Plan  struct{ ID, Title, Context string }
+	}
+	if c != 0 || json.Unmarshal([]byte(out), &res) != nil || res.Title != "T" || res.Plan.ID != id || res.Plan.Title != "T" || res.Plan.Context != "C" {
+		t.Fatalf("%d %s %s", c, out, e)
 	}
 }
