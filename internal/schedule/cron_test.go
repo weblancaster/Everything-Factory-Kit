@@ -94,13 +94,37 @@ func TestNextIn(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	for in, want := range map[string]string{
-		"0 9 * * 1": "Every Monday at 09:00", "0 * * * *": "Every hour",
-		"30 7 * * *": "Every day at 07:30", "0 8 15 * *": "On day 15 of every month at 08:00",
-		"*/5 * * * *": "*/5 * * * *",
+	for _, c := range []struct{ in, want string }{
+		// Shapes described before weekday lists: unchanged.
+		{"0 9 * * 1", "Every Monday at 09:00"},
+		{"0 * * * *", "Every hour"},
+		{"30 7 * * *", "Every day at 07:30"},
+		{"0 8 15 * *", "On day 15 of every month at 08:00"},
+		{"*/5 * * * *", "*/5 * * * *"},
+		{"0 0 * * 0", "Every Sunday at 00:00"},
+		{"59 23 * * 6", "Every Saturday at 23:59"},
+		// Weekday ranges and day-of-week lists.
+		{"30 8 * * 1-5", "Every weekday (Mon–Fri) at 08:30"},
+		{"0 9 * * 1,2,3,4,5", "Every weekday (Mon–Fri) at 09:00"},
+		{"0 9 * * 5,4,3,2,1", "Every weekday (Mon–Fri) at 09:00"},
+		{"0 9 * * 1,3,5", "Every Monday, Wednesday and Friday at 09:00"},
+		{"0 9 * * 1-5/2", "Every Monday, Wednesday and Friday at 09:00"},
+		{"0 9 * * 1,5", "Every Monday and Friday at 09:00"},
+		{"0 10 * * 0,6", "Every Saturday and Sunday at 10:00"},
+		{"0 10 * * 6,0", "Every Saturday and Sunday at 10:00"},
+		{"0 10 * * 0-5", "Every Monday, Tuesday, Wednesday, Thursday, Friday and Sunday at 10:00"},
+		{"0 10 * * 2-6", "Every Tuesday, Wednesday, Thursday, Friday and Saturday at 10:00"},
+		{"15 6 * * 0-6", "Every day at 06:15"},
+		// Unsupported shapes keep the raw cron.
+		{"0 9 1 * 1-5", "0 9 1 * 1-5"},
+		{"0 9 * 6 1-5", "0 9 * 6 1-5"},
+		{"0,30 9 * * 1-5", "0,30 9 * * 1-5"},
+		{"0 9-17 * * 1-5", "0 9-17 * * 1-5"},
+		{"0 9 * * */2", "0 9 * * */2"},
+		{"bad", "bad"},
 	} {
-		if got := Describe(in); got != want {
-			t.Errorf("%s: got %q want %q", in, got, want)
+		if got := Describe(c.in); got != c.want {
+			t.Errorf("%s: got %q want %q", c.in, got, c.want)
 		}
 	}
 }

@@ -172,6 +172,27 @@ func (s Schedule) NextIn(after time.Time, loc *time.Location) (time.Time, bool) 
 
 var weekdayNames = [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
 
+// Day-of-week masks (bit 0 is Sunday).
+const (
+	monToFri uint64 = 0b0111110
+	allDays  uint64 = 0b1111111
+)
+
+// dayList names the days in a non-empty day-of-week mask, Monday first:
+// "Monday", "Monday and Friday", "Monday, Wednesday and Friday".
+func dayList(mask uint64) string {
+	var names []string
+	for _, d := range [7]int{1, 2, 3, 4, 5, 6, 0} {
+		if has(mask, d) {
+			names = append(names, weekdayNames[d])
+		}
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
 // single returns the only value set in mask, if exactly one.
 func single(mask uint64) (int, bool) {
 	if mask == 0 || mask&(mask-1) != 0 {
@@ -195,6 +216,9 @@ func Describe(expr string) string {
 }
 
 // Describe returns plain English for common shapes; otherwise expr unchanged.
+// Described: every hour; a fixed time every day, on a set of weekdays, or on
+// one day of the month. Anything else (steps, several times, months, both
+// day fields) keeps the cron text.
 func (s Schedule) Describe(expr string) string {
 	f := strings.Fields(expr)
 	if len(f) != 5 {
@@ -216,9 +240,13 @@ func (s Schedule) Describe(expr string) string {
 	case f[2] == "*" && !s.dowRestricted:
 		return expr
 	case f[2] == "*":
-		if d, ok := single(s.dow); ok {
-			return "Every " + weekdayNames[d] + " " + at
+		switch s.dow {
+		case allDays:
+			return "Every day " + at
+		case monToFri:
+			return "Every weekday (Mon–Fri) " + at
 		}
+		return "Every " + dayList(s.dow) + " " + at
 	case f[4] == "*":
 		if d, ok := single(s.dom); ok {
 			return fmt.Sprintf("On day %d of every month %s", d, at)
