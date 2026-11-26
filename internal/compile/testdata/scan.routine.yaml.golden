@@ -1,0 +1,13 @@
+id: wf-scan
+schedule: 30 8 * * 1-5
+timezone: America/New_York
+tier: REVIEWED
+tasks:
+    - id: s1
+      role: wf-scan-s1
+      description: 'pull movers and pick five. Starts from: finviz. Produces: shortlist.md.'
+      workflow: scan
+title: Morning watchlist scan
+context: |
+    Workflow "Morning watchlist scan", triggered Every weekday at 08:30 New York time. Done when: shortlist saved.
+    Clarified: What if Finviz is down? → use Yahoo

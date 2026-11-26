@@ -1,0 +1,55 @@
+packs: [sdlc]
+goals: [a shortlist before the open]
+harnesses: [claude-code]
+workflows:
+  - id: scan
+    name: Morning watchlist scan
+    trigger: Every weekday at 08:30 New York time
+    schedule: "30 8 * * 1-5"
+    timezone: America/New_York
+    done_when: shortlist saved
+    ships_to: journal.md
+    examples: ["Mon: 40 movers -> 5"]
+    clarifications: ["What if Finviz is down? → use Yahoo"]
+    steps:
+      - {do: pull movers and pick five, inputs: [finviz], outputs: [shortlist.md], human_decides: false}
+  - id: trail
+    name: Friday trail
+    trigger: Fridays after the close
+    schedule: "0 17 * * 5"
+    done_when: stops moved
+    checked_by: me
+    steps:
+      - {do: list open positions, outputs: [positions.csv], human_decides: false}
+      - {do: propose trailing stops, inputs: [positions.csv], outputs: [stops.md], human_decides: false}
+      - {do: move the stops, inputs: [stops.md], human_decides: true}
+  - id: split
+    name: Split scan
+    trigger: weekdays
+    schedule: "0 9 * * 1-5"
+    done_when: journal written
+    steps:
+      - {do: pull movers, human_decides: false}
+      - {do: pick five, human_decides: true}
+      - {do: write journal, human_decides: false}
+  - id: late
+    name: Late start
+    trigger: weekdays
+    schedule: "0 9 * * 1-5"
+    done_when: theme researched
+    steps:
+      - {do: choose the theme, human_decides: true}
+      - {do: research the theme, human_decides: false}
+  - id: mine
+    name: All mine
+    trigger: weekdays
+    schedule: "0 9 * * 1-5"
+    done_when: news read
+    steps:
+      - {do: read the news, human_decides: true}
+  - id: manual
+    name: On request
+    trigger: on request
+    done_when: memo drafted
+    steps:
+      - {do: draft the memo, human_decides: false}
