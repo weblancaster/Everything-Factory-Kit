@@ -135,7 +135,7 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   useEffect(() => { runner.reset(); setDialog(null); }, [item?.id, runner]);
   useEffect(() => { if (cancelState.status === "success") setDialog(null); }, [cancelState.status]);
   const rel = useReleaseAction(ctx);
-  // "Approve and run autonomously…": one flow per open plan decision (preview → confirm dialog → approve).
+  // "Run autonomously": one flow per open plan decision (preview → confirm dialog → approve).
   const autoPlan = item && decisionKind(item) === "plan" ? planIdOf(item.id) : "";
   const auto = useMemo(() => createAutonomousApproval(ctx.call, ctx.factory, autoPlan, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone, autoPlan]);
   const autoState = useStore(auto.store);
@@ -174,7 +174,7 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
   ) : item && dialog === "revise" ? (
     <ReviseDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "cancel" ? (
-    <ConfirmDialog title={`Cancel ${cancelTarget(item).id}?`} tone="destructive" confirmLabel="Cancel task" state={cancelState} run={() => void cancelRunner.run(cancelArgv(cancelTarget(item).id, cancelTarget(item).status))} onClose={() => setDialog(null)} />
+    <ConfirmDialog title={`Cancel ${cancelTarget(item).id}?`} tone="destructive" confirmLabel="Cancel" state={cancelState} run={() => void cancelRunner.run(cancelArgv(cancelTarget(item).id, cancelTarget(item).status))} onClose={() => setDialog(null)} />
   ) : null);
   return { actions, dialogs };
 }

@@ -23,14 +23,14 @@ const ctx = { call: (async () => null) as Call, factory: "f", onDone: () => unde
 const idle = { status: "idle" } as never;
 
 test("ConfirmDialog tone: destructive by default, neutral when asked", () => {
-  const d = html(<ConfirmDialog title="Cancel t1?" confirmLabel="Cancel task" state={idle} run={() => {}} onClose={() => {}} />);
-  expect(variantOf(d, "Cancel task")).toBe("destructive");
+  const d = html(<ConfirmDialog title="Cancel t1?" confirmLabel="Cancel" state={idle} run={() => {}} onClose={() => {}} />);
+  expect(variantOf(d, "Cancel")).toBe("destructive");
   expect(variantOf(d, "No")).toBe("secondary");
   const n = html(<ConfirmDialog tone="neutral" title="Go?" confirmLabel="Go" state={idle} run={() => {}} onClose={() => {}} />);
   expect(variantOf(n, "Go")).toBe("primary");
 });
-test("Cancel task trigger and Reject quick actions are destructive-outline", () => {
-  expect(variantOf(html(<CancelTask ctx={ctx} taskId="t1" status="blocked" />), "Cancel task")).toBe("destructive-outline");
+test("Cancel trigger and Reject quick actions are destructive-outline", () => {
+  expect(variantOf(html(<CancelTask ctx={ctx} taskId="t1" status="blocked" />), "Cancel")).toBe("destructive-outline");
   expect(variantOf(html(<ItemActions ctx={ctx} item={{ id: "p", kind: "plan", title: "p" }} />), "Reject")).toBe("destructive-outline");
 });
 test("FactoryControls: Uninstall daemon trigger outline; Turn on opener neutral", () => {
@@ -54,14 +54,14 @@ test("NewRequest Discard draft is ghost, never destructive", () => {
 test("sync Dismiss stays neutral", () => {
   expect(variantOf(html(<EfkSyncNoticeView sync={{ state: "failed", code: "X", message: "m" }} />), "Dismiss")).toBe("ghost");
 });
-test("DecisionPane secondary Reject / Cancel task are destructive-outline", () => {
+test("DecisionPane secondary Reject / Cancel are destructive-outline", () => {
   const acts = { busy: false, onPrimary: () => {}, onSecondary: () => {} };
   const pane = (kind: string, details: unknown) => html(<DecisionPageView item={{ id: "x", kind, title: "x", task_id: "t1", status: "blocked" } as never} details={details as never} actions={acts as never} top={null} />);
   expect(variantOf(pane("plan", { kind: "plan", binding: { status: "loading" } }), "Reject")).toBe("destructive-outline");
-  expect(variantOf(pane("task", { kind: "task", live: taskLiveOf({ status: "loading" }) }), "Cancel task")).toBe("destructive-outline");
+  expect(variantOf(pane("task", { kind: "task", live: taskLiveOf({ status: "loading" }) }), "Cancel")).toBe("destructive-outline");
 });
 
-test("DecisionPane Approve and run autonomously… is secondary, never destructive", () => {
+test("DecisionPane Run autonomously is secondary, never destructive", () => {
   const out = html(<DecisionPageView item={{ id: "plan:x", kind: "plan", title: "x", status: "reviewed", since: null } as never} details={{ kind: "plan", binding: { status: "loading" } } as never} actions={{ busy: false }} top={null} />);
-  expect(variantOf(out, "Approve and run autonomously…")).toBe("secondary");
+  expect(variantOf(out, "Run autonomously")).toBe("secondary");
 });

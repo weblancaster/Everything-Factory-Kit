@@ -24,10 +24,10 @@ export type DecisionDetails =
 
 export type DecisionActions = {
   onPrimary?: () => void;
-  /** plan-blocked: opens the Revise… dialog (optional note). */
+  /** plan-blocked: opens the Revise dialog (optional note). */
   onRevise?: () => void;
   onSecondary?: () => void;
-  /** plan: "Approve and run autonomously…" (previews, then a confirm dialog). */
+  /** plan: "Run autonomously" (previews, then a confirm dialog). */
   onAutonomous?: () => void;
   /** The autonomous flow is running: its own button shows the spinner, not Approve. */
   autoBusy?: boolean;
@@ -66,7 +66,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
       const revising = isRevising(item);
       return {
         evidence: <BindingDetails b={b} onReload={reload} revising={revising} />,
-        primary: { label: revising ? "Revising…" : "Revise…", disabled: revising || !actions.onRevise },
+        primary: { label: revising ? "Revising" : "Revise", disabled: revising || !actions.onRevise },
         secondary: "Reject",
         secondaryDisabled: revising,
         binding: bindingCta(b, reload),
@@ -83,7 +83,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
             <code className="block whitespace-pre-wrap break-words text-caption text-ink">{item.log_line}</code>
           </Panel>
         ) : null,
-        primary: { label: "Retry review", disabled: !item.task_id }, secondary: "Cancel task", secondaryDisabled: !item.task_id,
+        primary: { label: "Retry", disabled: !item.task_id }, secondary: "Cancel", secondaryDisabled: !item.task_id,
         note: `Review stuck · ${item.error_code || item.status}. The reviewer finished without a result and the automatic retry did not help; Retry runs it again (efk unblock).`,
       };
     case "task": case "release":
@@ -94,7 +94,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
             {details.live.show.status === "error" && actions.onReload && <div><Button size="sm" onClick={actions.onReload}>Reload</Button></div>}
           </>
         ) : <Loading />,
-        primary: { label: decisionKind(item) === "release" ? "Release" : "Unblock" }, secondary: decisionKind(item) === "release" ? undefined : "Cancel task",
+        primary: { label: decisionKind(item) === "release" ? "Release" : "Unblock" }, secondary: decisionKind(item) === "release" ? undefined : "Cancel",
       };
     case "effect":
       return { evidence: <ItemSheetBody item={item} />, primary: { label: "Approve", destructive: true } };
@@ -179,9 +179,9 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
         )}
         {s.secondary && <Button size="sm" variant="destructive-outline" disabled={actions.busy || s.secondaryDisabled} onClick={actions.onSecondary}>{s.secondary}</Button>}
         {k === "improve" && (
-          <Button primaryAction size="sm" variant="primary" onClick={() => actions.onCopy?.(improveCommand(item))}>Copy command</Button>
+          <Button primaryAction size="sm" variant="primary" onClick={() => actions.onCopy?.(improveCommand(item))}>Copy</Button>
         )}
-        {s.autonomous && <Button size="sm" variant="secondary" disabled={s.autonomous.disabled || actions.busy} loading={actions.autoBusy} onClick={actions.onAutonomous}>Approve and run autonomously…</Button>}
+        {s.autonomous && <Button size="sm" variant="secondary" disabled={s.autonomous.disabled || actions.busy} loading={actions.autoBusy} onClick={actions.onAutonomous}>Run autonomously</Button>}
       </div>
       {s.autonomous?.reason && <p className="m-0 text-caption text-ink-2">{s.autonomous.reason}</p>}
     </>

@@ -34,7 +34,7 @@ export type InboxViewProps = {
   onOpen?: (id: string) => void;
   /** Plan chip click. */
   onOpenPlan?: (planId: string) => void;
-  /** Inline no-input row actions (Unblock, Cancel, Turn off…). */
+  /** Inline no-input row actions (Unblock, Cancel, Turn off). */
   onRowAction?: (item: OverviewItem, act: RowAction["act"]) => void;
   /** Busy row id while an inline action runs. */
   busyRow?: string | null;
@@ -83,7 +83,7 @@ function Banners({ controls, onTurnOffKillswitch, onDaemon }: Pick<InboxViewProp
     <>
       {controls.killswitch === true && (
         <Banner tone="bad" icon={Power} title="Killswitch is on" body="Irreversible and financial effects are denied. Building and verifying continue."
-          action={<Button size="sm" variant="destructive" onClick={onTurnOffKillswitch}>Turn off…</Button>} />
+          action={<Button size="sm" variant="destructive" onClick={onTurnOffKillswitch}>Turn off</Button>} />
       )}
       {down && (
         <Banner tone="warn" icon={Server} title={controls.daemon === "stopped" ? "Daemon is not running" : "Daemon is not installed"}

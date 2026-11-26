@@ -185,10 +185,10 @@ test("blocked plan: no Approve, blockers shown; PASS keeps Approve", () => { // 
   const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
   const row = text(html(<ItemActions ctx={ctx} item={{ id: "plan-blocked:billing", kind: "plan-blocked", title: "t" }} />));
   expect(row).toContain("Reject");
-  expect(row).toContain("Revise…");
+  expect(row).toContain("Revise");
   expect(row).not.toContain("Approve");
   const revising = text(html(<ItemActions ctx={ctx} item={{ id: "plan-blocked:billing", kind: "plan-blocked", title: "t", status: "revising" }} />));
-  expect(revising).toContain("Revising…");
+  expect(revising).toContain("Revising");
   expect(revising).not.toContain("Reject");
   const d = text(html(<PlanDetails show={{ ...PLAN, review: { verdict: "BLOCK", blocker_count: 1 }, blockers: [{ id: "b1", text: "No rollback", line: 4 }] }} />));
   expect(d).toContain("Review blocked · 1 blockers");
@@ -224,16 +224,16 @@ import { staticTaskLive, taskLiveOf } from "./screens/task/useTaskLive";
 import { gateRows } from "./gates";
 
 const ctx = { call: (async () => ({})) as Call, factory: "f", onDone: () => undefined };
-const labels = (status: string) => (text(html(<TaskActions ctx={ctx} taskId="p.a" status={status} />)).match(/Requeue|Unblock|Release|Cancel task/g) ?? []);
+const labels = (status: string) => (text(html(<TaskActions ctx={ctx} taskId="p.a" status={status} />)).match(/Requeue|Unblock|Release|Cancel/g) ?? []);
 
 test("AC-2: each action shows only in the states the CLI accepts", () => {
-  expect(labels("queued")).toEqual(["Cancel task"]);
-  expect(labels("claimed")).toEqual(["Cancel task"]);
-  expect(labels("submitted")).toEqual(["Cancel task"]);
-  expect(labels("verified_fail")).toEqual(["Requeue", "Cancel task"]);
-  expect(labels("blocked")).toEqual(["Requeue", "Unblock", "Cancel task"]);
-  expect(labels("blocked_human")).toEqual(["Unblock", "Cancel task"]);
-  expect(labels("verified_pass")).toEqual(["Release", "Cancel task"]);
+  expect(labels("queued")).toEqual(["Cancel"]);
+  expect(labels("claimed")).toEqual(["Cancel"]);
+  expect(labels("submitted")).toEqual(["Cancel"]);
+  expect(labels("verified_fail")).toEqual(["Requeue", "Cancel"]);
+  expect(labels("blocked")).toEqual(["Requeue", "Unblock", "Cancel"]);
+  expect(labels("blocked_human")).toEqual(["Unblock", "Cancel"]);
+  expect(labels("verified_pass")).toEqual(["Release", "Cancel"]);
   expect(labels("released")).toEqual([]);
   expect(labels("cancelled")).toEqual([]);
   expect(taskActionsFor("queued")).toEqual(["cancel"]);
@@ -241,9 +241,9 @@ test("AC-2: each action shows only in the states the CLI accepts", () => {
 
 test("AC-2 (rev 2): Board task rows get actions when wired and a Details button when pages open", () => {
   const withA = text(html(<BoardView data={FULL} stages={["queued"]} actions={ctx} onBack={() => {}} />));
-  expect(withA).toContain("Cancel task");
+  expect(withA).toMatch(/\bCancel\b/);
   expect(withA).not.toContain("Details");
-  expect(text(html(<BoardView data={FULL} stages={["queued"]} onBack={() => {}} />))).not.toContain("Cancel task");
+  expect(text(html(<BoardView data={FULL} stages={["queued"]} onBack={() => {}} />))).not.toMatch(/\bCancel\b/);
   expect(text(html(<BoardView data={FULL} stages={["queued"]} actions={ctx} onOpen={() => {}} onBack={() => {}} />))).toContain("Details");
 });
 
@@ -433,5 +433,5 @@ test("autonomous approval dialog: what, No first with default focus, primary con
   expect(text(out)).toContain("Approve “Billing rework” and run it autonomously?");
   expect(text(out)).toContain("approve plan billing and run it autonomously: its tasks are queued now");
   expect(out).toMatch(/data-default-focus[^>]*>No</);
-  expect(out.indexOf(">No<")).toBeLessThan(out.indexOf("Approve and run autonomously<"));
+  expect(out.indexOf(">No<")).toBeLessThan(out.indexOf("Run autonomously<"));
 });

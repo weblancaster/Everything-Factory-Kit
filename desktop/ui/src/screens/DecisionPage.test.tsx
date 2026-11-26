@@ -17,7 +17,7 @@ test("parts: extras hold the note, log line and error but not the evidence; foot
   expect(extras).not.toContain("Loading task");
   expect(html(<>{p.evidence}</>)).toContain("Loading task");
   expect(html(<>{p.footer}</>)).not.toContain("Esc to close");
-  expect(html(<>{p.footer}</>)).toContain("Retry review");
+  expect(html(<>{p.footer}</>)).toContain(">Retry<");
 });
 
 test("binding part: non-ready states keep Reload / Retry; a ready plan names what Approve binds to; not in body", () => {

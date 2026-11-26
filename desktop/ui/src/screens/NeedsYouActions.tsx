@@ -234,14 +234,14 @@ export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: 
   );
 }
 
-/** "Approve and run autonomously": shows what the CLI says autonomy grants; No is the default focus. */
+/** "Run autonomously": shows what the CLI says autonomy grants; No is the default focus. */
 export function AutonomousApproveDialog({ title, what, pending, onConfirm, onClose }: { title: string; what: string; pending: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
     <Modal title={`Approve “${title}” and run it autonomously?`} onClose={onClose}>
       <p className="m-0 text-body text-ink">{what}</p>
       <div className="flex justify-end gap-2">
         <UiButton size="sm" data-default-focus disabled={pending} onClick={onClose}>No</UiButton>
-        <Button size="sm" variant="primary" loading={pending} onClick={onConfirm}>Approve and run autonomously</Button>
+        <Button size="sm" variant="primary" loading={pending} onClick={onConfirm}>Run autonomously</Button>
       </div>
     </Modal>
   );
@@ -261,7 +261,7 @@ export function ConfirmDialog({ title, confirmLabel, run, state, onClose, tone =
   );
 }
 
-/** Revise…: an optional note for the planner, then `plan revise`. The review runs again; never approves. */
+/** Revise: an optional note for the planner, then `plan revise`. The review runs again; never approves. */
 export function ReviseDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef; onClose: () => void }) {
   const [note, setNote] = useState("");
   const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
@@ -311,8 +311,8 @@ export function CancelTask({ ctx, taskId, status }: { ctx: ActionsCtx; taskId: s
   useEffect(() => { if (s.status === "success") setOpen(false); }, [s.status]);
   return (
     <>
-      <Button size="sm" variant="destructive-outline" onClick={() => { r.reset(); setOpen(true); }}>Cancel task</Button>
-      {open && <ConfirmDialog title={`Cancel ${taskId}?`} tone="destructive" confirmLabel="Cancel task" state={s} run={() => void r.run(cancelArgv(taskId, status))} onClose={() => setOpen(false)} />}
+      <Button size="sm" variant="destructive-outline" onClick={() => { r.reset(); setOpen(true); }}>Cancel</Button>
+      {open && <ConfirmDialog title={`Cancel ${taskId}?`} tone="destructive" confirmLabel="Cancel" state={s} run={() => void r.run(cancelArgv(taskId, status))} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -349,7 +349,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
     return (
       <>
         {item.status !== "revising" && <QuickAction ctx={ctx} label="Reject" variant="destructive-outline" argv={rejectArgv(item)} />}
-        <Button size="sm" disabled={item.status === "revising"} onClick={() => setOpen(true)}>{item.status === "revising" ? "Revising…" : "Revise…"}</Button>
+        <Button size="sm" disabled={item.status === "revising"} onClick={() => setOpen(true)}>{item.status === "revising" ? "Revising" : "Revise"}</Button>
         {open && <ReviseDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}
       </>
     );

@@ -48,7 +48,7 @@ test("first run: empty activity, no all-clear (AC-10)", () => {
   expect(out).not.toContain("all caught up");
 });
 test("banners (AC-11)", () => {
-  expect(html(<InboxView {...p} data={FULL} controls={{ daemon: "running", killswitch: true }} />)).toMatch(/Killswitch is on[\s\S]*Turn off…/);
+  expect(html(<InboxView {...p} data={FULL} controls={{ daemon: "running", killswitch: true }} />)).toMatch(/Killswitch is on[\s\S]*Turn off/);
   expect(html(<InboxView {...p} data={FULL} controls={{ daemon: "stopped", killswitch: false }} />)).toMatch(/Daemon is not running[\s\S]*Start daemon/);
   expect(html(<InboxView {...p} data={FULL} controls={{ daemon: "not_installed", killswitch: false }} />)).toMatch(/Daemon is not installed[\s\S]*Install daemon/);
   const both = html(<InboxView {...p} data={FULL} controls={{ daemon: "stopped", killswitch: true }} />);
@@ -116,7 +116,7 @@ test("task: last error, attempt, Unblock + Cancel (AC-15)", () => {
   expect(out).toContain("Last error · boom");
   expect(out).toContain("Run r1 · started 2026-11-17 20:00:00 UTC");
   expect(primary(out)).toContain("Unblock");
-  expect(out).toContain("Cancel task");
+  expect(out).toContain(">Cancel<");
   expect(pane("task", { kind: "task", live: taskLiveOf({ status: "loading" }) })).toContain("Loading task");
 });
 test("effect and killswitch primaries are destructive (I-4)", () => {
@@ -135,13 +135,13 @@ test("config: ConfigDiff + Apply gated on changes", () => {
   expect(primary(out)).not.toContain('disabled=""');
   expect(primary(pane("config", { kind: "config", binding: { status: "ready", token: "t", details: { kind: "config", changes: [] } } }))).toContain('disabled=""');
 });
-test("improve: copyable command, plan-blocked: Revise… + Reject, never Approve", () => {
+test("improve: copyable command, plan-blocked: Revise + Reject, never Approve", () => {
   const out = pane("improve", { kind: "item" });
   expect(out).toContain("efk improve promote x --confirm &lt;token&gt;");
-  expect(primary(out)).toContain("Copy command");
+  expect(primary(out)).toContain(">Copy<");
   const pb = pane("plan-blocked", { kind: "plan", binding: planB("BLOCK") });
   expect(pb).toContain(">Plan blocked<");
-  expect(primary(pb)).toContain("Revise…");
+  expect(primary(pb)).toContain("Revise");
   expect(primary(pb)).toContain('disabled=""');
   expect(pb).toContain(">Reject<");
   expect(pb).not.toMatch(/>Approve</);
@@ -238,17 +238,17 @@ test("plan-blocked rows read '<plan id> · <n> blockers'; pane note carries the 
   expect(out).not.toMatch(/>Approve</);
   const pb = html(<DecisionPageView item={{ ...it("plan-blocked"), blockers: 3 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={acts} top={null} />);
   expect(pb).toContain("Review blocked · 3 blockers");
-  expect(primary(pb)).toContain("Revise…");
+  expect(primary(pb)).toContain("Revise");
   expect(pb).not.toMatch(/>Approve</);
 });
 
-test("C: Revise… is enabled with onRevise; a revising plan reads 'revising' and its button is disabled", () => {
+test("C: Revise is enabled with onRevise; a revising plan reads 'revising' and its button is disabled", () => {
   const a = { busy: false, onRevise: () => {} };
   const pb = html(<DecisionPageView item={{ ...it("plan-blocked"), blockers: 2 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={a} top={null} />);
-  expect(primary(pb)).toContain("Revise…");
+  expect(primary(pb)).toContain("Revise");
   expect(primary(pb)).not.toContain('disabled=""');
   const rv = html(<DecisionPageView item={{ ...it("plan-blocked"), status: "revising", blockers: 2 }} details={{ kind: "plan", binding: planB("BLOCK") }} actions={a} top={null} />);
-  expect(primary(rv)).toContain("Revising…");
+  expect(primary(rv)).toContain("Revising");
   expect(primary(rv)).toContain('disabled=""');
   expect(rv).toContain("The planner is revising it");
   expect(rv).toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Reject</);
@@ -260,7 +260,7 @@ test("C: Revise… is enabled with onRevise; a revising plan reads 'revising' an
   expect(html(<InboxView {...p} data={ov} />)).toContain("risky · revising");
 });
 
-test("C: a failed revision is a 'Revision failed' decision with Unblock / Cancel task", () => {
+test("C: a failed revision is a 'Revision failed' decision with Unblock / Cancel", () => {
   const ov = structuredClone(FULL);
   ov.off_path.find((x) => x.id === "needs_you")!.items = [{ id: "revise-risky-r1.plan", kind: "task", title: "Revise: Risky plan", status: "blocked_human", since: null }];
   const out = html(<InboxView {...p} data={ov} />);
@@ -461,7 +461,7 @@ test("killswitch row Turn off and banner are destructive", () => {
   const ny = ov.off_path.find((b) => b.id === "needs_you")!;
   ny.items = [...ny.items, { ...ny.items[0], id: "killswitch", kind: "killswitch", title: "Killswitch" }];
   const out = html(<InboxView {...p} data={ov} controls={{ daemon: "running", killswitch: true }} />);
-  expect(out).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
+  expect(out).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off</);
   expect(rowOf(out, "killswitch")).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off</);
 });
 
@@ -496,14 +496,14 @@ test("New request: empty Inbox CTA and copy", () => {
   expect(draft).not.toContain("data-composer");
 });
 
-test("plan: Approve and run autonomously… sits under Approve, gated like Approve, on no other kind", () => {
-  const alt = (out: string) => out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Approve and run autonomously…[\s\S]*?<\/button>/)?.[0] ?? "";
+test("plan: Run autonomously sits under Approve, gated like Approve, on no other kind", () => {
+  const alt = (out: string) => out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Run autonomously[\s\S]*?<\/button>/)?.[0] ?? "";
   const ok = html(<DecisionPageView item={it("plan")} details={{ kind: "plan", binding: planB("PASS") }} actions={acts} top={null} />);
   expect(alt(ok)).not.toBe("");
   expect(alt(ok)).not.toContain('disabled=""');
   expect(alt(ok)).not.toContain("data-primary-action");
   expect(primary(ok)).not.toContain("autonomously");
-  expect(ok.indexOf(">Reject<")).toBeLessThan(ok.indexOf("Approve and run autonomously…"));
+  expect(ok.indexOf(">Reject<")).toBeLessThan(ok.indexOf("Run autonomously"));
   expect(alt(html(<DecisionPageView item={it("plan")} details={{ kind: "plan", binding: planB("PASS") }} actions={{ busy: true }} top={null} />))).toContain('disabled=""');
   expect(alt(html(<DecisionPageView item={it("plan")} details={{ kind: "plan", binding: { status: "loading" } }} actions={acts} top={null} />))).toContain('disabled=""');
   const running = html(<DecisionPageView item={it("plan")} details={{ kind: "plan", binding: planB("PASS") }} actions={{ busy: true, autoBusy: true }} top={null} />);
@@ -517,7 +517,7 @@ test("plan: a HUMAN-tier plan approves plainly but never runs autonomously", () 
   const b = planB("PASS");
   if (b.status === "ready" && b.details.kind === "plan") b.details.show.plan.tier = "HUMAN";
   const out = html(<DecisionPageView item={it("plan")} details={{ kind: "plan", binding: b }} actions={acts} top={null} />);
-  const alt = out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Approve and run autonomously…[\s\S]*?<\/button>/)?.[0] ?? "";
+  const alt = out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Run autonomously[\s\S]*?<\/button>/)?.[0] ?? "";
   expect(primary(out)).not.toContain('disabled=""');
   expect(alt).toContain('disabled=""');
   expect(out).toContain("Tier HUMAN");

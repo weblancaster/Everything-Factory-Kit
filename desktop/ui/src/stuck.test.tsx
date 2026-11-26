@@ -47,7 +47,7 @@ test("AC11/AC13: Retry is `efk unblock <task_id>`, never an approve or a concate
   expect(unblockArgv(stuck()).join(" ")).not.toContain("approve");
 });
 
-test("AC12: the slide-over shows the error, first log line, note and Retry review / Cancel task; never 'twice'", () => {
+test("AC12: the slide-over shows the error, first log line, note and Retry / Cancel; never 'twice'", () => {
   const out = html(<DecisionPageView item={stuck()} details={{ kind: "task", live: taskLiveOf({ status: "loading" }) }} actions={{ ...acts, onPrimary: () => {}, onSecondary: () => {} }} top={null} />);
   const t = text(out);
   expect(t).toContain("Review stuck");
@@ -55,8 +55,8 @@ test("AC12: the slide-over shows the error, first log line, note and Retry revie
   expect(t).toContain("Review stuck · NO_RESULT. The reviewer finished without a result and the automatic retry did not help; Retry runs it again (efk unblock).");
   expect(t).toContain("error: no credentials for provider");
   expect(t).not.toContain("twice");
-  expect(out.match(/<button[^>]*data-primary-action[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain("Retry review");
-  expect(t).toContain("Cancel task");
+  expect(out.match(/<button[^>]*data-primary-action[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain("Retry");
+  expect(out).toContain(">Cancel<");
   expect(t).not.toContain("Approve");
 });
 

@@ -89,7 +89,7 @@ export function TaskPlanSection({ t, onOpenPlan, onOpenTask }: { t: TaskShow; on
           <Muted>{[p.status, p.tier, reviewLine(p.review)].filter(Boolean).join(" · ")}</Muted>
           {p.context && <p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.context}</p>}
           {p.task_list && <PlanTaskList planId={p.id} list={p.task_list} states={p.tasks} current={t.id} onOpenTask={onOpenTask} />}
-          {onOpenPlan && <div><Button size="sm" variant="secondary" onClick={() => onOpenPlan(p.id)}>Open plan</Button></div>}
+          {onOpenPlan && <div><Button size="sm" variant="secondary" onClick={() => onOpenPlan(p.id)}>Open<span className="sr-only">{` plan ${p.id}`}</span></Button></div>}
         </>
       ) : <Muted>Not part of a plan (or this efk does not report plans).</Muted>}
     </Section>

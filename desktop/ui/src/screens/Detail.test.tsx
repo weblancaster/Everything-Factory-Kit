@@ -38,7 +38,7 @@ test("AC-17: task panel: Progress, then Description and Plan; Plan lists every s
   expect(text(plan)).toContain("Not queued");
   expect(text(plan)).toContain("PASS · 0 blockers · 3 notes");
   expect(text(plan)).toContain("Read JSON only.");
-  expect(plan).toContain(">Open plan<");
+  expect(plan).toContain('>Open<span class="sr-only"> plan ');
   const t = text(out);
   expect(t).toContain("Last error · PR_CONFLICT");
   expect(t).toContain("attempt 3");
@@ -53,7 +53,7 @@ test("AC-17: no plan / old efk: Plan section says so; no invented description", 
   const { plan: _p, ...old } = TASK;
   const out = task(old);
   expect(text(out)).toContain("Not part of a plan");
-  expect(out).not.toContain(">Open plan<");
+  expect(out).not.toContain(">Open<");
   expect(out).not.toContain('aria-label="Description"');
   expect(html(<TaskFull live={taskLiveOf({ status: "loading" })} onOpenPlan={() => {}} />)).toContain("Loading task");
   const noRuns = task({ ...TASK, status: "queued", last_error: "", runs: [] });
