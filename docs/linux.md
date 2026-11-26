@@ -59,9 +59,17 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   cgroup's `cpu.stat` `usage_usec`, memory its `memory.stat` `anon` and the process count its
   `cgroup.procs`, so processes that left the tree with `setsid` still count. Otherwise (a daemon
   started by hand, or another cgroup layout) it walks `/proc/<pid>/task/*/children` from its own
-  pid: CPU is `getrusage` (self and reaped children) plus each live descendant's
-  `/proc/<pid>/stat` times, memory the summed resident pages (`/proc/<pid>/statm`) of the tree (an
-  upper bound).
+  pid: memory is the summed resident pages (`/proc/<pid>/statm`) of the tree (an upper bound), and
+  CPU over each window is the sum of per-process growth, each process keyed by pid and start time
+  (so a reused pid is a new process): a process seen in both samples adds the growth of its
+  `/proc/<pid>/stat` times (its own plus its reaped children's), one born in the window adds all of
+  its time, the daemon adds its `getrusage` self and children growth. Time already counted for a
+  process that was reaped since (by the daemon, or by a live process in the tree) is taken back out
+  of the reaper's figure, so it is counted once; a process that disappeared never has its past
+  subtracted. Residual limitation: when a process dies without a live process in the tree reaping
+  it (for example a worker's process group killed on timeout or cancel), the CPU it used between
+  the last sample and its death is not counted: at most one 5 s window of that process. macOS
+  works the same way with `ps -S` and `lstart`.
 - After each EFK merge, the daemon fast-forwards the checkout it runs in and runs the post-merge hook
   (see [dogfood.md](dogfood.md)); a checkout on another branch, with local changes or with local
   commits, is left alone, and `checkout_sync_skipped` in `.factory/daemon.log` says why.

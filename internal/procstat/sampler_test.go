@@ -137,6 +137,116 @@ func TestSampler(t *testing.T) {
 	}
 }
 
+// step is one scripted sample: the source as it reads at t0+at, and the CPU share expected over
+// the window ending there (nil for the first sample).
+type step struct {
+	at       time.Duration
+	self     time.Duration
+	children time.Duration
+	procs    []Proc
+	cpu      *float64
+}
+
+func pct(v float64) *float64 { return &v }
+
+func runSteps(t *testing.T, cores int, steps []step) {
+	t.Helper()
+	f := &fakeSource{}
+	s := &Sampler{Src: f, Root: 4100, Cores: cores}
+	for i, st := range steps {
+		f.self, f.children, f.procs = st.self, st.children, st.procs
+		got := s.Sample(t0.Add(st.at))
+		if st.cpu == nil {
+			continue
+		}
+		if got.CPUPct == nil || *got.CPUPct != *st.cpu {
+			t.Fatalf("step %d: cpu_pct = %v, want %v", i, deref(got.CPUPct), *st.cpu)
+		}
+	}
+}
+
+// Q-3 (a): a worker (direct child, reaped by the daemon) is killed with its process group; its
+// children die unreaped by the daemon. What they used before the previous sample is not
+// subtracted: the window reads the live processes' use exactly.
+func TestSamplerKilledSubtreeNotSubtracted(t *testing.T) {
+	root := Proc{PID: 4100, PPID: 1, Start: 1}
+	runSteps(t, 1, []step{
+		{at: 0, self: ms(1000), children: 0, procs: []Proc{root,
+			{PID: 4101, PPID: 4100, Start: 10, CPU: ms(200), Age: time.Minute},  // worker
+			{PID: 4102, PPID: 4101, Start: 11, CPU: ms(3000), Age: time.Minute}, // harness
+			{PID: 4103, PPID: 4102, Start: 12, CPU: ms(1000), Age: time.Minute}, // tool
+			{PID: 4104, PPID: 4100, Start: 13, CPU: ms(100), Age: time.Minute},  // another worker
+		}},
+		// 4101 killed and reaped by the daemon (RUSAGE_CHILDREN gains its 200 ms); 4102 and 4103
+		// killed too, reaped elsewhere. Live: daemon +100 ms, 4104 +400 ms.
+		{at: time.Second, self: ms(1100), children: ms(200), procs: []Proc{root,
+			{PID: 4104, PPID: 4100, Start: 13, CPU: ms(500), Age: time.Minute + time.Second},
+		}, cpu: pct(50)},
+	})
+}
+
+// Q-3 (c): a grandchild reaped by a live worker: the worker's figure (incl. reaped children)
+// jumps by the grandchild's whole life; counted once.
+func TestSamplerGrandchildReapedByLiveWorkerCountedOnce(t *testing.T) {
+	root := Proc{PID: 4100, PPID: 1, Start: 1}
+	runSteps(t, 1, []step{
+		{at: 0, procs: []Proc{root,
+			{PID: 4101, PPID: 4100, Start: 10, CPU: ms(1000), Age: time.Minute},
+			{PID: 4102, PPID: 4101, Start: 11, CPU: ms(600), Age: time.Minute},
+		}},
+		// worker +100 ms of its own; 4102 ran 100 ms more, exited and was reaped: worker += 700 ms.
+		{at: time.Second, procs: []Proc{root,
+			{PID: 4101, PPID: 4100, Start: 10, CPU: ms(1800), Age: time.Minute + time.Second},
+		}, cpu: pct(20)},
+	})
+}
+
+// Q-3 (d): a reused pid (same pid, new start time) is a new process: no negative delta against
+// the dead one's time.
+func TestSamplerPIDReuseIsNewProcess(t *testing.T) {
+	root := Proc{PID: 4100, PPID: 1, Start: 1}
+	runSteps(t, 1, []step{
+		{at: 0, procs: []Proc{root,
+			{PID: 4101, PPID: 4100, Start: 10, Age: time.Minute},
+			{PID: 4103, PPID: 4101, Start: 11, Age: time.Minute},
+			{PID: 4102, PPID: 4103, Start: 12, CPU: ms(800), Age: time.Minute},
+		}},
+		// 4103 and its child 4102 were killed (4103 reaped by 4101, which gains nothing: 4103 never
+		// reaped 4102). A new process got pid 4102 under 4101 and used 100 ms.
+		{at: time.Second, procs: []Proc{root,
+			{PID: 4101, PPID: 4100, Start: 10, Age: time.Minute + time.Second},
+			{PID: 4102, PPID: 4101, Start: 150, CPU: ms(100), Age: ms(500)},
+		}, cpu: pct(10)},
+	})
+}
+
+// A process first seen now that had started before the previous sample (a pid the previous read
+// missed) contributes nothing this window, then its deltas count.
+func TestSamplerMissedOldProcessCountsFromNextWindow(t *testing.T) {
+	root := Proc{PID: 4100, PPID: 1, Start: 1}
+	runSteps(t, 1, []step{
+		{at: 0, procs: []Proc{root}},
+		{at: 5 * time.Second, procs: []Proc{root,
+			{PID: 4105, PPID: 4100, Start: 20, CPU: 60 * time.Second, Age: time.Hour},
+		}, cpu: pct(0)},
+		{at: 10 * time.Second, procs: []Proc{root,
+			{PID: 4105, PPID: 4100, Start: 20, CPU: 60*time.Second + ms(500), Age: time.Hour + 5*time.Second},
+		}, cpu: pct(10)},
+	})
+}
+
+// A process born in the window counts its whole CPU time.
+func TestSamplerNewProcessCountsWholeTime(t *testing.T) {
+	root := Proc{PID: 4100, PPID: 1, Start: 1}
+	runSteps(t, 2, []step{
+		{at: 0, procs: []Proc{root}},
+		{at: time.Second, procs: []Proc{root,
+			{PID: 4106, PPID: 4100, Start: 90, CPU: ms(300), Age: ms(400)},
+			{PID: 4107, PPID: 4106, Start: 91, CPU: ms(100), Age: ms(300)},
+		}, cpu: pct(20)},
+	})
+}
+
 func deref[T any](p *T) any {
 	if p == nil {
 		return nil

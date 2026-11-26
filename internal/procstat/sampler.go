@@ -17,6 +17,9 @@ type Proc struct {
 	Start uint64
 	RSS   int64         // resident set size, bytes
 	CPU   time.Duration // user+system time of the process and of its reaped children
+	// Age is how long the process had run when it was read (0 = unknown: treated as started in
+	// the window).
+	Age time.Duration
 }
 
 // Cgroup is the daemon's own service cgroup (Linux, systemd): exact CPU, anonymous memory and the
@@ -57,23 +60,51 @@ type Sampler struct {
 type point struct {
 	at     time.Time
 	cgroup bool
-	total  time.Duration
+	total  time.Duration // cgroup usage (cgroup path only)
+	self   time.Duration // getrusage(RUSAGE_SELF)
+	kids   time.Duration // getrusage(RUSAGE_CHILDREN)
+	procs  map[procKey]procRec
 }
 
-// Sample reads the source once. CPU over the window since the previous sample is
-// Δ(rusage self+children + live descendants' CPU), or Δ cgroup usage when the daemon has its own
-// cgroup. A child that exited mid-window moves its CPU from the live sum into RUSAGE_CHILDREN,
-// so it is counted once. A failed read yields a null sample and restarts the window.
+// procKey identifies one process across samples: a reused pid has another start time.
+type procKey struct {
+	pid   int
+	start uint64
+}
+
+type procRec struct {
+	cpu    time.Duration // last observed cumulative CPU, reaped children included
+	parent procKey
+}
+
+// newSlack absorbs coarse start times (macOS ps: whole seconds) and the read latency when
+// deciding whether a process first seen now was born within the window.
+const newSlack = time.Second
+
+// Sample reads the source once. With its own cgroup, CPU over the window is Δ cgroup usage.
+// Otherwise it is the sum of per-process deltas, keyed by (pid, start):
+//   - a process seen in both samples adds its growth (never below 0);
+//   - a process first seen now adds its whole CPU time when it was born within the window, else 0
+//     (a pid the previous read missed; its deltas count from the next window);
+//   - a process that disappeared adds nothing more and its past is never subtracted;
+//   - the daemon adds Δ RUSAGE_SELF and Δ RUSAGE_CHILDREN minus the last-observed time of each
+//     direct child that disappeared (re-reported there on reaping, already counted), at least 0;
+//   - likewise a live process's growth is reduced by the last-observed time of each child of it
+//     that disappeared (its figure includes reaped children), at least 0.
+//
+// CPU a process used between the previous sample and its death is lost when no live process in
+// the tree reaps it (e.g. a worker's process group killed on cancel): at most one window of it.
+// A failed read yields a null sample and restarts the window.
 func (s *Sampler) Sample(now time.Time) Sample {
 	out := Sample{At: now}
+	cur := &point{at: now}
 	var (
-		total time.Duration
-		mem   int64
-		n     int
-		cg    bool
+		live []Proc
+		mem  int64
+		n    int
 	)
 	if c, ok := s.Src.Cgroup(); ok {
-		total, mem, n, cg, out.MemSource = c.CPU, c.Anon, c.Procs, true, "cgroup"
+		cur.cgroup, cur.total, mem, n, out.MemSource = true, c.CPU, c.Anon, c.Procs, "cgroup"
 	} else {
 		self, children, err := s.Src.Rusage()
 		if err != nil {
@@ -85,24 +116,63 @@ func (s *Sampler) Sample(now time.Time) Sample {
 			s.prev = nil
 			return out
 		}
-		total, n, out.MemSource = self+children, 1, "rss"
-		for _, p := range tree(procs, s.Root) {
+		cur.self, cur.kids, cur.procs, n, out.MemSource = self, children, map[procKey]procRec{}, 1, "rss"
+		live = tree(procs, s.Root)
+		start := map[int]uint64{}
+		for _, p := range live {
+			start[p.PID] = p.Start
+		}
+		for _, p := range live {
 			mem += p.RSS
 			if p.PID != s.Root {
-				total += p.CPU
 				n++
+				cur.procs[procKey{p.PID, p.Start}] = procRec{cpu: p.CPU, parent: procKey{p.PPID, start[p.PPID]}}
 			}
 		}
 	}
 	prev := s.prev
-	s.prev = &point{at: now, cgroup: cg, total: total}
-	if prev == nil || prev.cgroup != cg || !now.After(prev.at) || s.Cores < 1 {
+	s.prev = cur
+	if prev == nil || prev.cgroup != cur.cgroup || !now.After(prev.at) || s.Cores < 1 {
 		return out
 	}
-	pct := float64(total-prev.total) / float64(now.Sub(prev.at)) / float64(s.Cores) * 100
+	window := now.Sub(prev.at)
+	cpu := cur.total - prev.total
+	if !cur.cgroup {
+		cpu = s.treeCPU(prev, cur, live, window)
+	}
+	pct := float64(cpu) / float64(window) / float64(s.Cores) * 100
 	pct = math.Round(math.Max(0, math.Min(100, pct))*10) / 10
 	out.CPUPct, out.MemBytes, out.Processes = &pct, &mem, &n
 	return out
+}
+
+// treeCPU is the off-cgroup CPU time of the window from prev to cur (see Sample).
+func (s *Sampler) treeCPU(prev, cur *point, live []Proc, window time.Duration) time.Duration {
+	reaped := map[procKey]time.Duration{} // live parent → last-observed time of its gone children
+	var daemonReaped time.Duration
+	for k, r := range prev.procs {
+		if _, ok := cur.procs[k]; ok {
+			continue
+		}
+		if r.parent.pid == s.Root {
+			daemonReaped += r.cpu
+		} else if _, ok := cur.procs[r.parent]; ok {
+			reaped[r.parent] += r.cpu
+		}
+	}
+	cpu := max(0, cur.self-prev.self) + max(0, cur.kids-prev.kids-daemonReaped)
+	for _, p := range live {
+		if p.PID == s.Root {
+			continue
+		}
+		k := procKey{p.PID, p.Start}
+		if pr, ok := prev.procs[k]; ok {
+			cpu += max(0, p.CPU-pr.cpu-reaped[k])
+		} else if p.Age <= window+newSlack {
+			cpu += p.CPU
+		}
+	}
+	return cpu
 }
 
 // tree is root's row (when present) and every live descendant of root.
