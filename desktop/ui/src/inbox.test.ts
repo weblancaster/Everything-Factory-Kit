@@ -236,19 +236,18 @@ test("AC-15: plan chip only for rows with a plan_id; title from plans{} else the
   expect(planChipFor(row("task", ""))).toBe(null);
   for (const k of ["plan", "plan-blocked", "killswitch", "config", "improve"]) expect(planChipFor(row(k, "self"))).toBe(null);
 });
-test("AC-7/AC-8: inline row actions per kind; no inline Approve/Apply", () => {
-  const k = (kind: string) => rowActionsFor(kind).map((a) => a.label);
-  expect(k("task")).toEqual(["Unblock", "Cancel"]);
-  expect(k("killswitch")).toEqual(["Turn off…"]);
-  for (const x of ["plan", "plan-blocked", "config", "effect"]) expect(k(x)).toEqual(["Review…"]);
-  expect(k("improve")).toEqual(["Details"]);
-  expect(k("release")).toEqual(["Release", "Review…"]);
-  expect(rowActionsFor("release").map((a) => a.act)).toEqual(["release", "open"]);
+test("rev 2: verb-only quick actions per kind (no object, no …), Details last on every kind", () => {
+  const k = (kind: string) => rowActionsFor(kind).map((a) => `${a.label}/${a.act}/${a.variant}`);
+  expect(k("task")).toEqual(["Unblock/unblock/secondary", "Cancel/cancel/destructive-outline", "Details/details/ghost"]);
+  expect(k("release")).toEqual(["Release/release/secondary", "Details/details/ghost"]);
+  expect(k("plan")).toEqual(["Approve/approve/secondary", "Reject/reject/destructive-outline", "Details/details/ghost"]);
+  expect(k("plan-blocked")).toEqual(["Revise/revise/secondary", "Reject/reject/destructive-outline", "Details/details/ghost"]);
+  expect(k("plan-stuck")).toEqual(["Retry/unblock/secondary", "Details/details/ghost"]);
+  expect(k("config")).toEqual(["Apply/approve/secondary", "Details/details/ghost"]);
+  expect(k("effect")).toEqual(["Approve/approve/destructive", "Details/details/ghost"]);
+  expect(k("killswitch")).toEqual(["Turn off/killswitch/destructive", "Details/details/ghost"]);
+  expect(k("improve")).toEqual(["Copy/copy/secondary", "Details/details/ghost"]);
   expect(k("mystery")).toEqual([]);
-  expect(rowActionsFor("task").map((a) => a.act)).toEqual(["unblock", "cancel"]);
-  expect(rowActionsFor("task").map((a) => a.variant)).toEqual(["secondary", "destructive-outline"]);
-  expect(rowActionsFor("killswitch").map((a) => a.variant)).toEqual(["destructive"]);
-  expect(rowActionsFor("plan").map((a) => a.variant)).toEqual(["ghost"]);
 });
 import { activityPlanChip } from "./inbox";
 import { releaseTaskIdOf } from "./actions";

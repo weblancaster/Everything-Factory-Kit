@@ -5,7 +5,7 @@ import { Spinner } from "@/components/ds/Spinner";
 import { Button as UiButton } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  MAX_REASON, actionKind, canApprove, cancelArgv, createApproval, createReleaseFlow, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, releaseTaskIdOf, reviseArgv, unblockArgv,
+  MAX_REASON, actionKind, canApprove, canApproveDecision, cancelArgv, createApproval, createReleaseFlow, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, releaseTaskIdOf, reviseArgv, unblockArgv,
   type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanFinding, type PlanReview, type PlanShow, type RoutineDetail, type RunState,
 } from "@/actions";
 
@@ -205,6 +205,14 @@ function CenteredModal({ title, onClose, children }: { title: string; onClose: (
   );
 }
 
+/** Why the approval modal keeps Approve off for a ready binding (I-5: a plan needs review PASS); null when it may be approved or is not ready yet. */
+export function approvalBlockReason(b: Binding): string | null {
+  if (b.status !== "ready" || canApproveDecision(b)) return null;
+  if (b.details.kind === "plan") return `The review is ${b.details.show.review?.verdict ?? "missing"}, so this plan can't be approved. Open Details to revise or reject it.`;
+  if (b.details.kind === "config") return "Nothing to apply: the change list is empty.";
+  return null;
+}
+
 /** "Do you approve <item>?" — No is the default focus; Escape and outside click equal No. */
 export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef; onClose: () => void }) {
   const a = useMemo(() => createApproval(ctx.call, ctx.factory, { id: item.id, kind: item.kind, title: item.title }, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone, item.id, item.kind, item.title]);
@@ -216,10 +224,11 @@ export function ApprovalDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: 
   return (
     <Modal title={`Do you approve ${item.title || item.id}?`} onClose={onClose}>
       <BindingDetails b={b} onReload={() => void a.load()} />
+      {approvalBlockReason(b) && <p className="m-0 text-label text-ink-2">{approvalBlockReason(b)}</p>}
       {run.status === "error" && <ErrorLine error={run.error} />}
       <div className="flex justify-end gap-2">
         <UiButton size="sm" data-default-focus onClick={onClose}>No</UiButton>
-        <Button size="sm" variant="primary" disabled={!canApprove(b)} loading={pending} onClick={() => void a.approve()}>Approve</Button>
+        <Button size="sm" variant="primary" disabled={!canApproveDecision(b)} loading={pending} onClick={() => void a.approve()}>Approve</Button>
       </div>
     </Modal>
   );

@@ -25,16 +25,16 @@ const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").r
 const acts: DecisionActions = { busy: false };
 const p = { factoryId: "efk", factoryName: "F", controls: { daemon: "running" as const, killswitch: false }, selected: null, onSelect: () => {}, lastVisit: null, now: new Date("2026-11-17T23:55:00Z") };
 
-test("AC11: plan-stuck is a decision with the Review stuck badge, Details… and Retry, no plan chip", () => {
+test("AC11: plan-stuck is a decision with the Review stuck badge, Details and Retry, no plan chip", () => {
   expect(actionKind(stuck())).toBe("plan-stuck");
   expect(decisionKind(stuck())).toBe("plan-stuck");
   expect(KIND_META["plan-stuck"]).toEqual({ label: "Review stuck", tone: "bad" });
-  expect(rowActionsFor("plan-stuck")).toEqual([{ act: "open", label: "Details…", variant: "ghost" }, { act: "unblock", label: "Retry", variant: "secondary" }]);
+  expect(rowActionsFor("plan-stuck")).toEqual([{ act: "unblock", label: "Retry", variant: "secondary" }, { act: "details", label: "Details", variant: "ghost" }]);
   expect(planChipFor(stuck())).toBeNull();
   expect(decisions(withStuck(stuck())).map((i) => i.id)).toContain("review-stuck:billing");
   const t = text(html(<InboxView {...p} data={withStuck(stuck())} />));
   expect(t).toContain("Review stuck");
-  expect(t).toContain("Details…");
+  expect(t).toContain("Details");
   expect(t).toContain("Retry");
   expect(t).toContain("billing · NO_RESULT");
 });
@@ -90,8 +90,8 @@ test("Cancel on a stuck review cancels its blocked review task, not the decision
   expect(cancelTarget({ id: "self.t1", kind: "task", title: "t", status: "blocked_human", since: null })).toEqual({ id: "self.t1", status: "blocked_human" });
 });
 
-test("keyboard: Retry and Details… are real buttons in the row; the pane's primary is a button", () => {
+test("keyboard: Retry and Details are real buttons in the row; the pane's primary is a button", () => {
   const out = html(<InboxView {...p} data={withStuck(stuck())} />);
-  expect(out).toMatch(/<button type="button"[^>]*><span[^>]*>Details…<\/span><\/button>/);
-  expect(out).toMatch(/<button type="button"[^>]*><span[^>]*>Retry<\/span><\/button>/);
+  expect(out).toMatch(/<button type="button"[^>]*><span[^>]*>Details<span class="sr-only">/);
+  expect(out).toMatch(/<button type="button"[^>]*><span[^>]*>Retry<span class="sr-only">/);
 });

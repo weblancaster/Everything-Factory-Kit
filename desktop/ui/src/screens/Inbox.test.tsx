@@ -341,17 +341,19 @@ test("preview states dunknown and legacy", () => {
 
 const needs = (out: string) => out.match(/aria-label="Needs you"[\s\S]*?<\/section>/)![0];
 const rowOf = (out: string, id: string) => needs(out).match(new RegExp(`<li[^>]*>(?:(?!<li)[\\s\\S])*?id="decision-${id.replace(/[.:]/g, "\\$&")}"[\\s\\S]*?</li>`))![0];
-test("AC-7/AC-8: inline row actions; no inline Approve/Apply on plan/config/effect rows", () => {
+test("rev 2: Needs-you rows carry quick actions and a Details button; no drawer", () => {
   const out = html(<InboxView {...p} data={FULL} />);
   const task = rowOf(out, "self.t101");
   expect(task).toMatch(/>Unblock</);
-  expect(task).toMatch(/>Cancel</);
   expect(task).toMatch(/data-variant="destructive-outline"[^>]*>(<[^>]*>)*Cancel</);
-  for (const id of ["plan:billing", "eff-9"]) {
-    const r = rowOf(out, id);
-    expect(r).toMatch(/>Review…</);
-    expect(r).not.toMatch(/>(Approve|Apply)</);
-  }
+  expect(rowOf(out, "plan:billing")).toMatch(/>Approve<span class="sr-only"> Approve plan billing</);
+  expect(rowOf(out, "plan:billing")).toMatch(/>Reject</);
+  expect(rowOf(out, "eff-9")).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Approve</);
+  // Action buttons (design-system Button, data-slot="button") keep their natural width; the row body itself is a flex-1 layout button.
+  expect([...rowOf(out, "plan:billing").matchAll(/<button[^>]*data-slot="button"[^>]*>/g)].map((m) => m[0]).join("")).not.toMatch(/(w-full|flex-1)/);
+  for (const id of ["self.t101", "plan:billing", "eff-9", "release:self.t105"]) expect(rowOf(out, id)).toMatch(/>Details</);
+  for (const id of ["self.t101", "plan:billing", "eff-9", "release:self.t105"]) expect(rowOf(out, id)).not.toMatch(/<button[^>]*>(<[^>]*>)*[^<]*…/);
+  expect(out).not.toContain("data-slideover");
 });
 test("AC-15: plan chips: task + effect rows with plan_id get one chip with the plans{} title; plan rows and legacy none", () => {
   const out = html(<InboxView {...p} data={FULL} />);
@@ -426,7 +428,7 @@ test("all-clear: Dismiss button only with onDismissAllClear; hidden when dismiss
   expect(hidden).toContain("Latest activity");
 });
 
-test("release row: title, badge, plan chip, task id, Release + Review… buttons, counted, no all-clear", () => {
+test("release row: title, badge, plan chip, task id, Release + Details buttons, counted, no all-clear", () => {
   const ov = structuredClone(CLEAR);
   const b = ov.off_path.find((x) => x.id === "needs_you")!;
   b.items = [{ id: "release:self.t105", kind: "release", title: "feat(desktop): activity feed chips", status: "verified_pass", since: null, plan_id: "self" }];
@@ -438,7 +440,7 @@ test("release row: title, badge, plan chip, task id, Release + Review… buttons
   expect(row).toContain("self.t105");
   expect(row).toContain("EFK self-improvement");
   expect(row).toMatch(/>Release</);
-  expect(row).toContain("Review…");
+  expect(row).toMatch(/>Details</);
   expect(out).toContain("1 decision");
   expect(out).not.toContain("all caught up");
 });
@@ -476,7 +478,7 @@ test("killswitch row Turn off and banner are destructive", () => {
   ny.items = [...ny.items, { ...ny.items[0], id: "killswitch", kind: "killswitch", title: "Killswitch" }];
   const out = html(<InboxView {...p} data={ov} controls={{ daemon: "running", killswitch: true }} />);
   expect(out).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
-  expect(rowOf(out, "killswitch")).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off…/);
+  expect(rowOf(out, "killswitch")).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Turn off</);
 });
 
 const btnLabels = (out: string) => [...out.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());

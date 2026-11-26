@@ -4,6 +4,7 @@ import type { Binding } from "@/actions";
 import { decisionParts, decisionRelease } from "./DecisionPane";
 import { FULL } from "./overview.fixtures";
 import { taskLiveOf } from "./task/useTaskLive";
+import { approvalBlockReason } from "./NeedsYouActions";
 
 const item = (kind: string, extra: Record<string, string> = {}) => ({ id: `${kind}:x`, kind, title: "T", status: "s", since: null, ...extra });
 
@@ -36,4 +37,16 @@ test("decisionRelease: only an effect decision whose task is ready carries relea
   expect(decisionRelease(FULL, { kind: "effect", taskId: { status: "ready", data: "self.t102" } }, now)?.item.id).toBe("self.t102");
   expect(decisionRelease(FULL, { kind: "effect", taskId: { status: "loading" } }, now)).toBeNull();
   expect(decisionRelease(FULL, { kind: "item" }, now)).toBeNull();
+});
+
+test("I-5 in the approval modal: a plan needs review PASS; the reason is shown", async () => {
+  const plan = (verdict?: string): Binding => ({ status: "ready", token: "t", details: { kind: "plan", show: { title: "P", plan: { id: "p", tasks: [] }, review: verdict ? { verdict } : undefined } } });
+  expect(approvalBlockReason(plan("PASS"))).toBeNull();
+  expect(approvalBlockReason(plan("BLOCK"))).toBe("The review is BLOCK, so this plan can't be approved. Open Details to revise or reject it.");
+  expect(approvalBlockReason(plan())).toBe("The review is missing, so this plan can't be approved. Open Details to revise or reject it.");
+  expect(approvalBlockReason({ status: "loading" })).toBeNull();
+  expect(approvalBlockReason({ status: "ready", token: "t", details: { kind: "config", changes: [] } })).toBe("Nothing to apply: the change list is empty.");
+  const src = await Bun.file(new URL("./NeedsYouActions.tsx", import.meta.url)).text();
+  expect(src).toContain("disabled={!canApproveDecision(b)}");
+  expect(src).not.toContain("disabled={!canApprove(b)}");
 });

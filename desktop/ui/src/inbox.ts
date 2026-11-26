@@ -259,16 +259,20 @@ export const planChipFor = (row: { kind: string; plan_id?: string }): string | n
 /** Chip text: the plan's `# Title` from `overview.plans`, else its id. */
 export const planLabel = (ov: Pick<Overview, "plans">, id: string): string => ov.plans?.[id]?.title || id;
 
-export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "release" | "open"; label: string; variant: ButtonVariant };
-/** Row buttons: no-input actions run inline; anything needing review opens the panel. */
+export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "release" | "approve" | "reject" | "revise" | "copy" | "details"; label: string; variant: ButtonVariant };
+const DETAILS: RowAction = { act: "details", label: "Details", variant: "ghost" };
+/** Row buttons: verb-only labels (the row names the object; screen readers get it from an sr-only suffix). Quick actions run inline or open a centered confirm / approval modal; Details opens the page. */
 export function rowActionsFor(kind: string): RowAction[] {
   switch (kind) {
-    case "task": return [{ act: "unblock", label: "Unblock", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }];
-    case "killswitch": return [{ act: "killswitch", label: "Turn off…", variant: "destructive" }];
-    case "release": return [{ act: "release", label: "Release", variant: "secondary" }, { act: "open", label: "Review…", variant: "ghost" }];
-    case "plan": case "plan-blocked": case "config": case "effect": return [{ act: "open", label: "Review…", variant: "ghost" }];
-    case "plan-stuck": return [{ act: "open", label: "Details…", variant: "ghost" }, { act: "unblock", label: "Retry", variant: "secondary" }];
-    case "improve": return [{ act: "open", label: "Details", variant: "ghost" }];
+    case "task": return [{ act: "unblock", label: "Unblock", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }, DETAILS];
+    case "release": return [{ act: "release", label: "Release", variant: "secondary" }, DETAILS];
+    case "plan": return [{ act: "approve", label: "Approve", variant: "secondary" }, { act: "reject", label: "Reject", variant: "destructive-outline" }, DETAILS];
+    case "plan-blocked": return [{ act: "revise", label: "Revise", variant: "secondary" }, { act: "reject", label: "Reject", variant: "destructive-outline" }, DETAILS];
+    case "plan-stuck": return [{ act: "unblock", label: "Retry", variant: "secondary" }, DETAILS];
+    case "config": return [{ act: "approve", label: "Apply", variant: "secondary" }, DETAILS];
+    case "effect": return [{ act: "approve", label: "Approve", variant: "destructive" }, DETAILS];
+    case "killswitch": return [{ act: "killswitch", label: "Turn off", variant: "destructive" }, DETAILS];
+    case "improve": return [{ act: "copy", label: "Copy", variant: "secondary" }, DETAILS];
     default: return [];
   }
 }

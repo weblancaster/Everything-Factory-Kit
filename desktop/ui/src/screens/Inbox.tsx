@@ -11,7 +11,7 @@ import type { Status } from "@/components/ds/status";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { cn } from "@/lib/utils";
 import { planIdOf, releaseTaskIdOf, type ActionError } from "@/actions";
-import { KIND_META, decisionKind, decisionLabel, decisions, firstRun, needsYouCount, planChipFor, planLabel, releaseView, rowActionsFor, stageHint, type DecisionKind, type RowAction } from "@/inbox";
+import { KIND_META, decisionKind, decisionLabel, decisions, firstRun, isRevising, needsYouCount, planChipFor, planLabel, releaseView, rowActionsFor, stageHint, type DecisionKind, type RowAction } from "@/inbox";
 import { STAGE_IDS, type Overview, type OverviewError, type OverviewItem } from "@/overview";
 import { boardHashFor } from "@/routes";
 import { ago } from "@/time";
@@ -31,7 +31,7 @@ export type InboxViewProps = {
   /** Highlighted row (j/k); never opens anything by itself. */
   selected: string | null;
   onSelect: (id: string) => void;
-  /** Row open (click / Enter / Review…): opens the slide-over. */
+  /** Details (button or Enter): opens the decision's page. */
   onOpen?: (id: string) => void;
   /** Open row: keeps aria-current while its panel is up. */
   open?: string | null;
@@ -122,9 +122,9 @@ function RowButtons({ item, kind, busy, onOpen, onRowAction }: { item: OverviewI
   return (
     <>
       {rowActionsFor(kind).map((a) => (
-        <Button key={a.act} size="sm" variant={a.variant ?? "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id)}
-          onClick={() => (a.act === "open" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
-          {a.label}
+        <Button key={a.act} size="sm" variant={a.variant ?? "ghost"} disabled={busy || (a.act === "unblock" && kind === "plan-stuck" && !item.task_id) || (a.act === "revise" && isRevising(item))}
+          onClick={() => (a.act === "details" ? onOpen?.(item.id) : onRowAction?.(item, a.act))}>
+          {a.label}<span className="sr-only">{` ${item.title || item.id}`}</span>
         </Button>
       ))}
     </>
