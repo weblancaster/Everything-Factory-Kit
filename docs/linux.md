@@ -53,6 +53,14 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   command (`efk install-self --to ~/.efk/bin --restart-daemons`), which installs this efk for the
   daemons and restarts each idle one, a stopped one included; a busy one is deferred, so run it
   again later.
+- The daemon samples its own resource use every 5 s into `.factory/locks/daemon.resources.json`
+  (`internal/procstat`, shown by `efk overview` as `daemon.resources` and in the desktop app's
+  sidebar). When `/proc/self/cgroup` ends in the factory's own unit (`<label>.service`), CPU is the
+  cgroup's `cpu.stat` `usage_usec`, memory its `memory.stat` `anon` and the process count its
+  `cgroup.procs`, so processes that left the tree with `setsid` still count. Otherwise (a daemon
+  started by hand, or another cgroup layout) it walks `/proc/<pid>/task/*/children` from its own
+  pid: CPU is `getrusage` (self and reaped children) plus each live descendant's
+  `/proc/<pid>/stat` times, memory the summed RSS of the tree (an upper bound).
 - After each EFK merge, the daemon fast-forwards the checkout it runs in and runs the post-merge hook
   (see [dogfood.md](dogfood.md)); a checkout on another branch, with local changes or with local
   commits, is left alone, and `checkout_sync_skipped` in `.factory/daemon.log` says why.
