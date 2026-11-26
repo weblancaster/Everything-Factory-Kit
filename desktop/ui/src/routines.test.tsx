@@ -7,8 +7,8 @@ import { FULL } from "./screens/overview.fixtures";
 import { parseRoute, resolveRoute, routinesHash, switchHash } from "./routes";
 import { approveArgv } from "./actions";
 import {
-  emptyForm, fmtWhen, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
-  type RoutineRow,
+  emptyForm, emptyTask, fmtWhen, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
+  type RoutineForm, type RoutineRow, type RoutineShow,
 } from "./routines";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
@@ -182,4 +182,62 @@ test("AC-9: invalid routine cron renders aria-invalid=\"true\"", () => {
   expect(out).toMatch(/<input [^>]*id="routine-cron"[^>]*aria-invalid="true"/);
   expect(out).toContain('aria-describedby="routine-cron-error"');
   expect(out).toContain('id="routine-cron-error"');
+});
+
+// A routine `efk init` compiled from a workflow: title, context, a workflow on every task, and a
+// task with two dependencies (the form shows only the first, as "After").
+const COMPILED: RoutineShow = {
+  ...ROWS[0], id: "wf-scan", schedule: "30 8 * * 1-5", timezone: "America/New_York", tier: "REVIEWED", task_count: 4,
+  title: "Morning watchlist scan", context: "Workflow \"Morning watchlist scan\".\nClarified: use Yahoo\n",
+  tasks: [
+    { id: "s0", role: "wf-scan-s0", description: "Pull movers.", workflow: "scan" },
+    { id: "s1", role: "wf-scan-s1", description: "Rank them.", depends_on: ["s0"], workflow: "scan" },
+    { id: "s2", role: "wf-scan-s2", description: "Pick five.", depends_on: ["s0"], workflow: "scan" },
+    { id: "s3", role: "wf-scan-s3", description: "Write the journal.", depends_on: ["s1", "s2"], workflow: "scan" },
+  ],
+};
+type FileTask = { id: string; role?: string; description?: string; depends_on?: string[]; workflow?: string };
+const saved = (form: RoutineForm) => JSON.parse(routineFormToFile(form, "America/New_York")) as { title?: string; context?: string; tasks: FileTask[] };
+const deps = (form: RoutineForm, id: string) => saved(form).tasks.find((t) => t.id === id)?.depends_on;
+const withTask = (form: RoutineForm, id: string, patch: Partial<RoutineForm["tasks"][number]>): RoutineForm =>
+  ({ ...form, tasks: form.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
+
+test("AC-11: editing a compiled routine keeps its title, context, each task's workflow and every dependency", () => {
+  const body = saved(formFromShow(COMPILED));
+  expect(body.title).toBe("Morning watchlist scan");
+  expect(body.context).toBe("Workflow \"Morning watchlist scan\".\nClarified: use Yahoo\n");
+  expect(body.tasks.map((t) => t.workflow)).toEqual(["scan", "scan", "scan", "scan"]);
+  expect(body.tasks.find((t) => t.id === "s3")).toEqual({ id: "s3", role: "wf-scan-s3", description: "Write the journal.", depends_on: ["s1", "s2"], workflow: "scan" });
+  expect(body.tasks.find((t) => t.id === "s0")?.depends_on).toBeUndefined();
+});
+
+test("AC-11: clearing After drops only the first dependency", () => {
+  expect(deps(withTask(formFromShow(COMPILED), "s3", { after: "" }), "s3")).toEqual(["s2"]);
+  expect(deps(withTask(formFromShow(COMPILED), "s1", { after: "" }), "s1")).toBeUndefined();
+});
+
+test("AC-11: replacing After keeps the hidden dependencies after it, once each", () => {
+  expect(deps(withTask(formFromShow(COMPILED), "s3", { after: "s0" }), "s3")).toEqual(["s0", "s2"]);
+  expect(deps(withTask(formFromShow(COMPILED), "s3", { after: "s2" }), "s3")).toEqual(["s2"]);
+  expect(deps(withTask(formFromShow(COMPILED), "s3", { after: " s3 " }), "s3")).toEqual(["s2"]);
+  const padded = { ...emptyForm("engineer"), tasks: [{ ...emptyTask("engineer"), id: " a " }, { ...emptyTask("engineer"), id: "b", after: " a " }] };
+  expect(deps(padded, "b")).toEqual(["a"]);
+});
+
+test("AC-11: deleting a task drops it from the other tasks' dependencies, shown or hidden", () => {
+  const form = formFromShow(COMPILED);
+  const without = (id: string) => saved({ ...form, tasks: form.tasks.filter((t) => t.id !== id) });
+  expect(without("s2").tasks.map((t) => t.id)).toEqual(["s0", "s1", "s3"]);
+  expect(without("s2").tasks.find((t) => t.id === "s3")?.depends_on).toEqual(["s1"]);
+  expect(without("s1").tasks.find((t) => t.id === "s3")?.depends_on).toEqual(["s2"]);
+});
+
+test("AC-11: a task added to a one-workflow routine files its output under that workflow; a mixed routine adds none", () => {
+  const form = formFromShow(COMPILED);
+  const added = { ...emptyTask("wf-scan-s0"), id: "s4", after: "s3" };
+  expect(saved({ ...form, tasks: [...form.tasks, added] }).tasks.at(-1)).toEqual({ id: "s4", role: "wf-scan-s0", depends_on: ["s3"], workflow: "scan" });
+  const mixed = formFromShow({ ...COMPILED, tasks: [COMPILED.tasks![0], { id: "x", role: "engineer" }] });
+  const body = saved({ ...mixed, tasks: [...mixed.tasks, { ...emptyTask("engineer"), id: "y" }] });
+  expect(body.tasks.map((t) => t.workflow ?? null)).toEqual(["scan", null, null]);
+  expect(saved(emptyForm("engineer")).title).toBeUndefined();
 });
