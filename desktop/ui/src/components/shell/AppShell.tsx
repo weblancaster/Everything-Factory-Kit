@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Info, LayoutGrid, Plus, Power, Server, Settings, Workflow } from "lucide-react";
+import { type LucideIcon, Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Info, LayoutGrid, Plus, Power, Server, Settings, Workflow } from "lucide-react";
 import { IconButton } from "@/components/ds/IconButton";
 import { useThemePreference, THEME_LABEL, type ThemePreference } from "@/theme";
 import { useNotifyEnabled } from "@/notifySetting";
@@ -12,7 +12,7 @@ export type ShellView = { id: "inbox" | "pipeline" | "routines" | "activity" | "
 export type ShellControls = {
   daemon: "running" | "stopped" | "not_installed" | "unknown";
   killswitch: boolean | null;
-  /** Sidebar autonomy badge text (`1 plan auto` / `Off`); null/absent hides the row (older efk). */
+  /** Sidebar autonomy badge text (`1 plan` / `Off`); null/absent hides the row (older efk). */
   autonomy?: string | null;
 };
 
@@ -33,21 +33,37 @@ const item = (on: boolean) =>
 /** Sidebar (factories, views, daemon/killswitch) + scrolling main column + optional right pane. */
 const THEME_ICON: Record<ThemePreference, ReactNode> = { system: <SunMoon aria-hidden="true" />, light: <Sun aria-hidden="true" />, dark: <Moon aria-hidden="true" /> };
 
+/**
+ * One status-card line: fixed h-8 so badge rows and icon-button rows share one rhythm. The label truncates
+ * before the right slot shrinks, so a badge never spills past the card edge.
+ */
+function StatusRow({ id, icon: I, label, children }: { id: string; icon: LucideIcon; label: string; children: ReactNode }) {
+  return (
+    <div data-status-row={id} className="flex h-8 min-w-0 items-center gap-2 text-label">
+      <I aria-hidden="true" className="stroke-icon size-4 shrink-0" />
+      <span className="min-w-0 truncate">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+/** Right slot for an IconButton: -mr-2 puts the 16px glyph on the same right edge as the badges above. */
+const ICON_SLOT = "ml-auto shrink-0 -mr-2";
+const BADGE_SLOT = "ml-auto shrink-0";
+
 export function ThemeToggle({ preference, onCycle }: { preference: ThemePreference; onCycle: () => void }) {
   return (
-    <div className="flex items-center gap-2 text-label">
-      <SunMoon aria-hidden="true" className="stroke-icon size-4 shrink-0" />Theme
-      <span className="ml-auto"><IconButton size="sm" variant="ghost" label={`Theme: ${THEME_LABEL[preference]}. Click to change.`} icon={THEME_ICON[preference]} onClick={onCycle} /></span>
-    </div>
+    <StatusRow id="theme" icon={SunMoon} label="Theme">
+      <span className={ICON_SLOT}><IconButton size="sm" variant="ghost" label={`Theme: ${THEME_LABEL[preference]}. Click to change.`} icon={THEME_ICON[preference]} onClick={onCycle} /></span>
+    </StatusRow>
   );
 }
 
 export function NotificationsToggle({ enabled, onToggle }: { enabled: boolean; onToggle: () => void }) {
   return (
-    <div className="flex items-center gap-2 text-label">
-      <Bell aria-hidden="true" className="stroke-icon size-4 shrink-0" />Notifications
-      <span className="ml-auto"><IconButton size="sm" variant="ghost" label={`Notifications: ${enabled ? "On" : "Off"}. Click to change.`} icon={enabled ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />} onClick={onToggle} /></span>
-    </div>
+    <StatusRow id="notifications" icon={Bell} label="Notifications">
+      <span className={ICON_SLOT}><IconButton size="sm" variant="ghost" label={`Notifications: ${enabled ? "On" : "Off"}. Click to change.`} icon={enabled ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />} onClick={onToggle} /></span>
+    </StatusRow>
   );
 }
 
@@ -76,49 +92,58 @@ export function AppShell({ factories, current = null, views, view, controls, onN
   const [notify, setNotify] = useNotifyEnabled();
   return (
     <div className="relative flex h-screen overflow-hidden bg-canvas text-ink">
-      <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-panel p-4">
+      <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-hidden border-r border-line bg-panel p-4">
         <div data-tauri-drag-region aria-hidden="true" className="hidden mac:block h-10 shrink-0 -mx-4 -mt-4" />
         <BrandMark />
-        <nav aria-label="Factories" className="flex flex-col gap-1">
-          <a href={ALL_FACTORIES_HREF} aria-current={current === null ? "page" : undefined} className={item(current === null)}>
-            <LayoutGrid aria-hidden="true" className="stroke-icon size-4" />
-            <span className="flex-1">All factories</span>
-          </a>
-          {newFactory && (
-            <button type="button" onClick={newFactory} className={cn(item(false), "w-full text-left")}>
-              <Plus aria-hidden="true" className="stroke-icon size-4" />
-              <span className="flex-1">New factory</span>
-            </button>
-          )}
-          <p className="m-0 mt-3 px-2 text-caption text-ink-2">Factories</p>
-          {factories.length === 0 && <p className="m-0 px-2 text-label text-ink-2">No factories yet</p>}
-          {factories.map((f) => (
-            <a key={f.id} href={f.disabled ? undefined : f.href} aria-current={f.id === current ? "page" : undefined} aria-disabled={f.disabled || undefined} className={item(f.id === current)}>
-              <span title={f.name} className="min-w-0 flex-1 truncate">{f.name}</span>
-              {f.needsYou ? <Badge tone="human">{f.needsYou}</Badge> : null}
+        {/* Only the navs scroll: the status card stays pinned at full width, so a scrollbar never squeezes its rows. */}
+        <div data-sidebar-scroll className="-mx-4 flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4">
+          <nav aria-label="Factories" className="flex flex-col gap-1">
+            <a href={ALL_FACTORIES_HREF} aria-current={current === null ? "page" : undefined} className={item(current === null)}>
+              <LayoutGrid aria-hidden="true" className="stroke-icon size-4" />
+              <span className="flex-1">All factories</span>
             </a>
-          ))}
-        </nav>
-        {views?.length ? <nav aria-label="Views" className="flex flex-col gap-1">
-          <p className="m-0 px-2 text-caption text-ink-2">Views</p>
-          {views.map((v) => {
-            const I = VIEW_ICON[v.id];
-            return (
-              <a key={v.id} href={v.href} aria-current={v.id === view ? "page" : undefined} className={item(v.id === view)}>
-                <I aria-hidden="true" className="stroke-icon size-4" />
-                <span className="flex-1">{v.label}</span>
-                {v.count ? <Badge tone="human">{v.count}</Badge> : null}
+            {newFactory && (
+              <button type="button" onClick={newFactory} className={cn(item(false), "w-full text-left")}>
+                <Plus aria-hidden="true" className="stroke-icon size-4" />
+                <span className="flex-1">New factory</span>
+              </button>
+            )}
+            <p className="m-0 mt-3 px-2 text-caption text-ink-2">Factories</p>
+            {factories.length === 0 && <p className="m-0 px-2 text-label text-ink-2">No factories yet</p>}
+            {factories.map((f) => (
+              <a key={f.id} href={f.disabled ? undefined : f.href} aria-current={f.id === current ? "page" : undefined} aria-disabled={f.disabled || undefined} className={item(f.id === current)}>
+                <span title={f.name} className="min-w-0 flex-1 truncate">{f.name}</span>
+                {f.needsYou ? <Badge tone="human">{f.needsYou}</Badge> : null}
               </a>
-            );
-          })}
-        </nav> : null}
-        <section aria-label="Factory status" className="mt-auto flex flex-col gap-2 rounded-lg bg-card p-3 shadow-1">
-          {controls && <FactoryControls controls={controls} />}
+            ))}
+          </nav>
+          {views?.length ? <nav aria-label="Views" className="flex flex-col gap-1">
+            <p className="m-0 px-2 text-caption text-ink-2">Views</p>
+            {views.map((v) => {
+              const I = VIEW_ICON[v.id];
+              return (
+                <a key={v.id} href={v.href} aria-current={v.id === view ? "page" : undefined} className={item(v.id === view)}>
+                  <I aria-hidden="true" className="stroke-icon size-4" />
+                  <span className="flex-1">{v.label}</span>
+                  {v.count ? <Badge tone="human">{v.count}</Badge> : null}
+                </a>
+              );
+            })}
+          </nav> : null}
+        </div>
+        <section aria-label="Factory status" className="flex shrink-0 flex-col rounded-lg bg-card px-3 py-1.5 shadow-1">
+          {controls && (
+            <>
+              <FactoryControls controls={controls} />
+              <div data-status-divider aria-hidden="true" className="my-1.5 h-px shrink-0 bg-line" />
+            </>
+          )}
           <NotificationsToggle enabled={notify} onToggle={() => setNotify(!notify)} />
           <ThemeToggle preference={preference} onCycle={cycle} />
           {about && (
-            <button type="button" onClick={about} className="flex items-center gap-2 rounded-md text-left text-label text-ink hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-focus">
-              <Info aria-hidden="true" className="stroke-icon size-4 shrink-0" />About this app
+            <button type="button" data-status-row="about" onClick={about} className="flex h-8 min-w-0 items-center gap-2 rounded-md text-left text-label text-ink hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-focus">
+              <Info aria-hidden="true" className="stroke-icon size-4 shrink-0" />
+              <span className="min-w-0 truncate">About this app</span>
             </button>
           )}
         </section>
@@ -135,18 +160,14 @@ export function AppShell({ factories, current = null, views, view, controls, onN
 function FactoryControls({ controls }: { controls: ShellControls }) {
   return (
     <>
-      <div className="flex items-center gap-2 text-label">
-        <Server aria-hidden="true" className="stroke-icon size-4 shrink-0" />Daemon<span className="ml-auto">{DAEMON[controls.daemon]}</span>
-      </div>
-      <div className="flex items-center gap-2 text-label">
-        <Power aria-hidden="true" className="stroke-icon size-4 shrink-0" />Killswitch
-        <span className="ml-auto">{controls.killswitch === null ? <Badge>Unknown</Badge> : controls.killswitch ? <Badge tone="bad" dot>On</Badge> : <Badge tone="ok" dot>Off</Badge>}</span>
-      </div>
+      <StatusRow id="daemon" icon={Server} label="Daemon"><span className={BADGE_SLOT}>{DAEMON[controls.daemon]}</span></StatusRow>
+      <StatusRow id="killswitch" icon={Power} label="Killswitch">
+        <span className={BADGE_SLOT}>{controls.killswitch === null ? <Badge>Unknown</Badge> : controls.killswitch ? <Badge tone="bad" dot>On</Badge> : <Badge tone="ok" dot>Off</Badge>}</span>
+      </StatusRow>
       {controls.autonomy != null && (
-        <div className="flex items-center gap-2 text-label">
-          <Bot aria-hidden="true" className="stroke-icon size-4 shrink-0" />Autonomy
-          <span className="ml-auto">{controls.autonomy === "Off" ? <Badge>Off</Badge> : <Badge tone="accent">{controls.autonomy}</Badge>}</span>
-        </div>
+        <StatusRow id="autonomy" icon={Bot} label="Autonomy">
+          <span className={BADGE_SLOT}>{controls.autonomy === "Off" ? <Badge>Off</Badge> : <Badge tone="accent">{controls.autonomy}</Badge>}</span>
+        </StatusRow>
       )}
     </>
   );

@@ -203,7 +203,7 @@ export function releaseView(ov: Overview, taskId: string | null | undefined, now
 
 /** Sidebar autonomy badge text; null hides the row (older binary). */
 export const autonomyLabel = (ov?: Overview): string | null =>
-  !ov?.autonomy ? null : ov.autonomy.plans.length === 0 ? "Off" : `${ov.autonomy.plans.length} ${ov.autonomy.plans.length === 1 ? "plan" : "plans"} auto`;
+  !ov?.autonomy ? null : ov.autonomy.plans.length === 0 ? "Off" : `${ov.autonomy.plans.length} ${ov.autonomy.plans.length === 1 ? "plan" : "plans"}`;
 /** Payload wins when it has `running`; absent field → fall back to controls (older efk). */
 export function daemonState(ov: Overview | undefined, fallback: ShellControls["daemon"]): ShellControls["daemon"] {
   const d = ov?.daemon;

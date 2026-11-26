@@ -320,8 +320,8 @@ const shell = (controls: ShellControls) => html(<AppShell factories={[]} current
 const status = (out: string) => out.match(/aria-label="Factory status"[\s\S]*?<\/section>/)![0];
 test("sidebar autonomy row and payload daemon (AC-10, AC-11, AC-12)", () => {
   const full = mergeControls(FULL, { daemon: "stopped", killswitch: false });
-  expect(full).toEqual({ daemon: "running", killswitch: false, autonomy: "1 plan auto" });
-  expect(status(shell(full))).toMatch(/Autonomy[\s\S]*?1 plan auto/);
+  expect(full).toEqual({ daemon: "running", killswitch: false, autonomy: "1 plan" });
+  expect(status(shell(full))).toMatch(/Autonomy[\s\S]*?>1 plan</);
   expect(status(shell(mergeControls({ ...FULL, autonomy: { plans: [] } }, p.controls)))).toMatch(/Autonomy[\s\S]*?>Off</);
   const legacy = mergeControls(LEGACY, { daemon: "stopped", killswitch: false });
   expect(legacy.daemon).toBe("stopped");
