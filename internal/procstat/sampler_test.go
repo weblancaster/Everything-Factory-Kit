@@ -208,3 +208,36 @@ func TestDirSizeIsApparentSize(t *testing.T) {
 		t.Fatal("absent dir must be not ok")
 	}
 }
+
+// A slow workspace walk must not skew CPU: the source is read at the time the sample is stamped
+// with. clock is the true time; a child burns exactly one core, so every window reads 100% of 1 core.
+func TestRunnerSlowWalkDoesNotSkewCPU(t *testing.T) {
+	dir := t.TempDir()
+	clock := t0
+	f := &fakeSource{procs: []Proc{{PID: 4100, PPID: 1}, {PID: 4101, PPID: 4100}}}
+	burn := func() { f.procs[1].CPU = clock.Sub(t0) }
+	orig := DirSize
+	DirSize = func(string) (int64, bool) { clock = clock.Add(4 * time.Second); return 1, true } // a 4 s walk
+	t.Cleanup(func() { DirSize = orig })
+	src := &clockSource{f: f, burn: burn}
+	r := &Runner{Path: filepath.Join(dir, FileName), Workspaces: func() string { return dir }, Sampler: &Sampler{Src: src, Root: 4100, Cores: 1}, WalkEvery: 10 * time.Second}
+	for i := 0; i < 8; i++ { // Run: Step(time.Now()), then wait 5 s
+		if err := r.Step(clock); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := Read(r.Path)
+		if i > 0 && (got.CPUPct == nil || *got.CPUPct != 100) {
+			t.Fatalf("step %d: cpu_pct = %v, want 100 (one core busy on a 1-core machine)", i, deref(got.CPUPct))
+		}
+		clock = clock.Add(5 * time.Second)
+	}
+}
+
+type clockSource struct {
+	f    *fakeSource
+	burn func()
+}
+
+func (c *clockSource) Rusage() (time.Duration, time.Duration, error) { c.burn(); return c.f.Rusage() }
+func (c *clockSource) Procs(r int) ([]Proc, error)                   { c.burn(); return c.f.Procs(r) }
+func (c *clockSource) Cgroup() (Cgroup, bool)                        { return c.f.Cgroup() }

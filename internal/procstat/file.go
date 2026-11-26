@@ -97,7 +97,10 @@ type Runner struct {
 }
 
 // Step takes one sample (and a workspace walk when WalkEvery has passed) and writes the file.
+// The sample comes first: the source must be read at now, or a slow walk would stretch one CPU
+// window and shrink the next while both are divided by the stamped interval.
 func (r *Runner) Step(now time.Time) error {
+	s := r.Sampler.Sample(now)
 	if !r.walked || now.Sub(r.lastWalk) >= r.WalkEvery {
 		r.walked, r.lastWalk = true, now
 		r.wsBytes, r.wsAt = nil, nil
@@ -108,7 +111,6 @@ func (r *Runner) Step(now time.Time) error {
 			}
 		}
 	}
-	s := r.Sampler.Sample(now)
 	return Write(r.Path, File{
 		PID: r.Sampler.Root, SampledAt: now.UTC(), CPUPct: s.CPUPct, MemBytes: s.MemBytes, MemSource: s.MemSource,
 		Processes: s.Processes, WorkspacesBytes: r.wsBytes, WorkspacesSampledAt: r.wsAt,
