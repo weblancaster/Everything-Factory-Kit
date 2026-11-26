@@ -95,8 +95,9 @@ export function AppShell({ factories, current = null, views, view, controls, onN
       <aside aria-label="Sidebar" className="flex w-56 shrink-0 flex-col gap-6 overflow-hidden border-r border-line bg-panel p-4">
         <div data-tauri-drag-region aria-hidden="true" className="hidden mac:block h-10 shrink-0 -mx-4 -mt-4" />
         <BrandMark />
-        {/* Only the navs scroll: the status card stays pinned at full width, so a scrollbar never squeezes its rows. */}
-        <div data-sidebar-scroll className="-mx-4 flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4">
+        {/* Only the navs scroll: the status card stays pinned at full width, so a scrollbar never squeezes its rows.
+            -my-1/py-1 leave 4px (focus width + offset) so the first/last item's focus ring and shadow are not clipped. */}
+        <div data-sidebar-scroll className="-mx-4 -my-1 flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 py-1">
           <nav aria-label="Factories" className="flex flex-col gap-1">
             <a href={ALL_FACTORIES_HREF} aria-current={current === null ? "page" : undefined} className={item(current === null)}>
               <LayoutGrid aria-hidden="true" className="stroke-icon size-4" />

@@ -128,3 +128,9 @@ test("only the navs scroll: the status card sits outside the scroll area, pinned
   expect(scroll).toContain('aria-label="Views"');
   expect(out.slice(out.indexOf('aria-label="Factory status"'))).not.toContain("data-sidebar-scroll");
 });
+test("nav scroll area keeps 4px inside its clip on every side, so the first/last item's focus ring and shadow show", () => {
+  const out = html(<AppShell {...base}><p /></AppShell>);
+  const cls = out.match(/data-sidebar-scroll[^>]*class="([^"]*)"/)![1].split(" ");
+  // 2px focus width + 2px offset: horizontal room comes from px-4, vertical from py-1 (offset by -my-1 so layout is unchanged).
+  for (const c of ["-mx-4", "px-4", "-my-1", "py-1"]) expect(cls).toContain(c);
+});
