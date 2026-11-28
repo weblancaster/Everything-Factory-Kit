@@ -1,0 +1,299 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+)
+
+// fakeWait is a waiter on a fake clock: sleep advances now by d, records d, then runs the
+// step for that sleep (index = sleeps so far), standing in for the daemon moving the task.
+func fakeWait(steps ...func()) (*waiter, *[]time.Duration) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	var slept []time.Duration
+	w := &waiter{now: func() time.Time { return now }}
+	w.sleep = func(d time.Duration) {
+		now = now.Add(d)
+		slept = append(slept, d)
+		if i := len(slept) - 1; i < len(steps) {
+			steps[i]()
+		}
+	}
+	return w, &slept
+}
+
+// waitRun runs `efk wait` with w and returns the exit code efkerr.Write gives, stdout and stderr.
+func waitRun(w *waiter, args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	if err := w.run(args, &out, &errb); err != nil {
+		return efkerr.Write(&errb, err), out.String(), errb.String()
+	}
+	return 0, out.String(), errb.String()
+}
+
+func runRef(id, run string) eventlog.RunData {
+	return eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: id, RunID: run}}
+}
+
+func TestWaitReturnsAtOnceWhenReached(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	w, slept := fakeWait()
+	c, out, e := waitRun(w, "p.a", "--until", "claimed,queued,queued")
+	if c != 0 || len(*slept) != 0 {
+		t.Fatalf("exit %d slept %v: %s", c, *slept, e)
+	}
+	if want := `{"attempt":0,"id":"p.a","last_error":"","pending":"","reached":true,"status":"queued","until":["claimed","queued"]}` + "\n"; out != want {
+		t.Fatalf("got %s", out)
+	}
+	prev, had := verbs["wait"] // the real verb through Run: already reached, so it never sleeps
+	Register("wait", Wait(nil))
+	t.Cleanup(func() {
+		if delete(verbs, "wait"); had {
+			verbs["wait"] = prev
+		}
+	})
+	if c, out, e := run(t, nil, "wait", "p.a", "--until", "queued"); c != 0 || !strings.Contains(out, `"reached":true`) {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+}
+
+// --dir may come before the task id, as `efk config set --dir D <key> <value>` takes it.
+func TestWaitTakesFlagsBeforeTheTask(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	dir, err := filepath.Abs(".factory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	w, _ := fakeWait()
+	if c, out, e := waitRun(w, "--dir", dir, "p.a", "--until", "queued"); c != 0 || !strings.Contains(out, `"reached":true`) {
+		t.Fatalf("exit %d: %s %s", c, out, e)
+	}
+}
+
+func TestWaitPollsUntilReached(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	w, slept := fakeWait(
+		func() { emitT(t, em("claimed", runRef("p.a", "r1"))) },
+		func() { emitT(t, em("submitted", runRef("p.a", "r1"))) },
+	)
+	c, out, e := waitRun(w, "p.a", "--until", "submitted", "--interval", "3s")
+	if c != 0 || !strings.Contains(out, `"status":"submitted"`) {
+		t.Fatalf("exit %d: %s %s", c, out, e)
+	}
+	if len(*slept) != 2 || (*slept)[0] != 3*time.Second || (*slept)[1] != 3*time.Second {
+		t.Fatalf("slept %v", *slept)
+	}
+}
+
+func TestWaitTimesOut(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	w, slept := fakeWait()
+	c, out, e := waitRun(w, "p.a", "--until", "released", "--timeout", "5s")
+	if c != 124 || !strings.Contains(e, `"error_code":"WAIT_TIMEOUT"`) || !strings.Contains(e, "task p.a is still queued after 5s, not released") {
+		t.Fatalf("exit %d: %s", c, e)
+	}
+	if want := `{"attempt":0,"id":"p.a","last_error":"","pending":"","reached":false,"status":"queued","until":["released"]}` + "\n"; out != want {
+		t.Fatalf("got %s", out)
+	}
+	if len(*slept) != 3 || (*slept)[0] != 2*time.Second || (*slept)[1] != 2*time.Second || (*slept)[2] != time.Second {
+		t.Fatalf("slept %v (default interval 2s, the last sleep cut to the deadline)", *slept)
+	}
+}
+
+// released and cancelled never change: WAIT_UNREACHABLE (exit 3) unless --until names them.
+func TestWaitClosedIsUnreachable(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.b")
+	releasedDep(t, "p.r", "main")
+	w, slept := fakeWait(func() { emitT(t, em("task_cancelled", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "p.b"}})) })
+	c, out, e := waitRun(w, "p.b", "--until", "released")
+	if c != 3 || len(*slept) != 1 || !strings.Contains(e, `"error_code":"WAIT_UNREACHABLE"`) || !strings.Contains(e, "task p.b stopped at cancelled, not released") {
+		t.Fatalf("exit %d slept %v: %s", c, *slept, e)
+	}
+	if !strings.Contains(out, `"reached":false,"status":"cancelled"`) {
+		t.Fatalf("got %s", out)
+	}
+	w, _ = fakeWait()
+	if c, _, e := waitRun(w, "p.r", "--until", "verified_fail"); c != 3 || !strings.Contains(e, "task p.r stopped at released, not verified_fail") {
+		t.Fatalf("exit %d: %s", c, e)
+	}
+	for id, until := range map[string]string{"p.b": "cancelled", "p.r": "released"} {
+		w, _ := fakeWait() // a closed status named in --until is reached
+		if c, _, e := waitRun(w, id, "--until", until); c != 0 {
+			t.Fatalf("%s: exit %d: %s", id, c, e)
+		}
+	}
+}
+
+// blocked and blocked_human wait for a human: WAIT_NEEDS_HUMAN (exit 4) unless --until names them.
+func TestWaitParkedNeedsHuman(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a", "p.b")
+	w, slept := fakeWait(func() {
+		emitT(t, em("blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "p.a"}, ErrorCode: "DEPENDENCY_CANCELLED"}))
+	})
+	c, out, e := waitRun(w, "p.a", "--until", "released")
+	if c != 4 || len(*slept) != 1 || !strings.Contains(e, `"error_code":"WAIT_NEEDS_HUMAN"`) ||
+		!strings.Contains(e, "task p.a stopped at blocked_human (DEPENDENCY_CANCELLED), not released") {
+		t.Fatalf("exit %d slept %v: %s", c, *slept, e)
+	}
+	if !strings.Contains(out, `"last_error":"DEPENDENCY_CANCELLED","pending":"","reached":false,"status":"blocked_human"`) {
+		t.Fatalf("got %s", out)
+	}
+	emitT(t, em("claimed", runRef("p.b", "r1")), em("submitted", runRef("p.b", "r1")),
+		em("blocked", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "p.b", RunID: "r1"}, ErrorCode: "BASELINE_RED"}))
+	w, _ = fakeWait()
+	if c, _, e := waitRun(w, "p.b", "--until", "claimed,submitted"); c != 4 || !strings.Contains(e, "task p.b stopped at blocked (BASELINE_RED), not claimed,submitted") {
+		t.Fatalf("exit %d: %s", c, e)
+	}
+	w, _ = fakeWait()
+	if c, _, e := waitRun(w, "p.b", "--until", "blocked"); c != 0 {
+		t.Fatalf("exit %d: %s", c, e)
+	}
+}
+
+// A verified_pass task whose merge waits for a human's yes (efk pending) fails WAIT_NEEDS_HUMAN
+// at once; once the merge is approved the wait goes on until the task is released.
+func TestWaitPendingMergeNeedsHuman(t *testing.T) {
+	workSetup(t, "")
+	verifiedPass(t, "p.a") // checkout_sync_test.go: queued, claimed, submitted, verified_pass
+	merge := eventlog.EffectData{EffectID: "merge-p.a-a1", Kind: MergeKind, TaskRef: eventlog.TaskRef{TaskID: "p.a"}}
+	proposed := merge
+	proposed.NeedsYes = true
+	emitT(t, em("effect_proposed", proposed))
+	w, slept := fakeWait()
+	c, out, e := waitRun(w, "p.a", "--until", "released")
+	if c != 4 || len(*slept) != 0 || !strings.Contains(e, "task p.a is verified_pass and waits for a human on effect:merge-p.a-a1 (efk pending), not released") {
+		t.Fatalf("exit %d slept %v: %s", c, *slept, e)
+	}
+	if !strings.Contains(out, `"pending":"effect:merge-p.a-a1","reached":false,"status":"verified_pass"`) {
+		t.Fatalf("got %s", out)
+	}
+	emitHuman(t, em("effect_approved", eventlog.EffectData{EffectID: "merge-p.a-a1", Approval: eventlog.Approval{ApprovedVia: "tty", Confirm: "x"}}))
+	w, slept = fakeWait(func() { emitT(t, em("effect_executed", merge)) })
+	if c, out, e := waitRun(w, "p.a", "--until", "released"); c != 0 || len(*slept) != 1 || !strings.Contains(out, `"status":"released"`) {
+		t.Fatalf("exit %d slept %v: %s %s", c, *slept, out, e)
+	}
+}
+
+// A folder factory's verified output waits for the human's approval (output:<task> in efk pending).
+func TestWaitHeldOutputNeedsHuman(t *testing.T) {
+	reg, _ := folderFactory(t, folderWorker, "test -s out.txt", "")
+	tk := heldTask(t, "w", "scan")
+	w, slept := fakeWait()
+	w.reg = reg
+	c, _, e := waitRun(w, tk.TaskID, "--until", "released")
+	if c != 4 || len(*slept) != 0 || !strings.Contains(e, "task w.s1 is verified_pass and waits for a human on output:w.s1 (efk pending), not released") {
+		t.Fatalf("exit %d slept %v: %s", c, *slept, e)
+	}
+}
+
+// A failed board read is retried on the next interval; the third failure in a row ends the wait.
+func TestWaitRetriesBoardReads(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	for _, tc := range []struct {
+		fails, exit, sleeps int
+	}{{2, 0, 2}, {3, 1, 2}} {
+		fails := tc.fails
+		w, slept := fakeWait()
+		w.read = func(ctx context.Context, s *store.FSStore) (board.Board, error) {
+			if fails > 0 {
+				fails--
+				return board.Board{}, errors.New("read events.jsonl: interrupted")
+			}
+			return s.Board(ctx)
+		}
+		c, out, e := waitRun(w, "p.a", "--until", "queued")
+		if c != tc.exit || len(*slept) != tc.sleeps || (c == 0) != strings.Contains(out, `"reached":true`) || (c == 1) != strings.Contains(e, "interrupted") {
+			t.Errorf("%d failures: exit %d slept %v: %s %s", tc.fails, c, *slept, out, e)
+		}
+	}
+}
+
+func TestWaitRefusesBadArgs(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	syn := "efk wait <task_id> --until S[,S...] [--timeout 30m] [--interval 2s] [--dir D]"
+	for _, tc := range []struct {
+		args []string
+		code string
+		msg  string
+	}{
+		{[]string{"p.a", "--until", "done"}, "USAGE", `--until "done" is not a task status; use one or more of queued,claimed,submitted,verified_pass,verified_fail,released,blocked,blocked_human,cancelled`},
+		{[]string{"p.a", "--until", "queued,"}, "USAGE", `--until "" is not a task status; use one or more of queued,claimed,submitted,verified_pass,verified_fail,released,blocked,blocked_human,cancelled`},
+		{[]string{"p.a"}, "USAGE", syn},
+		{[]string{"--until", "queued"}, "USAGE", syn},
+		{[]string{"p.a", "p.b", "--until", "queued"}, "USAGE", syn},
+		{[]string{"p.a", "--until", "queued", "--timeout", "0s"}, "USAGE", "--timeout must be above 0 and at most 24h"},
+		{[]string{"p.a", "--until", "queued", "--timeout", "25h"}, "USAGE", "--timeout must be above 0 and at most 24h"},
+		{[]string{"p.a", "--until", "queued", "--interval", "10ms"}, "USAGE", "--interval must be between 100ms and 5m"},
+		{[]string{"p.a", "--until", "queued", "--interval", "6m"}, "USAGE", "--interval must be between 100ms and 5m"},
+		{[]string{"p.a", "--until", "queued", "--timeout", "bogus"}, "USAGE", syn + `: invalid value "bogus" for flag -timeout: parse error`},
+		{[]string{"p.a", "--until", "queued", "--unknown"}, "USAGE", syn + ": flag provided but not defined: -unknown"},
+		{[]string{"nope", "--until", "queued"}, "TASK_NOT_FOUND", "no task nope"},
+	} {
+		w, slept := fakeWait()
+		c, out, e := waitRun(w, tc.args...)
+		var got efkerr.Error
+		dec := json.NewDecoder(strings.NewReader(e))
+		if err := dec.Decode(&got); err != nil || dec.More() || c == 0 || out != "" || len(*slept) != 0 || got.Code != tc.code || got.Message != tc.msg {
+			t.Errorf("%v: exit %d out %q slept %v: stderr is not exactly one JSON %s %q: %q", tc.args, c, out, *slept, tc.code, tc.msg, e)
+		}
+	}
+}
+
+// efk wait only reads: it takes no board lock and saves no snapshot, even when its store has
+// folded events no snapshot holds yet (FSStore.Close would save one under board.lock).
+func TestWaitWritesNothing(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	emitT(t, em("claimed", runRef("p.a", "r1")))
+	for _, f := range []string{"snapshot.json", "board.lock"} {
+		if err := os.Remove(filepath.Join(".factory", f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	before := dirState(t, ".factory")
+	w, _ := fakeWait()
+	if c, _, e := waitRun(w, "p.a", "--until", "released", "--timeout", "3s"); c != 124 {
+		t.Fatalf("exit %d: %s", c, e)
+	}
+	if after := dirState(t, ".factory"); after != before {
+		t.Fatalf("wait changed .factory:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+// dirState lists every file under dir with its size and modification time.
+func dirState(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "%s %d %s\n", p, fi.Size(), fi.ModTime())
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
