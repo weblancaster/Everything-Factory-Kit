@@ -302,6 +302,43 @@ func TestWaitRefusesBadArgs(t *testing.T) {
 	}
 }
 
+// The ranges the reference gives are inclusive: --interval 100ms to 5m and --timeout above 0 to
+// 24h. The value at each end is accepted and the nearest one outside it is refused;
+// TestWaitRefusesBadArgs holds values well outside.
+func TestWaitFlagBoundsAreInclusive(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	const (
+		badInterval = "--interval must be between 100ms and 5m"
+		badTimeout  = "--timeout must be above 0 and at most 24h"
+	)
+	for _, tc := range []struct{ flag, value, refused string }{ // refused: the USAGE message, "" when accepted
+		{"--interval", "99ms", badInterval},
+		{"--interval", "100ms", ""},
+		{"--interval", "5m", ""},
+		{"--interval", "5m1ns", badInterval},
+		{"--timeout", "0s", badTimeout},
+		{"--timeout", "1ns", ""},
+		{"--timeout", "24h", ""},
+		{"--timeout", "24h1ns", badTimeout},
+	} {
+		w, slept := fakeWait()
+		// p.a is queued: a value the verb accepts ends the wait at once, with exit 0.
+		c, out, e := waitRun(w, "p.a", "--until", "queued", tc.flag, tc.value)
+		if tc.refused == "" {
+			if c != 0 || len(*slept) != 0 || !strings.Contains(out, `"reached":true`) {
+				t.Errorf("%s %s: exit %d slept %v, want it accepted: %s %s", tc.flag, tc.value, c, *slept, out, e)
+			}
+			continue
+		}
+		var got efkerr.Error
+		dec := json.NewDecoder(strings.NewReader(e))
+		if err := dec.Decode(&got); err != nil || dec.More() || c != 2 || out != "" || len(*slept) != 0 || got.Code != "USAGE" || got.Message != tc.refused {
+			t.Errorf("%s %s: exit %d out %q slept %v: stderr is not exactly one JSON USAGE %q: %q", tc.flag, tc.value, c, out, *slept, tc.refused, e)
+		}
+	}
+}
+
 // efk wait only reads: it takes no board lock and saves no snapshot, even when its store has
 // folded events no snapshot holds yet (FSStore.Close would save one under board.lock).
 func TestWaitWritesNothing(t *testing.T) {
