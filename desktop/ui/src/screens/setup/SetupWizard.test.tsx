@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type SetupError, type View } from "@/setup";
-import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, StepCaption, ToolsStep, WorkflowStep } from "./SetupWizard";
+import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, StepCaption, ToolsStep, WorkflowStep } from "./SetupWizard";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 /** The `<button>` whose visible label is exactly `label` (a loading button also carries the spinner's hidden "Loading"). */
@@ -49,7 +49,8 @@ test("FolderStep: the intro and Choose folder…; busy shows Checking the folder
   expect(text(busy)).toContain("Checking the folder");
   const failed = html(<FolderStep error={{ code: "SETUP_ROOT_INVALID", message: "m", remediation: "Pick a folder inside your home." }} />);
   expect(failed).toContain('role="alert"');
-  expect(text(failed)).toContain("SETUP_ROOT_INVALID. Pick a folder inside your home.");
+  expect(text(failed)).toContain("SETUP_ROOT_INVALID. m");
+  expect(text(failed)).toContain("Pick a folder inside your home.");
 });
 
 test("RegisteredStep: the folder is already a factory, with Open factory", () => {
@@ -142,7 +143,8 @@ test("QuestionStep: Skip only for an optional question; why under the text; the 
   const err: SetupError = { code: "INTERVIEW_ANSWER_INVALID", message: "m", remediation: "Answer it." };
   const out = html(<QuestionStep question={q()} value="x" error={err} />);
   expect(out).toContain('role="alert"');
-  expect(text(out)).toContain("INTERVIEW_ANSWER_INVALID. Answer it.");
+  expect(text(out)).toContain("INTERVIEW_ANSWER_INVALID. m");
+  expect(text(out)).toContain("Answer it.");
 });
 
 test("QuestionStep: Next waits for an answer unless the question is optional (efk refuses an empty required answer)", () => {
@@ -196,7 +198,8 @@ test("WorkflowStep: the form error is an alert; the typed values are in the fiel
   expect(text(out)).toContain("Say what starts it.");
   for (const v of ["Ship a PR", "on request", "write it", "merged"]) expect(out).toContain(`value="${v}"`);
   const efk = html(<WorkflowStep form={emptyWorkflow()} taken={[]} error={{ code: "WORKFLOW_INVALID", message: "m", remediation: "Fix the workflow." }} />);
-  expect(text(efk)).toContain("WORKFLOW_INVALID. Fix the workflow.");
+  expect(text(efk)).toContain("WORKFLOW_INVALID. m");
+  expect(text(efk)).toContain("Fix the workflow.");
 });
 
 test("WorkflowStep: Saved as shows the id efk will get, unique among taken; Cancel only when there are taken ids (AC-15)", () => {
@@ -323,7 +326,8 @@ test("FollowUpStep: the timeout and no-harness messages are shown as the detail 
 
 test("FollowUpStep: any other failure keeps the generic error line and both buttons", () => {
   const out = html(<FollowUpStep workflow="x" name="X" error={{ code: "INTERVIEW_CLARIFY_INVALID", message: "bad shape", remediation: "Return only questions." }} />);
-  expect(text(out)).toContain("INTERVIEW_CLARIFY_INVALID. Return only questions.");
+  expect(text(out)).toContain("INTERVIEW_CLARIFY_INVALID. bad shape");
+  expect(text(out)).toContain("Return only questions.");
   expect(button(out, "Try again")).toBeDefined();
   expect(button(out, "Continue without follow-up questions")).toBeDefined();
 });
@@ -498,4 +502,64 @@ test("RegisterStep: once EFK added it but it is not listed yet, Check again repl
 
 test("SETUP_COPY: the browser-only line is the journey's (AC-20)", () => {
   expect(SETUP_COPY.browserOnly).toBe("Setting up in the app needs the EFK desktop app. In a browser, use your AI agent or a terminal.");
+});
+
+// ---- C-1: efk's message is shown, and a refused pack can be changed ----
+const REFUSED: SetupError = {
+  code: "PACK_NOT_AVAILABLE",
+  message: "the marketing pack is not built yet (planned for M10); installed: sdlc",
+  remediation: "That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them).",
+};
+
+/** The alert's own markup, up to the end of its element. */
+const alertOf = (out: string) => {
+  const at = out.indexOf('role="alert"');
+  return at < 0 ? "" : out.slice(at, out.indexOf("</div>", at));
+};
+
+test("SetupErrorLine: PACK_NOT_AVAILABLE shows the pack efk refused and the installed one, then the remediation (C-1)", () => {
+  const out = html(<SetupErrorLine error={REFUSED} />);
+  expect(text(out)).toContain("PACK_NOT_AVAILABLE. the marketing pack is not built yet (planned for M10); installed: sdlc");
+  expect(text(out)).toContain("Interview again with an installed pack (efk effects lists them).");
+  expect(count(out, 'role="alert"')).toBe(1);
+  // The message first; the remediation is its own paragraph after it.
+  expect(out.indexOf("installed: sdlc")).toBeLessThan(out.indexOf("Interview again with an installed pack"));
+  expect(out).toMatch(/<p class="m-0">PACK_NOT_AVAILABLE\. the marketing pack[^<]*<\/p><p class="m-0">That pack is not built yet[^<]*<\/p>/);
+});
+
+test("SetupErrorLine: an error with no remediation of its own shows its message once; a code with an in-app line shows that line (C-1)", () => {
+  const bridge = html(<SetupErrorLine error={{ code: "SETUP_ROOT_INVALID", message: "Pick a folder inside your home." }} />);
+  expect(text(bridge)).toContain("SETUP_ROOT_INVALID. Pick a folder inside your home.");
+  expect(count(bridge, "Pick a folder inside your home.")).toBe(1);
+  expect(count(bridge, "<p")).toBe(1);
+  // remediationFor also knows the app's own codes: their line follows the message.
+  const mapped = html(<SetupErrorLine error={{ code: "STATUS_CHANGED", message: "task t1 is now released" }} />);
+  expect(text(mapped)).toContain("STATUS_CHANGED. task t1 is now released");
+  expect(text(mapped)).toContain("The task changed since you opened this. Check its new status, then try again.");
+  // A remediation that repeats the message is not shown twice; an empty message shows the code alone.
+  expect(count(html(<SetupErrorLine error={{ code: "X", message: "same", remediation: "same" }} />), "same")).toBe(1);
+  expect(text(html(<SetupErrorLine error={{ code: "X", message: "" }} />)).trim()).toBe("X");
+});
+
+test("every step that shows an error shows efk's message, then its remediation on its own line (C-1)", () => {
+  const err: SetupError = { code: "INTERVIEW_INCOMPLETE", message: "unanswered: sdlc.repo", remediation: "Answer the open question first." };
+  const sched = q({ id: "wf.x.schedule", optional: true });
+  const steps: [string, string][] = [
+    ["FolderStep", html(<FolderStep error={err} />)],
+    ["QuestionStep", html(<QuestionStep question={q()} value="x" error={err} />)],
+    ["QuestionStep (schedule)", html(<QuestionStep question={sched} value="" error={err} />)],
+    ["WorkflowStep", html(<WorkflowStep form={emptyWorkflow()} taken={[]} error={err} />)],
+    ["FinishStep", html(<FinishStep names={["a"]} error={err} />)],
+    ["ToolsStep", html(<ToolsStep discover={{ recommendations: [], undecided: [] }} error={err} />)],
+    ["CreateStep", html(<CreateStep git mode="code" error={err} />)],
+    ["RegisterStep", html(<RegisterStep error={err} />)],
+    ["FollowUpStep (a code with no in-app line)", html(<FollowUpStep workflow="x" name="X" error={err} />)],
+  ];
+  for (const [name, out] of steps) {
+    const a = alertOf(out);
+    expect([name, text(a)]).toEqual([name, expect.stringContaining("INTERVIEW_INCOMPLETE. unanswered: sdlc.repo")]);
+    expect([name, text(a)]).toEqual([name, expect.stringContaining("Answer the open question first.")]);
+    expect([name, a.indexOf("unanswered: sdlc.repo") < a.indexOf("Answer the open question first.")]).toEqual([name, true]);
+    expect([name, count(out, 'role="alert"')]).toEqual([name, 1]);
+  }
 });

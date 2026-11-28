@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
-import type { Call } from "@/actions";
+import type { ActionError, Call } from "@/actions";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { IconButton } from "@/components/ds/IconButton";
@@ -16,7 +16,7 @@ import {
   preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, stepOf, withoutWarning, workflowFormError, workflowId,
   type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
-import { ErrorLine, remediationFor, useStore } from "../NeedsYouActions";
+import { remediationFor, useStore } from "../NeedsYouActions";
 
 /** Every string of the New factory tab (plan § User journey). The steps render only these. */
 export const SETUP_COPY = {
@@ -115,6 +115,20 @@ const Note = ({ children }: { children: ReactNode }) => <p className="m-0 text-l
 const Actions = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap items-center justify-end gap-2">{children}</div>;
 const Waiting = ({ children }: { children: ReactNode }) => <p role="status" className="m-0 flex items-center gap-2 text-label text-ink-2"><Spinner size="sm" decorative />{children}</p>;
 
+/**
+ * A failure in the wizard: the code and efk's own message, then the remediation on its own line. The message names what
+ * failed (the pack and the installed ones, the open question, the exit code and log); the remediation is efk's advice for the code.
+ */
+export function SetupErrorLine({ error }: { error: ActionError }) {
+  const help = remediationFor(error);
+  return (
+    <div role="alert" className="flex flex-col gap-1 text-caption text-bad-ink">
+      <p className="m-0">{error.message ? `${error.code}. ${error.message}` : error.code}</p>
+      {help !== error.message && <p className="m-0">{help}</p>}
+    </div>
+  );
+}
+
 /** "Step n of 4 · label". */
 export function StepCaption({ view }: { view: View }) {
   const { n, label } = stepOf(view);
@@ -135,7 +149,7 @@ export function FolderStep({ busy, error, onChoose }: Shared & { onChoose?: () =
   return (
     <section data-setup-step="pick" className="flex flex-col gap-3">
       <Note>{SETUP_COPY.pick}</Note>
-      {error && <ErrorLine error={error} />}
+      {error && <SetupErrorLine error={error} />}
       <Actions><Button variant="primary" loading={busy} onClick={onChoose}>{SETUP_COPY.chooseFolder}</Button></Actions>
       {busy && <Waiting>{SETUP_COPY.checking}</Waiting>}
     </section>
@@ -215,7 +229,7 @@ export function QuestionStep(p: QuestionStepProps) {
             )}
           </div>
         )}
-        {p.error && <ErrorLine error={p.error} />}
+        {p.error && <SetupErrorLine error={p.error} />}
         <Actions>
           <Button disabled={p.busy} onClick={p.onNone}>{SETUP_COPY.startMyself}</Button>
           <Button variant="primary" disabled={!p.preview} loading={p.busy} onClick={p.onNext}>{SETUP_COPY.next}</Button>
@@ -251,7 +265,7 @@ export function QuestionStep(p: QuestionStepProps) {
       {qn.why && <Note>{qn.why}</Note>}
       {input}
       {hint}
-      {p.error && <ErrorLine error={p.error} />}
+      {p.error && <SetupErrorLine error={p.error} />}
       <Actions>
         {qn.optional && <Button disabled={p.busy} onClick={p.onSkip}>{SETUP_COPY.skip}</Button>}
         <Button variant="primary" disabled={!ready} loading={p.busy} onClick={p.onNext}>{SETUP_COPY.next}</Button>
@@ -308,7 +322,7 @@ export function WorkflowStep({ form, taken, formError, error, busy, onForm, onSa
       </Field>
       {name && <p className="m-0 text-caption text-ink-2">{SETUP_COPY.savedAs(workflowId(name, taken))}</p>}
       {formError && <p role="alert" className="m-0 text-caption text-bad-ink">{formError}</p>}
-      {error && <ErrorLine error={error} />}
+      {error && <SetupErrorLine error={error} />}
       <Actions>
         {taken.length > 0 && <Button disabled={busy} onClick={onCancel}>{SETUP_COPY.cancel}</Button>}
         <Button variant="primary" loading={busy} onClick={onSave}>{SETUP_COPY.saveWorkflow}</Button>
@@ -324,7 +338,7 @@ export function FinishStep({ names, busy, error, onAdd, onFinish }: Shared & { n
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {names.map((n, i) => <li key={`${i}-${n}`} className="break-words text-body text-ink">{n}</li>)}
       </ul>
-      {error && <ErrorLine error={error} />}
+      {error && <SetupErrorLine error={error} />}
       <Actions>
         <Button disabled={busy} onClick={onAdd}>{SETUP_COPY.addAnother}</Button>
         <Button variant="primary" loading={busy} onClick={onFinish}>{SETUP_COPY.finishInterview}</Button>
@@ -360,7 +374,7 @@ export function FollowUpStep({ workflow, name, running, error, busy, onAsk, onSk
         </>
       ) : (
         <>
-          {failed && <ErrorLine error={inApp ? { ...failed, remediation: inApp } : failed} />}
+          {failed && <SetupErrorLine error={inApp ? { code: failed.code, message: inApp } : failed} />}
           {/* The detail names the exit code and the run.log; BUSY's names a CLI command, which the in-app line replaces. */}
           {failed && inApp && failed.code !== "INTERVIEW_CLARIFY_BUSY" && <p className="m-0 text-caption text-ink-2 font-mono">{failed.message}</p>}
           <Actions>
@@ -460,7 +474,7 @@ export function ToolsStep(p: ToolsStepProps) {
           {recs.map((r) => <ToolRow key={r.id} rec={r} p={p} />)}
         </ul>
       )}
-      {p.error && <ErrorLine error={p.error} />}
+      {p.error && <SetupErrorLine error={p.error} />}
       <div data-setup-footer className="flex items-center justify-end gap-2">
         {left > 0 && <p className="m-0 mr-auto text-label text-ink-2">{SETUP_COPY.leftToDecide(left)}</p>}
         <Button variant="primary" disabled={left > 0 || p.busy} onClick={p.onContinue}>{SETUP_COPY.continue}</Button>
@@ -483,7 +497,7 @@ export function CreateStep({ git, mode, busy, error, onMode, onCreate }: Shared 
         <span className="font-medium text-ink">{SETUP_COPY.folder}</span>{` — ${SETUP_COPY.folderDesc}`}
       </p>
       {!git && <Note>{SETUP_COPY.notGit}</Note>}
-      {error && <ErrorLine error={error} />}
+      {error && <SetupErrorLine error={error} />}
       <Actions><Button variant="primary" disabled={!mode} loading={busy} onClick={onCreate}>{SETUP_COPY.createFactory}</Button></Actions>
     </section>
   );
@@ -500,7 +514,7 @@ export function RegisterStep({ created, added, busy, error, onRegister, onCheck 
         </div>
       )}
       <Note>{SETUP_COPY.registerIntro}</Note>
-      {error && <ErrorLine error={error} />}
+      {error && <SetupErrorLine error={error} />}
       <Actions>
         {added ? (
           <Button variant="primary" loading={busy} onClick={onCheck}>{SETUP_COPY.checkAgain}</Button>
