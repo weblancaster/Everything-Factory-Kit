@@ -379,3 +379,25 @@ func TestInterviewAnswerPacksRefusesUninstalled(t *testing.T) {
 		t.Fatalf("sdlc: exit %d: %s %s", c, out, e)
 	}
 }
+
+// The installed set comes from the registry, not a fixed list: with no pack registered even
+// sdlc is refused ("installed: none"), and the set is never written to state.json.
+func TestInterviewAnswerPacksUsesRegistry(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearHarnessEnv(t)
+	Register("interview", Interview(effect.NewRegistry()))
+	if c, _, e := run(t, nil, "interview", "start"); c != 0 {
+		t.Fatal(e)
+	}
+	if c, _, e := run(t, nil, "interview", "answer", "packs", "sdlc"); c == 0 || !strings.Contains(e, "PACK_NOT_AVAILABLE") || !strings.Contains(e, "installed: none") {
+		t.Fatalf("exit %d: %s", c, e)
+	}
+	Register("interview", sdlcInterview())
+	if c, _, e := run(t, nil, "interview", "answer", "packs", "sdlc"); c != 0 {
+		t.Fatal(e)
+	}
+	b, _ := os.ReadFile(".factory/interview/state.json")
+	if strings.Contains(strings.ToLower(string(b)), "installed") {
+		t.Fatalf("installed set persisted: %s", b)
+	}
+}
