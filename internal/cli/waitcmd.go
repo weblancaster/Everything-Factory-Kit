@@ -77,7 +77,9 @@ func (w *waiter) run(args []string, out, errw io.Writer) error {
 		}
 		pos, rest = append(pos, fs.Arg(0)), fs.Args()[1:]
 	}
-	if len(pos) != 1 || pos[0] == "" || *untilFlag == "" {
+	untilSet := false // an explicit empty --until is a value (refused below), not a missing flag
+	fs.Visit(func(f *flag.Flag) { untilSet = untilSet || f.Name == "until" })
+	if len(pos) != 1 || pos[0] == "" || !untilSet {
 		return efkerr.New("USAGE", synopsis)
 	}
 	id := pos[0]
@@ -108,12 +110,14 @@ func (w *waiter) run(args []string, out, errw io.Writer) error {
 	}
 	deadline := w.now().Add(*timeout)
 	for failed := 0; ; {
-		left := deadline.Sub(w.now())
 		b, err := read(ctx, s)
 		var item string
-		if err == nil && b.Tasks[id] != nil {
+		// Only a status that none of the rules below decides can wait on a human item.
+		if t := b.Tasks[id]; err == nil && t != nil && !slices.Contains(until, t.Status) &&
+			!slices.Contains(waitClosed, t.Status) && !slices.Contains(waitParked, t.Status) {
 			item, err = humanItem(b, w.reg, blobs, id)
 		}
+		left := deadline.Sub(w.now()) // after the reads: a read that crosses the deadline gets no sleep
 		if err != nil {
 			// A failed read is retried on the next interval; the third in a row ends the wait.
 			if failed++; failed >= waitMaxReadErrors || left <= 0 {
@@ -132,9 +136,6 @@ func (w *waiter) run(args []string, out, errw io.Writer) error {
 		if !reached && !closed && !parked && item == "" && left > 0 {
 			w.sleep(min(*interval, left))
 			continue
-		}
-		if reached {
-			item = ""
 		}
 		res := map[string]any{"id": id, "status": t.Status, "attempt": t.Attempt, "last_error": t.LastError, "pending": item, "until": until, "reached": reached}
 		if err := writeJSON(out, res); err != nil {
