@@ -159,3 +159,31 @@ func TestTaskRunsUsageFields(t *testing.T) {
 		t.Fatalf("%s", raw)
 	}
 }
+
+func TestTaskRunsActivityFields(t *testing.T) {
+	act := eventlog.UsageData{TaskID: "p.a", RunID: "r1", Model: "m", ModelSource: "usage", UsageSource: "harness",
+		Tools: map[string]int{"terminal": 2}, Skills: []string{"ship-it"}, ActivitySource: "hermes-session", ActivityPartial: true}
+	dir := costSeed(t, []costEv{
+		queued(costNow, "p.a", "p", "engineer"), claimed(costNow, "p.a", "r1"), {costNow, "run_usage", act},
+		queued(costNow, "p.b", "p", "engineer"), claimed(costNow, "p.b", "r2"),
+	})
+	s := store.Open(dir, store.Options{})
+	defer func() { _ = s.Close(context.Background()) }()
+	_, _, _, _, runs, err := taskRuns(context.Background(), s, "p.a")
+	_, _, _, _, runs2, err2 := taskRuns(context.Background(), s, "p.b")
+	if err != nil || err2 != nil || len(runs) != 1 || len(runs2) != 1 {
+		t.Fatalf("%+v %v %v", runs, err, err2)
+	}
+	raw, _ := json.Marshal(runs[0])
+	for _, k := range []string{`"tools":{"terminal":2}`, `"skills":["ship-it"]`, `"activity_source":"hermes-session"`, `"activity_partial":true`} {
+		if !strings.Contains(string(raw), k) {
+			t.Fatalf("missing %s in %s", k, raw)
+		}
+	}
+	raw2, _ := json.Marshal(runs2[0])
+	for _, k := range []string{"tools", "skills", "activity_"} {
+		if strings.Contains(string(raw2), k) {
+			t.Fatalf("%s present without activity: %s", k, raw2)
+		}
+	}
+}

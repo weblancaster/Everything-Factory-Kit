@@ -35,15 +35,19 @@ type taskRun struct {
 	GateLogTruncated bool           `json:"gate_log_truncated,omitempty"`
 	verdict          string
 	// Usage fields are copied from the run's run_usage event; all absent without one.
-	Model            string   `json:"model,omitempty"`
-	ModelSource      string   `json:"model_source,omitempty"`
-	InputTokens      *int64   `json:"input_tokens,omitempty"`
-	OutputTokens     *int64   `json:"output_tokens,omitempty"`
-	CacheReadTokens  *int64   `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens *int64   `json:"cache_write_tokens,omitempty"`
-	CostUSD          *float64 `json:"cost_usd,omitempty"`
-	PriceTable       string   `json:"price_table,omitempty"`
-	UsageSource      string   `json:"usage_source,omitempty"`
+	Model            string         `json:"model,omitempty"`
+	ModelSource      string         `json:"model_source,omitempty"`
+	InputTokens      *int64         `json:"input_tokens,omitempty"`
+	OutputTokens     *int64         `json:"output_tokens,omitempty"`
+	CacheReadTokens  *int64         `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64         `json:"cache_write_tokens,omitempty"`
+	CostUSD          *float64       `json:"cost_usd,omitempty"`
+	PriceTable       string         `json:"price_table,omitempty"`
+	UsageSource      string         `json:"usage_source,omitempty"`
+	Tools            map[string]int `json:"tools,omitempty"`
+	Skills           []string       `json:"skills,omitempty"`
+	ActivitySource   string         `json:"activity_source,omitempty"`
+	ActivityPartial  bool           `json:"activity_partial,omitempty"`
 	// Harness is the harness id on the run's claimed event (absent in logs from older efk).
 	Harness string `json:"harness,omitempty"`
 	// Message is the human-readable detail of the run's verdict event (e.g. which base conflicts).
@@ -137,6 +141,7 @@ func readTask(ctx context.Context, s store.Store, id string) (*taskRead, error) 
 			if i, ok := idx[d.RunID]; ok && json.Unmarshal(ev.Data, &u) == nil {
 				run := &r.runs[i]
 				run.Model, run.ModelSource, run.UsageSource, run.PriceTable, run.CostUSD = u.Model, u.ModelSource, u.UsageSource, u.PriceTable, u.CostUSD
+				run.Tools, run.Skills, run.ActivitySource, run.ActivityPartial = u.Tools, u.Skills, u.ActivitySource, u.ActivityPartial
 				run.InputTokens, run.OutputTokens, run.CacheReadTokens, run.CacheWriteTokens = &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens
 			}
 			return nil

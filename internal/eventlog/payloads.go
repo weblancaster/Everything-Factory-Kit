@@ -124,7 +124,7 @@ type RunData struct {
 
 // UsageData is the payload of run_usage: one per run, written after the worker process exits.
 // CostUSD nil (JSON null) = unpriced; a pointer to 0 = priced at zero. Only token counts, the
-// resolved model and ids are recorded, never prompt or file text.
+// resolved model, ids and validated tool/skill names are recorded, never prompt or file text.
 type UsageData struct {
 	TaskID           string   `json:"task_id"`
 	RunID            string   `json:"run_id"`
@@ -138,6 +138,12 @@ type UsageData struct {
 	CostUSD          *float64 `json:"cost_usd"`
 	PriceTable       string   `json:"price_table,omitempty"`
 	UsageSource      string   `json:"usage_source"` // harness | result | none
+	// Activity (Hermes runs, efk ≥ activity capture): tool calls by validated name, skills loaded
+	// with skill_view, the record's source, and whether it is incomplete. Never arguments or text.
+	Tools           map[string]int `json:"tools,omitempty"`
+	Skills          []string       `json:"skills,omitempty"`
+	ActivitySource  string         `json:"activity_source,omitempty"`
+	ActivityPartial bool           `json:"activity_partial,omitempty"`
 }
 
 type KitData struct {
