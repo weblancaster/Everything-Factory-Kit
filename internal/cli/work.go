@@ -286,7 +286,8 @@ func Verify(reg *effect.Registry) VerbFunc {
 			}
 			return efkerr.New("BASE_CONFLICT_UNRESOLVED", msg)
 		}
-		spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
+		root := repoRoot(e.dir)
+		spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Slots: eff.Limits.MaxConcurrentGates,
 			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
 		if eff.Gates.Cache == "on" {
 			if fp := gateFingerprint(ctx, ws, eff.Gates.Fingerprint, prefix); fp != "" {
@@ -296,7 +297,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 		}
 		gs := ""
 		if *baseDir != "" {
-			spec.Dir = *baseDir
+			spec.Dir, spec.Env = *baseDir, append(gateEnv(), gateIdentity(id, *baseDir, root)...)
 			if spec.Cache != nil {
 				spec.Cache.Tree = gitOutIn(*baseDir, "rev-parse", "--verify", "HEAD^{tree}")
 			}
@@ -325,7 +326,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 				}
 			}
 		}
-		spec.Dir = ws
+		spec.Dir, spec.Env = ws, append(gateEnv(), gateIdentity(id, ws, root)...)
 		if spec.Cache != nil && *baseDir != "" {
 			spec.Cache.Tree = gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
 		}
@@ -394,8 +395,8 @@ func (e *cfgEnv) verifyFolder(ctx context.Context, s store.Store, t *board.Task,
 		d.TaskRef = ref
 		return recordVerdict(ctx, s, actor(ctx, s), t, typ, d)
 	}
-	spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
-		LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Dir: ws}
+	spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: append(gateEnv(), gateIdentity(t.TaskID, ws, root)...),
+		Slots: eff.Limits.MaxConcurrentGates, LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Dir: ws}
 	tail := gate.NewTail(gate.ReceiptBytes)
 	live := openLiveGateLog(e.dir, t.RunID, errw)
 	defer live.discard()
@@ -488,6 +489,8 @@ func cleanHead(ctx context.Context, ws string) (string, error) {
 	return head, nil
 }
 
+// gateEnv is what gates.fingerprint and every gate command get from the efk process. Gate
+// commands get gateEnv followed by gateIdentity; the gate cache key hashes that whole env.
 func gateEnv() []string {
 	var env []string
 	for _, k := range []string{"PATH", "HOME", "TMPDIR", "LANG"} {
@@ -496,6 +499,25 @@ func gateEnv() []string {
 		}
 	}
 	return env
+}
+
+// gateIdentity is what a gate run knows about its task: EFK_TASK_ID, EFK_WORKSPACE (the absolute
+// directory the gates run in) and EFK_ROOT (the absolute repo or folder-factory root). It is nil,
+// never an empty or relative value, when any input is empty or a path cannot be made absolute.
+// gates.fingerprint does not get it; the cache key covers it through the gate env.
+func gateIdentity(taskID, workspace, root string) []string {
+	if taskID == "" || workspace == "" || root == "" {
+		return nil
+	}
+	ws, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil
+	}
+	rt, err := filepath.Abs(root)
+	if err != nil {
+		return nil
+	}
+	return []string{"EFK_TASK_ID=" + taskID, "EFK_WORKSPACE=" + ws, "EFK_ROOT=" + rt}
 }
 
 var taskVerbs = map[string]struct {
