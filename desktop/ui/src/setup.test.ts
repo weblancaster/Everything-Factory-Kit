@@ -857,3 +857,19 @@ test("resume: a refusal remembered for the folder and an efk that asks packs aga
   expect((await load(g.call, "/c7")).view).toEqual({ kind: "question", question: { ...asked, why: REFUSED.message } });
   rememberRoot(null);
 });
+
+test("changePack: a refusal with an empty message gives the question neither a why nor choices (C-1)", async () => {
+  const f = fake({ "interview next": [FINISHED] });
+  const v = await changePack(f.call, "/c9", { code: "PACK_NOT_AVAILABLE", message: "" });
+  expect(v.kind).toBe("question");
+  const question = (v as { question: Question }).question;
+  expect("why" in question).toBe(false);
+  expect("choices" in question).toBe(false);
+});
+
+test("resume: a remembered refusal does not override a failed read of next: Tools, as before (C-1)", async () => {
+  await create(fake({ "init --mode": [REFUSED] }).call, "/c10", "folder").catch(() => undefined);
+  const f = fake({ probe: [probe({ root: "/c10", intent: true, interview: true })], "interview next": [{ code: "INTERVIEW_NOT_STARTED", message: "state.json is damaged" }], discover: [D0] });
+  expect((await resume(f.call, "/c10")).view).toEqual({ kind: "tools", discover: D0 });
+  expect(f.calls).toEqual([probeAt("/c10"), nextAt("/c10"), act(["discover"], undefined, "/c10")]);
+});

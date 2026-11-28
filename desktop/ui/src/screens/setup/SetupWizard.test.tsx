@@ -612,3 +612,11 @@ test("FinishStep: a refused pack offers Change pack there too; the other buttons
   // A finish in flight still says what it is doing.
   expect(text(html(<FinishStep names={["a"]} busy />))).toContain("Finding recommendations");
 });
+
+test("FinishStep: a finish in flight spins Finish interview and leaves Change pack waiting (C-1)", () => {
+  const out = html(<FinishStep names={["a"]} error={REFUSED} busy />);
+  expect(button(out, "Finish interview")).toContain('aria-busy="true"');
+  expect(button(out, "Change pack")).toContain('disabled=""');
+  expect(button(out, "Change pack")).not.toContain("aria-busy");
+  expect(text(out)).toContain("Finding recommendations");
+});
