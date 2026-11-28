@@ -297,3 +297,21 @@ func dirState(t *testing.T, dir string) string {
 	}
 	return b.String()
 }
+
+// The reference lists `efk wait` and the operator skill points agents at it instead of polling.
+func TestWaitDocumented(t *testing.T) {
+	for file, want := range map[string]string{
+		"../../docs/reference.md":                 "| `wait <task> --until S[,S...] [--timeout 30m] [--interval 2s]` |",
+		"../../SKILLS/efk/SKILL.md":               "`efk wait <task> --until released`",
+		"../../SKILLS/efk/references/operator.md": "- `efk wait <task> --until released`",
+		"../../SKILLS/efk/references/errors.md":   "| `WAIT_NEEDS_HUMAN` |",
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s lacks %q", file, want)
+		}
+	}
+}

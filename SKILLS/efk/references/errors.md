@@ -23,3 +23,6 @@ Errors are JSON on stderr: `{"error_code","message","remediation"}`.
 | `SKILL_AUDIT_FAILED` | Fix or drop the flagged files; this code covers blockers only, which --accept-warnings cannot override. |
 | `SKILL_AUDIT_WARNINGS` | Review the listed warnings and scripts (sha256 shown), then rerun with --accept-warnings to install. |
 | `SKILL_INSTALL_FAILED` | Check the named directory is writable and not a skill you own, then rerun efk skills install --harness <id>. |
+| `WAIT_TIMEOUT` | The task is still moving and stdout holds its status now. Run `efk wait` again (a longer --timeout, at most 24h), or check `efk daemon status` when nothing moves. |
+| `WAIT_UNREACHABLE` | The task is released or cancelled and stdout holds its status; neither ever changes, so stop waiting on it. `efk task show <task>` says why (last_error). |
+| `WAIT_NEEDS_HUMAN` | The task waits for a human and stdout holds its status and the waiting item. Show the human `efk pending` and `efk task show <task>`: they approve the listed item, or `efk unblock <task>` a blocked or blocked_human task (`efk requeue <task>` also retries a blocked one). Then run `efk wait` again. |
