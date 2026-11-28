@@ -127,3 +127,134 @@ export function workflowBody(f: WorkflowForm, taken: readonly string[]): string 
     done_when: f.doneWhen.trim(),
   });
 }
+
+// ---- flow (each returns the next view; the sheet renders it) ----
+type Shown = { intent?: { workflows?: { id: string; name: string }[] } };
+async function workflowsOf(call: Call, root: string) {
+  const s = (await runSetup(call, root, ARGV.show())) as Shown;
+  return s.intent?.workflows ?? [];
+}
+
+/** The view after an `interview next` reply; follow-up and finish read the workflow names. */
+export async function route(call: Call, root: string, n: InterviewNext): Promise<View> {
+  checkCli(n);
+  if (!n.done) return { kind: "question", question: n.question };
+  const wfs = await workflowsOf(call, root);
+  if (n.step === "clarify" && n.workflow) return { kind: "follow-up", workflow: n.workflow, name: wfs.find((w) => w.id === n.workflow)?.name ?? n.workflow };
+  if (n.step === "done" && !n.intent_probed) return { kind: "follow-up", workflow: null, name: "your goals" };
+  if (n.step === "done") return { kind: "finish", names: wfs.map((w) => w.name) };
+  return { kind: "workflow", taken: wfs.map((w) => w.id) };
+}
+
+/** "Add another workflow" from the finish view. */
+export async function addWorkflow(call: Call, root: string): Promise<View> {
+  return { kind: "workflow", taken: (await workflowsOf(call, root)).map((w) => w.id) };
+}
+
+const next = async (call: Call, root: string) => route(call, root, (await runSetup(call, root, ARGV.next())) as InterviewNext);
+const tools = async (call: Call, root: string): Promise<View> => ({ kind: "tools", discover: (await runSetup(call, root, ARGV.discover())) as Discover });
+
+/** Where a picked folder resumes: registered, then config, intent, interview in progress, fresh start. */
+/** `next` from an efk older than the app (failed startup sync) has no `step`: say so instead of guessing. */
+export function checkCli(n: InterviewNext): InterviewNext {
+  if (n.done && n.step === undefined) {
+    throw { code: "EFK_TOO_OLD", message: "The efk this app runs is older than the app. Quit and reopen EFK to update it, then try again." } satisfies ActionError;
+  }
+  return n;
+}
+
+export type Loaded = { root: string; probe: SetupProbe; view: View };
+
+/** Picking a folder: the canonical root (from the probe) becomes the root of every later call. */
+export async function load(call: Call, picked: string): Promise<Loaded> {
+  const { probe, view } = await resume(call, picked);
+  rememberRoot(probe.root);
+  return { root: probe.root, probe, view };
+}
+
+export async function resume(call: Call, root: string): Promise<{ probe: SetupProbe; view: View }> {
+  const probe = await probeFolder(call, root);
+  if (probe.registered_id) return { probe, view: { kind: "registered", id: probe.registered_id, name: probe.name } };
+  if (probe.config) return { probe, view: { kind: "register" } };
+  if (probe.intent) return { probe, view: await tools(call, root) };
+  const n = (await runSetup(call, root, probe.interview ? ARGV.next() : ARGV.start())) as InterviewNext;
+  return { probe, view: await route(call, root, n) };
+}
+
+export const answer = async (call: Call, root: string, q: Question, text: string) =>
+  route(call, root, (await runSetup(call, root, ARGV.answer(q.id), text)) as InterviewNext);
+
+export async function saveWorkflow(call: Call, root: string, f: WorkflowForm, taken: readonly string[]): Promise<View> {
+  await runSetup(call, root, ARGV.workflow(), workflowBody(f, taken));
+  return next(call, root);
+}
+
+/** In-flight `--run`s, keyed `${root}#${wf}`: they outlive the sheet (closing it unmounts the wizard). */
+export const inflight = new Map<string, Promise<View>>();
+const listeners = new Set<() => void>();
+// useSyncExternalStore compares snapshots by identity: publish a new Set on every change.
+let snapshot: ReadonlySet<string> = new Set();
+const publish = () => { snapshot = new Set(inflight.keys()); listeners.forEach((f) => f()); };
+export const inflightStore = {
+  get: (): ReadonlySet<string> => snapshot,
+  subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; },
+};
+/** The root picked last, so reopening the sheet resumes there without the picker. */
+export let lastRoot: string | null = null;
+export const rememberRoot = (r: string | null) => { lastRoot = r; };
+
+export const followUpKey = (root: string, wf: string | null) => `${root}#${wf ?? "_intent"}`;
+
+export function followUp(call: Call, root: string, wf: string | null): Promise<View> {
+  const key = followUpKey(root, wf);
+  const running = inflight.get(key);
+  if (running) return running;
+  const p = runSetup(call, root, ARGV.clarifyRun(wf))
+    .then(() => next(call, root))
+    .finally(() => { inflight.delete(key); publish(); });
+  inflight.set(key, p);
+  publish();
+  return p;
+}
+
+export async function skipFollowUp(call: Call, root: string, wf: string | null): Promise<View> {
+  await runSetup(call, root, ARGV.clarifySkip(wf), NO_FOLLOW_UP);
+  return next(call, root);
+}
+
+export async function finish(call: Call, root: string): Promise<View> {
+  await runSetup(call, root, ARGV.done());
+  return tools(call, root);
+}
+
+export type Decision = { add: true; command?: string; acceptWarnings?: boolean } | { add: false };
+export async function decide(call: Call, root: string, id: string, d: Decision): Promise<View> {
+  await runSetup(call, root, d.add ? ARGV.kitAdd(id, d) : ARGV.kitDecline(id));
+  return tools(call, root);
+}
+
+export const preview = async (call: Call, root: string, cron: string, zone: string) =>
+  (await runSetup(call, root, ARGV.preview(cron, zone))) as RoutinePreview;
+
+export async function create(call: Call, root: string, mode: Mode): Promise<View> {
+  return { kind: "register", created: (await runSetup(call, root, ARGV.init(mode))) as InitResult };
+}
+
+/** The registry id once the folder is listed: probes up to `tries` times, `gapMs` apart. Never re-installs. */
+export async function listedId(
+  call: Call, root: string, tries = 3, gapMs = 1000,
+  sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<string> {
+  for (let i = 0; i < tries; i++) {
+    if (i) await sleep(gapMs);
+    const p = await probeFolder(call, root);
+    if (p.registered_id) return p.registered_id;
+  }
+  throw { code: "SETUP_NOT_LISTED", message: "EFK added the factory, but it is not in the list yet. Check again in a few seconds." } satisfies ActionError;
+}
+
+/** Registers the factory (`daemon install`, once) and returns its registry id. */
+export async function register(call: Call, root: string, sleep?: (ms: number) => Promise<unknown>): Promise<string> {
+  await runSetup(call, root, ARGV.register());
+  return listedId(call, root, 3, 1000, sleep);
+}
