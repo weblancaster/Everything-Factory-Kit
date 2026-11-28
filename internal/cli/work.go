@@ -352,6 +352,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 				gs = "pass"
 			}
 			d := eventlog.RunData{TaskRef: ref, GateStatus: gs, VerifiedSHA: head, GateCached: r.Cached}
+			d.GateNames, d.GateSkipped, d.GateMS = gateRecord(eff.Gates.Commands, r)
 			e.mergeEvidence(ctx, reg, b, t, eff, pr, ws, head, &d, errw)
 			if err := e.gateReceipt(taskTail, r.Codes, &d); err != nil {
 				return err
@@ -447,6 +448,24 @@ func (e *cfgEnv) gateReceipt(tail *gate.Tail, codes map[string]int, d *eventlog.
 	}
 	d.GateLogSHA256, d.GateCodes, d.GateLogTruncated = h, codes, tail.Truncated()
 	return nil
+}
+
+// gateRecord is what verified_pass records about the gates for the PR body: every applied
+// gate's name, sorted (the command text is not recorded), each skipped gate's reason, and the
+// wall time of each gate that ran. gate.Spec.Skip is set only by Verify's baseline_red: allow
+// branch, so every skipped gate's reason is "baseline_red".
+func gateRecord(cmds map[string]string, r gate.Result) (names []string, skipped map[string]string, ms map[string]int64) {
+	for n := range cmds {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range r.Skipped {
+		if skipped == nil {
+			skipped = map[string]string{}
+		}
+		skipped[n] = "baseline_red"
+	}
+	return names, skipped, r.Millis
 }
 
 // recordVerdict appends a verify verdict only if the task is still submitted under the same run.
