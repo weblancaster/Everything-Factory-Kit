@@ -172,14 +172,18 @@ func (f ivFiles) next(out io.Writer) error {
 	}
 	q := s.Next()
 	if q == nil {
-		// done:true means "no questions left" (the harness loop stops on it); next says what remains.
-		next := "efk interview workflow <file>"
+		// done:true means "no questions left" (the harness loop stops on it); next and step say what remains.
+		next, step, wf := "efk interview workflow <file>", "workflow", ""
 		if id := s.Unprobed(); len(s.Workflows) > 0 && id != "" {
-			next = "efk interview clarify --workflow " + id + " --prompt"
+			next, step, wf = "efk interview clarify --workflow "+id+" --prompt", "clarify", id
 		} else if len(s.Workflows) > 0 {
-			next = "efk interview done"
+			next, step = "efk interview done", "done"
 		}
-		return writeJSON(out, map[string]any{"done": true, "next": next})
+		res := map[string]any{"done": true, "next": next, "step": step, "intent_probed": s.IntentProbed}
+		if wf != "" {
+			res["workflow"] = wf
+		}
+		return writeJSON(out, res)
 	}
 	res := map[string]any{"done": false, "question": q,
 		"answer_with": fmt.Sprintf("efk interview answer %s \"<the human's words>\"", q.ID)}
@@ -211,6 +215,7 @@ func (f ivFiles) clarify(src string, out io.Writer) error {
 		return err
 	}
 	n := s.AddExtra(qs)
+	s.IntentProbed = true
 	if err := f.save(s); err != nil {
 		return err
 	}

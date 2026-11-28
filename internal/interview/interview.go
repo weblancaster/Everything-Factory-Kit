@@ -139,6 +139,9 @@ type State struct {
 	Workflows []Workflow `json:"workflows,omitempty"`
 	// Probed are workflow ids that had a follow-up pass.
 	Probed []string `json:"probed,omitempty"`
+	// IntentProbed is set once an intent-level follow-up pass was ingested (`clarify <file|->`
+	// or `clarify --run`); optional, so `done` never requires it.
+	IntentProbed bool `json:"intent_probed,omitempty"`
 }
 
 // NewState is an empty interview.

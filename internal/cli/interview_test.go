@@ -57,6 +57,9 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	if !strings.Contains(out, `"step":"workflow"`) || !strings.Contains(out, `"intent_probed":false`) {
+		t.Fatalf("no step before any workflow: %s", out)
+	}
 	if c, _, e := run(t, nil, "interview", "start"); c == 0 || !strings.Contains(e, "INTERVIEW_EXISTS") {
 		t.Fatal(e)
 	}
@@ -140,7 +143,7 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	if c, _, e := run(t, nil, "interview", "done"); c == 0 || !strings.Contains(e, "INTERVIEW_WORKFLOW_UNPROBED") {
 		t.Fatal(e)
 	}
-	if _, out, _ := run(t, nil, "interview", "next"); !strings.Contains(out, "clarify --workflow ship-pr --prompt") {
+	if _, out, _ := run(t, nil, "interview", "next"); !strings.Contains(out, "clarify --workflow ship-pr --prompt") || !strings.Contains(out, `"step":"clarify"`) || !strings.Contains(out, `"workflow":"ship-pr"`) {
 		t.Fatal(out)
 	}
 	if c, out, e := run(t, nil, "interview", "clarify", "--workflow", "ship-pr", "--prompt"); c != 0 || !strings.Contains(out, "ONE of their workflows") {
@@ -152,6 +155,9 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	}
 	if c, _, e := run(t, nil, "interview", "answer", "wf.ship-pr.ask.1", "fix it first"); c != 0 {
 		t.Fatal(e)
+	}
+	if _, out, _ := run(t, nil, "interview", "next"); !strings.Contains(out, `"step":"done"`) || !strings.Contains(out, `"intent_probed":true`) {
+		t.Fatalf("no done step: %s", out)
 	}
 	c, out, e = run(t, nil, "interview", "done")
 	if c != 0 {
