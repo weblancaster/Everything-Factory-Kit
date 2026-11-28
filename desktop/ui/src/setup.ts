@@ -3,6 +3,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { normalizeError, type ActionError, type Call } from "./actions";
 import { routinePreviewArgv, type RoutinePreview } from "./routines";
+import { inboxHash } from "./routes";
 
 export type SetupProbe = { root: string; name: string; git: boolean; interview: boolean; intent: boolean; config: boolean; registered_id: string | null };
 export type Question = { id: string; pack: string; kind: "text" | "list"; field: string; text: string; choices?: string[]; optional?: boolean; why?: string };
@@ -261,3 +262,89 @@ export async function register(call: Call, root: string, sleep?: (ms: number) =>
 
 /** One program name or path, no spaces or arguments: the characters of Go's `commandRe` (kitdiscovered.go) and Rust's `Val::Command`, which also refuse a leading dash. */
 export const isMcpCommand = (v: string) => /^[A-Za-z0-9_./@+][A-Za-z0-9_./@+-]*$/.test(v) && v.length <= 4096;
+
+/** "Cancel" on the form for another workflow: back to the finish view, read from efk (the interview did not change). */
+export const cancelWorkflow = (call: Call, root: string): Promise<View> => next(call, root);
+
+// ---- the wizard's state (the live component in screens/setup/SetupWizard.tsx owns one) ----
+export type WizardState = {
+  root: string | null;
+  probe: SetupProbe | null;
+  view: View;
+  busy: boolean;
+  /** The recommendation a running decision belongs to: its row spins, the others wait. */
+  pending: string | null;
+  error: SetupError | null;
+  form: WorkflowForm;
+  /** The form rule that failed on a save attempt; cleared on the next edit. */
+  formError: string | null;
+  /** The text typed, or the values picked in click order for a list question with choices. */
+  answer: string | string[];
+  cron: string;
+  zone: string;
+  preview: RoutinePreview | null;
+  previewError: string | null;
+  mcpOpen: string | null;
+  command: string;
+  warnings: Record<string, string[]>;
+  mode: Mode | null;
+  /** `daemon install` ran but the registry does not list the folder yet: only Check again is offered. */
+  added: boolean;
+};
+
+export const initialState = (root: string | null): WizardState => ({
+  root, probe: null, view: { kind: "pick" }, busy: false, pending: null, error: null,
+  form: emptyWorkflow(), formError: null, answer: "", cron: "", zone: "", preview: null, previewError: null,
+  mcpOpen: null, command: "", warnings: {}, mode: null, added: false,
+});
+
+/**
+ * The state after entering a view: everything per-step starts clean so a value typed for one step never
+ * shows in the next of the same kind. The audit warnings survive only inside the tools step, where each
+ * decision re-enters it. Create offers Folder alone for a folder that is not a git repo.
+ */
+export function enterView(s: WizardState, view: View): WizardState {
+  const next: WizardState = {
+    ...s, view, error: null, formError: null, answer: "", preview: null, previewError: null, added: false,
+    mcpOpen: null, command: "", warnings: view.kind === "tools" ? s.warnings : {},
+  };
+  switch (view.kind) {
+    case "workflow": return { ...next, form: emptyWorkflow() };
+    case "question": {
+      const q = view.question;
+      return {
+        ...next,
+        answer: q.kind === "list" && q.choices?.length ? [] : "",
+        ...(isScheduleQuestion(q) ? { cron: "", zone: machineZone() || "" } : {}),
+      };
+    }
+    case "create": return { ...next, mode: s.probe && !s.probe.git ? "folder" : null };
+    default: return next;
+  }
+}
+
+/**
+ * efk re-ranks its recommendations after every decision (a decided kit moves to the end, a new one can appear
+ * in the middle), which would move the next row under the cursor. A tools view that replaces a tools view keeps
+ * the rows where they were; a recommendation that appears later goes last. Any other pair of views passes through.
+ */
+export function keepRows(prev: View | null, next: View): View {
+  if (prev?.kind !== "tools" || next.kind !== "tools") return next;
+  const at = new Map(prev.discover.recommendations.map((r, i) => [r.id, i] as const));
+  const rank = (r: Rec) => at.get(r.id) ?? at.size;
+  // Array.prototype.sort is stable: the new rows keep efk's order among themselves.
+  return { ...next, discover: { ...next.discover, recommendations: [...next.discover.recommendations].sort((a, b) => rank(a) - rank(b)) } };
+}
+
+/** A decided recommendation no longer shows its audit warnings. */
+export const withoutWarning = (s: WizardState, id: string): WizardState => {
+  const { [id]: _gone, ...rest } = s.warnings;
+  return { ...s, warnings: rest };
+};
+
+/** The text `interview answer` gets for the question as the form holds it: `<cron> <zone>` for a schedule. */
+export const answerToSend = (s: Pick<WizardState, "answer" | "cron" | "zone">, q: Question): string =>
+  isScheduleQuestion(q) ? [s.cron.trim(), s.zone.trim()].filter(Boolean).join(" ") : answerText(q, s.answer);
+
+/** Where the wizard sends the window once the factory is listed: its Inbox, where the config approval waits. */
+export const openedHash = (id: string) => inboxHash(id);

@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Call } from "./actions";
 import {
-  ARGV, addWorkflow, answer, answerText, create, decide, finish, followUp, followUpKey, inflight, inflightStore, isMcpCommand, isScheduleQuestion, lastRoot, listedId, load, preview, register, rememberRoot,
-  resume, route, saveWorkflow, setupError, skipFollowUp, workflowBody, workflowFormError, workflowId,
-  type Decision, type Discover, type InitResult, type InterviewNext, type Question, type SetupProbe, type WorkflowForm,
+  ARGV, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
+  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, withoutWarning, workflowBody, workflowFormError, workflowId,
+  type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "./setup";
 
 const ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -494,4 +494,156 @@ test("inflightStore: a new snapshot after a run starts and after it settles, and
   const n = heard.length;
   await followUp(async () => ({ done: false, question: Q }), "/p", "again");
   expect(heard).toHaveLength(n);
+});
+
+// ---- C4: the wizard's pure state ----
+const dirty = (): WizardState => ({
+  ...initialState("/p"),
+  probe: probe({ git: true }),
+  pending: "gh-cli",
+  error: { code: "COMMAND_FAILED", message: "m" },
+  form: { name: "old", trigger: "t", steps: ["a", "b"], doneWhen: "d" },
+  formError: "Say what starts it.",
+  answer: "typed",
+  cron: "1 2 * * *",
+  zone: "UTC",
+  preview: { text: "t", next: ["n"] },
+  previewError: "bad cron",
+  mcpOpen: "mcp:github",
+  command: "/bin/x",
+  warnings: { "skill:a/b/c": ["runs a script"] },
+  mode: "code",
+  added: true,
+});
+
+test("initialState: the remembered folder, the pick view, nothing typed", () => {
+  const s = initialState("/p");
+  expect(s.root).toBe("/p");
+  expect(s.view).toEqual({ kind: "pick" });
+  expect(s.busy).toBe(false);
+  expect(s.error).toBeNull();
+  expect(s.probe).toBeNull();
+  expect(s.form).toEqual(emptyWorkflow());
+  expect(s.answer).toBe("");
+  expect(s.mode).toBeNull();
+  expect(s.warnings).toEqual({});
+  expect(initialState(null).root).toBeNull();
+});
+
+test("enterView: entering a workflow view gives a fresh form (AC-15)", () => {
+  const d = dirty();
+  const s = enterView(d, { kind: "workflow", taken: ["a"] });
+  expect(s.view).toEqual({ kind: "workflow", taken: ["a"] });
+  expect(s.form).toEqual(emptyWorkflow());
+  expect(s.form).not.toBe(d.form);
+  expect(s.formError).toBeNull();
+  expect(s.answer).toBe("");
+  expect(s.preview).toBeNull();
+});
+
+test("enterView: a schedule question starts with an empty cron, the machine's zone and no preview (AC-14)", () => {
+  const sched: Question = { id: "wf.ship-pr.schedule", pack: "workflow", kind: "text", field: "workflow", text: "Schedule?", optional: true };
+  const s = enterView(dirty(), { kind: "question", question: sched });
+  expect(s.cron).toBe("");
+  expect(s.zone).toBe(machineZone());
+  expect(s.preview).toBeNull();
+  expect(s.previewError).toBeNull();
+  expect(s.answer).toBe("");
+});
+
+test("enterView: the answer starts as [] for a list with choices and as an empty string for every other question (AC-14)", () => {
+  const base: Question = { id: "x", pack: "generic", kind: "text", field: "x", text: "?" };
+  expect(enterView(dirty(), { kind: "question", question: { ...base, kind: "list", choices: ["a", "b"] } }).answer).toEqual([]);
+  expect(enterView(dirty(), { kind: "question", question: { ...base, kind: "text", choices: ["me", "efk"] } }).answer).toBe("");
+  expect(enterView(dirty(), { kind: "question", question: { ...base, kind: "list" } }).answer).toBe("");
+  expect(enterView(dirty(), { kind: "question", question: base }).answer).toBe("");
+  // The cron and zone of an earlier schedule question do not leak into a plain one that follows.
+  const s = enterView(dirty(), { kind: "question", question: base });
+  expect(s.preview).toBeNull();
+  expect(s.previewError).toBeNull();
+});
+
+test("enterView: tools keeps the audit warnings and closes the MCP command input (AC-17)", () => {
+  const s = enterView(dirty(), { kind: "tools", discover: { recommendations: [], undecided: [] } });
+  expect(s.mcpOpen).toBeNull();
+  expect(s.command).toBe("");
+  expect(s.warnings).toEqual({ "skill:a/b/c": ["runs a script"] });
+});
+
+test("enterView: any other view drops the audit warnings", () => {
+  for (const view of [{ kind: "pick" }, { kind: "finish", names: [] }, { kind: "create" }, { kind: "register" }] as View[]) {
+    expect([view.kind, enterView(dirty(), view).warnings]).toEqual([view.kind, {}]);
+  }
+});
+
+test("enterView: create offers Folder alone when the folder is not a git repo, and no pick otherwise (AC-18)", () => {
+  expect(enterView({ ...dirty(), probe: probe({ git: false }) }, { kind: "create" }).mode).toBe("folder");
+  expect(enterView({ ...dirty(), probe: probe({ git: true }) }, { kind: "create" }).mode).toBeNull();
+  expect(enterView({ ...dirty(), probe: null }, { kind: "create" }).mode).toBeNull();
+});
+
+test("enterView: register starts with nothing added and no error; the folder, probe and busy flag are untouched (AC-19)", () => {
+  const d = { ...dirty(), busy: true };
+  const s = enterView(d, { kind: "register", created: { config: "c", mode: "folder", harnesses: [] } });
+  expect(s.added).toBe(false);
+  expect(s.error).toBeNull();
+  expect(s.root).toBe(d.root);
+  expect(s.probe).toBe(d.probe);
+  expect(s.busy).toBe(true);
+  expect(s.pending).toBe("gh-cli");
+});
+
+test("withoutWarning: a decided recommendation's warnings go, the others stay (AC-17)", () => {
+  const s = { ...dirty(), warnings: { "skill:a/b/c": ["x"], "skill:d/e/f": ["y"] } };
+  expect(withoutWarning(s, "skill:a/b/c").warnings).toEqual({ "skill:d/e/f": ["y"] });
+  expect(withoutWarning(s, "none").warnings).toEqual(s.warnings);
+  expect(s.warnings).toEqual({ "skill:a/b/c": ["x"], "skill:d/e/f": ["y"] });
+});
+
+test("answerToSend: the schedule answer is `<cron> <zone>`, the others the answer text (AC-14)", () => {
+  const sched: Question = { id: "wf.x.schedule", pack: "workflow", kind: "text", field: "workflow", text: "?" };
+  const s = (over: Partial<WizardState>) => ({ ...initialState("/p"), ...over });
+  expect(answerToSend(s({ cron: "30 8 * * 1-5", zone: "America/Los_Angeles" }), sched)).toBe("30 8 * * 1-5 America/Los_Angeles");
+  expect(answerToSend(s({ cron: "  30 8 * * 1-5 ", zone: " UTC " }), sched)).toBe("30 8 * * 1-5 UTC");
+  expect(answerToSend(s({ cron: "30 8 * * 1-5", zone: "" }), sched)).toBe("30 8 * * 1-5");
+  const list: Question = { id: "packs", pack: "generic", kind: "list", field: "packs", text: "?", choices: ["sdlc", "trading"] };
+  expect(answerToSend(s({ answer: ["trading", "sdlc"] }), list)).toBe("trading, sdlc");
+  expect(answerToSend(s({ answer: "a\nb" }), { ...list, choices: undefined })).toBe("a\nb");
+  expect(answerToSend(s({ answer: "daily", cron: "ignored" }), { ...list, kind: "text", choices: undefined })).toBe("daily");
+});
+
+test("cancelWorkflow: Cancel on the form for another workflow reads next and shows the finish view (AC-15)", async () => {
+  const f = fake({ "interview next": [{ done: true, step: "done", intent_probed: true }], "interview show": [{ intent: { workflows: [{ id: "a", name: "A" }, { id: "b", name: "B" }] } }] });
+  expect(await cancelWorkflow(f.call, "/p")).toEqual({ kind: "finish", names: ["A", "B"] });
+  expect(f.calls).toEqual([act(["interview", "next"]), act(["interview", "show"])]);
+});
+
+test("openedHash: the factory's Inbox, with the id escaped (AC-19)", () => {
+  expect(openedHash("f9")).toBe("#f/f9/inbox");
+  expect(openedHash("a b")).toBe("#f/a%20b/inbox");
+});
+
+const row = (id: string, decision: "undecided" | "accepted" | "declined" = "undecided"): Rec => ({ id, kind: "catalogue", name: id, source: "catalogue", why: "w", ask: `Add ${id}?`, decision });
+const tools = (...recs: Rec[]): View => ({ kind: "tools", discover: { recommendations: recs, undecided: recs.filter((r) => r.decision === "undecided").map((r) => r.id) } });
+const ids = (v: View) => (v.kind === "tools" ? v.discover.recommendations.map((r) => r.id) : []);
+
+test("keepRows: a decision keeps the rows where they were, and a recommendation that appears later goes last", () => {
+  // efk re-ranks after every decision: the decided kit moves to the end, a new one shows up in the middle.
+  const prev = tools(row("a"), row("b"), row("c"), row("d"));
+  const next = tools(row("c"), row("n1"), row("a", "accepted"), row("d"), row("n2"), row("b"));
+  expect(ids(keepRows(prev, next))).toEqual(["a", "b", "c", "d", "n1", "n2"]);
+  // Its decision and the undecided list come from efk, not from the old rows.
+  const kept = keepRows(prev, next);
+  expect(kept.kind === "tools" && kept.discover.recommendations[0]).toEqual(row("a", "accepted"));
+  expect(kept.kind === "tools" && kept.discover.undecided).toEqual(["c", "n1", "d", "n2", "b"]);
+  // Applying it again on its own result changes nothing.
+  expect(ids(keepRows(kept, next))).toEqual(["a", "b", "c", "d", "n1", "n2"]);
+});
+
+test("keepRows: only a tools view replaces a tools view; any other previous or next view passes through untouched", () => {
+  const next = tools(row("b"), row("a"));
+  expect(keepRows(null, next)).toBe(next);
+  expect(keepRows({ kind: "finish", names: ["x"] }, next)).toBe(next);
+  const create: View = { kind: "create" };
+  expect(keepRows(tools(row("a")), create)).toBe(create);
 });

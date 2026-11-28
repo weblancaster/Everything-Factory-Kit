@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
+import type { Call } from "@/actions";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { IconButton } from "@/components/ds/IconButton";
@@ -10,8 +11,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { fmtWhen, machineZone, onlyNonEmpty, type RoutinePreview } from "@/routines";
-import { isMcpCommand, isScheduleQuestion, stepOf, workflowId, type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type View, type WorkflowForm } from "@/setup";
-import { ErrorLine } from "../NeedsYouActions";
+import {
+  addWorkflow, answer, answerToSend, cancelWorkflow, create, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
+  preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, stepOf, withoutWarning, workflowFormError, workflowId,
+  type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
+} from "@/setup";
+import { ErrorLine, remediationFor, useStore } from "../NeedsYouActions";
 
 /** Every string of the New factory tab (plan § User journey). The steps render only these. */
 export const SETUP_COPY = {
@@ -504,5 +509,210 @@ export function RegisterStep({ created, added, busy, error, onRegister, onCheck 
         )}
       </Actions>
     </section>
+  );
+}
+
+export type SetupBridge = { call: Call; pick: () => Promise<string | null>; onOpened: (id: string) => void };
+
+/** The live New factory tab: one state object, the helpers of `setup.ts` for every transition, and the steps above as views. */
+export function SetupWizard({ call, pick, onOpened }: SetupBridge) {
+  const [s, setS] = useState<WizardState>(() => initialState(lastRoot));
+  const running = useStore(inflightStore);
+  // The state lags a render behind: this ref is what keeps a click and an effect from running two actions at once.
+  const working = useRef(false);
+  const root = s.root ?? "";
+  const { view } = s;
+
+  const enter = (v: View) => setS((x) => enterView(x, keepRows(x.view, v)));
+  const start = (pending: string | null = null) => {
+    working.current = true;
+    setS((x) => ({ ...x, busy: true, pending, error: null }));
+  };
+  const stop = () => {
+    working.current = false;
+    setS((x) => ({ ...x, busy: false, pending: null }));
+  };
+
+  /** Runs a helper that returns the next view. A recommendation's id spins its row, and an audit warning is shown on the row rather than as an error. */
+  async function act(fn: () => Promise<View>, id?: string) {
+    if (working.current) return;
+    start(id ?? null);
+    try {
+      enter(await fn());
+      if (id) setS((x) => withoutWarning(x, id));
+    } catch (e) {
+      const err = setupError(e);
+      if (id && err.code === "SKILL_AUDIT_WARNINGS" && err.warnings) setS((x) => ({ ...x, warnings: { ...x.warnings, [id]: err.warnings ?? [] } }));
+      else setS((x) => ({ ...x, error: err }));
+    } finally {
+      stop();
+    }
+  }
+
+  /** Picking a folder: its canonical root, probe and first view arrive together; on a failure the previous root and view stay. */
+  async function enterFolder(find: () => Promise<{ root: string; probe: SetupProbe; view: View }>) {
+    if (working.current) return;
+    start();
+    try {
+      const l = await find();
+      setS((x) => enterView({ ...x, root: l.root, probe: l.probe }, l.view));
+    } catch (e) {
+      setS((x) => ({ ...x, error: setupError(e) }));
+    } finally {
+      stop();
+    }
+  }
+  async function choose() {
+    if (working.current) return;
+    let path: string | null;
+    try {
+      path = await pick();
+    } catch (e) {
+      setS((x) => ({ ...x, error: setupError(e) }));
+      return;
+    }
+    if (path) await enterFolder(() => load(call, path));
+  }
+
+  // Reopening the sheet resumes at the folder picked last, without the picker (StrictMode runs this effect twice).
+  const booted = useRef(false);
+  useEffect(() => {
+    if (booted.current || !lastRoot) return;
+    booted.current = true;
+    const at = lastRoot;
+    void enterFolder(async () => ({ root: at, ...(await resume(call, at)) }));
+  }, []);
+
+  // A follow-up run that outlived the sheet: show it running, and move on when it ends.
+  useEffect(() => {
+    if (view.kind !== "follow-up" || !s.root || s.busy || working.current) return;
+    const p = inflight.get(followUpKey(s.root, view.workflow));
+    if (p) void act(() => p);
+  }, [view, s.root, s.busy, running]);
+
+  // The schedule preview: once the cron stops changing, ask efk what it means. Nothing else computes cron.
+  useEffect(() => {
+    if (view.kind !== "question" || !isScheduleQuestion(view.question) || !s.root || !s.cron.trim()) return;
+    let cancelled = false;
+    const at = s.root;
+    const timer = setTimeout(() => {
+      previewSchedule(call, at, s.cron.trim(), s.zone.trim())
+        .then((p) => { if (!cancelled) setS((x) => ({ ...x, preview: p, previewError: null })); })
+        .catch((e) => { if (!cancelled) setS((x) => ({ ...x, preview: null, previewError: remediationFor(setupError(e)) })); });
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [view, s.root, s.cron, s.zone]);
+
+  /** Add to EFK and open (or Check again): the registry id arrives, the sheet closes and the window goes to its Inbox. */
+  async function openWith(find: () => Promise<string>) {
+    if (working.current) return;
+    start();
+    try {
+      const id = await find();
+      rememberRoot(null);
+      onOpened(id);
+    } catch (e) {
+      const err = setupError(e);
+      setS((x) => ({ ...x, error: err, added: x.added || err.code === "SETUP_NOT_LISTED" }));
+    } finally {
+      stop();
+    }
+  }
+  const open = (id: string) => { rememberRoot(null); onOpened(id); };
+
+  const common = { busy: s.busy, error: s.error };
+  let step: ReactNode;
+  switch (view.kind) {
+    case "pick":
+      step = <FolderStep {...common} onChoose={() => void choose()} />;
+      break;
+    case "registered":
+      step = <RegisteredStep name={view.name} onOpen={() => open(view.id)} />;
+      break;
+    case "question": {
+      const q = view.question;
+      step = (
+        <QuestionStep
+          key={q.id}
+          question={q}
+          value={s.answer}
+          cron={s.cron}
+          zone={s.zone}
+          preview={s.preview}
+          previewError={s.previewError}
+          {...common}
+          onValue={(v) => setS((x) => ({ ...x, answer: v }))}
+          onCron={(v) => setS((x) => ({ ...x, cron: v, preview: null, previewError: null }))}
+          onZone={(v) => setS((x) => ({ ...x, zone: v, preview: null, previewError: null }))}
+          onNext={() => void act(() => answer(call, root, q, answerToSend(s, q)))}
+          onSkip={() => void act(() => answer(call, root, q, ""))}
+          onNone={() => void act(() => answer(call, root, q, "none"))}
+        />
+      );
+      break;
+    }
+    case "workflow":
+      step = (
+        <WorkflowStep
+          form={s.form}
+          taken={view.taken}
+          formError={s.formError}
+          {...common}
+          onForm={(f) => setS((x) => ({ ...x, form: f, formError: null }))}
+          onSave={() => {
+            const problem = workflowFormError(s.form);
+            if (problem) setS((x) => ({ ...x, formError: problem }));
+            else void act(() => saveWorkflow(call, root, s.form, view.taken));
+          }}
+          onCancel={() => void act(() => cancelWorkflow(call, root))}
+        />
+      );
+      break;
+    case "follow-up":
+      step = (
+        <FollowUpStep
+          workflow={view.workflow}
+          name={view.name}
+          running={running.has(followUpKey(root, view.workflow))}
+          {...common}
+          onAsk={() => void act(() => followUp(call, root, view.workflow))}
+          onSkip={() => void act(() => skipFollowUp(call, root, view.workflow))}
+        />
+      );
+      break;
+    case "finish":
+      step = <FinishStep names={view.names} {...common} onAdd={() => void act(() => addWorkflow(call, root))} onFinish={() => void act(() => finish(call, root))} />;
+      break;
+    case "tools":
+      step = (
+        <ToolsStep
+          discover={view.discover}
+          mcpOpen={s.mcpOpen}
+          command={s.command}
+          warnings={s.warnings}
+          pending={s.pending}
+          {...common}
+          onAdd={(r) => (r.kind === "mcp" ? setS((x) => ({ ...x, mcpOpen: r.id, command: "" })) : void act(() => decide(call, root, r.id, { add: true }), r.id))}
+          onDecline={(r) => void act(() => decide(call, root, r.id, { add: false }), r.id)}
+          onCommand={(v) => setS((x) => ({ ...x, command: v }))}
+          onAddServer={(r) => void act(() => decide(call, root, r.id, { add: true, command: s.command.trim() }), r.id)}
+          onAddAnyway={(r) => void act(() => decide(call, root, r.id, { add: true, acceptWarnings: true }), r.id)}
+          onContinue={() => enter({ kind: "create" })}
+        />
+      );
+      break;
+    case "create":
+      step = <CreateStep git={s.probe?.git ?? false} mode={s.mode} {...common} onMode={(m) => setS((x) => ({ ...x, mode: m }))} onCreate={() => { if (s.mode) void act(() => create(call, root, s.mode as Mode)); }} />;
+      break;
+    case "register":
+      step = <RegisterStep created={view.created} added={s.added} {...common} onRegister={() => void openWith(() => register(call, root))} onCheck={() => void openWith(() => listedId(call, root))} />;
+      break;
+  }
+  return (
+    <div data-setup-wizard className="flex flex-col gap-3 break-words">
+      <StepCaption view={view} />
+      {view.kind !== "pick" && s.root && <RootLine root={s.root} busy={s.busy} onChoose={() => void choose()} />}
+      {step}
+    </div>
   );
 }
