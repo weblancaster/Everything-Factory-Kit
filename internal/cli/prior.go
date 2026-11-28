@@ -17,6 +17,8 @@ const (
 
 // The Previous attempt worker log a retry capsule quotes: at most 16 KiB (the gate output's cap),
 // taken from the last 64 KiB of runs/<run>/worker.log (room for the escapes SanitizeOutput drops).
+// priorLog reads one byte more than that window: LogTail drops a cut window's first line as
+// partial, and when that extra byte is a newline the window starts on a line and keeps it.
 const (
 	priorLogBytes = 16 << 10
 	priorLogRead  = 64 << 10
@@ -71,12 +73,13 @@ func (e *cfgEnv) priorAttempt(ctx context.Context, t *board.Task, runID string) 
 // priorLog is the LogTail of runs/<runID>/worker.log under factoryDir, read confined relative to
 // factoryDir itself, so a symlinked runs or runs/<runID> dir is refused like a symlinked
 // worker.log (also no FIFO, regular file only); "" when there is none, it cannot be read safely,
-// or it is blank.
+// or it is blank. It reads the last priorLogRead+1 bytes: the first is only there to tell LogTail
+// whether the window starts on a line.
 func priorLog(factoryDir, runID string) string {
 	if runID == "" || runID != filepath.Base(runID) || runID == "." || runID == ".." {
 		return ""
 	}
-	b, cut, err := tailConfined(factoryDir, "runs/"+runID+"/worker.log", priorLogRead)
+	b, cut, err := tailConfined(factoryDir, "runs/"+runID+"/worker.log", priorLogRead+1)
 	if err != nil {
 		return ""
 	}

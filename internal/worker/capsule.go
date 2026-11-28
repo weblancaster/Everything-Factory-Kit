@@ -139,14 +139,17 @@ var (
 )
 
 // LogTail makes the end of a worker log safe to quote in a capsule. cut says raw is a window that
-// does not start at the log's first byte. Steps: drop the window's partial first line when whole
-// lines with content follow it; SanitizeOutput (no line limit); stripPrivateKeys (which also takes
-// the base64 lines a cut window opens with for the end of a key that began before it); Redact;
-// then, when anything was left out (cut, or the text is over maxBytes), keep at most the last
-// maxBytes-len(OmittedMarker)-1 bytes behind an OmittedMarker line, so the result is never over
-// maxBytes. That tail starts after a newline when whole lines with content follow it; otherwise
-// (one long line) it starts at a rune boundary inside the line. "" when only whitespace is left,
-// or when maxBytes cannot hold the marker line plus one byte.
+// does not start at the log's first byte. The window's first line is then dropped as cut, when
+// whole lines with content follow it. A caller that reads one byte more than the window it means
+// to keep therefore keeps that window's first line whole when the extra byte is a newline, and
+// loses only the newline. Steps: that drop; SanitizeOutput (no line limit); stripPrivateKeys
+// (which also takes the base64 lines a cut window opens with for the end of a key that began
+// before it); Redact; then, when anything was left out (cut, or the text is over maxBytes), keep
+// at most the last maxBytes-len(OmittedMarker)-1 bytes behind an OmittedMarker line, so the result
+// is never over maxBytes. That tail starts at a line start when whole lines with content follow
+// it (the cut falls right after a newline, or the line it falls in is dropped); otherwise (one
+// long line) it starts at a rune boundary inside the line. "" when only whitespace is left, or
+// when maxBytes cannot hold the marker line plus one byte.
 func LogTail(raw string, cut bool, maxBytes int) string {
 	if maxBytes <= len(OmittedMarker)+1 {
 		return ""
@@ -162,7 +165,12 @@ func LogTail(raw string, cut bool, maxBytes int) string {
 		return s
 	}
 	if budget := maxBytes - len(OmittedMarker) - 1; len(s) > budget {
-		s = dropPartialLine(s[len(s)-budget:])
+		from := len(s) - budget
+		onLine := s[from-1] == '\n' // the kept bytes start a line: its first line is whole
+		s = s[from:]
+		if !onLine {
+			s = dropPartialLine(s)
+		}
 		for len(s) > 0 && !utf8.RuneStart(s[0]) {
 			s = s[1:]
 		}
