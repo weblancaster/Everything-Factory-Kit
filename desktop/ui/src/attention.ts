@@ -51,3 +51,83 @@ export function selectedFactory(hash: string, rows: FactoryRow[], last: string |
   const r = resolveRoute(route, rows.filter(isUsable), last);
   return r.kind === "factories" ? null : r.id;
 }
+
+export type AttentionDeps = {
+  /** Dock/taskbar badge; `undefined` removes it. */
+  setBadge(count?: number): Promise<void>;
+  chime(): void;
+  hasFocus(): boolean;
+  selected(): string | null;
+};
+export type Attention = { push(next: Snapshot, sound: boolean): Promise<void>; dispose(): Promise<void> };
+
+export function createAttention(deps: AttentionDeps): Attention {
+  let prev: Snapshot | undefined;
+  let want = 0;
+  /** What the OS badge shows; undefined = unknown (startup, dispose), so the next write always happens. */
+  let shown: number | undefined;
+  let writing: Promise<void> | undefined;
+  // One setBadge IPC at a time; after each settles, write again if the wanted count moved on.
+  const sync = (): Promise<void> => {
+    if (writing) return writing;
+    if (shown === want) return Promise.resolve();
+    writing = (async () => {
+      while (shown !== want) {
+        const n = want;
+        try {
+          await deps.setBadge(n === 0 ? undefined : n);
+        } catch {
+          // older shell without the permission, or no dock: no badge, no error
+        }
+        shown = n;
+      }
+      writing = undefined;
+    })();
+    return writing;
+  };
+  return {
+    async push(next, sound) {
+      const entered = enteredFactories(prev, next);
+      prev = next;
+      const watching = deps.hasFocus() ? deps.selected() : null;
+      if (sound && entered.some((id) => id !== watching)) deps.chime();
+      want = attentionTotal(next);
+      return sync();
+    },
+    dispose() {
+      prev = undefined;
+      want = 0;
+      shown = undefined;
+      return sync();
+    },
+  };
+}
+
+export type ChimeAudio = Pick<AudioContext, "state" | "currentTime" | "destination" | "resume" | "createOscillator" | "createGain">;
+
+/**
+ * One short sine tone (880 Hz, 0.3 s) made with WebAudio: no sound file to ship. A suspended context
+ * is resumed first; if it is not running afterwards the tone is dropped, never queued. True if scheduled.
+ */
+export async function playChime(audio: ChimeAudio): Promise<boolean> {
+  if (audio.state === "suspended") {
+    try {
+      await audio.resume();
+    } catch {
+      return false;
+    }
+  }
+  if (audio.state !== "running") return false;
+  const t = audio.currentTime;
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(880, t);
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + 0.3);
+  return true;
+}
