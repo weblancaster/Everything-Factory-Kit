@@ -31,6 +31,15 @@ func Redact(s string) string {
 	return s
 }
 
+// StripPrivateKeys replaces each PEM, OpenSSH or PGP private-key block in s, from its BEGIN line
+// through its END line, with one "[REDACTED PRIVATE KEY]" line. Redact works one line at a time,
+// so alone it takes out only a key's BEGIN line and leaves the body and the END line: text that
+// can hold a whole key (the PR body's What, Why and list items) goes through this first. It is the
+// stripper LogTail uses, with the same rules. A BEGIN with no END strips to the end of s, an END
+// before any BEGIN strips from the start of s, and an armor line is replaced as a whole line, with
+// whatever else stands on it. A PGP PUBLIC KEY BLOCK or a certificate is no private key and stays.
+func StripPrivateKeys(s string) string { return stripPrivateKeys(s) }
+
 // lockedWriter serialises line writes from stdout and stderr pumps.
 type lockedWriter struct {
 	mu sync.Mutex
