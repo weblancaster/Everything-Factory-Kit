@@ -1,11 +1,11 @@
-// Quick facts for the task page's right card: who ran it, what it used and cost, how long it took,
-// what it delivered. Pure: every value comes from `task show`, the latest run's `task log` and `now`.
+// Quick facts for the task page's right card: who ran it, what it used and cost, how long it worked and
+// waited, what it delivered. Pure: every value comes from `task show`, the latest run's `task log` and `now`.
 import type { TaskLog, TaskRun, TaskShow } from "./actions";
-import { lastAt, REQUEUES, runEvents, VERDICTS } from "./lifecycle";
+import { lastAt, RELEASE_CODES, REQUEUES, runWork, taskKind, taskWork } from "./lifecycle";
 import { fmtDuration, spanMs } from "./time";
 
 export type FactRow = { label: string; value: string };
-export type FactGroup = { title: "Run" | "Usage" | "Time" | "Delivery"; rows: FactRow[] };
+export type FactGroup = { title: string; rows: FactRow[] };
 
 const hasUsage = (r: TaskRun) => r.usage_source === "harness" || r.usage_source === "result";
 const recorded = (r: TaskRun) => r.activity_source !== undefined;
@@ -14,14 +14,14 @@ const runs = (k: number) => `${k} run${k === 1 ? "" : "s"}`;
 const money = (v: number) => (v > 0 && v < 0.01 ? "<$0.01 est." : `$${v.toFixed(2)} est.`);
 const sum = (xs: (number | null)[]) => xs.reduce<number>((a, x) => a + (x ?? 0), 0);
 
-function tokens(all: TaskRun[]): string {
+export function tokens(all: TaskRun[]): string {
   const u = all.filter(hasUsage);
   if (u.length === 0) return "Not reported";
   const miss = all.length - u.length;
   return [`${num(sum(u.map((r) => r.input_tokens ?? 0)))} in · ${num(sum(u.map((r) => r.output_tokens ?? 0)))} out`, miss ? `${runs(miss)} not reported` : ""].filter(Boolean).join(" · ");
 }
 
-function cost(all: TaskRun[]): string {
+export function cost(all: TaskRun[]): string {
   const u = all.filter(hasUsage);
   if (u.length === 0) return "Not reported";
   const priced = u.filter((r) => typeof r.cost_usd === "number");
@@ -58,21 +58,6 @@ function skills(all: TaskRun[]): string {
   return [...(names.length ? names : ["None used"]), ...suffixes(all, rec)].join(" · ");
 }
 
-function stageSpans(t: TaskShow, now: string): { build: number | null; verify: number | null } {
-  let build: number | null = null;
-  let verify: number | null = null;
-  const add = (acc: number | null, ms: number | null) => (ms === null ? acc : (acc ?? 0) + ms);
-  t.runs.forEach((r, i) => {
-    const current = i === t.runs.length - 1;
-    const evs = runEvents(t, r.run_id);
-    const submitted = lastAt(evs, "submitted");
-    const verdict = lastAt(evs, VERDICTS);
-    build = add(build, spanMs(r.started_at, submitted ?? verdict ?? (current && t.status === "claimed" ? now : undefined)));
-    if (submitted) verify = add(verify, spanMs(submitted, verdict ?? (current && t.status === "submitted" ? now : undefined)));
-  });
-  return { build, verify };
-}
-
 function queued(t: TaskShow, now: string): number | null {
   const all = t.events ?? [];
   const spans: (number | null)[] = t.runs.map((r) => {
@@ -84,18 +69,17 @@ function queued(t: TaskShow, now: string): number | null {
   return known.length ? known.reduce((a, x) => a + x, 0) : null;
 }
 
+/** Gates passed → released, or → now while it waits (passed, or parked at release), or → the cancel after it passed. Produce tasks only. */
 function releasing(t: TaskShow, now: string): number | null {
-  const passed = lastAt(t.events ?? [], "verified_pass");
-  if (t.status === "released") return spanMs(passed, t.released_at);
-  if (t.status === "verified_pass") return spanMs(passed, now);
-  return null;
-}
-
-function elapsed(t: TaskShow, now: string): string {
+  if (taskKind(t) !== "produce") return null;
   const evs = t.events ?? [];
-  if (evs.length === 0) return "";
-  const end = t.status === "released" ? (t.released_at ?? evs[evs.length - 1].at) : t.status === "cancelled" ? evs[evs.length - 1].at : now;
-  return fmtDuration(spanMs(evs[0].at, end));
+  const passed = lastAt(evs, "verified_pass");
+  if (!passed) return null;
+  if (t.status === "released") return spanMs(passed, t.released_at);
+  if (t.status === "verified_pass" || (t.status === "blocked_human" && RELEASE_CODES.has(t.last_error))) return spanMs(passed, now);
+  const last = t.runs.at(-1);
+  if (t.status === "cancelled" && last && runWork(t, last, now).verdictAt === passed) return spanMs(passed, lastAt(evs, "task_cancelled"));
+  return null;
 }
 
 export function taskFacts(t: TaskShow, latestLog: TaskLog | null, now: string): FactGroup[] {
@@ -110,16 +94,15 @@ export function taskFacts(t: TaskShow, latestLog: TaskLog | null, now: string): 
     { label: "Tools", value: tools(all) },
     { label: "Skills", value: skills(all) },
   ];
-  const spans = stageSpans(t, now);
-  const el = elapsed(t, now);
+  const work = taskWork(t, now);
   const q = queued(t, now);
   const rel = releasing(t, now);
   const time: FactRow[] = [
-    ...(el ? [{ label: "Elapsed", value: el }] : []),
+    ...(work.total !== null ? [{ label: "Working", value: fmtDuration(work.total) }] : []),
+    ...(work.build !== null ? [{ label: "Building", value: fmtDuration(work.build) }] : []),
+    ...(work.verify !== null ? [{ label: "Verifying", value: fmtDuration(work.verify) }] : []),
     ...(q !== null ? [{ label: "Queued", value: fmtDuration(q) }] : []),
-    ...(spans.build !== null ? [{ label: "Building", value: fmtDuration(spans.build) }] : []),
-    ...(spans.verify !== null ? [{ label: "Verifying", value: fmtDuration(spans.verify) }] : []),
-    ...(rel !== null ? [{ label: "Releasing", value: fmtDuration(rel) }] : []),
+    ...(rel !== null ? [{ label: "Waiting for release", value: fmtDuration(rel) }] : []),
     { label: "Attempts", value: String(all.length) },
   ];
   const result = latestLog?.result && typeof latestLog.result === "object" ? (latestLog.result as Record<string, unknown>) : {};

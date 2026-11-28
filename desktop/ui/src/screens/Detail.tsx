@@ -118,7 +118,7 @@ export const planFromTask = (p: TaskPlan): PlanShow => ({ title: p.title, status
 export const PlanMeta = ({ p }: { p: PlanShow }) => <Muted>{[p.status, p.plan.tier, p.revision ? `revision ${p.revision}` : ""].filter(Boolean).join(" · ")}</Muted>;
 
 export const PlanContextSection = ({ p }: { p: PlanShow }) =>
-  p.plan.context ? <Section title="Context"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.plan.context}</p></Section> : null;
+  p.plan.context ? <Section title="Context"><p className="m-0 max-w-3xl whitespace-pre-wrap break-words text-label text-ink">{p.plan.context}</p></Section> : null;
 
 export const PlanReviewSection = ({ p, revising }: { p: PlanShow; revising?: boolean }) => (
   <Section title="Review">

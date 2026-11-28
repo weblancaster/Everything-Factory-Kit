@@ -44,8 +44,8 @@ type Capsule struct {
 	Review bool
 	// Skills are the installed skills listed in the Skills section; empty = section omitted.
 	Skills []CapsuleSkill
-	// Prior, when set, renders the Previous attempt section: the run right before this one
-	// failed its gates.
+	// Prior, when set, renders the Previous attempt section: what the run right before this one
+	// left (its gate failure, the end of its worker log, or both).
 	Prior *PriorAttempt
 	// Folder, when set, marks a PRODUCE run of a folder factory: Workspace is the task's run
 	// folder under outputs/, and the files left in it are the output (no git, no branch, no PR).
@@ -58,14 +58,16 @@ type CapsuleFolder struct {
 	Reused bool   // an earlier attempt ran in the same run folder, so it may hold that attempt's files
 }
 
-// PriorAttempt is the gate failure of the run right before this one, shown to the retry.
+// PriorAttempt is what the run right before this one left, shown to the retry.
 type PriorAttempt struct {
 	Attempt int
 	RunID   string
+	Gate    bool           // the run failed its gates: Failed, Codes and Output are rendered
 	Failed  []string       // gate names with a non-zero exit code, sorted
 	Codes   map[string]int // every gate's exit code
 	Output  string         // SanitizeOutput of the gate receipt, or "(gate output unavailable: <error>)"
-	Nonce   string         // frames Output; drawn once per claim (NewNonce)
+	Log     string         // LogTail of the run's worker.log; "" = no log block
+	Nonce   string         // frames Output and Log; drawn once per claim (NewNonce)
 }
 
 // FailedList renders the failed gates in name order with their exit codes: "a (exit 1), b (exit 2)".
@@ -123,6 +125,203 @@ func SanitizeOutput(s string, maxLines, maxBytes int) string {
 		}
 	}
 	return s
+}
+
+// OmittedMarker is the first line of a worker-log tail that does not start at the log's start.
+const OmittedMarker = "[earlier output omitted]"
+
+// redactedKey replaces a whole PEM or PGP private-key block in a worker-log tail.
+const redactedKey = "[REDACTED PRIVATE KEY]"
+
+// The armor lines of a private key: PEM (`BEGIN RSA PRIVATE KEY`, `BEGIN PRIVATE KEY`, ...) and
+// PGP (`BEGIN PGP PRIVATE KEY BLOCK`). A PGP PUBLIC KEY BLOCK is no private key and does not match.
+var (
+	pemKeyBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----`)
+	pemKeyEnd   = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----`)
+)
+
+// LogTail makes the end of a worker log safe to quote in a capsule. cut says raw is a window that
+// does not start at the log's first byte. The window's first line is then dropped as cut, when
+// whole lines with content follow it. A caller that reads one byte more than the window it means
+// to keep therefore keeps that window's first line whole when the extra byte is a newline, and
+// loses only the newline. Steps: that drop; SanitizeOutput (no line limit); stripPrivateKeys;
+// Redact; then, when anything was left out (cut, or the text is over maxBytes), keep at most the
+// last maxBytes-len(OmittedMarker)-1 bytes behind an OmittedMarker line, so the result is never
+// over maxBytes. That tail starts at a line start when whole lines with content follow it (the cut
+// falls right after a newline, or the line it falls in is dropped); otherwise (one long line) it
+// starts at a rune boundary inside the line. For a cut window the kept text then loses the base64
+// lines it opens with, and the armor headers of a PGP key before them: the end of a key that began
+// before the window (dropKeyBody). "" when only whitespace is left, or when maxBytes cannot hold
+// the marker line plus one byte.
+func LogTail(raw string, cut bool, maxBytes int) string {
+	if maxBytes <= len(OmittedMarker)+1 {
+		return ""
+	}
+	if cut {
+		raw = dropPartialLine(raw)
+	}
+	s := Redact(stripPrivateKeys(SanitizeOutput(raw, 0, 0)))
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	if !cut && len(s) <= maxBytes {
+		return s
+	}
+	budget := maxBytes - len(OmittedMarker) - 1
+	if len(s) > budget {
+		s = capTail(s, budget)
+	}
+	if cut {
+		if t := dropKeyBody(s); t != s {
+			s = t
+			if len(s) > budget { // the redactedKey line is longer than a short run it replaced
+				s = capTail(s, budget)
+			}
+		}
+	}
+	return OmittedMarker + "\n" + s
+}
+
+// capTail keeps the last budget bytes of s, which is longer than that: from a line start when whole
+// lines with content follow the cut (a cut right after a newline keeps that line whole), else from
+// a rune boundary inside its one long line.
+func capTail(s string, budget int) string {
+	from := len(s) - budget
+	onLine := s[from-1] == '\n' // the kept bytes start a line: its first line is whole
+	s = s[from:]
+	if !onLine {
+		s = dropPartialLine(s)
+	}
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
+}
+
+// dropPartialLine drops s's first line when a line with content follows it; otherwise s is kept.
+func dropPartialLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 && strings.TrimSpace(s[i+1:]) != "" {
+		return s[i+1:]
+	}
+	return s
+}
+
+// stripPrivateKeys replaces each PEM or PGP private-key block in s, from its BEGIN line through
+// the next END line, with one redactedKey line. Redact alone only catches the BEGIN line. A BEGIN
+// with no END strips to the end of s; an END before any BEGIN (a window that starts inside a key)
+// strips from the start of s. The armor headers, the body and the checksum line of a PGP key are
+// between its armor lines, so they go with it.
+func stripPrivateKeys(s string) string {
+	if !strings.Contains(s, "PRIVATE KEY") {
+		return s
+	}
+	lines := strings.SplitAfter(s, "\n")
+	in := false
+	for _, l := range lines {
+		if begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l); begin || end {
+			in = end && !begin
+			break
+		}
+	}
+	var b strings.Builder
+	if in {
+		b.WriteString(redactedKey + "\n")
+	}
+	for _, l := range lines {
+		begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l)
+		switch {
+		case in:
+			in = !end
+		case begin:
+			b.WriteString(redactedKey + "\n")
+			in = !end
+		default:
+			b.WriteString(l)
+		}
+	}
+	return b.String()
+}
+
+// minKeyBody is how many base64 characters a lone leading line has to have for dropKeyBody to take
+// it for the end of a key: far less than any key, and more than a word like "done".
+const minKeyBody = 16
+
+// dropKeyBody replaces the base64 lines that s opens with (and the armor headers of a PGP key
+// before them) by one redactedKey line. A window cut out of a log can start inside a key whose
+// BEGIN line lies before it, with no END in the window either (a body longer than the window, or
+// one that never ends), and stripPrivateKeys has no armor line to go by. It reads the text LogTail
+// keeps, after the final cap: a line the cap cuts into is gone with it and is not taken for a key.
+// s is returned as it is when it does not open with a run (keyBodyHead).
+func dropKeyBody(s string) string {
+	lines := strings.SplitAfter(s, "\n")
+	n := keyBodyHead(lines)
+	if n == 0 {
+		return s
+	}
+	return redactedKey + "\n" + strings.Join(lines[n:], "")
+}
+
+// keyBodyHead is how many of the first lines are the body of a key whose BEGIN line lies before
+// them: the lines up to the first one that is neither blank nor made only of the base64 alphabet
+// (indentation ignored). A PGP key's checksum line ("=" and four base64 characters) is that
+// alphabet too. They can be of any width (a key wrapped at 64 columns or not wrapped at all, a
+// line the size of the whole window included). The run is a key unless it is one lone line of
+// fewer than minKeyBody characters: a word like "done" or "whole" is not one, and that single
+// short line is all that can stay. 0 when the run is that or empty. A PGP key's armor headers
+// and the blank line that ends them come before its body: when the lines open with them
+// (armorHeadLen), they count with the run that follows, and stay with it when it is not a key.
+func keyBodyHead(lines []string) int {
+	total, nonblank := 0, 0
+	end := len(lines)
+	for i := armorHeadLen(lines); i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if !isBase64(t) {
+			end = i
+			break
+		}
+		if t != "" {
+			total += len(t)
+			nonblank++
+		}
+	}
+	if nonblank >= 2 || total >= minKeyBody {
+		return end
+	}
+	return 0
+}
+
+// armorHeader is one PGP armor header, "Key: value" once trimmed. RFC 9580 section 6.2.2 defines
+// Version, Comment, Hash and Charset, says unknown keys are to be ignored, and puts no limit on
+// what a key is made of, so a key is any text before the first colon. The colon is followed by a
+// space (or ends the line, for an empty value): "12:00 started" is no header.
+var armorHeader = regexp.MustCompile(`^[^\s:][^:]*:( .*)?$`)
+
+// armorHeadLen is how many of the first lines are PGP armor headers and the blank line that ends
+// them: at least one header, then a blank line. 0 when the lines do not open with that (a blank
+// line first, a line that is no header, or no blank line after the headers).
+func armorHeadLen(lines []string) int {
+	for i, l := range lines {
+		switch t := strings.TrimSpace(l); {
+		case t == "":
+			if i == 0 {
+				return 0
+			}
+			return i + 1
+		case !armorHeader.MatchString(t):
+			return 0
+		}
+	}
+	return 0
+}
+
+// isBase64 reports whether s is made only of the standard base64 alphabet and padding.
+func isBase64(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '=') {
+			return false
+		}
+	}
+	return true
 }
 
 // Render executes the capsule template.

@@ -6,13 +6,16 @@ import { Spinner } from "@/components/ds/Spinner";
 import { canApproveDecision, improveCommand, isHumanTierPlan, releaseTaskIdOf, type ActionError, type Binding, planIdOf } from "@/actions";
 import { KIND_META, decisionKind, decisionLabel, isRevising, evidenceLines, planChipFor, planLabel, releaseView, type ReleaseView } from "@/inbox";
 import type { Overview, OverviewItem } from "@/overview";
-import { TaskFull } from "./Detail";
+import { Section, TaskFull } from "./Detail";
 import { PlanChip } from "./PlanChip";
 import { StatusIcon } from "@/components/ds/StatusIcon";
 import { BindingDetails, ErrorLine } from "./NeedsYouActions";
 import { ItemSheetBody, type Load as LoadT } from "./TaskActions";
 import type { TaskLive } from "./task/useTaskLive";
 import { PageFrame } from "./detail/DetailPage";
+import { Facts } from "./detail/Facts";
+import type { FactGroup } from "@/taskFacts";
+import { fmtDuration, spanMs } from "@/time";
 
 /** What the pane shows as evidence; loaded by the live screen, passed in ready-made (R10). */
 export type DecisionDetails =
@@ -79,9 +82,10 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
       return {
         evidence: details.kind === "task" ? <TaskFull live={details.live} onOpenPlan={onOpenPlan} /> : null,
         extra: item.log_line ? (
-          <Panel surface="panel" title="First log line">
+          <div className="flex min-w-0 flex-col gap-1">
+            <p className="m-0 text-caption text-ink-2">First log line</p>
             <code className="block whitespace-pre-wrap break-words text-caption text-ink">{item.log_line}</code>
-          </Panel>
+          </div>
         ) : null,
         primary: { label: "Retry", disabled: !item.task_id }, secondary: "Cancel", secondaryDisabled: !item.task_id,
         note: `Review stuck · ${item.error_code || item.status}. The reviewer finished without a result and the automatic retry did not help; Retry runs it again (efk unblock).`,
@@ -115,7 +119,8 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
 function Evidence({ release }: { release: ReleaseView }) {
   const ev = release.item.evidence!;
   return (
-    <Panel surface="panel" title="Evidence" subtitle={`Recorded when gates passed · ${ev.head_sha.slice(0, 7)}`}>
+    <Section title="Evidence">
+      <p className="m-0 text-caption text-ink-2">{`Recorded when gates passed · ${ev.head_sha.slice(0, 7)}`}</p>
       <ul aria-label="Release evidence" className="m-0 flex flex-col gap-2 p-0">
         {evidenceLines(ev, release.now).map((l) => (
           <li key={l.text} className="flex list-none items-start gap-2 text-label text-ink">
@@ -124,7 +129,7 @@ function Evidence({ release }: { release: ReleaseView }) {
           </li>
         ))}
       </ul>
-    </Panel>
+    </Section>
   );
 }
 
@@ -153,7 +158,7 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
       <span className="min-w-0 truncate text-label text-ink-2">{k === "plan" || k === "plan-blocked" ? planIdOf(item.id) : k === "release" ? releaseTaskIdOf(item.id) : item.id}</span>
     </div>
   );
-  const evidence = k === "task" || k === "release" || k === "plan-stuck" ? s.evidence : <Panel surface="panel" title="Details">{s.evidence}</Panel>;
+  const evidence = k === "task" || k === "release" || k === "plan-stuck" ? s.evidence : <Section title="Details">{s.evidence}</Section>;
   const extras = (
     <>
       {s.extra}
@@ -201,9 +206,25 @@ export function decisionRelease(data: Overview, details: DecisionDetails, now: D
   return details.kind === "effect" && details.taskId.status === "ready" ? releaseView(data, details.taskId.data, now) : null;
 }
 
-/** A Needs-you decision as a page: evidence in main, its buttons at the top of the right card. */
-export function DecisionPageView(props: DecisionPaneProps & { top: ReactNode }) {
+/** The decision page's facts: how long it has waited for you and the task it acts on (the header shows its kind, plan and id). */
+export function decisionFacts(item: OverviewItem, details: DecisionDetails, now: string): FactGroup[] {
+  const waited = fmtDuration(spanMs(item.since, now));
+  const task = details.kind === "effect" && details.taskId.status === "ready" ? details.taskId.data : item.task_id;
+  const rows = [...(waited ? [{ label: "Waiting for you", value: waited }] : []), ...(task ? [{ label: "Task", value: task }] : [])];
+  return rows.length ? [{ title: "Decision", rows }] : [];
+}
+
+/** A Needs-you decision as a page: evidence in main; its buttons, binding line and notes at the top of the right card, then its facts. */
+export function DecisionPageView(props: DecisionPaneProps & { top: ReactNode; now?: string }) {
   const p = decisionParts(props);
   if (!p) return null;
-  return <PageFrame top={props.top} kicker="Needs you" title={p.title} meta={p.subtitle} main={p.body} actions={p.footer} />;
+  const now = props.now ?? new Date().toISOString();
+  // No evidence (a stuck review without its task): the note, first log line and error are the page's content.
+  const bare = !props.release && p.evidence == null;
+  return (
+    <PageFrame top={props.top} kicker="Needs you" title={p.title} meta={p.subtitle}
+      main={bare ? p.extras : <>{props.release && <Evidence release={props.release} />}{p.evidence}</>}
+      actions={<>{p.footer}{p.binding}{!bare && p.extras}</>}
+      asideLabel="Decision facts" aside={<Facts groups={decisionFacts(props.item, props.details, now)} />} />
+  );
 }

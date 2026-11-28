@@ -169,7 +169,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			return writeJSON(out, map[string]any{"claimed": nil})
 		}
 		desc = conflictPreamble(ctx, root, syncBase, errw) + desc
-		var prior *worker.PriorAttempt // a retry after a gate failure is told why (Previous attempt)
+		var prior *worker.PriorAttempt // a retry is told what the run before it left (Previous attempt)
 		if (r.Stage == "" || r.Stage == "PRODUCE") && task.Attempt >= 1 {
 			prior = e.priorAttempt(ctx, task, runID)
 		}

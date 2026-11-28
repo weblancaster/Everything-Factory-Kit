@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { type LucideIcon, Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, HeartPulse, Inbox, Info, LayoutGrid, Plus, Power, Server, Settings, Workflow } from "lucide-react";
+import { type LucideIcon, Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, Globe, HeartPulse, Inbox, Info, LayoutGrid, Plus, Power, Server, Settings, Workflow } from "lucide-react";
 import { IconButton } from "@/components/ds/IconButton";
 import { useThemePreference, THEME_LABEL, type ThemePreference } from "@/theme";
 import { useNotifyEnabled } from "@/notifySetting";
@@ -71,8 +71,17 @@ export function NotificationsToggle({ enabled, onToggle }: { enabled: boolean; o
   );
 }
 
-export type ShellActions = { onNewFactory?: () => void; onAbout?: () => void };
-/** App-level sidebar actions (New factory, About), provided once by OverviewScreen for every AppShell. */
+export type ShellActions = {
+  onNewFactory?: () => void;
+  onAbout?: () => void;
+  /** Opens the Connection dialog (Tauri only). */
+  onConnection?: () => void;
+  /** Connection row text: `This computer`, or the remote hostname. */
+  connectionLabel?: string;
+  /** Remote mode: the row carries an accent `Remote` badge, since every action targets another computer. */
+  connectionRemote?: boolean;
+};
+/** App-level sidebar actions (New factory, About, Connection), provided once by OverviewScreen for every AppShell. */
 export const ShellActionsContext = createContext<ShellActions>({});
 
 const ALL_FACTORIES_HREF = "#factories";
@@ -81,7 +90,7 @@ const ALL_FACTORIES_HREF = "#factories";
  * Sidebar + main column. `current` null = no factory selected (All factories): no Views nav and no per-factory
  * status rows; the app-level rows (Notifications, Theme, About) always render.
  */
-export function AppShell({ factories, current = null, views, view, controls, onNewFactory, onAbout, children }: {
+export function AppShell({ factories, current = null, views, view, controls, onNewFactory, onAbout, onConnection, connectionLabel, connectionRemote, children }: {
   factories: ShellFactory[];
   current?: string | null;
   views?: ShellView[];
@@ -92,6 +101,9 @@ export function AppShell({ factories, current = null, views, view, controls, onN
   const ctx = useContext(ShellActionsContext);
   const newFactory = onNewFactory ?? ctx.onNewFactory;
   const about = onAbout ?? ctx.onAbout;
+  const connection = onConnection ?? ctx.onConnection;
+  const label = connectionLabel ?? ctx.connectionLabel ?? "This computer";
+  const remote = connectionRemote ?? ctx.connectionRemote ?? false;
   const [preference, cycle] = useThemePreference();
   const [notify, setNotify] = useNotifyEnabled();
   return (
@@ -149,6 +161,13 @@ export function AppShell({ factories, current = null, views, view, controls, onN
             <button type="button" data-status-row="about" onClick={about} className="flex h-8 min-w-0 items-center gap-2 rounded-md text-left text-label text-ink hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-focus">
               <Info aria-hidden="true" className="stroke-icon size-4 shrink-0" />
               <span className="min-w-0 truncate">About</span>
+            </button>
+          )}
+          {connection && (
+            <button type="button" data-status-row="connection" onClick={connection} title={`Connection: ${label}`} className="flex h-8 min-w-0 items-center gap-2 rounded-md text-left text-label text-ink hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-focus">
+              <Globe aria-hidden="true" className="stroke-icon size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              {remote && <Badge tone="accent">Remote</Badge>}
             </button>
           )}
           {controls && <ResourcesGroup rows={resourceRows(controls.resources, controls.daemon)} />}
