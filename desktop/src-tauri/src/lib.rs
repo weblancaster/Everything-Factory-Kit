@@ -1,5 +1,6 @@
 mod efksync;
 mod paths;
+mod remote;
 mod runner;
 mod uiboot;
 mod update;
@@ -63,7 +64,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 15] = [
+pub const ALLOW_LIST: [&str; 20] = [
     "install_self",
     "efk_sync_status",
     "guide",
@@ -79,6 +80,11 @@ pub const ALLOW_LIST: [&str; 15] = [
     "run_action",
     "ui_ready",
     "ui_status",
+    "remote_status",
+    "remote_connect",
+    "remote_disconnect",
+    "setup_probe",
+    "setup_action",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -87,6 +93,9 @@ pub struct ApiError {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remediation: Option<String>,
+    /// The failed command's JSON stdout, when it printed one (setup_action only; e.g. skill audit warnings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
 }
 
 impl ApiError {
@@ -95,6 +104,7 @@ impl ApiError {
             code: code.to_string(),
             message: message.into(),
             remediation: None,
+            detail: None,
         }
     }
 }
@@ -227,6 +237,12 @@ enum Val {
     OnOff,
     /// An effect ceiling: `reversible`, `irreversible` or `financial`.
     Ceiling,
+    /// A kit id: `valid_action_id`, or `skill:<owner>/<repo>/<skill>` (see `valid_kit_id`).
+    KitId,
+    /// Exactly `code` or `folder`.
+    Mode,
+    /// An MCP server command: `^[A-Za-z0-9_./@+-]+$` (Go `commandRe`, internal/cli/kitdiscovered.go:31), not starting with `-`.
+    Command,
 }
 
 struct ActionSpec {
@@ -302,6 +318,29 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["ask"], ids: 0, flags: &[("--file", Val::Dash, true), ("--id", Val::Id, false)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
 ];
 
+/// Setup verbs the New factory sheet runs in a folder that is not a factory yet (`setup_action`).
+/// None approves or applies anything; `--dir` is pinned to `<folder>/.factory` as in `run_action`.
+/// Text the human typed (answers, workflow, follow-up reply) arrives as stdin, never as argv.
+const SETUP_ACTIONS: &[ActionSpec] = &[
+    ActionSpec { words: &["interview", "start"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["interview", "next"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["interview", "show"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["interview", "answer"], ids: 1, flags: &[("--stdin", Val::Bool, true)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    ActionSpec { words: &["interview", "workflow", "-"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    // Before the plain `clarify`: a reply from stdin (`{"questions":[]}` = continue without follow-up questions).
+    // Without --workflow: the intent-level pass (D4).
+    ActionSpec { words: &["interview", "clarify", "-"], ids: 0, flags: &[("--workflow", Val::Id, false)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    ActionSpec { words: &["interview", "clarify"], ids: 0, flags: &[("--workflow", Val::Id, false), ("--run", Val::Bool, true)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["interview", "done"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "preview"], ids: 0, flags: &[("--schedule", Val::Cron, true), ("--timezone", Val::Zone, false)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["discover"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["kit", "add"], ids: 1, flags: &[("--accept-warnings", Val::Bool, false), ("--command", Val::Command, false)], approval: false, id_vals: &[Val::KitId], id_prefix: None, stdin: false },
+    ActionSpec { words: &["kit", "decline"], ids: 1, flags: &[], approval: false, id_vals: &[Val::KitId], id_prefix: None, stdin: false },
+    ActionSpec { words: &["init"], ids: 0, flags: &[("--mode", Val::Mode, true)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    // `--efk-bin` is added in Rust (the installed efk), as for run_action.
+    ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+];
+
 /// Largest routine file the app sends (the Go side enforces the same cap).
 pub const MAX_ROUTINE_BYTES: usize = 64 << 10;
 
@@ -332,6 +371,19 @@ pub fn valid_action_id(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
 }
 
+/// A kit id the setup sheet may add or decline: a catalogue or `mcp:` id (`valid_action_id`), or
+/// `skill:<owner>/<repo>/<skill>` with `[A-Za-z0-9._-]` segments (internal/cli/kitdiscovered.go skillIDRe).
+pub fn valid_kit_id(v: &str) -> bool {
+    if let Some(rest) = v.strip_prefix("skill:") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        return parts.len() == 3
+            && parts.iter().all(|p| {
+                !p.is_empty() && *p != "." && *p != ".." && !p.starts_with('-') && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            });
+    }
+    valid_action_id(v)
+}
+
 fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
     let ok = match kind {
         Val::Id => valid_action_id(value),
@@ -354,6 +406,9 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
         Val::Value => valid_config_value(value),
         Val::OnOff => matches!(value, "on" | "off"),
         Val::Ceiling => matches!(value, "reversible" | "irreversible" | "financial"),
+        Val::KitId => valid_kit_id(value),
+        Val::Mode => matches!(value, "code" | "folder"),
+        Val::Command => !value.is_empty() && value.len() <= 4096 && !value.starts_with('-') && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '@' | '+' | '-')),
     };
     if ok {
         Ok(())
@@ -366,7 +421,16 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
 /// `--via app` are added here; the UI cannot send `--dir`, `--via` or `--quote` (nor any flag the
 /// verb does not list, nor a repeated flag).
 pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
-    let spec = ACTIONS
+    build_from(ACTIONS, installed_efk, root, argv, stdin)
+}
+
+/// Validates a setup argv against `SETUP_ACTIONS` (the New factory sheet; `root` is a validated folder).
+pub fn build_setup_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
+    build_from(SETUP_ACTIONS, installed_efk, root, argv, stdin)
+}
+
+fn build_from(table: &[ActionSpec], installed_efk: &Path, root: &str, argv: &[String], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
+    let spec = table
         .iter()
         .find(|a| argv.len() >= a.words.len() && a.words.iter().zip(argv).all(|(w, g)| w == g))
         .ok_or_else(|| action_err("Unknown action"))?;
@@ -454,7 +518,7 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Op
     if spec.words == ["config", "show"] || spec.words == ["config", "show", "--sources"] {
         args.push("--effective".to_string());
     }
-    if spec.words == ["config", "schema"] {
+    if spec.words == ["config", "schema"] || spec.words == ["discover"] {
         args.push("--json".to_string());
     }
     if spec.approval {
@@ -586,6 +650,64 @@ pub fn build_reassign_port(installed_efk: &Path, id: &str) -> CommandSpec {
     }
 }
 
+/// The user's home folder: `HOME`, else `USERPROFILE` (Windows), else empty (never matches a real folder).
+fn home_dir() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default())
+}
+
+/// The folder the New factory sheet sets up: an absolute, existing directory with a UTF-8 path,
+/// not `/` and not the home folder itself. Returns it canonical (symlinks resolved): the cwd of
+/// every setup command and the base of `--dir`.
+pub fn validate_setup_root(raw: &str, home: &Path) -> Result<PathBuf, ApiError> {
+    let bad = |m: &str| ApiError::new("SETUP_ROOT_INVALID", m);
+    if raw.is_empty() || raw.chars().any(char::is_control) || !Path::new(raw).is_absolute() {
+        return Err(bad("Pick a folder (an absolute path)."));
+    }
+    let root = fs::canonicalize(raw).map_err(|_| bad("That folder does not exist."))?;
+    if !root.is_dir() {
+        return Err(bad("That is a file, not a folder."));
+    }
+    if root.to_str().is_none() {
+        return Err(bad("Folder names must be valid UTF-8."));
+    }
+    let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    if root.parent().is_none() || root == home {
+        return Err(bad("Pick a project folder, not the top of the disk or your home folder."));
+    }
+    Ok(root)
+}
+
+/// What the New factory sheet needs about a folder; `registered_id` is the registry row whose
+/// root resolves to the same canonical path.
+pub fn probe_setup_root(root: &Path, rows: &[FactoryRow]) -> Value {
+    let f = root.join(".factory");
+    let registered = rows
+        .iter()
+        .find(|r| fs::canonicalize(&r.root).map(|p| p == root).unwrap_or(false))
+        .map(|r| r.id.clone());
+    json!({
+        "root": root.display().to_string(),
+        "name": root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        "git": root.join(".git").exists(),
+        "interview": f.join("interview").join("state.json").is_file(),
+        "intent": f.join("intent.yaml").is_file(),
+        "config": f.join("efk.yaml").is_file(),
+        "registered_id": registered,
+    })
+}
+
+/// Like `run_with_mapping` + `parse_json_stdout`, but a failed command's JSON stdout rides along as
+/// `detail` (`kit add skill:…` prints its audit warnings before SKILL_AUDIT_WARNINGS).
+pub fn run_setup(runner: Arc<dyn CommandRunner>, spec: &CommandSpec, env: &HashMap<String, String>) -> Result<Value, ApiError> {
+    let out = runner.run(spec, env).map_err(|err| ApiError::new("COMMAND_FAILED", err))?;
+    if out.status == 0 {
+        return parse_json_stdout(&out.stdout);
+    }
+    let mut err = parse_cli_error(&out.stderr).unwrap_or_else(|| ApiError::new("COMMAND_FAILED", stderr_tail(&out.stderr)));
+    err.detail = serde_json::from_str::<Value>(out.stdout.trim()).ok();
+    Err(err)
+}
+
 #[derive(Default)]
 struct WatchState {
     by_id: HashMap<String, WatchRecord>,
@@ -611,6 +733,48 @@ impl UiState {
     }
 }
 
+#[derive(Default)]
+struct RemoteSlot {
+    saved: Option<remote::Saved>,
+    runner: Option<Arc<dyn CommandRunner>>,
+}
+
+/// The runner and efk path every factory command uses: the remote server's in remote mode,
+/// else the local installed efk. Call only from a blocking thread (it may build the HTTPS client).
+fn efk_target(ctx: &AppCtx) -> Result<(Arc<dyn CommandRunner>, PathBuf), ApiError> {
+    let mut slot = ctx.remote.lock().expect("remote lock poisoned");
+    if let Some(mut saved) = slot.saved.clone() {
+        if slot.runner.is_none() {
+            let t = remote::https(&saved.conn).map_err(|e| ApiError::new("REMOTE_UNREACHABLE", e))?;
+            // First use after launch: refresh the identity (efk path, version, protocol) the server
+            // reports now; on failure keep the cached one and let the command surface the error.
+            if let Ok(id) = remote::fetch_identity(&t) {
+                saved.identity = id;
+                let _ = remote::save(&ctx.remote_file, &saved);
+                slot.saved = Some(saved.clone());
+            }
+            slot.runner = Some(Arc::new(remote::RemoteRunner { t: Arc::new(t) }));
+        }
+        let runner = slot.runner.clone().expect("runner just set");
+        return Ok((runner, PathBuf::from(saved.identity.efk_bin)));
+    }
+    drop(slot);
+    Ok((ctx.runner.clone(), check_installed_exists()?))
+}
+
+fn is_remote(ctx: &AppCtx) -> bool {
+    ctx.remote.lock().expect("remote lock poisoned").saved.is_some()
+}
+
+fn remote_unsupported() -> ApiError {
+    ApiError::new("REMOTE_UNSUPPORTED", "This action runs only on the computer that hosts the factory")
+}
+
+/// Pending daemon restarts are retried only against this computer's registry, never a remote one.
+fn should_retry_restarts(ctx: &AppCtx) -> bool {
+    !is_remote(ctx)
+}
+
 struct AppCtx {
     runner: Arc<dyn CommandRunner>,
     watchers_file: PathBuf,
@@ -621,6 +785,9 @@ struct AppCtx {
     restart_retry_running: Mutex<bool>,
     /// Startup efk sync; efk commands wait (bounded) until it leaves `Pending`.
     efk_sync: Arc<(Mutex<efksync::SyncOutcome>, Condvar)>,
+    /// Remote mode: the saved connection and, once built on a blocking thread, its runner.
+    remote: Mutex<RemoteSlot>,
+    remote_file: PathBuf,
 }
 
 impl AppCtx {
@@ -803,8 +970,71 @@ fn kill_pid(pid: u32) {
     }
 }
 
+/// Pairs with a server: identity first, then save, then swap the slot. Any failure leaves the
+/// previous connection (slot and remote.json) untouched.
+fn connect_with(ctx: &AppCtx, conn: remote::Conn, t: Arc<dyn remote::Transport>) -> Result<Value, ApiError> {
+    let identity = remote::fetch_identity(t.as_ref())?;
+    let saved = remote::Saved { conn, identity };
+    remote::save(&ctx.remote_file, &saved).map_err(|e| ApiError::new("COMMAND_FAILED", e.to_string()))?;
+    let mut slot = ctx.remote.lock().expect("remote lock poisoned");
+    slot.saved = Some(saved.clone());
+    slot.runner = Some(Arc::new(remote::RemoteRunner { t }));
+    Ok(remote::status_value(Some(&saved)))
+}
+
+fn disconnect_with(ctx: &AppCtx) -> Value {
+    remote::forget(&ctx.remote_file);
+    let mut slot = ctx.remote.lock().expect("remote lock poisoned");
+    *slot = RemoteSlot::default();
+    remote::status_value(None)
+}
+
+/// Saved view plus a live probe: `reachable` and, on failure, `error` (code, message, remediation).
+fn status_with_probe(ctx: &AppCtx) -> Value {
+    let saved = ctx.remote.lock().expect("remote lock poisoned").saved.clone();
+    let mut v = remote::status_value(saved.as_ref());
+    if let Some(s) = saved {
+        match remote::https(&s.conn).map_err(|e| ApiError::new("REMOTE_UNREACHABLE", e)).and_then(|t| remote::fetch_identity(&t)) {
+            Ok(_) => v["reachable"] = json!(true),
+            Err(e) => {
+                v["reachable"] = json!(false);
+                v["error"] = serde_json::to_value(e).unwrap_or(Value::Null);
+            }
+        }
+    }
+    v
+}
+
 mod app_commands {
     use super::*;
+
+    #[tauri::command]
+    pub async fn remote_status(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || Ok(status_with_probe(&ctx)))
+            .await
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn remote_connect(connection: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let conn = remote::parse_conn(&connection)?;
+            let t = remote::https(&conn).map_err(|e| ApiError::new("REMOTE_UNREACHABLE", e))?;
+            connect_with(&ctx, conn, Arc::new(t))
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn remote_disconnect(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || Ok(disconnect_with(&ctx)))
+            .await
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
 
     /// No-op unless this is the selected bundle still inside its deadline; never touches `.bad`.
     #[tauri::command]
@@ -862,47 +1092,49 @@ mod app_commands {
     #[tauri::command]
     pub async fn factories(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
-        let runner = ctx.runner.clone();
         let env = base_env(&ctx);
+        let ctx_b = ctx.clone();
         let value = tauri::async_runtime::spawn_blocking(move || {
-            let installed = check_installed_exists()?;
+            let (runner, installed) = efk_target(&ctx_b)?;
             let out = run_with_mapping(runner, &build_factories(&installed), &env)?;
             parse_json_stdout(&out.stdout)
         })
         .await
         .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))??;
 
-        if let Ok(parsed) = serde_json::from_value::<FactoriesResponse>(value.clone()) {
-            let should_start = {
-                let mut lock = ctx.restart_retry_running.lock().expect("restart lock poisoned");
-                if *lock {
-                    false
-                } else {
-                    *lock = true;
-                    true
-                }
-            };
+        if should_retry_restarts(&ctx) {
+            if let Ok(parsed) = serde_json::from_value::<FactoriesResponse>(value.clone()) {
+                let should_start = {
+                    let mut lock = ctx.restart_retry_running.lock().expect("restart lock poisoned");
+                    if *lock {
+                        false
+                    } else {
+                        *lock = true;
+                        true
+                    }
+                };
 
-            if should_start {
-                let ctx_for_retry = ctx.clone();
-                let rows = parsed.factories;
-                tauri::async_runtime::spawn(async move {
-                    let _ = tauri::async_runtime::spawn_blocking(move || {
-                        let env = base_env(&ctx_for_retry);
-                        let home = std::env::var("HOME").unwrap_or_default();
-                        let _ = retry_pending_restarts(
-                            ctx_for_retry.runner.clone(),
-                            env,
-                            &ctx_for_retry.app_data_dir,
-                            Platform::detect(),
-                            &home,
-                            &rows,
-                        );
-                        let mut lock = ctx_for_retry.restart_retry_running.lock().expect("restart lock poisoned");
-                        *lock = false;
-                    })
-                    .await;
-                });
+                if should_start {
+                    let ctx_for_retry = ctx.clone();
+                    let rows = parsed.factories;
+                    tauri::async_runtime::spawn(async move {
+                        let _ = tauri::async_runtime::spawn_blocking(move || {
+                            let env = base_env(&ctx_for_retry);
+                            let home = std::env::var("HOME").unwrap_or_default();
+                            let _ = retry_pending_restarts(
+                                ctx_for_retry.runner.clone(),
+                                env,
+                                &ctx_for_retry.app_data_dir,
+                                Platform::detect(),
+                                &home,
+                                &rows,
+                            );
+                            let mut lock = ctx_for_retry.restart_retry_running.lock().expect("restart lock poisoned");
+                            *lock = false;
+                        })
+                        .await;
+                    });
+                }
             }
         }
 
@@ -912,10 +1144,9 @@ mod app_commands {
     #[tauri::command]
     pub async fn daemon_status(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
-        let runner = ctx.runner.clone();
         let env = base_env(&ctx);
         tauri::async_runtime::spawn_blocking(move || {
-            let installed = check_installed_exists()?;
+            let (runner, installed) = efk_target(&ctx)?;
             let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
             let out = run_with_mapping(runner, &build_daemon_status(&installed, &row.root), &env)?;
             parse_json_stdout(&out.stdout)
@@ -927,10 +1158,9 @@ mod app_commands {
     #[tauri::command]
     pub async fn run_action(id: String, argv: Vec<String>, stdin: Option<String>, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
-        let runner = ctx.runner.clone();
         let env = base_env(&ctx);
         tauri::async_runtime::spawn_blocking(move || {
-            let installed = check_installed_exists()?;
+            let (runner, installed) = efk_target(&ctx)?;
             let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
             let spec = build_action(&installed, &row.root, &argv, stdin.as_deref())?;
             if argv.first().map(String::as_str) == Some("diagnostics") {
@@ -943,13 +1173,46 @@ mod app_commands {
         .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
     }
 
+    /// New factory sheet: what a picked folder already has (read-only; files and the registry).
     #[tauri::command]
-    pub async fn overview(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+    pub async fn setup_probe(root: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
         let runner = ctx.runner.clone();
         let env = base_env(&ctx);
         tauri::async_runtime::spawn_blocking(move || {
             let installed = check_installed_exists()?;
+            let dir = validate_setup_root(&root, &home_dir())?;
+            let out = run_with_mapping(runner, &build_factories(&installed), &env)?;
+            let parsed: FactoriesResponse = serde_json::from_str(&out.stdout)
+                .map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse factories JSON"))?;
+            Ok(probe_setup_root(&dir, &parsed.factories))
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    /// New factory sheet: one `SETUP_ACTIONS` verb in a picked folder (not a registered factory yet).
+    #[tauri::command]
+    pub async fn setup_action(root: String, argv: Vec<String>, stdin: Option<String>, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let dir = validate_setup_root(&root, &home_dir())?;
+            let spec = build_setup_action(&installed, &dir.to_string_lossy(), &argv, stdin.as_deref())?;
+            run_setup(runner, &spec, &env)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn overview(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let (runner, installed) = efk_target(&ctx)?;
             let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
             let out = run_with_mapping(runner, &build_overview(&installed, &row.root), &env)?;
             parse_overview(&out.stdout)
@@ -961,10 +1224,9 @@ mod app_commands {
     #[tauri::command]
     pub async fn daemon_install(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
-        let runner = ctx.runner.clone();
         let env = base_env(&ctx);
         tauri::async_runtime::spawn_blocking(move || {
-            let installed = check_installed_exists()?;
+            let (runner, installed) = efk_target(&ctx)?;
             let row = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
             let out = run_with_mapping(runner, &build_daemon_install(&installed, &row.root), &env)?;
             match parse_json_stdout(&out.stdout) {
@@ -979,10 +1241,9 @@ mod app_commands {
     #[tauri::command]
     pub async fn reassign_port(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
-        let runner = ctx.runner.clone();
         let env = base_env(&ctx);
         tauri::async_runtime::spawn_blocking(move || {
-            let installed = check_installed_exists()?;
+            let (runner, installed) = efk_target(&ctx)?;
             let _ = resolve_factory(&ctx, runner.clone(), &installed, &id)?;
             let out = run_with_mapping(runner, &build_reassign_port(&installed, &id), &env)?;
             match parse_json_stdout(&out.stdout) {
@@ -1019,6 +1280,9 @@ mod app_commands {
 
     #[tauri::command]
     pub async fn watch_start(id: String, app: tauri::AppHandle, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        if is_remote(state.inner()) {
+            return Err(remote_unsupported());
+        }
         let runner = state.runner.clone();
         let installed = check_installed_exists()?;
         let installed_for_lookup = installed.clone();
@@ -1149,6 +1413,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("efkui", |ctx, req| {
             let ui = ctx.app_handle().state::<Arc<UiState>>();
             let served = match ui.active.as_ref().filter(|g| g.is_live()) {
@@ -1172,6 +1437,7 @@ pub fn run() {
             let mut table = RealProcessTable;
             reap_startup_watchers(&watchers_file, &mut table);
 
+            let remote_file = app_data.join("remote.json");
             let ctx = Arc::new(AppCtx {
                 runner: Arc::new(StdCommandRunner),
                 watchers_file,
@@ -1181,6 +1447,8 @@ pub fn run() {
                 shell_path: Mutex::new(None),
                 restart_retry_running: Mutex::new(false),
                 efk_sync: Arc::new((Mutex::new(efksync::SyncOutcome::Pending), Condvar::new())),
+                remote: Mutex::new(RemoteSlot { saved: remote::load(&remote_file), runner: None }),
+                remote_file,
             });
             start_efk_sync(ctx.clone());
             let ui_root = ctx.app_data_dir.join("ui");
@@ -1231,7 +1499,12 @@ pub fn run() {
             app_commands::overview,
             app_commands::run_action,
             app_commands::ui_ready,
-            app_commands::ui_status
+            app_commands::ui_status,
+            app_commands::remote_status,
+            app_commands::remote_connect,
+            app_commands::remote_disconnect,
+            app_commands::setup_probe,
+            app_commands::setup_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1265,9 +1538,29 @@ mod tests {
     }
 
     #[test]
-    fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 15);
+    fn block_on_inside_spawn_blocking_works() {
+        let v = tauri::async_runtime::block_on(async {
+            tauri::async_runtime::spawn_blocking(|| tauri::async_runtime::block_on(async { 41 + 1 })).await.expect("join")
+        });
+        assert_eq!(v, 42);
+    }
+
+    #[test]
+    fn ac3_allow_list_has_exact_commands() {
+        assert_eq!(ALLOW_LIST.len(), 20);
         assert!(ALLOW_LIST.contains(&"overview"));
+        assert!(ALLOW_LIST.contains(&"remote_connect"));
+        assert!(ALLOW_LIST.contains(&"setup_probe") && ALLOW_LIST.contains(&"setup_action"));
+    }
+
+    #[test]
+    fn every_allow_listed_command_is_registered() {
+        let src = include_str!("lib.rs");
+        let start = src.find("generate_handler![").expect("handler list");
+        let body = &src[start..start + src[start..].find("])").expect("end of handler list")];
+        let registered: HashSet<&str> = body.split("app_commands::").skip(1).map(|s| s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("")).collect();
+        let allowed: HashSet<&str> = ALLOW_LIST.iter().copied().collect();
+        assert_eq!(registered, allowed);
     }
 
     #[test]
@@ -1303,6 +1596,8 @@ mod tests {
                 shell_path: Mutex::new(None),
                 restart_retry_running: Mutex::new(false),
                 efk_sync: Arc::new((Mutex::new(efksync::SyncOutcome::InSync), Condvar::new())),
+                remote: Mutex::new(RemoteSlot::default()),
+                remote_file: PathBuf::new(),
             },
             runner.clone(),
             &installed,
@@ -1463,6 +1758,8 @@ mod tests {
             shell_path: Mutex::new(None),
             restart_retry_running: Mutex::new(false),
             efk_sync: Arc::new((Mutex::new(efksync::SyncOutcome::InSync), Condvar::new())),
+            remote: Mutex::new(RemoteSlot::default()),
+            remote_file: PathBuf::new(),
         };
         ctx.persist_watchers();
 
@@ -1567,6 +1864,144 @@ mod tests {
 
     fn argv_of(argv: &[&str]) -> Vec<String> {
         act(argv).expect("allowed").argv
+    }
+
+    fn setup(argv: &[&str], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
+        let v: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        build_setup_action(Path::new("/bin/efk"), "/tmp/r", &v, stdin)
+    }
+
+    fn sv(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn setup_actions_build_the_exact_argv() {
+        let d = ["--dir", "/tmp/r/.factory"];
+        let cases: Vec<(Vec<&str>, Option<&str>, Vec<&str>)> = vec![
+            (vec!["interview", "start"], None, vec!["/bin/efk", "interview", "start"]),
+            (vec!["interview", "next"], None, vec!["/bin/efk", "interview", "next"]),
+            (vec!["interview", "show"], None, vec!["/bin/efk", "interview", "show"]),
+            (vec!["interview", "done"], None, vec!["/bin/efk", "interview", "done"]),
+            (vec!["interview", "answer", "wf.ship-pr.1.inputs", "--stdin"], Some("-- a\nb"), vec!["/bin/efk", "interview", "answer", "wf.ship-pr.1.inputs", "--stdin"]),
+            (vec!["interview", "workflow", "-"], Some("{}"), vec!["/bin/efk", "interview", "workflow", "-"]),
+            (vec!["interview", "clarify", "-", "--workflow", "ship-pr"], Some("{\"questions\":[]}"), vec!["/bin/efk", "interview", "clarify", "-", "--workflow", "ship-pr"]),
+            (vec!["interview", "clarify", "--workflow", "ship-pr", "--run"], None, vec!["/bin/efk", "interview", "clarify", "--workflow", "ship-pr", "--run"]),
+            (vec!["interview", "clarify", "--run"], None, vec!["/bin/efk", "interview", "clarify", "--run"]),
+            (vec!["interview", "clarify", "-"], Some("{\"questions\":[]}"), vec!["/bin/efk", "interview", "clarify", "-"]),
+            (vec!["routine", "preview", "--schedule", "30 8 * * 1-5", "--timezone", "America/New_York"], None, vec!["/bin/efk", "routine", "preview", "--json", "--schedule", "30 8 * * 1-5", "--timezone", "America/New_York"]),
+            (vec!["discover"], None, vec!["/bin/efk", "discover", "--json"]),
+            (vec!["kit", "add", "skill:anthropics/skills/pdf", "--accept-warnings"], None, vec!["/bin/efk", "kit", "add", "skill:anthropics/skills/pdf", "--accept-warnings"]),
+            (vec!["kit", "add", "mcp:github", "--command", "/usr/local/bin/github-mcp"], None, vec!["/bin/efk", "kit", "add", "mcp:github", "--command", "/usr/local/bin/github-mcp"]),
+            (vec!["kit", "decline", "gh-cli"], None, vec!["/bin/efk", "kit", "decline", "gh-cli"]),
+            (vec!["init", "--mode", "folder"], None, vec!["/bin/efk", "init", "--mode", "folder"]),
+        ];
+        for (argv, stdin, want) in cases {
+            let spec = setup(&argv, stdin).unwrap_or_else(|e| panic!("{argv:?}: {}", e.message));
+            let mut w = sv(&want);
+            w.extend(sv(&d));
+            assert_eq!(spec.argv, w, "{argv:?}");
+            assert_eq!(spec.cwd.as_deref(), Some("/tmp/r"));
+            assert_eq!(spec.stdin.as_deref(), stdin);
+        }
+        let install = setup(&["daemon", "install"], None).expect("install");
+        assert_eq!(install.argv, sv(&["/bin/efk", "daemon", "install", "--efk-bin", "/bin/efk", "--dir", "/tmp/r/.factory"]));
+    }
+
+    #[test]
+    fn setup_actions_refuse_other_verbs_and_shapes() {
+        let refused: Vec<(Vec<&str>, Option<&str>)> = vec![
+            (vec!["apply", "--confirm", "t"], None),
+            (vec!["plan", "approve", "p", "--confirm", "t"], None),
+            (vec!["config", "set", "--expect-sha", "x", "--", "a", "b"], None),
+            (vec!["kit", "remove", "gh-cli"], None),
+            (vec!["daemon", "uninstall"], None),
+            (vec!["interview", "answer", "goals", "text"], None),
+            (vec!["interview", "answer", "goals", "--stdin"], None),
+            (vec!["interview", "start"], Some("x")),
+            (vec!["interview", "clarify", "--workflow", "x"], None),
+            (vec!["interview", "clarify", "--workflow", "x", "--prompt"], None),
+            (vec!["interview", "workflow", "wf.yaml"], None),
+            (vec!["kit", "add", "skill:a/b"], None),
+            (vec!["kit", "add", "skill:foo"], None),
+            (vec!["kit", "add", "skill:a/../c"], None),
+            (vec!["kit", "add", "-x"], None),
+            (vec!["kit", "add", "gh-cli", "--command", "-rf"], None),
+            (vec!["kit", "add", "mcp:x", "--command", "npx -y srv"], None),
+            (vec!["kit", "add", "mcp:x", "--command", "--dir"], None),
+            (vec!["kit", "add", "mcp:x", "--command", "a\nb"], None),
+            (vec!["interview", "clarify", "--workflow", "--run"], None),
+            (vec!["init", "--mode", "both"], None),
+            (vec!["init"], None),
+            (vec!["discover", "--dir", "/etc"], None),
+            (vec!["interview", "next", "--dir", "/etc"], None),
+        ];
+        for (argv, stdin) in refused {
+            let err = setup(&argv, stdin).expect_err(&format!("{argv:?} must be refused"));
+            assert_eq!(err.code, "ACTION_REJECTED", "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn run_action_refuses_setup_only_verbs() {
+        for argv in [vec!["interview", "start"], vec!["init", "--mode", "code"], vec!["discover"], vec!["kit", "decline", "gh-cli"]] {
+            assert!(act(&argv).is_err(), "{argv:?}");
+        }
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+        let d = std::env::temp_dir().join(format!("efk-setup-{name}-{nanos}"));
+        fs::create_dir_all(&d).expect("mkdir");
+        d
+    }
+
+    #[test]
+    fn setup_root_validation() {
+        let d = scratch_dir("root");
+        let home = scratch_dir("home");
+        let file = d.join("f.txt");
+        fs::write(&file, "x").expect("write");
+        let canon = fs::canonicalize(&d).expect("canon");
+        assert_eq!(validate_setup_root(&d.display().to_string(), &home).expect("ok"), canon);
+        for bad in ["rel/dir".to_string(), "/no/such/dir/efk".to_string(), file.display().to_string(), "/".to_string(), home.display().to_string(), format!("{}\n", d.display()), String::new()] {
+            assert_eq!(validate_setup_root(&bad, &home).expect_err(&bad).code, "SETUP_ROOT_INVALID", "{bad:?}");
+        }
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn probe_reports_state_and_registration() {
+        let d = fs::canonicalize(scratch_dir("probe")).expect("canon");
+        fs::create_dir_all(d.join(".git")).expect("git");
+        fs::create_dir_all(d.join(".factory")).expect("factory");
+        fs::write(d.join(".factory/intent.yaml"), "packs: [sdlc]\n").expect("intent");
+        let v = probe_setup_root(&d, &[]);
+        assert_eq!(v["git"], json!(true));
+        assert_eq!(v["intent"], json!(true));
+        assert_eq!(v["interview"], json!(false));
+        assert_eq!(v["config"], json!(false));
+        assert_eq!(v["registered_id"], Value::Null);
+        assert_eq!(v["root"], json!(d.display().to_string()));
+        let row = FactoryRow { id: "f1".into(), root: format!("{}/.", d.display()), valid: true, missing: false, name: String::new(), watch_port: 0 };
+        assert_eq!(probe_setup_root(&d, &[row])["registered_id"], json!("f1"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn run_setup_keeps_stdout_as_detail() {
+        let runner = Arc::new(FakeRunner::default());
+        runner.push(Ok(CommandOutput {
+            status: 1,
+            stdout: "{\"id\":\"skill:a/b/c\",\"pass\":true,\"warnings\":[\"runs a script\"]}\n".into(),
+            stderr: "{\"error_code\":\"SKILL_AUDIT_WARNINGS\",\"message\":\"m\",\"remediation\":\"r\"}\n".into(),
+        }));
+        let spec = CommandSpec { argv: vec!["/bin/efk".into()], cwd: None, stdin: None };
+        let err = run_setup(runner, &spec, &HashMap::new()).expect_err("fails");
+        assert_eq!(err.code, "SKILL_AUDIT_WARNINGS");
+        assert_eq!(err.detail.expect("detail")["warnings"][0], json!("runs a script"));
+        assert!(serde_json::to_value(ApiError::new("X", "y")).expect("ser").get("detail").is_none());
     }
 
     #[test]
@@ -2044,5 +2479,162 @@ mod tests {
         assert!(run(diag_out(1, "not json", "boom")).is_err());
         assert!(run(diag_out(1, "{}", "boom")).is_err());
         assert_eq!(run(diag_out(2, good, "boom")).expect_err("exit 2").code, "COMMAND_FAILED");
+    }
+
+    fn test_ctx(runner: Arc<dyn CommandRunner>, slot: RemoteSlot, remote_file: PathBuf) -> AppCtx {
+        AppCtx {
+            runner,
+            watchers_file: PathBuf::new(),
+            watch_log_dir: PathBuf::new(),
+            app_data_dir: PathBuf::new(),
+            watches: Mutex::new(WatchState::default()),
+            shell_path: Mutex::new(None),
+            restart_retry_running: Mutex::new(false),
+            efk_sync: Arc::new((Mutex::new(efksync::SyncOutcome::InSync), Condvar::new())),
+            remote: Mutex::new(slot),
+            remote_file,
+        }
+    }
+
+    fn saved_with(bin: &str, host: &str, address: &str) -> remote::Saved {
+        remote::Saved {
+            conn: remote::Conn { address: address.to_string(), fingerprint: "a".repeat(64), token: "b".repeat(64) },
+            identity: remote::Identity { v: 1, efk_bin: bin.to_string(), version: "1.0.0".to_string(), build: "abc1234".to_string(), hostname: host.to_string() },
+        }
+    }
+
+    #[test]
+    fn efk_target_local_requires_installed() {
+        if installed_path().exists() {
+            return;
+        }
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), PathBuf::new());
+        let err = efk_target(&ctx).err().expect("not installed");
+        assert_eq!(err.code, "NOT_INSTALLED");
+    }
+
+    #[test]
+    fn efk_target_remote_uses_saved_bin() {
+        let fake = Arc::new(FakeRunner::default());
+        fake.push(Ok(CommandOutput {
+            status: 0,
+            stdout: r#"{"factories":[{"id":"f1","root":"/srv/r","valid":true,"missing":false}],"factories_path":"/p"}"#.to_string(),
+            stderr: String::new(),
+        }));
+        let fake_dyn: Arc<dyn CommandRunner> = fake.clone();
+        let slot = RemoteSlot { saved: Some(saved_with("/srv/efk", "ms-a2", "ms-a2:7643")), runner: Some(fake_dyn.clone()) };
+        let local: Arc<dyn CommandRunner> = Arc::new(FakeRunner::default());
+        let ctx = test_ctx(local, slot, PathBuf::new());
+        let (runner, bin) = efk_target(&ctx).expect("remote target");
+        assert!(Arc::ptr_eq(&runner, &fake_dyn));
+        assert_eq!(bin, PathBuf::from("/srv/efk"));
+        let row = resolve_factory(&ctx, runner, &bin, "f1").expect("row");
+        assert_eq!(row.root, "/srv/r");
+        assert_eq!(fake.calls.lock().expect("calls")[0].argv, vec!["/srv/efk", "factories", "--json"]);
+    }
+
+    #[test]
+    fn remote_mode_watch_unsupported() {
+        let slot = RemoteSlot { saved: Some(saved_with("/srv/efk", "ms-a2", "ms-a2:7643")), runner: None };
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), slot, PathBuf::new());
+        assert!(is_remote(&ctx));
+        assert_eq!(remote_unsupported().code, "REMOTE_UNSUPPORTED");
+        let local = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), PathBuf::new());
+        assert!(!is_remote(&local));
+    }
+
+    #[test]
+    fn remote_mode_factories_skips_restart_retry() {
+        let slot = RemoteSlot { saved: Some(saved_with("/srv/efk", "ms-a2", "ms-a2:7643")), runner: None };
+        let remote_ctx = test_ctx(Arc::new(FakeRunner::default()), slot, PathBuf::new());
+        assert!(!should_retry_restarts(&remote_ctx));
+        let local = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), PathBuf::new());
+        assert!(should_retry_restarts(&local));
+    }
+
+    struct IdFake {
+        reply: Mutex<Option<Result<(u16, String), String>>>,
+    }
+
+    impl remote::Transport for IdFake {
+        fn send(&self, _method: &str, _path: &str, _body: Option<&Value>) -> Result<(u16, String), String> {
+            self.reply.lock().expect("reply").take().expect("one reply")
+        }
+        fn address(&self) -> String {
+            "fake:7643".to_string()
+        }
+    }
+
+    fn id_fake(reply: Result<(u16, String), String>) -> Arc<dyn remote::Transport> {
+        Arc::new(IdFake { reply: Mutex::new(Some(reply)) })
+    }
+
+    fn remote_tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("efk-remote-{name}-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).expect("time").as_nanos()));
+        fs::create_dir_all(&dir).expect("dir");
+        dir.join("remote.json")
+    }
+
+    #[test]
+    fn connect_failure_keeps_previous() {
+        let file = remote_tmp("keep");
+        let a = saved_with("/srv/efk", "host-a", "host-a:7643");
+        remote::save(&file, &a).expect("save a");
+        let before = fs::read(&file).expect("read");
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot { saved: Some(a.clone()), runner: None }, file.clone());
+        let mut b = saved_with("/srv/efk", "host-b", "host-b:7643").conn;
+        b.token = "c".repeat(64);
+        let body = "{\"error_code\":\"REMOTE_UNAUTHORIZED\",\"message\":\"m\",\"remediation\":\"r\"}\n".to_string();
+        let err = connect_with(&ctx, b, id_fake(Ok((401, body)))).expect_err("401");
+        assert_eq!(err.code, "REMOTE_UNAUTHORIZED");
+        assert_eq!(ctx.remote.lock().expect("slot").saved, Some(a));
+        assert_eq!(fs::read(&file).expect("read"), before);
+        let _ = fs::remove_dir_all(file.parent().expect("dir"));
+    }
+
+    #[test]
+    fn connect_success_swaps() {
+        let file = remote_tmp("swap");
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), file.clone());
+        let b = saved_with("/srv/efk", "host-b", "host-b:7643").conn;
+        let id = r#"{"v":1,"efk_bin":"/srv/efk","version":"2.0.0","build":"def","hostname":"host-b"}"#.to_string();
+        let v = connect_with(&ctx, b.clone(), id_fake(Ok((200, id)))).expect("connect");
+        assert_eq!(v["mode"], "remote");
+        assert_eq!(v["hostname"], "host-b");
+        assert!(!v.to_string().contains(&b.token));
+        assert!(!v.to_string().contains(&b.fingerprint));
+        let slot = ctx.remote.lock().expect("slot");
+        assert_eq!(slot.saved.as_ref().map(|s| s.conn.clone()), Some(b.clone()));
+        assert!(slot.runner.is_some());
+        drop(slot);
+        assert_eq!(remote::load(&file).map(|s| s.conn), Some(b));
+        let _ = fs::remove_dir_all(file.parent().expect("dir"));
+    }
+
+    #[test]
+    fn disconnect_removes_file() {
+        let file = remote_tmp("forget");
+        let a = saved_with("/srv/efk", "host-a", "host-a:7643");
+        remote::save(&file, &a).expect("save");
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot { saved: Some(a), runner: None }, file.clone());
+        assert_eq!(disconnect_with(&ctx), json!({"mode":"local"}));
+        assert!(!file.exists());
+        let slot = ctx.remote.lock().expect("slot");
+        assert!(slot.saved.is_none() && slot.runner.is_none());
+        drop(slot);
+        let _ = fs::remove_dir_all(file.parent().expect("dir"));
+    }
+
+    #[test]
+    fn status_probe_unreachable() {
+        let a = saved_with("/srv/efk", "host-a", "127.0.0.1:1");
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot { saved: Some(a), runner: None }, PathBuf::new());
+        let v = status_with_probe(&ctx);
+        assert_eq!(v["mode"], "remote");
+        assert_eq!(v["reachable"], json!(false));
+        assert_eq!(v["error"]["code"], "REMOTE_UNREACHABLE");
+        assert!(!v.to_string().contains(&"b".repeat(64)));
+        let local = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), PathBuf::new());
+        assert_eq!(status_with_probe(&local), json!({"mode":"local"}));
     }
 }

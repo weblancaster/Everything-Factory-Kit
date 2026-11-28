@@ -423,7 +423,7 @@ func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config
 		fails++
 	}
 	if len(eff.Gates.Commands) > 0 {
-		gr, err := gate.Run(ctx, gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Dir: ws, Slots: eff.Limits.MaxConcurrentGates,
+		gr, err := gate.Run(ctx, gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: append(gateEnv(), gateIdentity(st.TaskID, ws, repo)...), Dir: ws, Slots: eff.Limits.MaxConcurrentGates,
 			LockDir: filepath.Join(e.absDir(), "locks"), Log: errw})
 		if err != nil || !gr.OK() {
 			fails++

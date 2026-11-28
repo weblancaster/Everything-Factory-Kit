@@ -15,7 +15,6 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
-	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
 // verify records, on verified_pass, every applied gate's name, why each skipped gate was
@@ -31,13 +30,15 @@ func TestVerifyRecordsGateNamesSkipsAndMillis(t *testing.T) {
 	if c, _, e := run(t, nil, "verify", "t1"); c != 0 || task(t, "t1").Status == board.StatusVerifiedPass {
 		t.Fatalf("t1 verify: %d %s (want a verified_fail: %s is missing)", c, e, flag)
 	}
+	if c, _, e := run(t, nil, "requeue", "t1"); c != 0 {
+		t.Fatal(e)
+	}
 	if err := os.WriteFile(flag, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	emitT(t, em("task_queued", eventlog.TaskRef{TaskID: "t2", Role: "engineer"}),
-		em("claimed", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t2", RunID: "r2"}, WorkerTokenSHA256: worker.TokenSHA("tok-2")}))
+	seedReclaim(t, "tok-2")
 	submitted(t, "tok-2", "r2")
-	if c, out, e := run(t, nil, "verify", "t2", "--base-dir", t.TempDir()); c != 0 {
+	if c, out, e := run(t, nil, "verify", "t1", "--base-dir", t.TempDir()); c != 0 {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
 	d := lastData(t, "verified_pass")
