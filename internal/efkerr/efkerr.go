@@ -191,6 +191,7 @@ var remediations = map[string]string{
 	"SERVE_CLIENT_EXISTS":            "Pick another --name, or run `efk serve revoke <name>` first.",
 	"SERVE_CLIENT_UNKNOWN":           "Run `efk serve clients` for the paired names.",
 	"SERVE_UNSUPPORTED":              "Run efk serve on a Linux or macOS computer.",
+	"REMOTE_ARGV_REJECTED":           "Install the same EFK release on both computers; efk serve runs only the commands the desktop app sends.",
 }
 
 // Write prints err as JSON to w and returns the process exit code.
