@@ -189,6 +189,11 @@ export type TaskRun = {
   /** Harness on the claim and the verdict's message (efk ≥ stage timeline). */
   harness?: string;
   message?: string;
+  /** What the worker did (Hermes runs, efk ≥ activity capture): tool calls by name, skills loaded, the record's source, incomplete. */
+  tools?: Record<string, number>;
+  skills?: string[];
+  activity_source?: string;
+  activity_partial?: boolean;
 };
 
 /** Run-row usage suffix: priced, unpriceable (tokens, no cost) or no usage (none / absent). */

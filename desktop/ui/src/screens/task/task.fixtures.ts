@@ -72,7 +72,7 @@ const SHOWS: Record<string, [TaskShow, Record<string, TaskLog>]> = {
   taskreleased: [
     {
       ...base, status: "released", attempt: 1, pr: 341, released_base: "main", released_at: "2026-11-17T20:16:02Z", verified_sha: "9f2c41d0a7be55e1", merge: { base: "main", clean: true, changed_files: ["docs/reference.md", "internal/cli/factories.go", "internal/cli/factories_test.go"] },
-      runs: [run("r-a1", "2026-11-17T20:03:00Z", { outcome: "verified_pass", gate_codes: passCodes })],
+      runs: [run("r-a1", "2026-11-17T20:03:00Z", { outcome: "verified_pass", gate_codes: passCodes, harness: "hermes", tools: { terminal: 13, read_file: 4, skill_view: 2, patch: 2 }, skills: ["efk-repo-dev", "ship-it"], activity_source: "hermes-session" })],
       events: [...submittedR1, ev("verified_pass", "2026-11-17T20:14:41Z", "r-a1")],
     },
     { "r-a1": log("r-a1") },
