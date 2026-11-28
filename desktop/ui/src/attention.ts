@@ -75,7 +75,9 @@ export function createAttention(deps: AttentionDeps): Attention {
       while (shown !== want) {
         const n = want;
         try {
-          await deps.setBadge(n === 0 ? undefined : n);
+          // The wrapper turns a synchronous throw into a rejection, so this await always yields and `writing` is
+          // assigned before the loop can end (a loop that ended inside this call would leave `writing` set for good).
+          await (async () => deps.setBadge(n === 0 ? undefined : n))();
         } catch {
           // older shell without the permission, or no dock: no badge, no error
         }
