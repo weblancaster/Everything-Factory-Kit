@@ -27,6 +27,7 @@ import { backLabel, itemTitle, pageTargetOf, pendingDecisionFor, planRevising, r
 import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
 import { FactoriesView } from "./Factories";
 import { NewFactorySheet } from "./NewFactorySheet";
+import { openedHash, pickFolder } from "@/setup";
 import { AboutDialog, aboutHandler } from "./About";
 import { ConnectionDialog } from "./Connection";
 import { connectionLabel, loadConnection } from "@/remote";
@@ -402,7 +403,12 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
   return (
     <ShellActionsContext.Provider value={actions}>
       <ShellRoute parsed={parsed} reg={reg} tauri={tauri} previewState={previewState} call={call} onNewFactory={remoteMode ? undefined : () => setNewFactory(true)} />
-      {newFactory && <NewFactorySheet onClose={() => setNewFactory(false)} />}
+      {newFactory && (
+        <NewFactorySheet
+          onClose={() => setNewFactory(false)}
+          setup={tauri ? { call: invoke, pick: () => pickFolder(), onOpened: (id) => { setNewFactory(false); void reg.refetch(); window.location.hash = openedHash(id); } } : undefined}
+        />
+      )}
       {about && <AboutDialog onClose={() => setAbout(false)} />}
       {connection && <ConnectionDialog onClose={() => setConnection(false)} />}
     </ShellActionsContext.Provider>

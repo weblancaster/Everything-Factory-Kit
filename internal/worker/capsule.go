@@ -134,10 +134,12 @@ const OmittedMarker = "[earlier output omitted]"
 const redactedKey = "[REDACTED PRIVATE KEY]"
 
 // The armor lines of a private key: PEM (`BEGIN RSA PRIVATE KEY`, `BEGIN PRIVATE KEY`, ...) and
-// PGP (`BEGIN PGP PRIVATE KEY BLOCK`). A PGP PUBLIC KEY BLOCK is no private key and does not match.
+// PGP (`BEGIN PGP PRIVATE KEY BLOCK`; PGP 2.x says SECRET for PRIVATE, RFC 4880 section 15), in
+// any letter case and with runs of spaces between the words and before the closing dashes. A PGP
+// PUBLIC KEY BLOCK, SIGNATURE or MESSAGE is no private key and does not match.
 var (
-	pemKeyBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----`)
-	pemKeyEnd   = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----`)
+	pemKeyBegin = regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*(?:PRIVATE|SECRET) +KEY(?: +BLOCK)? *-----`)
+	pemKeyEnd   = regexp.MustCompile(`(?i)-----END [A-Z0-9 ]*(?:PRIVATE|SECRET) +KEY(?: +BLOCK)? *-----`)
 )
 
 // LogTail makes the end of a worker log safe to quote in a capsule. cut says raw is a window that
@@ -220,7 +222,7 @@ func dropPartialLine(s string) string {
 // on a line outside a block, or after the first END on a line inside one. A text that opens inside
 // a block writes one first. Two keys that start on one line share that line's marker.
 func stripPrivateKeys(s string) string {
-	if !strings.Contains(s, "PRIVATE KEY") {
+	if !strings.Contains(s, "-----") { // every armor line holds five dashes, whatever its label
 		return s
 	}
 	lines := strings.SplitAfter(s, "\n")

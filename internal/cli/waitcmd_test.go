@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
@@ -205,6 +207,45 @@ func TestWaitHeldOutputNeedsHuman(t *testing.T) {
 	}
 }
 
+// efk wait decides "waits for a human" with the effect registry its caller gives Wait, as efk
+// pending does. A merge that policy needs no yes for (a task at tier AUTO whose PR checks are still
+// running, the state efk release leaves it in) is a task still moving, so the wait runs to its
+// deadline. Without a registry effect.NeedsYesNow fails closed and counts every proposed effect as
+// waiting for a human: WAIT_NEEDS_HUMAN, exit 4. cmd/efk/main_test.go pins that main passes it.
+func TestWaitAsksPendingThroughItsRegistry(t *testing.T) {
+	releaseSetup(t, "AUTO")
+	fakeGHBin(t, `if [ "$2" = view ]; then echo '{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]}'; exit 0; fi`)
+	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "CHECKS_PENDING") || task(t, "t1").Status != board.StatusVerifiedPass {
+		t.Fatalf("release: exit %d: %s", c, e)
+	}
+	if c, out, e := run(t, nil, "pending"); c != 0 || strings.Contains(out, "effect:merge-t1-a1") {
+		t.Fatalf("efk pending lists the merge, which then needs a yes: exit %d: %s %s", c, out, e)
+	}
+	reg := effect.NewRegistry()
+	if err := sdlc.Register(reg, nil); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"t1", "--until", "released", "--timeout", "200ms", "--interval", "1s"}
+	for _, tc := range []struct {
+		name          string
+		reg           *effect.Registry
+		exit          int
+		code, pending string
+	}{
+		{"the registry", reg, 124, "WAIT_TIMEOUT", `"pending":""`},
+		{"no registry", nil, 4, "WAIT_NEEDS_HUMAN", `"pending":"effect:merge-t1-a1"`},
+	} {
+		var out, errb bytes.Buffer
+		c := 0
+		if err := Wait(tc.reg)(args, &out, &errb); err != nil {
+			c = efkerr.Write(&errb, err)
+		}
+		if c != tc.exit || !strings.Contains(errb.String(), `"error_code":"`+tc.code+`"`) || !strings.Contains(out.String(), tc.pending) {
+			t.Errorf("%s: exit %d, want %d %s: %s %s", tc.name, c, tc.exit, tc.code, out.String(), errb.String())
+		}
+	}
+}
+
 // A failed board read is retried on the next interval; the third failure in a row ends the wait.
 func TestWaitRetriesBoardReads(t *testing.T) {
 	workSetup(t, "")
@@ -226,6 +267,82 @@ func TestWaitRetriesBoardReads(t *testing.T) {
 			t.Errorf("%d failures: exit %d slept %v: %s %s", tc.fails, c, *slept, out, e)
 		}
 	}
+}
+
+// Failed board reads end a wait only three in a row: a read that works resets the count. Reads
+// that fail two at a time with a good read between never end it (fail, succeed, fail, fail goes
+// on); three in a row after a good read still do, and print nothing on stdout.
+func TestWaitCountsOnlyReadFailuresInARow(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a", "p.b", "p.c")
+	for _, tc := range []struct {
+		id, reads string // one letter per board read, in order: f fails, g reads the board
+		exit      int
+	}{
+		{"p.a", "fgffg", 0},  // fail, succeed, fail, fail: never a third failure in a row
+		{"p.b", "ffgffg", 0}, // four failures in all, two at a time
+		{"p.c", "gfff", 1},   // three in a row, the first after a good read
+	} {
+		// A sleep follows every read but the last; the last sleep claims the task, so the last read finds it.
+		steps := make([]func(), len(tc.reads)-1)
+		for i := range steps {
+			steps[i] = func() {}
+		}
+		if tc.exit == 0 {
+			steps[len(steps)-1] = func() { emitT(t, em("claimed", runRef(tc.id, "r1"))) }
+		}
+		w, slept := fakeWait(steps...)
+		n := 0
+		w.read = func(ctx context.Context, s *store.FSStore) (board.Board, error) {
+			if n++; n <= len(tc.reads) && tc.reads[n-1] == 'f' {
+				return board.Board{}, errors.New("read events.jsonl: interrupted")
+			}
+			return s.Board(ctx)
+		}
+		c, out, e := waitRun(w, tc.id, "--until", "claimed")
+		switch {
+		case c != tc.exit || len(*slept) != len(tc.reads)-1:
+			t.Errorf("reads %s: exit %d, want %d, slept %d times, want %d: %s %s", tc.reads, c, tc.exit, len(*slept), len(tc.reads)-1, out, e)
+		case c == 0 && !strings.Contains(out, `"reached":true,"status":"claimed"`):
+			t.Errorf("reads %s: got %s", tc.reads, out)
+		case c == 1 && (out != "" || !strings.Contains(e, "interrupted")):
+			t.Errorf("reads %s: stdout %q, stderr %s", tc.reads, out, e)
+		}
+	}
+}
+
+// A failed read that ends the wait prints nothing on stdout, only the JSON error on stderr, and
+// exits 1, as the reference says: the third in a row, one that fails once the deadline has passed,
+// and CONFIG_BASELINE_TAMPERED (a damaged applied config blob, which the same poll reads).
+func TestWaitReturnedReadFailurePrintsNoStatus(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	check := func(name string, w *waiter, slept *[]time.Duration, wantSleeps int, wantErr string, args ...string) {
+		t.Helper()
+		c, out, e := waitRun(w, append([]string{"p.a", "--until", "released"}, args...)...)
+		if c != 1 || out != "" || len(*slept) != wantSleeps || !strings.Contains(e, wantErr) {
+			t.Errorf("%s: exit %d, stdout %q, slept %v, want exit 1, no stdout, %d sleeps and %q: %s", name, c, out, *slept, wantSleeps, wantErr, e)
+		}
+	}
+	failing := func(context.Context, *store.FSStore) (board.Board, error) {
+		return board.Board{}, errors.New("read events.jsonl: interrupted")
+	}
+	w, slept := fakeWait()
+	w.read = failing
+	check("three in a row", w, slept, 2, "interrupted")
+
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	var late []time.Duration
+	w = &waiter{now: func() time.Time { return now }, sleep: func(d time.Duration) { now = now.Add(d); late = append(late, d) }}
+	w.read = func(ctx context.Context, s *store.FSStore) (board.Board, error) {
+		now = now.Add(3 * time.Second) // the read outlasts the whole timeout
+		return failing(ctx, s)
+	}
+	check("after the deadline", w, &late, 0, "interrupted", "--timeout", "2s", "--interval", "1s")
+
+	tamperBlobs(t) // waitcmd_contract_test.go
+	w, slept = fakeWait()
+	check("CONFIG_BASELINE_TAMPERED", w, slept, 2, "CONFIG_BASELINE_TAMPERED")
 }
 
 func TestWaitRefusesBadArgs(t *testing.T) {
@@ -256,6 +373,43 @@ func TestWaitRefusesBadArgs(t *testing.T) {
 		dec := json.NewDecoder(strings.NewReader(e))
 		if err := dec.Decode(&got); err != nil || dec.More() || c == 0 || out != "" || len(*slept) != 0 || got.Code != tc.code || got.Message != tc.msg {
 			t.Errorf("%v: exit %d out %q slept %v: stderr is not exactly one JSON %s %q: %q", tc.args, c, out, *slept, tc.code, tc.msg, e)
+		}
+	}
+}
+
+// The ranges the reference gives are inclusive: --interval 100ms to 5m and --timeout above 0 to
+// 24h. The value at each end is accepted and the nearest one outside it is refused;
+// TestWaitRefusesBadArgs holds values well outside.
+func TestWaitFlagBoundsAreInclusive(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	const (
+		badInterval = "--interval must be between 100ms and 5m"
+		badTimeout  = "--timeout must be above 0 and at most 24h"
+	)
+	for _, tc := range []struct{ flag, value, refused string }{ // refused: the USAGE message, "" when accepted
+		{"--interval", "99ms", badInterval},
+		{"--interval", "100ms", ""},
+		{"--interval", "5m", ""},
+		{"--interval", "5m1ns", badInterval},
+		{"--timeout", "0s", badTimeout},
+		{"--timeout", "1ns", ""},
+		{"--timeout", "24h", ""},
+		{"--timeout", "24h1ns", badTimeout},
+	} {
+		w, slept := fakeWait()
+		// p.a is queued: a value the verb accepts ends the wait at once, with exit 0.
+		c, out, e := waitRun(w, "p.a", "--until", "queued", tc.flag, tc.value)
+		if tc.refused == "" {
+			if c != 0 || len(*slept) != 0 || !strings.Contains(out, `"reached":true`) {
+				t.Errorf("%s %s: exit %d slept %v, want it accepted: %s %s", tc.flag, tc.value, c, *slept, out, e)
+			}
+			continue
+		}
+		var got efkerr.Error
+		dec := json.NewDecoder(strings.NewReader(e))
+		if err := dec.Decode(&got); err != nil || dec.More() || c != 2 || out != "" || len(*slept) != 0 || got.Code != "USAGE" || got.Message != tc.refused {
+			t.Errorf("%s %s: exit %d out %q slept %v: stderr is not exactly one JSON USAGE %q: %q", tc.flag, tc.value, c, out, *slept, tc.refused, e)
 		}
 	}
 }
@@ -312,6 +466,32 @@ func TestWaitDocumented(t *testing.T) {
 		}
 		if !strings.Contains(string(b), want) {
 			t.Errorf("%s lacks %q", file, want)
+		}
+	}
+}
+
+// The reference's wait row says which outcomes print no status JSON: USAGE, an unknown task, and a
+// failed read that ends the wait, CONFIG_BASELINE_TAMPERED among them.
+func TestWaitDocumentsTheOutcomesWithoutStdout(t *testing.T) {
+	b, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "| `wait <task> --until ") {
+			rows = append(rows, l)
+		}
+	}
+	if len(rows) != 1 {
+		t.Fatalf("docs/reference.md has %d wait rows, want 1", len(rows))
+	}
+	for _, want := range []string{
+		"in every outcome except `USAGE`, `TASK_NOT_FOUND` (unknown task) and a returned failed read, which print only the JSON error on stderr",
+		"`CONFIG_BASELINE_TAMPERED`",
+	} {
+		if !strings.Contains(rows[0], want) {
+			t.Errorf("the wait row of docs/reference.md lacks %q", want)
 		}
 	}
 }
