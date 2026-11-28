@@ -301,7 +301,7 @@ factory without `mode:` is a code factory. Everything below keys on the applied 
 | `PORT_IN_USE` | Close some local listeners and retry. |
 | `REGISTRY_CORRUPT` | Fix or remove the factory registry file named in the message (~/.config/efk/factories.json by default), then retry. |
 | `NOT_INITIALIZED` | Nothing to remove: no factory dir here. Pass --dir if it lives elsewhere. |
-| `PACK_NOT_AVAILABLE` | That pack is not built yet; the message names the pack, its milestone and the installed packs. Answer packs with an installed pack (efk effects lists them); at init, interview again with one. |
+| `PACK_NOT_AVAILABLE` | That pack is not built yet; the message names the pack, its milestone and the installed packs. Answer packs with an installed pack (`efk effects` lists them): `efk interview answer packs <installed pack>`, answer what `efk interview next` still asks, then `efk interview done` and `efk discover` again before `efk init`. |
 | `DEPENDENCY_PENDING` | `efk next --task` was asked for a task whose depends_on tasks are not all released yet. |
 | `DEPENDENCY_CANCELLED` | A depends_on task was cancelled; cancel the dependent and re-plan it under a new id. |
 | `DEPENDENCY_BASE_MISMATCH` | The dependencies merged into different base branches; re-plan with dependencies that share a base. |
