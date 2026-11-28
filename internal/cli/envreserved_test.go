@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,21 @@ func TestConfigCheckRefusesReservedEnv(t *testing.T) {
 	c, _, e := run(t, nil, "config", "check")
 	if c == 0 || errCode(e) != "ENV_ALLOW_RESERVED" || !strings.Contains(e, "GIT_SSH_COMMAND is reserved (GIT_SSH_COMMAND: ") {
 		t.Fatalf("%d %s", c, e)
+	}
+}
+
+// efk config schema --json is strict like config set: it still exits 0 (the form shows the error),
+// but valid is false and error carries ENV_ALLOW_RESERVED with the entry's reason (AC-W7-5).
+func TestConfigSchemaRefusesReservedEnv(t *testing.T) {
+	setup(t, strings.Replace(cfgV1, "    model: openai/gpt-5.3-codex\n", "    model: openai/gpt-5.3-codex\n    env_allow: [PATH, NODE_OPTIONS]\n", 1))
+	c, out, e := run(t, nil, "config", "schema", "--json")
+	var r struct {
+		Valid bool   `json:"valid"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(out), &r); err != nil || c != 0 || r.Valid ||
+		!strings.Contains(r.Error, "ENV_ALLOW_RESERVED") || !strings.Contains(r.Error, "NODE_OPTIONS is reserved (NODE_OPTIONS: ") {
+		t.Fatalf("%d %s %s (%v)", c, out, e, err)
 	}
 }
 

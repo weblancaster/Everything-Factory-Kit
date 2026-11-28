@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -91,6 +92,63 @@ func TestReservedEnvDocumented(t *testing.T) {
 		}
 		if !strings.Contains(sec, "`"+label+"`") {
 			t.Errorf("Worker environment section lacks `%s`", label)
+		}
+	}
+}
+
+// ReservedEnv is a security boundary, so its exact entries are pinned here: deleting one (DYLD_,
+// GIT_CONFIG_VALUE_, ...), adding one or turning a prefix into an exact name fails this test.
+// TestReservedEnvDocumented walks the table itself, so it cannot notice a deleted entry. Order is
+// not pinned: no two entries match the same name, so it never changes which one matches.
+func TestReservedEnvTableEntries(t *testing.T) {
+	prefixes := []string{"EFK_", "GH_", "LD_", "DYLD_", "BASH_FUNC_", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
+	exact := []string{
+		"GITHUB_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GCONV_PATH", "NODE_OPTIONS", "BASH_ENV", "ENV",
+		"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "PERL5OPT", "RUBYOPT", "PYTHONSTARTUP",
+		"GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS",
+		"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT",
+	}
+	want := append(slices.Clone(prefixes), exact...)
+	var got []string
+	for _, r := range ReservedEnv {
+		got = append(got, r.Name)
+		if strings.TrimSpace(r.Reason) == "" {
+			t.Errorf("entry %s has no reason", r.Name)
+		}
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		var missing, extra []string
+		for _, n := range want {
+			if !slices.Contains(got, n) {
+				missing = append(missing, n)
+			}
+		}
+		for _, n := range got {
+			if !slices.Contains(want, n) {
+				extra = append(extra, n)
+			}
+		}
+		t.Fatalf("ReservedEnv has %d entries, want %d\nmissing: %q\nextra: %q\n(a deliberate change edits this list and the table in docs/reference.md#worker-environment together)", len(got), len(want), missing, extra)
+	}
+	// Each entry keeps its kind and matches in any letter case: a prefix matches a longer name, an
+	// exact name does not.
+	for _, p := range prefixes {
+		for _, v := range []string{p + "X", strings.ToLower(p) + "x"} {
+			if !strings.HasPrefix(ReservedEnvReason(v), p+"*: ") {
+				t.Errorf("%s must match the %s* entry, got %q", v, p, ReservedEnvReason(v))
+			}
+		}
+	}
+	for _, n := range exact {
+		for _, v := range []string{n, strings.ToLower(n)} {
+			if !strings.HasPrefix(ReservedEnvReason(v), n+": ") {
+				t.Errorf("%s must match the %s entry, got %q", v, n, ReservedEnvReason(v))
+			}
+		}
+		if ReservedEnvReason(n+"X") != "" {
+			t.Errorf("%sX must not be reserved: %s is an exact entry", n, n)
 		}
 	}
 }
