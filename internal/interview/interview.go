@@ -144,8 +144,9 @@ type State struct {
 	IntentProbed bool `json:"intent_probed,omitempty"`
 	// Installed lists the packs this efk can compile (compile.Env.Installed). When non-nil,
 	// Answer refuses a packs answer naming any other pack (PACK_NOT_AVAILABLE), so the choice
-	// fails on question 1 instead of at efk init, and Next lists only these packs as the
-	// question's choices. Nil skips the checks. Never persisted.
+	// fails on question 1 instead of at efk init; a stored packs answer that names one is not an
+	// answer (Next asks the question again, CheckPacks refuses it); and Next lists only these
+	// packs as the question's choices. Nil skips every check. Never persisted.
 	Installed []string `json:"-"`
 }
 
@@ -165,10 +166,15 @@ func (s *State) Questions() []Question {
 }
 
 // packs are the packs the packs answer chooses, each spelled as the packs question spells it and
-// named once.
+// named once. With Installed set, an uninstalled pack adds no questions: it is asked about again
+// (see answered), not interviewed for.
 func (s *State) packs() []string {
 	q := packQuestion()
-	return canonical(q.Choices, splitList(s.Answers[q.ID]))
+	ps := canonical(q.Choices, splitList(s.Answers[q.ID]))
+	if s.Installed != nil {
+		ps = slices.DeleteFunc(ps, func(p string) bool { return !slices.Contains(s.Installed, p) })
+	}
+	return ps
 }
 
 // packQuestion is the question of the generic set that chooses the packs (field "packs").
@@ -196,13 +202,22 @@ func canonical(choices, vals []string) []string {
 	return out
 }
 
+// answered reports whether q has an answer that counts: one is recorded and, for the packs
+// question, it names only installed packs. A stored packs answer outside Installed (an older efk
+// accepted any offered pack) is not one, so the question comes up again and the new answer
+// replaces it.
+func (s *State) answered(q Question) bool {
+	_, ok := s.Answers[q.ID]
+	return ok && (q.Field != "packs" || s.storedPacksErr(q) == nil)
+}
+
 // Next returns the first unanswered question, or nil when the interview is done. The packs
 // question is returned with only the installed packs as its choices (Installed nil: all), so a
 // harness or wizard cannot offer a pack init would refuse. Questions keeps the full list, so
 // naming an uninstalled pack is still PACK_NOT_AVAILABLE rather than "not one of".
 func (s *State) Next() *Question {
 	for _, q := range s.Questions() {
-		if _, ok := s.Answers[q.ID]; !ok {
+		if !s.answered(q) {
 			if q.Field == "packs" && s.Installed != nil {
 				q.Choices = slices.DeleteFunc(slices.Clone(q.Choices), func(c string) bool { return !slices.Contains(s.Installed, c) })
 			}
@@ -290,6 +305,16 @@ func (s *State) checkInstalled(q Question, vals []string) error {
 	return nil
 }
 
+// CheckPacks refuses a stored packs answer that names a pack outside Installed, with the error
+// Answer gives for it (PACK_NOT_AVAILABLE). `done` uses it to tell an interview that took a pack
+// this efk cannot compile from a finished one. Nil when packs was not answered or Installed is nil.
+func (s *State) CheckPacks() error { return s.storedPacksErr(packQuestion()) }
+
+// storedPacksErr is checkInstalled for the answer stored under the packs question q (none: nil).
+func (s *State) storedPacksErr(q Question) error {
+	return s.checkInstalled(q, canonical(q.Choices, splitList(s.Answers[q.ID])))
+}
+
 // splitList splits a multi-line answer on newlines only, and a single-line answer on commas
 // and semicolons; "none" and blanks are dropped.
 func splitList(s string) []string {
@@ -312,11 +337,10 @@ func splitList(s string) []string {
 func (s *State) Intent() Intent {
 	in := Intent{}
 	for _, q := range s.Questions() {
-		a, ok := s.Answers[q.ID]
-		if !ok {
+		if !s.answered(q) {
 			continue
 		}
-		set(&in, q, a)
+		set(&in, q, s.Answers[q.ID])
 	}
 	in.Workflows = s.foldWorkflows()
 	return in

@@ -2,6 +2,7 @@ package interview
 
 import (
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -316,6 +317,99 @@ func TestAnswerPacksStoresTheChoicesSpelling(t *testing.T) {
 		if code(s.Answer("packs", bad)) != "PACK_NOT_AVAILABLE" || len(s.Answers) != 0 {
 			t.Fatalf("%q: answers %v", bad, s.Answers)
 		}
+	}
+}
+
+// legacyMarketing is an interview an efk without the installed check wrote: it took marketing at
+// the packs question and went on to answer everything the graph then asked.
+func legacyMarketing(t *testing.T) *State {
+	t.Helper()
+	s := NewState()
+	drive(t, s, map[string]string{"packs": "marketing", "goals": "grow the brand", "constraints": "none", "never": "post unreviewed",
+		"metrics": "followers", "cadence": "weekly", "harness": "", "marketing.clients": "clients/acme", "marketing.networks": "linkedin",
+		"marketing.cadence": "3 per week", "marketing.voice": "plain"})
+	if !s.Done() {
+		t.Fatal("the legacy interview is not complete")
+	}
+	return s
+}
+
+// A stored packs answer outside Installed is not an answer: next asks it again, the interview is
+// not done, the intent holds no pack, and answering it again replaces the value and keeps the rest.
+func TestStoredUninstalledPackIsAskedAgain(t *testing.T) {
+	s := legacyMarketing(t)
+	// Without an installed set (library callers) the stored answer stands.
+	if s.Next() != nil || s.CheckPacks() != nil || !slices.Equal(s.Intent().Packs, []string{"marketing"}) {
+		t.Fatalf("no Installed set: next=%v check=%v", s.Next(), s.CheckPacks())
+	}
+	s.Installed = []string{"sdlc"}
+	if q := s.Next(); q == nil || q.ID != "packs" || s.Done() {
+		t.Fatalf("next = %v, done = %v; want the packs question again", q, s.Done())
+	}
+	err := s.CheckPacks()
+	if code(err) != "PACK_NOT_AVAILABLE" || err.Error() != "PACK_NOT_AVAILABLE: packs: marketing is not installed (planned for M10); installed: sdlc" {
+		t.Fatalf("%v", err)
+	}
+	if in := s.Intent(); len(in.Packs) != 0 || len(in.Pack) != 0 || !slices.Equal(in.Goals, []string{"grow the brand"}) {
+		t.Fatalf("the uninstalled pack is still in the intent: %+v", in)
+	}
+	for _, q := range s.Questions() {
+		if q.Pack == "marketing" {
+			t.Fatalf("%s is still in the graph", q.ID)
+		}
+	}
+	kept := maps.Clone(s.Answers)
+	if err := s.Answer("packs", "sdlc"); err != nil {
+		t.Fatal(err)
+	}
+	for id, a := range kept {
+		if id != "packs" && s.Answers[id] != a {
+			t.Fatalf("answer %s changed: %q", id, s.Answers[id])
+		}
+	}
+	if len(s.Answers) != len(kept) || s.Answers["packs"] != "sdlc" || s.CheckPacks() != nil {
+		t.Fatalf("answers %v", s.Answers)
+	}
+	if q := s.Next(); q == nil || q.ID != "sdlc.repo" {
+		t.Fatalf("next = %v, want the first sdlc question", q)
+	}
+	drive(t, s, map[string]string{"sdlc.repo": "acme/widget", "sdlc.merge": "REVIEWED"})
+	if in := s.Intent(); !slices.Equal(in.Packs, []string{"sdlc"}) || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" || in.Pack["marketing"] != nil {
+		t.Fatalf("%+v", in)
+	}
+}
+
+// Whatever mix of packs is stored, one uninstalled name sends the interview back to the packs
+// question, and the first such name is the one reported.
+func TestStoredPacksAnswerIsCheckedAgainstInstalled(t *testing.T) {
+	for _, c := range []struct{ stored, bad, ms string }{
+		{"marketing", "marketing", "M10"},
+		{"sdlc, marketing", "marketing", "M10"},
+		{"Trading, sdlc", "trading", "M8"},
+		{"sdlc\ncrypto", "crypto", "an unscheduled milestone"},
+	} {
+		s := NewState()
+		s.Installed = []string{"sdlc"}
+		s.Answers["packs"] = c.stored
+		if q := s.Next(); q == nil || q.ID != "packs" {
+			t.Fatalf("%q: next = %v", c.stored, q)
+		}
+		want := "PACK_NOT_AVAILABLE: packs: " + c.bad + " is not installed (planned for " + c.ms + "); installed: sdlc"
+		if err := s.CheckPacks(); err == nil || err.Error() != want {
+			t.Fatalf("%q: %v, want %s", c.stored, err, want)
+		}
+	}
+	s := NewState()
+	s.Installed = []string{"sdlc"}
+	for _, stored := range []string{"sdlc", "SDLC", " sdlc , SDLC"} {
+		s.Answers["packs"] = stored
+		if q := s.Next(); s.CheckPacks() != nil || q == nil || q.ID != "goals" {
+			t.Fatalf("%q: an installed pack is an answer: next = %v, check = %v", stored, q, s.CheckPacks())
+		}
+	}
+	s.Installed = []string{}
+	if err := s.CheckPacks(); err == nil || !strings.HasSuffix(err.Error(), "installed: none") {
+		t.Fatalf("no pack installed: %v", err)
 	}
 }
 

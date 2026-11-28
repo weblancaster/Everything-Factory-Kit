@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -516,6 +518,108 @@ func TestInterviewCaseVariantPacksAskThePackQuestions(t *testing.T) {
 	in, err := interview.ParseIntent(b)
 	if err != nil || !slices.Equal(in.Packs, []string{"sdlc"}) || in.Pack["sdlc"]["repo"] != "acme/widget" || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" {
 		t.Fatalf("%v\n%s", err, b)
+	}
+}
+
+// An interview an older efk let take an uninstalled pack (it accepted any offered pack) recovers
+// through the normal verbs: show and next say it is not finished and ask packs again, done refuses
+// and writes nothing, answering packs replaces the stale value and keeps every other answer, and
+// the rest of the flow, init included, goes through.
+func TestInterviewRecoversFromAnUninstalledPackAnsweredEarlier(t *testing.T) {
+	repo, _ := discSetup(t, &cliSrc{fail: true})
+	clearHarnessEnv(t)
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(repo))
+	Register("kit", Kit(effect.NewRegistry()))
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("init", Init(reg))
+	refuseGit(t)
+
+	// Before the check existed marketing counted as installed; a registry that holds it stands in.
+	Register("interview", interviewWith(t, "marketing"))
+	c, out, e := run(t, nil, "interview", "start")
+	if c != 0 {
+		t.Fatal(e)
+	}
+	answerAll(t, out, map[string]string{"packs": "marketing", "goals": "grow the brand", "constraints": "none", "never": "post unreviewed",
+		"metrics": "", "amb.metrics": "followers", "cadence": "weekly", "harness": "", "marketing.clients": "clients/acme",
+		"marketing.networks": "linkedin", "marketing.cadence": "", "marketing.voice": ""})
+	finishInterview(t)
+	legacyIntent, _ := os.ReadFile(".factory/intent.yaml")
+	legacy := ivAnswers(t)
+	intents := strings.Count(string(must(os.ReadFile(".factory/events.jsonl"))), `"intent_recorded"`)
+
+	// The dead end: init refuses the marketing intent, and its remediation names the way out.
+	c, _, stderr := run(t, nil, "init", "--mode", "folder", "--from-intent", ".factory/intent.yaml")
+	initErr := ivErr(t, stderr)
+	if c == 0 || initErr.Code != "PACK_NOT_AVAILABLE" {
+		t.Fatalf("init: exit %d: %s", c, stderr)
+	}
+	for _, want := range []string{"efk interview answer packs <installed pack>", "efk interview done", "efk discover"} {
+		if !strings.Contains(initErr.Remediation, want) {
+			t.Errorf("remediation lacks %q: %s", want, initErr.Remediation)
+		}
+	}
+
+	// This efk installs sdlc only.
+	Register("interview", sdlcInterview())
+	_, out, _ = run(t, nil, "interview", "show")
+	var shown struct {
+		Done    bool
+		Answers map[string]string
+	}
+	if err := json.Unmarshal([]byte(out), &shown); err != nil || shown.Done || shown.Answers["packs"] != "marketing" {
+		t.Fatalf("show: %v %s", err, out)
+	}
+	_, out, _ = run(t, nil, "interview", "next")
+	o := ivNext(t, out)
+	if o.Done || o.Question == nil || o.Question.ID != "packs" || !slices.Equal(o.Question.Choices, []string{"sdlc"}) {
+		t.Fatalf("next must ask packs again, offering sdlc only: %s", out)
+	}
+	c, _, stderr = run(t, nil, "interview", "done")
+	doneErr := ivErr(t, stderr)
+	if c != 1 || doneErr.Code != "PACK_NOT_AVAILABLE" || doneErr.Message != "packs: marketing is not installed (planned for M10); installed: sdlc" || doneErr.Remediation == "" {
+		t.Fatalf("done: exit %d: %s", c, stderr)
+	}
+	if got, _ := os.ReadFile(".factory/intent.yaml"); string(got) != string(legacyIntent) {
+		t.Fatalf("done rewrote intent.yaml:\n%s", got)
+	}
+	if n := strings.Count(string(must(os.ReadFile(".factory/events.jsonl"))), `"intent_recorded"`); n != intents {
+		t.Fatalf("done recorded an intent: %d events, was %d", n, intents)
+	}
+
+	// Answering packs replaces the stale value, keeps everything else and asks only the sdlc questions.
+	c, out, e = run(t, nil, "interview", "answer", "packs", "sdlc")
+	if c != 0 || ivNext(t, out).Question == nil || ivNext(t, out).Question.ID != "sdlc.repo" {
+		t.Fatalf("answer packs sdlc: exit %d: %s %s", c, out, e)
+	}
+	want := maps.Clone(legacy)
+	want["packs"] = "sdlc"
+	if got := ivAnswers(t); !maps.Equal(got, want) {
+		t.Fatalf("answers after the re-answer:\n%v\nwant\n%v", got, want)
+	}
+	asked, out := answerAll(t, out, map[string]string{"sdlc.repo": "", "sdlc.merge": "REVIEWED"})
+	if !slices.Equal(asked, []string{"sdlc.repo", "sdlc.merge"}) || !strings.Contains(out, `"step":"done"`) {
+		t.Fatalf("asked %v: %s", asked, out)
+	}
+	if c, _, e := run(t, nil, "interview", "done"); c != 0 {
+		t.Fatal(e)
+	}
+	b, _ := os.ReadFile(".factory/intent.yaml")
+	in, err := interview.ParseIntent(b)
+	if err != nil || !slices.Equal(in.Packs, []string{"sdlc"}) || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" || in.Pack["marketing"] != nil || !slices.Equal(in.Goals, []string{"grow the brand"}) {
+		t.Fatalf("%v\n%s", err, b)
+	}
+
+	bin := t.TempDir()
+	_ = os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin)
+	declineAll(t, ".factory")
+	if c, out, e := run(t, nil, "init", "--mode", "folder", "--from-intent", ".factory/intent.yaml"); c != 0 {
+		t.Fatalf("init after the re-answer: exit %d: %s %s", c, out, e)
+	}
+	if cfg, _ := os.ReadFile(".factory/efk.yaml"); !strings.Contains(string(cfg), "packs: [sdlc]") {
+		t.Fatalf("%s", cfg)
 	}
 }
 

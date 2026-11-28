@@ -31,7 +31,8 @@ const maxAnswerBytes = 64 << 10
 // <dir>/intent.yaml and records intent_recorded. Deterministic; no model is called here.
 // `clarify` ingests a planner-LLM ambiguity pass, which may only add questions. Every verb reads
 // the state with the packs registered in reg, the set init compiles against: `answer packs`
-// accepts only those (PACK_NOT_AVAILABLE) and `next` offers only those.
+// accepts only those (PACK_NOT_AVAILABLE), `next` offers only those and asks packs again while the
+// stored answer names another (an older efk accepted any), and `done` refuses that answer.
 func Interview(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error { return interviewVerb(reg, args, out, errw) }
 }
@@ -285,6 +286,11 @@ func (f ivFiles) ingestWorkflowClarify(id string, b []byte) (int, error) {
 func (f ivFiles) done(out io.Writer) error {
 	s, err := f.load()
 	if err != nil {
+		return err
+	}
+	// A pack init cannot compile (an older efk took it at question 1) is not a finished interview,
+	// and no intent is written for it.
+	if err := s.CheckPacks(); err != nil {
 		return err
 	}
 	if q := s.Next(); q != nil {
