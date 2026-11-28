@@ -1265,6 +1265,14 @@ mod tests {
     }
 
     #[test]
+    fn block_on_inside_spawn_blocking_works() {
+        let v = tauri::async_runtime::block_on(async {
+            tauri::async_runtime::spawn_blocking(|| tauri::async_runtime::block_on(async { 41 + 1 })).await.expect("join")
+        });
+        assert_eq!(v, 42);
+    }
+
+    #[test]
     fn ac3_allow_list_has_exact_8_commands() {
         assert_eq!(ALLOW_LIST.len(), 15);
         assert!(ALLOW_LIST.contains(&"overview"));
