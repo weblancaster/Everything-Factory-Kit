@@ -125,6 +125,91 @@ func SanitizeOutput(s string, maxLines, maxBytes int) string {
 	return s
 }
 
+// OmittedMarker is the first line of a worker-log tail that does not start at the log's start.
+const OmittedMarker = "[earlier output omitted]"
+
+// redactedKey replaces a whole PEM private-key block in a worker-log tail.
+const redactedKey = "[REDACTED PRIVATE KEY]"
+
+var (
+	pemKeyBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+	pemKeyEnd   = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+)
+
+// LogTail makes the end of a worker log safe to quote in a capsule. cut says raw is a window that
+// does not start at the log's first byte. Steps: drop the window's partial first line when whole
+// lines with content follow it; SanitizeOutput (no line limit); stripPrivateKeys; Redact; then,
+// when anything was left out (cut, or the text is over maxBytes), keep at most the last
+// maxBytes-len(OmittedMarker)-1 bytes behind an OmittedMarker line, so the result is never over
+// maxBytes. That tail starts after a newline when whole lines with content follow it; otherwise
+// (one long line) it starts at a rune boundary inside the line. "" when only whitespace is left,
+// or when maxBytes cannot hold the marker line plus one byte.
+func LogTail(raw string, cut bool, maxBytes int) string {
+	if maxBytes <= len(OmittedMarker)+1 {
+		return ""
+	}
+	if cut {
+		raw = dropPartialLine(raw)
+	}
+	s := Redact(stripPrivateKeys(SanitizeOutput(raw, 0, 0)))
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	if !cut && len(s) <= maxBytes {
+		return s
+	}
+	if budget := maxBytes - len(OmittedMarker) - 1; len(s) > budget {
+		s = dropPartialLine(s[len(s)-budget:])
+		for len(s) > 0 && !utf8.RuneStart(s[0]) {
+			s = s[1:]
+		}
+	}
+	return OmittedMarker + "\n" + s
+}
+
+// dropPartialLine drops s's first line when a line with content follows it; otherwise s is kept.
+func dropPartialLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 && strings.TrimSpace(s[i+1:]) != "" {
+		return s[i+1:]
+	}
+	return s
+}
+
+// stripPrivateKeys replaces each PEM private-key block in s, from its BEGIN line through the next
+// END line, with one redactedKey line. Redact alone only catches the BEGIN line. A BEGIN with no
+// END strips to the end of s; an END before any BEGIN (a window that starts inside a key) strips
+// from the start of s.
+func stripPrivateKeys(s string) string {
+	if !strings.Contains(s, "PRIVATE KEY-----") {
+		return s
+	}
+	lines := strings.SplitAfter(s, "\n")
+	in := false
+	for _, l := range lines {
+		if begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l); begin || end {
+			in = end && !begin
+			break
+		}
+	}
+	var b strings.Builder
+	if in {
+		b.WriteString(redactedKey + "\n")
+	}
+	for _, l := range lines {
+		begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l)
+		switch {
+		case in:
+			in = !end
+		case begin:
+			b.WriteString(redactedKey + "\n")
+			in = !end
+		default:
+			b.WriteString(l)
+		}
+	}
+	return b.String()
+}
+
 // Render executes the capsule template.
 func (c Capsule) Render() ([]byte, error) {
 	var b bytes.Buffer
