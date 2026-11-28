@@ -44,7 +44,7 @@ func TestCaptureHermesActivityWritesNamesOnly(t *testing.T) {
 	env, dir := fakeHermes(t, "echo 'warning: noise' >&2\ncat '"+fx+"'")
 	rd := runDirWithUsage(t, `{"session_id":"s-1","input_tokens":1}`)
 	var errw bytes.Buffer
-	captureHermesActivity(env, rd, &errw)
+	captureHermesActivity(nil, env, rd, &errw)
 	argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
 	if got := strings.Fields(string(argv)); strings.Join(got, " ") != "sessions export --format jsonl --session-id s-1 -" {
 		t.Fatalf("argv %q", got)
@@ -78,7 +78,7 @@ func TestCaptureHermesActivityFailuresLeaveNoFile(t *testing.T) {
 			env, _ := fakeHermes(t, c.body)
 			rd := runDirWithUsage(t, c.usage)
 			var errw bytes.Buffer
-			captureHermesActivity(env, rd, &errw)
+			captureHermesActivity(nil, env, rd, &errw)
 			if _, err := os.Stat(filepath.Join(rd, "activity.json")); err == nil {
 				t.Fatal("activity.json written")
 			}
@@ -98,7 +98,7 @@ func TestRefreshActivityDropsWorkerWrittenFile(t *testing.T) {
 		rd := runDirWithUsage(t, `{"session_id":"s-1"}`)
 		_ = os.WriteFile(filepath.Join(rd, "activity.json"), []byte(`{"tools":{"forged":1},"source":"hermes-session"}`), 0o600)
 		var errw bytes.Buffer
-		refreshActivity(c.harness, c.shadow, env, rd, &errw)
+		refreshActivity(c.harness, c.shadow, nil, env, rd, &errw)
 		if _, err := os.Stat(filepath.Join(rd, "activity.json")); err == nil {
 			t.Fatalf("%+v: worker-written activity.json survived", c)
 		}
@@ -109,7 +109,7 @@ func TestRefreshActivityDropsWorkerWrittenFile(t *testing.T) {
 	rd := runDirWithUsage(t, `{"session_id":"s-1"}`)
 	_ = os.WriteFile(filepath.Join(rd, "activity.json"), []byte(`{"tools":{"forged":1},"source":"hermes-session"}`), 0o600)
 	var errw bytes.Buffer
-	refreshActivity("hermes", false, env, rd, &errw) // export prints nothing → parse error → no file
+	refreshActivity("hermes", false, nil, env, rd, &errw) // export prints nothing → parse error → no file
 	if _, err := os.Stat(filepath.Join(rd, "activity.json")); err == nil {
 		t.Fatal("stale activity.json survived a failed export")
 	}

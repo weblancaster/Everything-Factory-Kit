@@ -87,3 +87,44 @@ func TestParseHermesSessionCountsAssistantToolCallsOnly(t *testing.T) {
 		t.Fatalf("only the assistant's call counts: %+v %v", a, err)
 	}
 }
+
+// ReadActivity re-validates a file the worker could have rewritten, to the same contract as the parser:
+// a cap that drops a valid name marks the record partial, and skills are unique in first-use order.
+func TestReadActivityMarksPartialWhenACapDropsAName(t *testing.T) {
+	names := func(prefix string, n int) string {
+		var out []string
+		for i := 0; i < n; i++ {
+			out = append(out, fmt.Sprintf(`%q`, fmt.Sprintf("%s%d", prefix, i)))
+		}
+		return strings.Join(out, ",")
+	}
+	tools := func(n int) string {
+		var out []string
+		for i := 0; i < n; i++ {
+			out = append(out, fmt.Sprintf(`"t%d":1`, i))
+		}
+		return strings.Join(out, ",")
+	}
+	for name, c := range map[string]struct {
+		json    string
+		partial bool
+	}{
+		"exactly the tool and skill caps": {`{"tools":{` + tools(maxTools) + `},"skills":[` + names("s", maxSkills) + `],"source":"hermes-session"}`, false},
+		"one tool over the cap":           {`{"tools":{` + tools(maxTools+1) + `},"source":"hermes-session"}`, true},
+		"one skill over the cap":          {`{"skills":[` + names("s", maxSkills+1) + `],"source":"hermes-session"}`, true},
+		"an invalid name is not a drop":   {`{"tools":{"bad name":1,"terminal":1},"skills":["x; rm"],"source":"hermes-session"}`, false},
+		"a duplicate skill is not a drop": {`{"skills":["a","a"],"source":"hermes-session"}`, false},
+	} {
+		a, err := ReadActivity([]byte(c.json))
+		if err != nil || a.Partial != c.partial {
+			t.Errorf("%s: partial=%v want %v (err %v)", name, a.Partial, c.partial, err)
+		}
+	}
+}
+
+func TestReadActivityKeepsSkillsUniqueInFirstUseOrder(t *testing.T) {
+	a, err := ReadActivity([]byte(`{"skills":["ship-it","ship-it","efk-plan","ship-it","efk-plan","x; rm","last"],"source":"hermes-session"}`))
+	if err != nil || strings.Join(a.Skills, ",") != "ship-it,efk-plan,last" {
+		t.Fatalf("%v %v", a.Skills, err)
+	}
+}

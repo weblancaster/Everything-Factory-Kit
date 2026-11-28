@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/usage"
@@ -48,9 +49,11 @@ func (c *capBuf) Write(p []byte) (int, error) {
 
 // captureHermesActivity asks Hermes which tools and skills the run's session used and writes
 // them to <runDir>/activity.json for buildUsage. The session id comes from the usage file Hermes
-// wrote; env is the worker's env, so HERMES_HOME and PATH match the run. Best effort: a failure
-// leaves no file and logs one line, and never fails the run.
-func captureHermesActivity(env []string, runDir string, errw io.Writer) {
+// wrote; env is the worker's env, so HERMES_HOME and PATH match the run. The `hermes` it runs is
+// the one the worker's PATH finds, which the worker may have planted, so it runs under prefix, the
+// credential mask the worker itself ran under (nil when masking is off), as the gates do.
+// Best effort: a failure leaves no file and logs one line, and never fails the run.
+func captureHermesActivity(prefix, env []string, runDir string, errw io.Writer) {
 	fail := func(err error) {
 		_, _ = fmt.Fprintf(errw, "efk: activity not recorded for %s: %v\n", filepath.Base(runDir), err)
 	}
@@ -68,7 +71,7 @@ func captureHermesActivity(env []string, runDir string, errw io.Writer) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), activityTimeout)
 	defer cancel()
-	argv := resolve([]string{"hermes", "sessions", "export", "--format", "jsonl", "--session-id", u.SessionID, "-"}, env)
+	argv := append(slices.Clone(prefix), resolve([]string{"hermes", "sessions", "export", "--format", "jsonl", "--session-id", u.SessionID, "-"}, env)...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = env
 	out := &capBuf{max: maxExport}
@@ -121,10 +124,10 @@ func writeReplacing(dir, name string, b []byte) error {
 // refreshActivity runs after the worker's process group is dead. It always deletes activity.json
 // first: the run dir is writable by the worker (EFK_RUN_DIR), so only a file efk writes here may
 // reach buildUsage. Shadow runs (efk improve) and harnesses other than hermes record nothing.
-func refreshActivity(harnessID string, shadow bool, env []string, runDir string, errw io.Writer) {
+func refreshActivity(harnessID string, shadow bool, prefix, env []string, runDir string, errw io.Writer) {
 	_ = os.Remove(filepath.Join(runDir, "activity.json"))
 	if harnessID != "hermes" || shadow {
 		return
 	}
-	captureHermesActivity(env, runDir, errw)
+	captureHermesActivity(prefix, env, runDir, errw)
 }

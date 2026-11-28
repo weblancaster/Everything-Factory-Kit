@@ -141,3 +141,70 @@ func TestNextKeepsRunUsageWhenTheExportFails(t *testing.T) {
 		}
 	}
 }
+
+// sandbox.mask_credentials runs the worker, and the gates it faces, with ~/.ssh, ~/.config/gh and the git
+// credential files hidden. The export that runs after the worker uses a `hermes` found on the worker's
+// own PATH, so a masked worker that planted one there would get it run unmasked, with those credentials.
+// It therefore runs under the same prefix as the worker.
+func TestNextRunsTheActivityExportUnderTheWorkersMask(t *testing.T) {
+	fx, err := os.ReadFile(filepath.Join("..", "usage", "testdata", "hermes-session.jsonl")) // before the Chdir
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	reg := effect.NewRegistry()
+	Register("next", Next(reg))
+	Register("task", TaskAdd(reg))
+	log := fakeBwrap(t, false)
+	export := filepath.Join(t.TempDir(), "export.jsonl")
+	if err := os.WriteFile(export, fx, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The fake hermes records whether it ran through the mask prefix (fakeBwrap sets EFK_TEST_MASKED).
+	masked := filepath.Join(t.TempDir(), "export-masked")
+	fakeHermesWorker(t, `printf '%s' "${EFK_TEST_MASKED:-no}" > '`+masked+`'
+cat '`+export+`'
+exit 0`)
+	applyCfg(t, reg, "roles:\n  engineer: {harness: hermes, model: anthropic/claude-sonnet-4-5, env_allow: [PATH, HOME]}\n"+maskOn)
+	queue(t, "t1")
+	before := len(bwrapCalls(log))
+	if c, out, e := run(t, nil, "next", "--role", "engineer"); c != 0 {
+		t.Fatalf("next: %d %s %s", c, out, e)
+	}
+	// MaskPrefix probes bwrap once (`... -- true`), the worker is one call and the export another.
+	calls := bwrapCalls(log)[before:]
+	var withHermes int
+	for _, c := range calls {
+		if strings.Contains(c, "sessions export") {
+			withHermes++
+		}
+	}
+	if withHermes != 1 {
+		t.Fatalf("the export must run through bwrap once; bwrap calls: %q", calls)
+	}
+	if b, _ := os.ReadFile(masked); string(b) != "1" {
+		t.Fatalf("the export did not run through the mask prefix (EFK_TEST_MASKED=%q)", b)
+	}
+	run1 := showRun(t)
+	if run1["activity_source"] != "hermes-session" {
+		t.Fatalf("the masked export must still be recorded: %v", run1)
+	}
+}
+
+// With masking off there is no prefix: the export is a plain exec, as before.
+func TestNextRunsTheActivityExportPlainWhenMaskingIsOff(t *testing.T) {
+	t.Chdir(t.TempDir())
+	reg := effect.NewRegistry()
+	Register("next", Next(reg))
+	Register("task", TaskAdd(reg))
+	log := fakeBwrap(t, false)
+	fakeHermesWorker(t, "exit 1")
+	applyCfg(t, reg, "roles:\n  engineer: {harness: hermes, model: anthropic/claude-sonnet-4-5, env_allow: [PATH, HOME]}\n")
+	queue(t, "t1")
+	if c, out, e := run(t, nil, "next", "--role", "engineer"); c != 0 {
+		t.Fatalf("next: %d %s %s", c, out, e)
+	}
+	if calls := bwrapCalls(log); len(calls) != 0 {
+		t.Fatalf("bwrap must not run when masking is off: %q", calls)
+	}
+}

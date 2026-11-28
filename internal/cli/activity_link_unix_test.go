@@ -10,6 +10,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker/masktest"
 )
 
 // The run dir is writable by the worker, and by anything of it that outlived its process group. So
@@ -39,7 +42,7 @@ func TestCaptureHermesActivityReplacesALinkInsteadOfWritingThroughIt(t *testing.
 	// The fake export plants the link while efk waits for it, as a straggler of the worker could.
 	env, _ := fakeHermes(t, "ln -s '"+victim+"' '"+link+"'\ncat '"+exportFixture(t)+"'")
 	var errw bytes.Buffer
-	captureHermesActivity(env, rd, &errw)
+	captureHermesActivity(nil, env, rd, &errw)
 	if b, _ := os.ReadFile(victim); string(b) != "keep me" {
 		t.Fatalf("efk wrote through the link: victim is now %q", b)
 	}
@@ -139,7 +142,7 @@ func TestCaptureHermesActivityTreatsAUsageFileThatIsNotRegularAsAbsent(t *testin
 				defer func() { _ = w.Close() }()
 			}
 			var errw bytes.Buffer
-			within(t, "captureHermesActivity", func() { captureHermesActivity(env, rd, &errw) })
+			within(t, "captureHermesActivity", func() { captureHermesActivity(nil, env, rd, &errw) })
 			if _, err := os.Stat(filepath.Join(rd, "activity.json")); err == nil {
 				t.Errorf("activity.json written from a %s usage file", name)
 			}
@@ -169,7 +172,7 @@ func TestCaptureHermesActivityRefusesValidOutputOfAFailedExport(t *testing.T) {
 			rd := runDirWithUsage(t, `{"session_id":"s-1"}`)
 			var errw bytes.Buffer
 			start := time.Now()
-			captureHermesActivity(env, rd, &errw)
+			captureHermesActivity(nil, env, rd, &errw)
 			if _, err := os.Stat(filepath.Join(rd, "activity.json")); err == nil {
 				t.Fatal("activity.json written from an export that failed")
 			}
@@ -189,7 +192,7 @@ func TestCaptureHermesActivityRefusesAnExportOverTheCap(t *testing.T) {
 	env, _ := fakeHermes(t, `yes '{"note":"padding padding padding padding padding padding padding"}' | head -c 68157440; cat '`+exportFixture(t)+`'`)
 	rd := runDirWithUsage(t, `{"session_id":"s-1"}`)
 	var errw bytes.Buffer
-	captureHermesActivity(env, rd, &errw)
+	captureHermesActivity(nil, env, rd, &errw)
 	if _, err := os.Stat(filepath.Join(rd, "activity.json")); err == nil {
 		t.Fatal("activity.json written from an export over the cap")
 	}
@@ -205,7 +208,7 @@ func TestCaptureHermesActivityRunsWithTheWorkersEnv(t *testing.T) {
 	env = append(env, "HERMES_HOME=/worker/hermes/home")
 	rd := runDirWithUsage(t, `{"session_id":"s-1"}`)
 	var errw bytes.Buffer
-	captureHermesActivity(env, rd, &errw)
+	captureHermesActivity(nil, env, rd, &errw)
 	got, err := os.ReadFile(filepath.Join(dir, "env"))
 	if err != nil {
 		t.Fatal(err, errw.String())
@@ -229,7 +232,7 @@ func TestCaptureHermesActivityLeavesNoTempFileWhenTheRenameFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	var errw bytes.Buffer
-	captureHermesActivity(env, rd, &errw)
+	captureHermesActivity(nil, env, rd, &errw)
 	if n := strings.Count(errw.String(), "efk: activity not recorded for r1: "); n != 1 {
 		t.Fatalf("want one log line, got %q", errw.String())
 	}
@@ -239,4 +242,30 @@ func TestCaptureHermesActivityLeavesNoTempFileWhenTheRenameFails(t *testing.T) {
 			t.Fatalf("temp file left behind: %s", e.Name())
 		}
 	}
+}
+
+// With the real bwrap mask, the `hermes` the export runs (found on the worker's PATH, so possibly
+// planted by the worker) reads none of the credentials and sees none of the masked variables;
+// without the prefix, the control run, it reads them all. Skips unless masking can run here (fails
+// with EFK_REQUIRE_MASK_TESTS=1).
+func TestCaptureHermesActivityExportReadsNoCredentialUnderTheMask(t *testing.T) {
+	fx := masktest.New(t, worker.MaskedEnv())
+	prefix := masktest.PrefixOrSkip(t, worker.MaskPrefix)
+	probe := func(prefix []string) map[string]string {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "probe.out")
+		// The fake hermes is the credential probe. What it saw goes to a side file; its stdout is empty,
+		// so no activity is recorded.
+		env, _ := fakeHermes(t, "{\n"+fx.Script()+"\n} > '"+out+"'")
+		env = append(env, fx.Env[1:]...) // HOME, GH_CONFIG_DIR, XDG_CONFIG_HOME and the masked vars
+		rd := runDirWithUsage(t, `{"session_id":"s-1"}`)
+		captureHermesActivity(prefix, env, rd, &bytes.Buffer{})
+		b, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatalf("the probe did not run: %v", err)
+		}
+		return masktest.Parse(string(b))
+	}
+	fx.AssertMasked(t, probe(prefix))
+	fx.AssertExposed(t, probe(nil))
 }

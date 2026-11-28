@@ -119,8 +119,10 @@ func ParseHermesSession(b []byte) (Activity, error) {
 	return Activity{}, fmt.Errorf("usage: no session object in the hermes export")
 }
 
-// ReadActivity reads a run's activity.json and validates it again: names that fail the id pattern
-// and counts below 1 are dropped; any source other than hermes-session is refused.
+// ReadActivity reads a run's activity.json and validates it again, to the contract ParseHermesSession
+// writes: names that fail the id pattern and counts below 1 are dropped, skills are unique in
+// first-use order, and a valid name that a cap drops marks the record partial (which tools a cap
+// drops is arbitrary: a JSON object has no order). Any source other than hermes-session is refused.
 func ReadActivity(b []byte) (Activity, error) {
 	var in Activity
 	if err := json.Unmarshal(b, &in); err != nil {
@@ -131,17 +133,29 @@ func ReadActivity(b []byte) (Activity, error) {
 	}
 	out := Activity{Source: in.Source, Partial: in.Partial}
 	for k, v := range in.Tools {
-		if v >= 1 && nameRE.MatchString(k) && len(out.Tools) < maxTools {
-			if out.Tools == nil {
-				out.Tools = map[string]int{}
-			}
-			out.Tools[k] = v
+		if v < 1 || !nameRE.MatchString(k) {
+			continue
 		}
+		if len(out.Tools) >= maxTools {
+			out.Partial = true
+			continue
+		}
+		if out.Tools == nil {
+			out.Tools = map[string]int{}
+		}
+		out.Tools[k] = v
 	}
+	seen := map[string]bool{}
 	for _, s := range in.Skills {
-		if nameRE.MatchString(s) && len(out.Skills) < maxSkills {
-			out.Skills = append(out.Skills, s)
+		if !nameRE.MatchString(s) || seen[s] {
+			continue
 		}
+		if len(out.Skills) >= maxSkills {
+			out.Partial = true
+			continue
+		}
+		seen[s] = true
+		out.Skills = append(out.Skills, s)
 	}
 	return out, nil
 }
