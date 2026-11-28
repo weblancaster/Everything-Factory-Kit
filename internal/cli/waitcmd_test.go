@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
@@ -202,6 +204,45 @@ func TestWaitHeldOutputNeedsHuman(t *testing.T) {
 	c, _, e := waitRun(w, tk.TaskID, "--until", "released")
 	if c != 4 || len(*slept) != 0 || !strings.Contains(e, "task w.s1 is verified_pass and waits for a human on output:w.s1 (efk pending), not released") {
 		t.Fatalf("exit %d slept %v: %s", c, *slept, e)
+	}
+}
+
+// efk wait decides "waits for a human" with the effect registry its caller gives Wait, as efk
+// pending does. A merge that policy needs no yes for (a task at tier AUTO whose PR checks are still
+// running, the state efk release leaves it in) is a task still moving, so the wait runs to its
+// deadline. Without a registry effect.NeedsYesNow fails closed and counts every proposed effect as
+// waiting for a human: WAIT_NEEDS_HUMAN, exit 4. cmd/efk/main_test.go pins that main passes it.
+func TestWaitAsksPendingThroughItsRegistry(t *testing.T) {
+	releaseSetup(t, "AUTO")
+	fakeGHBin(t, `if [ "$2" = view ]; then echo '{"baseRefName":"main","statusCheckRollup":[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]}'; exit 0; fi`)
+	if c, _, e := run(t, nil, "release", "t1"); c == 0 || !strings.Contains(e, "CHECKS_PENDING") || task(t, "t1").Status != board.StatusVerifiedPass {
+		t.Fatalf("release: exit %d: %s", c, e)
+	}
+	if c, out, e := run(t, nil, "pending"); c != 0 || strings.Contains(out, "effect:merge-t1-a1") {
+		t.Fatalf("efk pending lists the merge, which then needs a yes: exit %d: %s %s", c, out, e)
+	}
+	reg := effect.NewRegistry()
+	if err := sdlc.Register(reg, nil); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"t1", "--until", "released", "--timeout", "200ms", "--interval", "1s"}
+	for _, tc := range []struct {
+		name          string
+		reg           *effect.Registry
+		exit          int
+		code, pending string
+	}{
+		{"the registry", reg, 124, "WAIT_TIMEOUT", `"pending":""`},
+		{"no registry", nil, 4, "WAIT_NEEDS_HUMAN", `"pending":"effect:merge-t1-a1"`},
+	} {
+		var out, errb bytes.Buffer
+		c := 0
+		if err := Wait(tc.reg)(args, &out, &errb); err != nil {
+			c = efkerr.Write(&errb, err)
+		}
+		if c != tc.exit || !strings.Contains(errb.String(), `"error_code":"`+tc.code+`"`) || !strings.Contains(out.String(), tc.pending) {
+			t.Errorf("%s: exit %d, want %d %s: %s %s", tc.name, c, tc.exit, tc.code, out.String(), errb.String())
+		}
 	}
 }
 
