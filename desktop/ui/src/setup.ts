@@ -1,0 +1,129 @@
+// New factory, in the app: argv for the Rust `setup_action` allowlist, the folder probe, and which
+// step a folder is at. Pure: no React. Every rule lives in efk; this module only routes.
+import { open } from "@tauri-apps/plugin-dialog";
+import { normalizeError, type ActionError, type Call } from "./actions";
+import { routinePreviewArgv, type RoutinePreview } from "./routines";
+
+export type SetupProbe = { root: string; name: string; git: boolean; interview: boolean; intent: boolean; config: boolean; registered_id: string | null };
+export type Question = { id: string; pack: string; kind: "text" | "list"; field: string; text: string; choices?: string[]; optional?: boolean; why?: string };
+export type InterviewNext = { done: false; question: Question } | { done: true; step: "workflow" | "clarify" | "done"; workflow?: string; intent_probed?: boolean };
+export type Rec = { id: string; kind: "skill" | "mcp" | "catalogue"; name: string; source: string; why: string; ask: string; decision?: "undecided" | "accepted" | "declined" };
+export type Discover = { recommendations: Rec[]; undecided: string[] };
+export type WorkflowForm = { name: string; trigger: string; steps: string[]; doneWhen: string };
+export type Mode = "code" | "folder";
+export type InitResult = { config: string; mode: Mode; harnesses?: string[] | null };
+export type SetupError = ActionError & { warnings?: string[] };
+
+export type View =
+  | { kind: "pick" }
+  | { kind: "registered"; id: string; name: string }
+  | { kind: "question"; question: Question }
+  | { kind: "workflow"; taken: string[] }
+  /** workflow null = the intent-level pass (questions about the goals). */
+  | { kind: "follow-up"; workflow: string | null; name: string }
+  | { kind: "finish"; names: string[] }
+  | { kind: "tools"; discover: Discover }
+  | { kind: "create" }
+  | { kind: "register"; created?: InitResult };
+
+/** Step number (1-4) and label of a view, for "Step n of 4 · label". */
+export function stepOf(v: View): { n: 1 | 2 | 3 | 4; label: "Folder" | "Interview" | "Tools" | "Create" } {
+  switch (v.kind) {
+    case "pick": case "registered": return { n: 1, label: "Folder" };
+    case "question": case "workflow": case "follow-up": case "finish": return { n: 2, label: "Interview" };
+    case "tools": return { n: 3, label: "Tools" };
+    default: return { n: 4, label: "Create" };
+  }
+}
+
+export const NO_FOLLOW_UP = '{"questions":[]}';
+
+export const ARGV = {
+  start: () => ["interview", "start"],
+  next: () => ["interview", "next"],
+  show: () => ["interview", "show"],
+  answer: (id: string) => ["interview", "answer", id, "--stdin"],
+  workflow: () => ["interview", "workflow", "-"],
+  clarifyRun: (wf: string | null) => (wf ? ["interview", "clarify", "--workflow", wf, "--run"] : ["interview", "clarify", "--run"]),
+  clarifySkip: (wf: string | null) => (wf ? ["interview", "clarify", "-", "--workflow", wf] : ["interview", "clarify", "-"]),
+  done: () => ["interview", "done"],
+  preview: (cron: string, zone: string) => routinePreviewArgv(cron, zone),
+  discover: () => ["discover"],
+  kitAdd: (id: string, o: { command?: string; acceptWarnings?: boolean } = {}) => [
+    "kit", "add", id, ...(o.acceptWarnings ? ["--accept-warnings"] : []), ...(o.command ? ["--command", o.command] : []),
+  ],
+  kitDecline: (id: string) => ["kit", "decline", id],
+  init: (mode: Mode) => ["init", "--mode", mode],
+  register: () => ["daemon", "install"],
+};
+
+export const runSetup = (call: Call, root: string, argv: string[], stdin?: string) =>
+  call("setup_action", stdin === undefined ? { root, argv } : { root, argv, stdin });
+
+export const probeFolder = async (call: Call, root: string) => (await call("setup_probe", { root })) as SetupProbe;
+
+/** Native folder picker; null when the user cancels. */
+export async function pickFolder(
+  openDialog: (o: { directory: true; multiple: false; title: string }) => Promise<string | string[] | null> = open,
+): Promise<string | null> {
+  const r = await openDialog({ directory: true, multiple: false, title: "Choose the factory folder" });
+  return typeof r === "string" ? r : null;
+}
+
+/** The bridge error plus the audit warnings a failed `kit add skill:` printed (`detail.warnings`). */
+export function setupError(err: unknown): SetupError {
+  const base = normalizeError(err);
+  const detail = (err as { detail?: { warnings?: unknown } } | null)?.detail;
+  const ws = Array.isArray(detail?.warnings) ? detail.warnings.filter((w): w is string => typeof w === "string") : null;
+  return ws ? { ...base, warnings: ws } : base;
+}
+
+// ---- questions ----
+export const isScheduleQuestion = (q: Pick<Question, "id">) => /^wf\.[a-z0-9-]+\.schedule$/.test(q.id);
+/** List answers with choices are sent in the order picked, comma-separated; everything else as typed. */
+export const answerText = (q: Pick<Question, "kind" | "choices">, v: string | string[]) => (Array.isArray(v) ? v.join(", ") : v);
+export const machineZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+// ---- workflow form ----
+const chars = (s: string) => [...s].length;
+export const emptyWorkflow = (): WorkflowForm => ({ name: "", trigger: "", steps: [""], doneWhen: "" });
+
+/** efk's workflow id (`^[a-z0-9][a-z0-9-]{0,47}$`) from the name, unique among `taken` (efk replaces a same-id workflow). */
+export function workflowId(name: string, taken: readonly string[]): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "");
+  const cut = (n: number) => slug.slice(0, n).replace(/-+$/, "") || "workflow";
+  const base = cut(45);
+  if (!taken.includes(base)) return base;
+  for (let n = 2; ; n++) {
+    const suffix = `-${n}`;
+    const id = cut(48 - suffix.length) + suffix; // the whole id stays within efk's 48 characters
+    if (!taken.includes(id)) return id;
+  }
+}
+
+/** First problem with the form in efk's limits (internal/interview/workflow.go ValidateWorkflow), or null. */
+export function workflowFormError(f: WorkflowForm): string | null {
+  const steps = f.steps.map((s) => s.trim()).filter(Boolean);
+  if (!f.name.trim()) return "Give the workflow a name.";
+  if (chars(f.name.trim()) > 120) return "Keep the name under 120 characters.";
+  if (!f.trigger.trim()) return "Say what starts it.";
+  if (chars(f.trigger.trim()) > 200) return "Keep what starts it under 200 characters.";
+  if (steps.length === 0) return "Add at least one step.";
+  if (steps.length > 20) return "Use at most 20 steps.";
+  if (steps.some((s) => chars(s) > 200)) return "Keep each step under 200 characters.";
+  if (!f.doneWhen.trim()) return "Say when it is done.";
+  if (chars(f.doneWhen.trim()) > 300) return "Keep when it is done under 300 characters.";
+  return null;
+}
+
+/** The ONE workflow object `efk interview workflow -` reads (JSON is YAML). */
+export function workflowBody(f: WorkflowForm, taken: readonly string[]): string {
+  const name = f.name.trim();
+  return JSON.stringify({
+    id: workflowId(name, taken),
+    name,
+    trigger: f.trigger.trim(),
+    steps: f.steps.map((s) => s.trim()).filter(Boolean).map((s) => ({ do: s })),
+    done_when: f.doneWhen.trim(),
+  });
+}
