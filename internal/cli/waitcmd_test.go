@@ -228,6 +228,48 @@ func TestWaitRetriesBoardReads(t *testing.T) {
 	}
 }
 
+// Failed board reads end a wait only three in a row: a read that works resets the count. Reads
+// that fail two at a time with a good read between never end it (fail, succeed, fail, fail goes
+// on); three in a row after a good read still do, and print nothing on stdout.
+func TestWaitCountsOnlyReadFailuresInARow(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a", "p.b", "p.c")
+	for _, tc := range []struct {
+		id, reads string // one letter per board read, in order: f fails, g reads the board
+		exit      int
+	}{
+		{"p.a", "fgffg", 0},  // fail, succeed, fail, fail: never a third failure in a row
+		{"p.b", "ffgffg", 0}, // four failures in all, two at a time
+		{"p.c", "gfff", 1},   // three in a row, the first after a good read
+	} {
+		// A sleep follows every read but the last; the last sleep claims the task, so the last read finds it.
+		steps := make([]func(), len(tc.reads)-1)
+		for i := range steps {
+			steps[i] = func() {}
+		}
+		if tc.exit == 0 {
+			steps[len(steps)-1] = func() { emitT(t, em("claimed", runRef(tc.id, "r1"))) }
+		}
+		w, slept := fakeWait(steps...)
+		n := 0
+		w.read = func(ctx context.Context, s *store.FSStore) (board.Board, error) {
+			if n++; n <= len(tc.reads) && tc.reads[n-1] == 'f' {
+				return board.Board{}, errors.New("read events.jsonl: interrupted")
+			}
+			return s.Board(ctx)
+		}
+		c, out, e := waitRun(w, tc.id, "--until", "claimed")
+		switch {
+		case c != tc.exit || len(*slept) != len(tc.reads)-1:
+			t.Errorf("reads %s: exit %d, want %d, slept %d times, want %d: %s %s", tc.reads, c, tc.exit, len(*slept), len(tc.reads)-1, out, e)
+		case c == 0 && !strings.Contains(out, `"reached":true,"status":"claimed"`):
+			t.Errorf("reads %s: got %s", tc.reads, out)
+		case c == 1 && (out != "" || !strings.Contains(e, "interrupted")):
+			t.Errorf("reads %s: stdout %q, stderr %s", tc.reads, out, e)
+		}
+	}
+}
+
 func TestWaitRefusesBadArgs(t *testing.T) {
 	workSetup(t, "")
 	queue(t, "p.a")
