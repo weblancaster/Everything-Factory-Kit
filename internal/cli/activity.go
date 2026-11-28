@@ -21,18 +21,29 @@ var activityTimeout = 20 * time.Second
 
 const maxExport = 64 << 20
 
+// Caps for what efk reads from the run dir, which the worker can write: a real usage.json is
+// about 1 KB and a real activity.json (at most 64 tools and 32 skills) is under 10 KB.
+const (
+	maxUsageFile    = 1 << 20
+	maxActivityFile = 64 << 10
+)
+
 var sessionIDRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,200}$`)
 
+// capBuf collects at most max bytes. It holds a bytes.Buffer by name, not embedded: an embedded one
+// promotes ReadFrom, which os/exec's copy prefers over Write, so the cap would never be checked.
 type capBuf struct {
-	bytes.Buffer
-	max int
+	buf  bytes.Buffer
+	max  int
+	over bool // a write was refused: Run reports the child's SIGPIPE, not this error
 }
 
 func (c *capBuf) Write(p []byte) (int, error) {
-	if c.Len()+len(p) > c.max {
+	if c.buf.Len()+len(p) > c.max {
+		c.over = true
 		return 0, errors.New("export larger than 64 MiB")
 	}
-	return c.Buffer.Write(p)
+	return c.buf.Write(p)
 }
 
 // captureHermesActivity asks Hermes which tools and skills the run's session used and writes
@@ -43,7 +54,7 @@ func captureHermesActivity(env []string, runDir string, errw io.Writer) {
 	fail := func(err error) {
 		_, _ = fmt.Fprintf(errw, "efk: activity not recorded for %s: %v\n", filepath.Base(runDir), err)
 	}
-	ub, err := os.ReadFile(filepath.Join(runDir, "usage.json"))
+	ub, err := readConfined(runDir, "usage.json", maxUsageFile)
 	if err != nil {
 		fail(err)
 		return
@@ -63,22 +74,48 @@ func captureHermesActivity(env []string, runDir string, errw io.Writer) {
 	out := &capBuf{max: maxExport}
 	cmd.Stdout = out
 	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	if out.over {
+		fail(errors.New("hermes sessions export: output larger than 64 MiB"))
+		return
+	}
+	if err != nil {
 		fail(fmt.Errorf("hermes sessions export: %w", err))
 		return
 	}
-	a, err := usage.ParseHermesSession(out.Bytes())
+	a, err := usage.ParseHermesSession(out.buf.Bytes())
 	if err != nil {
 		fail(err)
 		return
 	}
 	b, err := json.Marshal(a)
 	if err == nil {
-		err = os.WriteFile(filepath.Join(runDir, "activity.json"), b, 0o600)
+		err = writeReplacing(runDir, "activity.json", b)
 	}
 	if err != nil {
 		fail(err)
 	}
+}
+
+// writeReplacing writes b (0600) to dir/name through a new temp file that is renamed over name. The
+// worker can write in the run dir, so a link planted at name while Hermes exports is replaced,
+// never followed (os.WriteFile would truncate whatever the link points at).
+func writeReplacing(dir, name string, b []byte) error {
+	tmp, err := os.CreateTemp(dir, "."+name+"-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(b)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), filepath.Join(dir, name))
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }
 
 // refreshActivity runs after the worker's process group is dead. It always deletes activity.json

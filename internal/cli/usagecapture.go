@@ -30,7 +30,7 @@ func buildUsage(runDir, taskID, runID, role, claimedModel string) eventlog.Usage
 	}
 	rec := usage.Pick(hb, ru)
 	d := eventlog.UsageData{TaskID: taskID, RunID: runID, Role: role, UsageSource: rec.Source}
-	if ab, err := os.ReadFile(filepath.Join(runDir, "activity.json")); err == nil {
+	if ab, err := readConfined(runDir, "activity.json", maxActivityFile); err == nil {
 		if a, err := usage.ReadActivity(ab); err == nil {
 			d.Tools, d.Skills, d.ActivitySource, d.ActivityPartial = a.Tools, a.Skills, a.Source, a.Partial
 		}
