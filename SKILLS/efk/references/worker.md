@@ -14,6 +14,7 @@ You were started by EFK with a capsule (task, role, workspace, where to write re
 - `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
 - If your tool shows usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
 - `title` is the PR title: Conventional Commits (`feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert`, optional scope, optional `!`), one line, at most 72 characters. `summary` briefly says what changed and why.
+- Optional `"not_tested": ["..."]` and `"risks": ["..."]`: one line per thing you did not test or a risk you see. EFK puts them in the PR body under *Not tested* / *Risks* as your report (at most 10 items each, 300 bytes per item; control and invisible characters removed, each item shown as inline code, so markdown, HTML and @mentions in them do nothing). The PR's *Verification* section, first in the body, is EFK's own gate record, never yours. Omit both when empty.
 - Notes go in progress.md (never shown to the verifier).
 - EFK runs the gates (`gates.commands`), not you. Running tests yourself to check your work is fine; passing is decided by EFK.
 - If the task conflicts with the capsule's Intent or Lessons, say so in the result.json summary; do not silently pick one.

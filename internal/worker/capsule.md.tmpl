@@ -100,6 +100,7 @@ Work (read code, run commands) in {{.Workspace}}. Write the files under Deliver 
 {{end}}- `effects` are proposals only. You never merge, post, trade or call those tools yourself: EFK validates each effect, runs its policy checks, asks the human when required, and executes it. Omit `effects` when there are none.
 - If your tool shows token usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
 - `title` is the PR title: Conventional Commits (`feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert`, optional scope, optional `!`), one line, at most 72 characters. `summary` briefly says what changed and why.
+- If you did not test something, or see a risk, add `"not_tested": ["<one line each>"]` and `"risks": ["<one line each>"]` (at most 10 items each, 300 bytes per item). EFK shows them in the PR as your report, below what its own gates recorded. Omit them otherwise.
 - Notes go in progress.md (never shown to the verifier).
 {{- if .Checks}}
 - Checks that will run:
