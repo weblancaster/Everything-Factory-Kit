@@ -44,8 +44,8 @@ type Capsule struct {
 	Review bool
 	// Skills are the installed skills listed in the Skills section; empty = section omitted.
 	Skills []CapsuleSkill
-	// Prior, when set, renders the Previous attempt section: the run right before this one
-	// failed its gates.
+	// Prior, when set, renders the Previous attempt section: what the run right before this one
+	// left (its gate failure, the end of its worker log, or both).
 	Prior *PriorAttempt
 	// Folder, when set, marks a PRODUCE run of a folder factory: Workspace is the task's run
 	// folder under outputs/, and the files left in it are the output (no git, no branch, no PR).
@@ -58,14 +58,16 @@ type CapsuleFolder struct {
 	Reused bool   // an earlier attempt ran in the same run folder, so it may hold that attempt's files
 }
 
-// PriorAttempt is the gate failure of the run right before this one, shown to the retry.
+// PriorAttempt is what the run right before this one left, shown to the retry.
 type PriorAttempt struct {
 	Attempt int
 	RunID   string
+	Gate    bool           // the run failed its gates: Failed, Codes and Output are rendered
 	Failed  []string       // gate names with a non-zero exit code, sorted
 	Codes   map[string]int // every gate's exit code
 	Output  string         // SanitizeOutput of the gate receipt, or "(gate output unavailable: <error>)"
-	Nonce   string         // frames Output; drawn once per claim (NewNonce)
+	Log     string         // LogTail of the run's worker.log; "" = no log block
+	Nonce   string         // frames Output and Log; drawn once per claim (NewNonce)
 }
 
 // FailedList renders the failed gates in name order with their exit codes: "a (exit 1), b (exit 2)".

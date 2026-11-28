@@ -53,5 +53,5 @@ func (e *cfgEnv) priorAttempt(ctx context.Context, t *board.Task, runID string) 
 	} else {
 		out = worker.SanitizeOutput(string(body), priorLines, priorBytes)
 	}
-	return &worker.PriorAttempt{Attempt: t.Attempt, RunID: p.RunID, Failed: failed, Codes: p.GateCodes, Output: out, Nonce: worker.NewNonce()}
+	return &worker.PriorAttempt{Attempt: t.Attempt, RunID: p.RunID, Gate: true, Failed: failed, Codes: p.GateCodes, Output: out, Nonce: worker.NewNonce()}
 }
