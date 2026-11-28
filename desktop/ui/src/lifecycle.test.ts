@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { TaskShow } from "./actions";
-import { taskLifecycle } from "./lifecycle";
+import { runWork, taskLifecycle, taskWork } from "./lifecycle";
 
 const base = (over: Partial<TaskShow>): TaskShow => ({ id: "p.a", status: "queued", attempt: 0, last_error: "", runs: [], events: [{ type: "task_queued", at: "2026-11-17T20:00:00Z" }], ...over });
 const r1 = { run_id: "r1", started_at: "2026-11-17T20:03:00Z", outcome: "claimed" };
@@ -104,4 +104,64 @@ test("queued behind an unreleased dependency of the same plan: waiting on it", (
   expect(rows(t)[0]).toEqual(["queued", "running", "Waiting on dependencies", "self.t100"]);
   const released = base({ id: "self.t101", plan: { ...plan, tasks: { ...plan.tasks, t100: "released" } } });
   expect(rows(released, "2026-11-17T20:03:00Z")[0]).toEqual(["queued", "running", "Waiting for a worker", "for 3m 00s"]);
+});
+
+// A passed task parked at release (PR conflict) a long time after its gates passed, then cancelled a day later.
+const parked = (status: string, extra: { type: string; at: string; run_id: string }[] = []): TaskShow => base({
+  status, attempt: 1, last_error: "PR_CONFLICT",
+  runs: [{ run_id: "r1", started_at: "2026-11-17T20:00:30Z", outcome: "verified_pass" }],
+  events: [{ type: "task_queued", at: "2026-11-17T20:00:00Z" }, ev("claimed", "2026-11-17T20:00:30Z"), ev("submitted", "2026-11-17T20:08:30Z"),
+    ev("verified_pass", "2026-11-17T20:12:30Z"), ev("blocked_human", "2026-11-17T22:00:00Z"), ...extra],
+});
+
+test("gates step: a release park on the same run is waiting, not gate time", () => {
+  expect(rows(parked("blocked_human"), "2026-11-17T23:00:00Z").slice(1, 3)).toEqual([
+    ["building", "done", "Built", "8m 00s"],
+    ["verifying", "done", "Gates passed", "4m 00s"],
+  ]);
+});
+
+test("runWork: build ends at the submit, verify at the first verdict after it; open stages run to now", () => {
+  const t = parked("cancelled", [ev("task_cancelled", "2026-11-18T20:00:00Z")]);
+  expect(runWork(t, t.runs[0], "2026-11-19T00:00:00Z")).toEqual({ build: 480_000, verify: 240_000, submittedAt: "2026-11-17T20:08:30Z", verdictAt: "2026-11-17T20:12:30Z" });
+  const building = base({ status: "claimed", attempt: 1, runs: [r1], events: claimed });
+  expect(runWork(building, r1, "2026-11-17T20:07:30Z")).toEqual({ build: 270_000, verify: null, submittedAt: undefined, verdictAt: undefined });
+  const verifying = base({ status: "submitted", attempt: 1, runs: [r1], events: submitted });
+  expect(runWork(verifying, r1, "2026-11-17T20:13:00Z")).toEqual({ build: 521_000, verify: 79_000, submittedAt: "2026-11-17T20:11:41Z", verdictAt: undefined });
+  // No submit: the run built until its verdict (here a claim expiry); nothing was verified.
+  const expired = base({ status: "queued", attempt: 1, runs: [{ ...r1, outcome: "claim_expired" }], events: [...claimed, ev("claim_expired", "2026-11-17T20:33:00Z")] });
+  expect(runWork(expired, expired.runs[0], "2026-11-17T21:00:00Z")).toEqual({ build: 1_800_000, verify: null, submittedAt: undefined, verdictAt: "2026-11-17T20:33:00Z" });
+});
+
+test("taskWork: sums every attempt; null when nothing is known", () => {
+  const t = parked("cancelled", [ev("task_cancelled", "2026-11-18T20:00:00Z")]);
+  expect(taskWork(t, "2026-11-19T00:00:00Z")).toEqual({ build: 480_000, verify: 240_000, total: 720_000 });
+  expect(taskWork(base({}), "2026-11-17T20:03:00Z")).toEqual({ build: null, verify: null, total: null });
+});
+
+test("an attempt you unblocked reads as such, not as a raw event name", () => {
+  const t = base({ status: "claimed", attempt: 2, runs: [{ ...r1, outcome: "unblocked" }, { run_id: "r2", started_at: "2026-11-17T20:20:00Z", outcome: "claimed" }], events: [...claimed, ev("unblocked", "2026-11-17T20:19:00Z"), ev("claimed", "2026-11-17T20:20:00Z", "r2")] });
+  expect(taskLifecycle(t, "2026-11-17T20:21:00Z").earlier.map((a) => a.text)).toEqual(["Unblocked by you"]);
+});
+
+test("runWork: a NO_RESULT requeue ends the run; a later cancel with the stale run id is not build time", () => {
+  const t = base({ status: "cancelled", attempt: 1, runs: [{ ...r1, started_at: "2026-11-17T20:00:00Z", outcome: "requeued" }], events: [
+    { type: "task_queued", at: "2026-11-17T19:59:00Z" }, ev("claimed", "2026-11-17T20:00:00Z"), ev("requeued", "2026-11-17T20:30:00Z"), ev("task_cancelled", "2026-11-18T01:30:00Z"),
+  ] });
+  expect(taskWork(t, "2026-11-18T02:00:00Z")).toEqual({ build: 1_800_000, verify: null, total: 1_800_000 });
+});
+
+test("runWork: a claim expiry with no run id (store sweep) ends the run before the next claim", () => {
+  const t = base({ status: "claimed", attempt: 2, runs: [{ ...r1, started_at: "2026-11-17T20:00:00Z", outcome: "claim_expired" }, { run_id: "r2", started_at: "2026-11-17T21:00:00Z", outcome: "claimed" }], events: [
+    { type: "task_queued", at: "2026-11-17T19:59:00Z" }, ev("claimed", "2026-11-17T20:00:00Z"), { type: "claim_expired", at: "2026-11-17T20:40:00Z" }, ev("claimed", "2026-11-17T21:00:00Z", "r2"),
+  ] });
+  expect(taskWork(t, "2026-11-17T21:10:00Z")).toEqual({ build: 3_000_000, verify: null, total: 3_000_000 });
+});
+
+test("runWork: a run with no end event stops at the next claim; it does not take the next run's submit or verdict", () => {
+  const t = base({ status: "verified_pass", attempt: 2, runs: [{ ...r1, outcome: "unblocked" }, { run_id: "r2", started_at: "2026-11-17T20:20:00Z", outcome: "verified_pass" }], events: [
+    ...claimed, ev("unblocked", "2026-11-17T20:19:00Z"), ev("claimed", "2026-11-17T20:20:00Z", "r2"), ev("submitted", "2026-11-17T20:25:00Z", "r2"), ev("verified_pass", "2026-11-17T20:27:00Z", "r2"),
+  ] });
+  expect(runWork(t, t.runs[0], "2026-11-17T21:00:00Z")).toEqual({ build: null, verify: null, submittedAt: undefined, verdictAt: undefined });
+  expect(taskWork(t, "2026-11-17T21:00:00Z")).toEqual({ build: 300_000, verify: 120_000, total: 420_000 });
 });
