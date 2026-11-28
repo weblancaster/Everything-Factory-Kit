@@ -249,7 +249,7 @@ export function RefreshNote({ error }: { error: { code: string } | null }) {
 export function TaskLifecycle({ t, live }: { t: TaskShow; live: TaskLive }) {
   const l = taskLifecycle(t, live.now);
   return (
-    <section aria-label="Progress" className="flex flex-col gap-3 border-b border-line pb-4">
+    <section aria-label="Progress" className="flex flex-col gap-3 border-b border-line pb-4 last:border-b-0 last:pb-0">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="m-0 text-label font-semibold text-ink">Progress</h3>
         <span className="text-caption text-ink-2 tabular-nums">{`${l.done} of ${l.steps.length} steps`}</span>

@@ -19,10 +19,9 @@ import { mergeControls, previewControls, shellViews, useDecisionActions, useDeci
 import { previewPlanLive, previewPlannerLive } from "./plan/plan.fixtures";
 import { ApprovalDialog, type ActionsCtx } from "./NeedsYouActions";
 import { BoardView } from "./Board";
-import { LiveDetail, skipFor, useOnItemShown, usePager } from "./detail/LiveDetail";
+import { LiveDetail, taskPageActions, useOnItemShown, usePager } from "./detail/LiveDetail";
 import { DetailPager, DetailTopBar, PageFrame, PlanPageView, TaskPageView } from "./detail/DetailPage";
 import { useDetailKeys } from "./detail/useDetailKeys";
-import { TaskActions } from "./TaskActions";
 import { setReturnFocus, useReturnFocus } from "./detail/returnFocus";
 import { backLabel, itemTitle, pageTargetOf, pendingDecisionFor, planRevising, rowDomId, sequenceFor, type SeqEntry } from "@/detailNav";
 import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
@@ -316,7 +315,7 @@ function PreviewDetail({ route, state }: { route: Extract<AppRoute, { kind: "det
       : <PageFrame top={top} kicker="Needs you" title={tg.id} main={<p className="m-0 text-body text-ink-2">This decision no longer waits for you.</p>} />
   ) : tg.type === "task" ? (
     <TaskPageView taskId={tg.id} title={itemTitle(data, tg.id)} live={task} top={top}
-      actions={<>{ctas}{shown && <div className="flex flex-wrap gap-2"><TaskActions ctx={PREVIEW_CTX} taskId={tg.id} status={shown.status} skip={skipFor(item)} /></div>}</>}
+      actions={taskPageActions(parts, PREVIEW_CTX, tg.id, shown?.status, item)}
       onOpenPlan={openPlan} onOpenTask={(tid) => go(previewDetailHash({ type: "task", id: tid }, { list: "plan", planId: shown?.plan?.id ?? "self" }, state))} />
   ) : (
     <PlanPageView planId={tg.id} title={(plan.plan.status === "ready" && plan.plan.data.title) || data.plans?.[tg.id]?.title || tg.id} live={plan} revising={planRevising(data, tg.id)} top={top}

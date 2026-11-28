@@ -80,7 +80,7 @@ export function PlanProgress({ live, revising, onOpenTask }: { live: PlanLive; r
   const ready = (l: TaskLive | null) => (l && l.show.status === "ready" ? l.show.data : null);
   const l = planLifecycle({ plan, planner: ready(live.planner), review: ready(live.review), now: live.now, revising });
   return (
-    <section aria-label="Plan progress" className="flex flex-col gap-3 border-b border-line pb-4">
+    <section aria-label="Plan progress" className="flex flex-col gap-3 border-b border-line pb-4 last:border-b-0 last:pb-0">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="m-0 text-label font-semibold text-ink">Progress</h3>
         <span className="text-caption text-ink-2 tabular-nums">{`${l.done} of ${l.steps.length} steps`}</span>

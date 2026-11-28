@@ -1,13 +1,16 @@
 // Rule: a task, plan or Needs-you decision opens as its own page inside the app shell, with Back and
-// Previous / Next through the list it came from, and its CTAs above the right card. There is no detail drawer.
-import type { ReactNode } from "react";
+// Previous / Next through the list it came from, and its CTAs at the top of the right card. There is no detail drawer.
+import { Fragment, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ds/Button";
+import type { TaskShow } from "@/actions";
 import type { Neighbours } from "@/detailNav";
+import { taskFacts } from "@/taskFacts";
 import { ErrorLine } from "../NeedsYouActions";
 import { Loading, PlanContextSection, PlanMeta, PlanReviewSection, PlanTasksSection, TaskDescription, TaskHead, TaskPlanSection } from "../Detail";
 import { PlanProgress } from "../plan/PlanProgress";
 import type { PlanLive } from "../plan/usePlanLive";
+import { TaskFacts } from "../task/TaskFacts";
 import { TaskLifecycle } from "../task/TaskLifecycle";
 import type { TaskLive } from "../task/useTaskLive";
 
@@ -36,13 +39,14 @@ export function DetailTopBar({ backLabel, onBack, pager }: { backLabel: string; 
 export const Card = ({ children }: { children: ReactNode }) => <div className="flex min-w-0 flex-col gap-4 rounded-lg bg-card p-6 shadow-1">{children}</div>;
 
 /**
- * Page frame: top bar, header (kicker, title, meta), then main (2/3) and a right column (1/3) from xl whose CTAs
- * sit above the right card. Below xl it is one column and the CTAs come first (`order-first`), then main, then the card.
- * The right column wrapper is `contents` below xl so its children join the one-column grid.
+ * Page frame: top bar, header (kicker, title, meta), then main (2/3) and a right card (1/3) from xl; one column
+ * below xl (the right card first, `order-first`, then the main cards). The right card starts with the CTAs in one row, then `aside`; a page
+ * with CTAs and no aside gets a right card with only the CTAs. `main` is one card, or stacked cards when an array.
  */
 export function PageFrame({ top, kicker, title, meta, actions, main, aside, asideLabel }: {
-  top: ReactNode; kicker: string; title: string; meta?: ReactNode; actions?: ReactNode; main: ReactNode; aside?: ReactNode; asideLabel?: string;
+  top: ReactNode; kicker: string; title: string; meta?: ReactNode; actions?: ReactNode; main: ReactNode | ReactNode[]; aside?: ReactNode; asideLabel?: string;
 }) {
+  const cards = Array.isArray(main) ? main : [main];
   const side = !!actions || !!aside;
   return (
     <div data-detail-page className="flex min-w-0 flex-col gap-6 text-ink">
@@ -53,17 +57,27 @@ export function PageFrame({ top, kicker, title, meta, actions, main, aside, asid
         {meta}
       </header>
       <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-3">
-        <div className={side ? "flex min-w-0 flex-col gap-6 xl:col-span-2" : "flex min-w-0 flex-col gap-6 xl:col-span-3"}><Card>{main}</Card></div>
+        <div className={side ? "flex min-w-0 flex-col gap-6 xl:col-span-2" : "flex min-w-0 flex-col gap-6 xl:col-span-3"}>
+          {cards.map((c, i) => <Card key={i}>{c}</Card>)}
+        </div>
         {side && (
-          <div data-detail-side className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6">
-            {actions && <div data-detail-actions className="order-first flex min-w-0 flex-col items-start gap-2 xl:order-none">{actions}</div>}
-            {aside && <aside aria-label={asideLabel} className="flex min-w-0 flex-col gap-6"><Card>{aside}</Card></aside>}
-          </div>
+          <aside aria-label={asideLabel ?? "Actions"} className="order-first flex min-w-0 flex-col gap-6 xl:order-none">
+            <Card>
+              {actions && <div data-detail-actions role="group" aria-label="Actions" className="flex min-w-0 flex-col gap-2 border-b border-line pb-4 last:border-b-0 last:pb-0">{actions}</div>}
+              {aside}
+            </Card>
+          </aside>
         )}
       </div>
     </div>
   );
 }
+
+const latestLog = (live: TaskLive, t: TaskShow) => {
+  const last = t.runs.at(-1);
+  const l = last ? live.logs[last.run_id] : undefined;
+  return l?.status === "ready" ? l.data : null;
+};
 
 export function TaskPageView({ taskId, title, live, top, actions, onOpenPlan, onOpenTask }: {
   taskId: string; title: string; live: TaskLive; top: ReactNode; actions?: ReactNode;
@@ -77,9 +91,9 @@ export function TaskPageView({ taskId, title, live, top, actions, onOpenPlan, on
   const t = show.data;
   return (
     <PageFrame top={top} kicker={kicker} title={title} meta={<TaskHead t={t} />} actions={actions}
-      main={<TaskLifecycle t={t} live={live} />}
-      asideLabel="Task details"
-      aside={<><TaskDescription t={t} /><TaskPlanSection t={t} onOpenPlan={onOpenPlan} onOpenTask={onOpenTask} /></>} />
+      main={[<TaskLifecycle key="progress" t={t} live={live} />, <Fragment key="desc"><TaskDescription t={t} /><TaskPlanSection t={t} onOpenPlan={onOpenPlan} onOpenTask={onOpenTask} /></Fragment>]}
+      asideLabel="Task facts"
+      aside={<TaskFacts groups={taskFacts(t, latestLog(live, t), live.now)} />} />
   );
 }
 
@@ -95,7 +109,7 @@ export function PlanPageView({ planId, title, live, revising, top, actions, onOp
   return (
     <PageFrame top={top} kicker={kicker} title={title} meta={p ? <PlanMeta p={p} /> : undefined} actions={actions}
       main={<><PlanProgress live={live} revising={revising} onOpenTask={onOpenTask} />{p && <PlanTasksSection p={p} onOpenTask={onOpenTask} />}</>}
-      asideLabel="Plan details"
+      asideLabel={p ? "Plan details" : undefined}
       aside={p ? <><PlanContextSection p={p} /><PlanReviewSection p={p} revising={revising} /></> : undefined} />
   );
 }

@@ -1,9 +1,12 @@
 import { normalizeError, planIdOf, requeueArgv, taskActionsFor, unblockArgv, type ActionError, type ItemRef, type TaskAction } from "@/actions";
 import { CancelTask, QuickAction, ReleaseTask, type ActionsCtx } from "./NeedsYouActions";
 
+/** The actions the CLI accepts in this state, minus the ones a pending decision already offers on the page. */
+export const visibleTaskActions = (status: string, skip?: TaskAction[]): TaskAction[] => taskActionsFor(status).filter((a) => !skip?.includes(a));
+
 /** Only the actions the CLI accepts in this task state (see `taskActionsFor`). */
 export function TaskActions({ ctx, taskId, status, skip }: { ctx: ActionsCtx; taskId: string; status: string; skip?: TaskAction[] }) {
-  const actions = taskActionsFor(status).filter((a) => !skip?.includes(a));
+  const actions = visibleTaskActions(status, skip);
   return (
     <>
       {actions.includes("requeue") && <QuickAction ctx={ctx} label="Requeue" argv={requeueArgv(taskId)} />}

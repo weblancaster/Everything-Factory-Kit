@@ -1,12 +1,12 @@
-import { useEffect, type MutableRefObject } from "react";
+import { useEffect, type MutableRefObject, type ReactNode } from "react";
 import type { TaskAction } from "@/actions";
 import { backLabel, backTarget, itemTitle, neighbours, planRevising, sequenceFor, type SeqEntry } from "@/detailNav";
 import type { Overview, OverviewItem } from "@/overview";
 import { detailHash, NO_LIST, type DetailTarget, type Resolved } from "@/routes";
 import { Loading } from "../Detail";
-import { DecisionPageView, decisionParts, decisionRelease, type DecisionActions, type DecisionDetails } from "../DecisionPane";
+import { DecisionPageView, decisionParts, decisionRelease, type CtaParts, type DecisionActions, type DecisionDetails } from "../DecisionPane";
 import type { ActionsCtx } from "../NeedsYouActions";
-import { TaskActions } from "../TaskActions";
+import { TaskActions, visibleTaskActions } from "../TaskActions";
 import { usePlanLive } from "../plan/usePlanLive";
 import { useTaskLive } from "../task/useTaskLive";
 import { DetailPager, DetailTopBar, PageFrame, PlanPageView, TaskPageView } from "./DetailPage";
@@ -22,6 +22,23 @@ const go = (hash: string) => { window.location.hash = hash; };
 
 /** Task actions a pending decision already offers on this page. */
 export const skipFor = (d: OverviewItem | null): TaskAction[] => (!d ? [] : d.kind === "release" ? ["release"] : ["unblock", "cancel"]);
+
+/**
+ * The task page's CTAs (top of the right card): one row with the decision's buttons, then the task actions the
+ * decision does not cover; then the decision's reason, binding line and notes. Undefined when there is
+ * nothing to show, so PageFrame renders no empty CTA block.
+ */
+export function taskPageActions(parts: CtaParts | null, ctx: ActionsCtx, taskId: string, status: string | undefined, decision: OverviewItem | null): ReactNode {
+  const skip = skipFor(decision);
+  const own = status !== undefined && visibleTaskActions(status, skip).length > 0 ? <TaskActions ctx={ctx} taskId={taskId} status={status} skip={skip} /> : null;
+  if (!parts && !own) return undefined;
+  return (
+    <>
+      <div data-cta-row className="flex flex-wrap items-center gap-2">{parts?.buttons}{own}</div>
+      {parts?.reason}{parts?.binding}{parts?.extras}
+    </>
+  );
+}
 
 /** Previous / Next over `from`'s list, with the list kept across items in `lastList` (scoped to `from`). */
 export function usePager(from: DetailRoute["from"], live: SeqEntry[] | null, lastList: LastList, current: DetailTarget) {
@@ -77,10 +94,9 @@ export function LiveDetail({ route, ctx, data, decision, lastList, rowIdFor }: {
   }
   if (tg.type === "task") {
     const planId = shown?.plan?.id;
-    const taskActions = shown ? <div className="flex flex-wrap gap-2"><TaskActions ctx={ctx} taskId={tg.id} status={shown.status} skip={skipFor(decision?.item ?? null)} /></div> : null;
     return (
       <TaskPageView taskId={tg.id} title={itemTitle(data, tg.id)} live={task} top={top}
-        actions={ctas || taskActions ? <>{ctas}{taskActions}</> : undefined}
+        actions={taskPageActions(parts, ctx, tg.id, shown?.status, decision?.item ?? null)}
         onOpenPlan={openPlan}
         onOpenTask={(tid) => go(detailHash(f, { type: "task", id: tid }, planId ? { list: "plan", planId } : NO_LIST))} />
     );

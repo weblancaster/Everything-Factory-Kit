@@ -14,7 +14,7 @@ import type { TaskLive } from "./task/useTaskLive";
 export function Section({ title, defaultOpen = true, children }: { title: string; defaultOpen?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <section aria-label={title} className="flex flex-col gap-2 border-b border-line pb-4 last:border-b-0">
+    <section aria-label={title} className="flex flex-col gap-2 border-b border-line pb-4 last:border-b-0 last:pb-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex cursor-pointer items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-label font-semibold text-ink">
         <span className="min-w-0 truncate">{title}</span>
         <ChevronDown aria-hidden="true" className={`stroke-icon size-4 shrink-0 text-ink-2 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
@@ -76,7 +76,7 @@ const planTaskOf = (t: TaskShow) => t.plan?.task_list?.find((x) => `${t.plan?.id
 /** The task's description from its plan; nothing when the plan has none. */
 export function TaskDescription({ t }: { t: TaskShow }) {
   const mine = planTaskOf(t);
-  return mine?.description ? <Section title="Description"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{mine.description}</p></Section> : null;
+  return mine?.description ? <Section title="Description"><p className="m-0 max-w-3xl whitespace-pre-wrap break-words text-label text-ink">{mine.description}</p></Section> : null;
 }
 
 /** The task's plan: status line, context, every sibling task (current marked), Open plan. */
@@ -87,7 +87,7 @@ export function TaskPlanSection({ t, onOpenPlan, onOpenTask }: { t: TaskShow; on
       {p ? (
         <>
           <Muted>{[p.status, p.tier, reviewLine(p.review)].filter(Boolean).join(" · ")}</Muted>
-          {p.context && <p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.context}</p>}
+          {p.context && <p className="m-0 max-w-3xl whitespace-pre-wrap break-words text-label text-ink">{p.context}</p>}
           {p.task_list && <PlanTaskList planId={p.id} list={p.task_list} states={p.tasks} current={t.id} onOpenTask={onOpenTask} />}
           {onOpenPlan && <div><Button size="sm" variant="secondary" onClick={() => onOpenPlan(p.id)}>Open<span className="sr-only">{` plan ${p.id}`}</span></Button></div>}
         </>

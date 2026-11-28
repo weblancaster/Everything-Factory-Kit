@@ -40,8 +40,8 @@ const RELEASE_CODES = new Set(["PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_
 /** Codes only `efk verify` records. */
 const VERIFY_CODES = new Set(["BASELINE_RED", "GATES_EMPTY", "BASE_CONFLICT_UNRESOLVED", "PLAN_TOUCHED_REPO"]);
 /** Events after which a task waits in the queue again. */
-const REQUEUES = new Set(["task_queued", "requeued", "unblocked", "claim_expired", "result_invalid"]);
-const VERDICTS = new Set(["verified_pass", "verified_fail", "blocked", "blocked_human", "result_invalid", "claim_expired", "task_cancelled"]);
+export const REQUEUES = new Set(["task_queued", "requeued", "unblocked", "claim_expired", "result_invalid"]);
+export const VERDICTS = new Set(["verified_pass", "verified_fail", "blocked", "blocked_human", "result_invalid", "claim_expired", "task_cancelled"]);
 const OUTCOME_TEXT: Record<string, string> = {
   verified_pass: "Gates passed", verified_fail: "Gates failed", requeued: "Retried", blocked: "Blocked", blocked_human: "Needed you",
   claim_expired: "The worker's claim expired", result_invalid: "The result was invalid", task_cancelled: "Cancelled", claimed: "Running", submitted: "Verifying",
@@ -53,8 +53,8 @@ export function taskKind(t: Pick<TaskShow, "id" | "stage">): TaskKind {
   return "produce";
 }
 
-const runEvents = (t: TaskShow, runId: string): TimelineEvent[] => (t.events ?? []).filter((e) => e.run_id === runId);
-const lastAt = (evs: TimelineEvent[], types: Set<string> | string): string | undefined =>
+export const runEvents = (t: TaskShow, runId: string): TimelineEvent[] => (t.events ?? []).filter((e) => e.run_id === runId);
+export const lastAt = (evs: TimelineEvent[], types: Set<string> | string): string | undefined =>
   [...evs].reverse().find((e) => (typeof types === "string" ? e.type === types : types.has(e.type)))?.at;
 const failedGates = (run: TaskRun): string[] => Object.entries(run.gate_codes ?? {}).filter(([, c]) => c !== 0).map(([g]) => g).sort();
 

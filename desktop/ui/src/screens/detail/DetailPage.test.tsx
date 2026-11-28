@@ -38,31 +38,45 @@ test("pager: position, disabled ends, moved, loading, polite live region", () =>
   expect(buttons(loading)).toEqual([["Previous", true], ["Next", true]]);
 });
 
-test("task page: CTAs above the right card, not in the header; Progress in main; Description + Plan in the aside", () => {
+test("task page: CTAs at the top of the right card in one row; Progress card then Description card in main", () => {
   const out = wrap(<TaskPageView taskId="self.t101" title="feat(cli): factories --json for desktop" live={previewTaskLive("taskpassed")!} top={top}
     actions={<TaskActions ctx={ctx} taskId="self.t101" status="verified_pass" />} onOpenPlan={noop} onOpenTask={noop} />);
-  expect(out).toContain("data-detail-page");
-  expect(out.indexOf('Back<span class="sr-only"> to Pipeline</span>')).toBeGreaterThan(-1);
   expect(out.indexOf('Back<span class="sr-only"> to Pipeline</span>')).toBeLessThan(out.indexOf("<h1"));
-  expect(out.indexOf('aria-label="Previous and next"')).toBeLessThan(out.indexOf("<h1"));
   expect(out).toMatch(/<h1 id="detail-title" tabindex="-1"[^>]*>feat\(cli\): factories --json for desktop<\/h1>/);
-  expect(text(out)).toContain("Task · self.t101");
   expect(headerOf(out)).not.toContain("<button");
+  const asideAt = out.indexOf("<aside");
   const actionsAt = out.indexOf("data-detail-actions");
-  expect(out.indexOf('aria-label="Progress"')).toBeLessThan(actionsAt);
-  expect(actionsAt).toBeLessThan(out.indexOf("<aside"));
-  expect(out.slice(actionsAt, out.indexOf("<aside"))).toContain(">Release<");
-  expect(out).toMatch(/data-detail-actions="true" class="[^"]*\border-first\b[^"]*\bxl:order-none\b/);
-  // Buttons keep their natural width: the CTA column does not stretch its children.
-  expect(out).toMatch(/data-detail-actions="true" class="[^"]*\bitems-start\b/);
-  const aside = out.match(/<aside aria-label="Task details"[\s\S]*?<\/aside>/)![0];
-  expect(aside).toContain('aria-label="Description"');
-  expect(aside).toContain('aria-label="Plan · EFK self-improvement"');
-  expect(aside).not.toContain('aria-label="Progress"');
-  expect(aside).toMatch(/<button type="button"[^>]*>self\.t100<\/button>/);
+  expect(asideAt).toBeGreaterThan(out.indexOf('aria-label="Plan · EFK self-improvement"'));
+  // First element of the right card: <aside …><div class="…rounded-lg bg-card…"><div data-detail-actions …>
+  expect(out.slice(asideAt, actionsAt)).toMatch(/^<aside[^>]*><div class="[^"]*rounded-lg bg-card[^"]*"><div $/);
+  expect(actionsAt).toBeLessThan(out.indexOf("</aside>"));
+  expect(out).toMatch(/data-detail-actions="true" role="group" aria-label="Actions" class="/);
+  expect(out.match(/data-detail-actions="true"[^>]*class="([^"]*)"/)![1].split(" ")).toEqual(expect.arrayContaining(["border-b", "pb-4", "last:border-b-0", "last:pb-0"]));
+  expect(out.slice(actionsAt, out.indexOf("</aside>"))).toContain(">Release<");
+  expect(out).not.toContain("data-detail-side");
+  expect(out).not.toContain("data-detail-head");
+  // Below xl the right card comes first (D6); from xl, DOM order (main, then right card).
+  expect(out.match(/<aside aria-label="[^"]*" class="([^"]*)"/)![1].split(" ")).toEqual(expect.arrayContaining(["order-first", "xl:order-none"]));
+  // Two cards in main: Progress, then Description + Plan.
+  const cards = [...out.matchAll(/<div class="flex min-w-0 flex-col gap-4 rounded-lg bg-card p-6 shadow-1">/g)].map((m) => m.index!);
+  const progressAt = out.indexOf('aria-label="Progress"');
+  const descAt = out.indexOf('aria-label="Description"');
+  expect(cards[0]).toBeLessThan(progressAt);
+  expect(cards[1]).toBeGreaterThan(progressAt);
+  expect(cards[1]).toBeLessThan(descAt);
+  expect(descAt).toBeLessThan(out.indexOf('aria-label="Plan · EFK self-improvement"'));
+  expect(out).toMatch(/<button type="button"[^>]*>self\.t100<\/button>/);
   expect(out).toContain("xl:grid-cols-3");
   expect(out).toContain("xl:col-span-2");
-  expect(out).not.toContain("data-slideover");
+  const aside = out.match(/<aside aria-label="Task facts"[\s\S]*<\/aside>/)![0];
+  for (const g of ["Run", "Usage", "Time", "Delivery"]) expect(aside).toContain(`aria-label="${g}"`);
+  expect(aside.indexOf("data-detail-actions")).toBeLessThan(aside.indexOf('aria-label="Run"'));
+  expect(aside).not.toContain('aria-label="Progress"');
+  expect(aside).not.toContain('aria-label="Description"');
+  expect(aside).toMatch(/data-fact-row="Gates"[\s\S]*?5 of 5 passed/);
+  const desc = out.match(/<section aria-label="Description"[\s\S]*?<\/section>/)![0];
+  expect(desc.match(/<p class="([^"]*)"/)![1].split(" ")).toContain("max-w-3xl");
+  expect(out.match(/<p class="([^"]*)">Improve efk itself; the desktop reads JSON only\.<\/p>/)![1].split(" ")).toContain("max-w-3xl");
 });
 
 test("task page loading and error keep Back and the pager; main spans the full width", () => {
@@ -86,9 +100,11 @@ test("plan page: progress and tasks in main, CTAs above the Context + Review car
   expect(out).toMatch(/<h1[^>]*>EFK self-improvement<\/h1>/);
   expect(text(out)).toContain("Plan · self");
   expect(headerOf(out)).not.toContain("<button");
-  expect(out.indexOf('aria-label="Plan progress"')).toBeLessThan(out.indexOf("data-detail-actions"));
-  expect(out.indexOf('aria-label="Tasks · 3"')).toBeLessThan(out.indexOf("data-detail-actions"));
-  expect(out.slice(out.indexOf("data-detail-actions"), out.indexOf("<aside"))).toContain(">Approve<");
+  const actionsAt = out.indexOf("data-detail-actions");
+  expect(out.indexOf('aria-label="Tasks · 3"')).toBeLessThan(out.indexOf("<aside"));
+  expect(out.indexOf("<aside")).toBeLessThan(actionsAt);
+  expect(actionsAt).toBeLessThan(out.indexOf('aria-label="Context"'));
+  expect(out.slice(actionsAt, out.indexOf('aria-label="Context"'))).toContain(">Approve<");
   const aside = out.match(/<aside aria-label="Plan details"[\s\S]*?<\/aside>/)![0];
   expect(aside).toContain('aria-label="Context"');
   expect(aside).toContain('aria-label="Review"');
@@ -105,11 +121,36 @@ test("plan page loading, error and PLAN_NOT_FOUND", () => {
   expect(text(html(<PlanPageView planId="self" title="self" live={staticPlanLive("self", notFound, PREVIEW_PLANNER("claimed"), null)} top={top} />))).not.toContain("PLAN_NOT_FOUND.");
 });
 
-import { skipFor } from "./LiveDetail";
+import { skipFor, taskPageActions } from "./LiveDetail";
 test("a pending decision keeps the task actions it does not cover", () => {
   const d = (kind: string) => ({ id: "x", kind, title: "x", status: "s", since: null });
   expect(skipFor(null)).toEqual([]);
   expect(skipFor(d("release"))).toEqual(["release"]);
   expect(skipFor(d("task"))).toEqual(["unblock", "cancel"]);
   expect(skipFor(d("plan-stuck"))).toEqual(["unblock", "cancel"]);
+});
+
+test("the last section of a card has no bottom padding or divider", () => {
+  const task = wrap(<TaskPageView taskId="self.t101" title="t" live={previewTaskLive("taskpassed")!} top={top} onOpenPlan={noop} onOpenTask={noop} />);
+  const cls = (out: string, label: string) => out.match(new RegExp(`<section aria-label="${label}" class="([^"]*)"`))![1].split(" ");
+  for (const label of ["Progress", "Description"]) expect(cls(task, label)).toContain("last:pb-0");
+  expect(cls(task, "Progress")).toContain("last:border-b-0");
+  const plan = html(<PlanPageView planId="self" title="p" live={previewPlanLive("planrunning")} top={top} onOpenTask={noop} />);
+  expect(cls(plan, "Plan progress")).toContain("last:pb-0");
+  expect(cls(plan, "Plan progress")).toContain("last:border-b-0");
+});
+
+test("task page CTAs: undefined with no action and no decision; decision buttons and task actions share one row", () => {
+  expect(taskPageActions(null, ctx, "x", "released", null)).toBeUndefined();
+  expect(taskPageActions(null, ctx, "x", "cancelled", null)).toBeUndefined();
+  expect(taskPageActions(null, ctx, "x", undefined, null)).toBeUndefined();
+  const one = wrap(<>{taskPageActions(null, ctx, "x", "verified_pass", null)}</>);
+  expect(text(one)).toContain("Release");
+  const parts = { buttons: <button type="button">Approve</button>, reason: null, binding: null, extras: <p>note</p> };
+  const both = wrap(<>{taskPageActions(parts, ctx, "x", "verified_pass", { id: "x", kind: "release", title: "x", status: "s", since: null })}</>);
+  const row = both.match(/<div data-cta-row="true"[^>]*>[\s\S]*?<\/div>/)![0];
+  expect(text(row)).toContain("Approve");
+  expect(text(row)).toContain("Cancel");
+  expect(text(row)).not.toContain("Release");
+  expect(both.indexOf("data-cta-row")).toBeLessThan(both.indexOf(">note<"));
 });
