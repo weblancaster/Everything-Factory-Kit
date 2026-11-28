@@ -177,6 +177,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		if r.Stage == "" || r.Stage == "PRODUCE" {
 			checks = gateChecks(eff)
 		}
+		warnReservedEnv(errw, *role, r.EnvAllow, map[string]bool{})
 		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, fold, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout)
 		if err != nil {
 			return err
@@ -297,6 +298,24 @@ func newRunID() string {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	return "r-" + time.Now().UTC().Format("20060102T150405") + "-" + hex.EncodeToString(b)
+}
+
+// warnReservedEnv prints one ENV_ALLOW_RESERVED line per reserved name (letter case ignored) in
+// the role's applied env_allow, which worker.Env drops. A factory applied by an older efk may still
+// list them; only apply, config check and config set refuse them (owner decision D-1). seen holds
+// "<role>\x00<UPPER-CASED NAME>" for each name already printed and gains each name printed here, so a
+// caller that outlives one call (the daemon, once per process) says every name once. It is the one
+// place the line's text lives: `efk next` and the daemon both print it through here.
+func warnReservedEnv(errw io.Writer, role string, allow []string, seen map[string]bool) {
+	for _, n := range allow {
+		why := config.ReservedEnvReason(n)
+		key := role + "\x00" + strings.ToUpper(n)
+		if why == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		_, _ = fmt.Fprintf(errw, "ENV_ALLOW_RESERVED: roles.%s.env_allow: %s not passed to the worker (%s); make sure efk.yaml no longer lists it, then run efk apply\n", role, n, why)
+	}
 }
 
 // spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,

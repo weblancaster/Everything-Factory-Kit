@@ -296,12 +296,13 @@ func TestMaskIntegrationNextAndVerify(t *testing.T) {
 	if err := os.WriteFile(probe, []byte(fx.Script()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Variables a role may allowlist; the mask unsets them anyway.
+	// SSH_AUTH_SOCK and SSH_ASKPASS a role may allowlist; the mask unsets them anyway.
+	// GIT_ASKPASS is reserved (ENV_ALLOW_RESERVED), so it is only set in efk's own env.
 	for _, v := range []string{"SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS"} {
 		t.Setenv(v, "x")
 	}
 	t.Run("next", func(t *testing.T) {
-		sandboxFactory(t, "roles:\n  engineer: {command: \"/bin/sh "+probe+"\", env_allow: [PATH, HOME, SSH_AUTH_SOCK, GIT_ASKPASS, SSH_ASKPASS]}\n"+maskOn)
+		sandboxFactory(t, "roles:\n  engineer: {command: \"/bin/sh "+probe+"\", env_allow: [PATH, HOME, SSH_AUTH_SOCK, SSH_ASKPASS]}\n"+maskOn)
 		queue(t, "t1")
 		c, out, e := run(t, nil, "next", "--role", "engineer")
 		var res struct {

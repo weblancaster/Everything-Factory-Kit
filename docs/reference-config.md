@@ -37,7 +37,7 @@
 | `roles.*.checks` | string | safety |  | Id of the role whose work this role checks. Makes this role a checker. |
 | `roles.*.command` | string | safety |  | Custom worker command. Must not embed a model; use `model`. |
 | `roles.*.effort` | string (low\|medium\|high) | operational |  | Reasoning effort passed to the harness. |
-| `roles.*.env_allow` | array of string | safety |  | Env vars passed to the worker. Effect secrets are refused. |
+| `roles.*.env_allow` | array of string | safety |  | Env vars passed to the worker. Effect secrets are refused; efk apply, config check and config set refuse reserved names (EFK_*, GH_*, LD_*, NODE_OPTIONS, BASH_ENV, GIT_SSH_COMMAND, GIT_CONFIG_*, …: docs/reference.md#worker-environment) with ENV_ALLOW_RESERVED, and workers never receive them. |
 | `roles.*.harness` | string | safety |  | Harness adapter that runs the role (claude-code, codex, pi, hermes…). |
 | `roles.*.model` | string | operational (producer) / safety (checker) |  | Model id. Operational for producer roles; safety for checker roles (roles with `checks`). |
 | `roles.*.skills` | array of string | operational |  | Skills placed in the capsule. |

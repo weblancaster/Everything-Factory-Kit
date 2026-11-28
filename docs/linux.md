@@ -76,6 +76,16 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
 - After each EFK merge, the daemon fast-forwards the checkout it runs in and runs the post-merge hook
   (see [dogfood.md](dogfood.md)); a checkout on another branch, with local changes or with local
   commits, is left alone, and `checkout_sync_skipped` in `.factory/daemon.log` says why.
+- A role whose applied `env_allow` still lists a [reserved name](reference.md#worker-environment)
+  (a factory an older efk applied) does not stop the daemon, and its workers never get the name.
+  The daemon runs `efk next` in process and discards that verb's stderr, so it writes
+  `ENV_ALLOW_RESERVED: roles.<id>.env_allow: <NAME> not passed to the worker (<reason>); make sure efk.yaml no longer lists it, then run efk apply`
+  itself, on its own stderr, which the unit appends to `.factory/daemon.log`
+  (`grep ENV_ALLOW_RESERVED .factory/daemon.log`). It says it once per role and name each time the
+  daemon starts, on the first tick whose applied config lists it, and never again while that
+  daemon runs: not on later ticks, not on worker runs.
+  Remove the name from `efk.yaml` and run `efk apply`: a daemon that starts after that finds no
+  reserved name in the applied config and says nothing.
 
 ## Running efk from an agent's shell
 
@@ -83,7 +93,7 @@ What reaches the processes EFK starts:
 
 | Process | Environment |
 | :-- | :-- |
-| Worker (harness run) | `roles.<id>.env_allow` (`efk init` writes `[PATH, HOME]`), EFK's own variables and an empty `GH_CONFIG_DIR` (`internal/worker/env.go`); under bubblewrap with [credential masking](#credential-masking) on |
+| Worker (harness run) | `roles.<id>.env_allow` (`efk init` writes `[PATH, HOME]`; [reserved names](reference.md#worker-environment) are refused and never passed), EFK's own variables and an empty `GH_CONFIG_DIR` (`internal/worker/env.go`); under bubblewrap with [credential masking](#credential-masking) on |
 | Gate command | `PATH`, `HOME`, `TMPDIR` and `LANG` of the process running `efk` (`gateEnv` in `internal/cli/work.go`), plus the task's identity: `EFK_TASK_ID`, `EFK_WORKSPACE` (absolute directory the gates run in) and `EFK_ROOT` (absolute repo root, or a folder factory's folder) (`gateIdentity`). The identity is part of the gate cache key, so a cached pass only answers the same task in the same directory; `gates.fingerprint` gets `gateEnv` only. The `--base-dir` baseline run gets the same `EFK_TASK_ID` and its own `EFK_WORKSPACE`, so a gate that writes per-task files must key them by `EFK_WORKSPACE` too. Under bubblewrap with [credential masking](#credential-masking) on, which passes all of these through unchanged |
 | Daemon service | The PATH of the shell that ran `efk daemon install` |
 

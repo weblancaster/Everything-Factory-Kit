@@ -97,7 +97,9 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 			probs = append(probs, Problem{"CONFIG_MODEL_IN_COMMAND", line("/roles/" + id + "/command"), fmt.Sprintf("roles.%s.command embeds a model; use roles.%s.model", id, id)})
 		}
 		for i, v := range r.EnvAllow {
-			if k, ok := secretOwner[v]; ok {
+			if why := ReservedEnvReason(v); why != "" && o.RefuseReservedEnv {
+				probs = append(probs, Problem{"ENV_ALLOW_RESERVED", line(fmt.Sprintf("/roles/%s/env_allow/%d", id, i)), fmt.Sprintf("roles.%s.env_allow: %s is reserved (%s)", id, v, why)})
+			} else if k, ok := secretOwner[v]; ok {
 				probs = append(probs, Problem{"EFFECT_SECRET_IN_WORKER_ENV", line(fmt.Sprintf("/roles/%s/env_allow/%d", id, i)), fmt.Sprintf("roles.%s.env_allow: %s is a secret of effect %s; workers never get effect secrets", id, v, k)})
 			}
 		}

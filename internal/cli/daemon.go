@@ -84,7 +84,7 @@ func Daemon(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		// actor.session daemon:<pid>. Reset after in-flight runs settle (defers run last-in first-out).
 		daemonSession = fmt.Sprintf("daemon:%d", os.Getpid())
 		defer func() { daemonSession = "" }()
-		d := &daemon{e: e, reg: reg, checks: checks, out: out, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
+		d := &daemon{e: e, reg: reg, checks: checks, out: out, errw: errw, timeout: *timeout, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
 		defer d.wg.Wait() // --once, errors and shutdown all wait for in-flight runs to settle
 		// Heartbeat for `efk daemon status`, best effort. It runs beside the loop so a long synchronous
 		// worker run (max_workers 1) still looks alive: the app must never restart a busy daemon.
@@ -130,8 +130,9 @@ type daemon struct {
 	reg     *effect.Registry
 	checks  []policy.Check
 	out     io.Writer
+	errw    io.Writer // the daemon's own stderr (a service appends it to .factory/daemon.log); nil writes nothing
 	timeout time.Duration
-	// mu guards skip, busy and writes to out (each log line is written whole).
+	// mu guards skip, busy, reservedWarned and writes to out and errw (each line is written whole).
 	mu sync.Mutex
 	// skip remembers task@status pairs whose step failed with a non-retryable error this process,
 	// so the loop does not hammer them every tick (a human acts, then the status changes).
@@ -142,6 +143,9 @@ type daemon struct {
 	// dependency's release is never hidden); "approval:<task>" keys a release waiting for a yes.
 	waiting map[string]bool
 	wg      sync.WaitGroup
+	// reservedWarned is the ENV_ALLOW_RESERVED lines already written this process, keyed by role and
+	// upper-cased name (warnReservedEnv), so a long-running daemon says each name once, not every tick.
+	reservedWarned map[string]bool
 	// diskLogged is when each task's last DISK_LOW line was written (one per task per
 	// diskLogEvery); diskRefused marks tasks refused for low disk, so a later claim logs disk_ok once.
 	diskLogged  map[string]time.Time
@@ -303,6 +307,32 @@ func (d *daemon) markSkip(t *board.Task) {
 	d.mu.Unlock()
 }
 
+// warnReservedEnv writes the ENV_ALLOW_RESERVED line (the one `efk next` writes) for every reserved
+// name a role of the applied config allowlists. worker.Env drops those names at every spawn, but the
+// daemon runs `efk next` in process through call, which discards its stderr, so a daemon-run factory
+// would never hear of it (owner decision D-1: one warning line per name). It goes to errw, once per
+// role and upper-cased name per daemon process: the first tick that loads the applied config says
+// it, later ticks and worker runs stay quiet, and a restarted daemon says it again. Roles go in id
+// order. The lock guards the dedupe set and keeps each line whole.
+func (d *daemon) warnReservedEnv(applied *config.Config) {
+	if d.errw == nil {
+		return
+	}
+	ids := make([]string, 0, len(applied.Roles))
+	for id := range applied.Roles {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.reservedWarned == nil {
+		d.reservedWarned = map[string]bool{}
+	}
+	for _, id := range ids {
+		warnReservedEnv(d.errw, id, applied.Roles[id].EnvAllow, d.reservedWarned)
+	}
+}
+
 // call runs a verb in-process with the daemon's --dir/--config and returns its JSON output.
 func (d *daemon) call(fn VerbFunc, args ...string) (map[string]any, error) {
 	args = append(args, "--dir", d.e.dir)
@@ -334,6 +364,7 @@ func (d *daemon) tick(ctx context.Context) error {
 	if applied == nil {
 		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
 	}
+	d.warnReservedEnv(applied)
 	max := d.maxWorkers(file, applied)
 	if err := d.fireRoutines(ctx, applied); err != nil {
 		return err

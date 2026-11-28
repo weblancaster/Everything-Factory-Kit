@@ -21,7 +21,7 @@
           "harness": {"type": "string", "description": "Harness adapter that runs the role (claude-code, codex, pi, hermes…).", "x-efk-class": "safety"},
           "effort": {"type": "string", "enum": ["low", "medium", "high"], "description": "Reasoning effort passed to the harness.", "x-efk-class": "operational"},
           "command": {"type": "string", "description": "Custom worker command. Must not embed a model; use `model`.", "x-efk-class": "safety"},
-          "env_allow": {"type": "array", "items": {"type": "string"}, "description": "Env vars passed to the worker. Effect secrets are refused.", "x-efk-class": "safety"},
+          "env_allow": {"type": "array", "items": {"type": "string"}, "description": "Env vars passed to the worker. Effect secrets are refused; efk apply, config check and config set refuse reserved names (EFK_*, GH_*, LD_*, NODE_OPTIONS, BASH_ENV, GIT_SSH_COMMAND, GIT_CONFIG_*, …: docs/reference.md#worker-environment) with ENV_ALLOW_RESERVED, and workers never receive them.", "x-efk-class": "safety"},
           "skills": {"type": "array", "items": {"type": "string"}, "description": "Skills placed in the capsule.", "x-efk-class": "operational"},
           "tools": {"type": "array", "items": {"type": "string"}, "description": "Tools/MCPs wired into the worker.", "x-efk-class": "safety"}
         }

@@ -383,7 +383,7 @@ func Approvals(args []string, out, errw io.Writer) error {
 // baseline after a human approval bound to exactly that safety config.
 func Apply(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
-		e := &cfgEnv{reg: reg}
+		e := &cfgEnv{reg: reg, strict: true}
 		fs := flag.NewFlagSet("apply", flag.ContinueOnError)
 		fs.SetOutput(errw)
 		e.flags(fs)

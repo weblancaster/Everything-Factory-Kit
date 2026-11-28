@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
@@ -17,7 +18,7 @@ import (
 type upgradeFactory struct {
 	ID      string `json:"id"`
 	Path    string `json:"path"`
-	Verdict string `json:"verdict"` // ok | refuse | missing | error
+	Verdict string `json:"verdict"` // ok | warn | refuse | missing | error
 	Detail  string `json:"detail"`
 }
 
@@ -45,9 +46,13 @@ func checkFactory(e registry.Entry) upgradeFactory {
 		return f
 	}
 	dir := filepath.Join(e.Root, ".factory")
-	if _, err := config.Load(filepath.Join(dir, "efk.yaml"), config.Options{}); err != nil {
+	c, err := config.Load(filepath.Join(dir, "efk.yaml"), config.Options{})
+	if err != nil {
 		f.Verdict, f.Detail = "error", "config unreadable: "+err.Error()
 		return f
+	}
+	if rs := config.ReservedEnvAllowed(c); len(rs) > 0 { // loads; efk apply will refuse them
+		f.Verdict, f.Detail = "warn", "ENV_ALLOW_RESERVED: "+strings.Join(rs, ", ")+"; remove them from efk.yaml, then efk apply"
 	}
 	v, err := eventlog.Format(filepath.Join(dir, "events.jsonl"))
 	switch {
@@ -80,7 +85,7 @@ func upgradeCheck() upgradeReport {
 		switch f.Verdict {
 		case "refuse", "error":
 			r.Status = "fail"
-		case "missing":
+		case "missing", "warn":
 			if r.Status == "ok" {
 				r.Status = "warn"
 			}
