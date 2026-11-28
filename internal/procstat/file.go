@@ -62,8 +62,9 @@ func Write(path string, f File) error {
 	return nil
 }
 
-// DirSize is the apparent size of dir (sum of file and symlink sizes, links not followed); false
-// when dir is absent. A var so tests can count walks.
+// DirSize is the apparent size of dir (sum of file and symlink sizes, links not followed, a file
+// with several hard-linked names counted once, as `du --apparent-size`); false when dir is absent.
+// A var so tests can count walks.
 var DirSize = dirSize
 
 func dirSize(dir string) (int64, bool) {
@@ -71,13 +72,24 @@ func dirSize(dir string) (int64, bool) {
 		return 0, false
 	}
 	var n int64
+	seen := map[[2]uint64]bool{} // only files with more than one name are tracked
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil // unreadable entries are skipped, never fatal
 		}
-		if fi, ierr := d.Info(); ierr == nil {
-			n += fi.Size()
+		fi, ierr := d.Info()
+		if ierr != nil {
+			return nil
 		}
+		if d.Type().IsRegular() && linkCount(fi) > 1 {
+			if key, ok := fileKey(fi); ok {
+				if seen[key] {
+					return nil
+				}
+				seen[key] = true
+			}
+		}
+		n += fi.Size()
 		return nil
 	})
 	return n, true
