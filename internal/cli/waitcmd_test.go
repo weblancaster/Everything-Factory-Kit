@@ -311,6 +311,40 @@ func TestWaitCountsOnlyReadFailuresInARow(t *testing.T) {
 	}
 }
 
+// A failed read that ends the wait prints nothing on stdout, only the JSON error on stderr, and
+// exits 1, as the reference says: the third in a row, one that fails once the deadline has passed,
+// and CONFIG_BASELINE_TAMPERED (a damaged applied config blob, which the same poll reads).
+func TestWaitReturnedReadFailurePrintsNoStatus(t *testing.T) {
+	workSetup(t, "")
+	queue(t, "p.a")
+	check := func(name string, w *waiter, slept *[]time.Duration, wantSleeps int, wantErr string, args ...string) {
+		t.Helper()
+		c, out, e := waitRun(w, append([]string{"p.a", "--until", "released"}, args...)...)
+		if c != 1 || out != "" || len(*slept) != wantSleeps || !strings.Contains(e, wantErr) {
+			t.Errorf("%s: exit %d, stdout %q, slept %v, want exit 1, no stdout, %d sleeps and %q: %s", name, c, out, *slept, wantSleeps, wantErr, e)
+		}
+	}
+	failing := func(context.Context, *store.FSStore) (board.Board, error) {
+		return board.Board{}, errors.New("read events.jsonl: interrupted")
+	}
+	w, slept := fakeWait()
+	w.read = failing
+	check("three in a row", w, slept, 2, "interrupted")
+
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	var late []time.Duration
+	w = &waiter{now: func() time.Time { return now }, sleep: func(d time.Duration) { now = now.Add(d); late = append(late, d) }}
+	w.read = func(ctx context.Context, s *store.FSStore) (board.Board, error) {
+		now = now.Add(3 * time.Second) // the read outlasts the whole timeout
+		return failing(ctx, s)
+	}
+	check("after the deadline", w, &late, 0, "interrupted", "--timeout", "2s", "--interval", "1s")
+
+	tamperBlobs(t) // waitcmd_contract_test.go
+	w, slept = fakeWait()
+	check("CONFIG_BASELINE_TAMPERED", w, slept, 2, "CONFIG_BASELINE_TAMPERED")
+}
+
 func TestWaitRefusesBadArgs(t *testing.T) {
 	workSetup(t, "")
 	queue(t, "p.a")
