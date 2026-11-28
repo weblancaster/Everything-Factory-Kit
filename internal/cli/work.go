@@ -38,6 +38,10 @@ type Result struct {
 	Branch  string          `json:"branch,omitempty"`
 	Commits []string        `json:"commits,omitempty"`
 	Usage   json.RawMessage `json:"usage,omitempty"`
+	// NotTested and Risks are the worker's own notes for the PR body (what it did not test,
+	// what could go wrong). Untrusted text: prBody caps, strips and code-quotes every item.
+	NotTested []string `json:"not_tested,omitempty"`
+	Risks     []string `json:"risks,omitempty"`
 	// Effects is accepted (and hashed with the rest) but not acted on until a later milestone.
 	Effects json.RawMessage `json:"effects,omitempty"`
 }

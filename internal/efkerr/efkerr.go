@@ -63,7 +63,7 @@ var remediations = map[string]string{
 	"WORKER_TOKEN_REQUIRED":          "Run efk submit from inside the worker run (EFK_WORKER_TOKEN is set by efk next).",
 	"STATUS_CHANGED":                 "Re-read the board (`efk board`), check the task's new status, and retry only if the action is still right.",
 	"TASK_NOT_CLAIMED":               "The run's claim is gone (expired, requeued or already submitted); stop and let efk next start a fresh run.",
-	"RESULT_INVALID":                 "Write $EFK_RESULT_PATH ($EFK_RUN_DIR/result.json) as {\"summary\": ...} plus only the optional fields the capsule names (artifacts, branch, title, effects), no unknown fields; the task was requeued.",
+	"RESULT_INVALID":                 "Write $EFK_RESULT_PATH ($EFK_RUN_DIR/result.json) as {\"summary\": ...} plus only the optional fields the capsule names (artifacts, branch, title, effects, not_tested, risks), no unknown fields; the task was requeued.",
 	"NO_RESULT":                      "The worker exited without writing $EFK_RESULT_PATH. EFK retries it once automatically; after a second NO_RESULT the task is blocked: check `efk task log <task>`, fix the cause (e.g. harness credentials), then `efk unblock <task>`.",
 	"VERIFY_FROM_WORKER":             "Run efk verify from the supervisor or a human terminal, not from a worker run.",
 	"WORKER_FORBIDDEN":               "Ask the supervisor or a human to run this verb.",

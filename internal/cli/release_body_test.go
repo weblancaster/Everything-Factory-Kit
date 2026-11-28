@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -39,5 +40,28 @@ func TestVerifyRecordsGateNamesSkipsAndMillis(t *testing.T) {
 	}
 	if _, ok := d.GateMS["test"]; !ok || len(d.GateMS) != 1 || d.GateCached["lint"] != "r1" {
 		t.Fatalf("gate_ms %v (want test only: lint cached, e2e skipped), gate_cached %v", d.GateMS, d.GateCached)
+	}
+}
+
+// result.json may carry not_tested and risks (lists of strings); submit keeps them in the
+// recorded blob, and a non-string item is RESULT_INVALID like any other bad field.
+func TestSubmitAcceptsNotTestedAndRisks(t *testing.T) {
+	workSetup(t, "")
+	seedClaim(t, "tok-1")
+	writeResult(t, "r1", `{"summary":"s","not_tested":[1]}`)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c == 0 || !strings.Contains(e, "RESULT_INVALID") {
+		t.Fatalf("%d %s", c, e)
+	}
+	seedReclaim(t, "tok-2")
+	writeResult(t, "r2", `{"summary":"s","not_tested":["windows paths"],"risks":["cache keys change"]}`)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-2"}, "submit"); c != 0 {
+		t.Fatal(e)
+	}
+	r, err := SubmittedResult(factoryBlobs(), task(t, "t1").ArtifactsSHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(r.NotTested, "|") != "windows paths" || strings.Join(r.Risks, "|") != "cache keys change" {
+		t.Fatalf("%+v", r)
 	}
 }
