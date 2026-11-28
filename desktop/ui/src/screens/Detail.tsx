@@ -76,7 +76,7 @@ const planTaskOf = (t: TaskShow) => t.plan?.task_list?.find((x) => `${t.plan?.id
 /** The task's description from its plan; nothing when the plan has none. */
 export function TaskDescription({ t }: { t: TaskShow }) {
   const mine = planTaskOf(t);
-  return mine?.description ? <Section title="Description"><p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{mine.description}</p></Section> : null;
+  return mine?.description ? <Section title="Description"><p className="m-0 max-w-3xl whitespace-pre-wrap break-words text-label text-ink">{mine.description}</p></Section> : null;
 }
 
 /** The task's plan: status line, context, every sibling task (current marked), Open plan. */
@@ -87,7 +87,7 @@ export function TaskPlanSection({ t, onOpenPlan, onOpenTask }: { t: TaskShow; on
       {p ? (
         <>
           <Muted>{[p.status, p.tier, reviewLine(p.review)].filter(Boolean).join(" · ")}</Muted>
-          {p.context && <p className="m-0 whitespace-pre-wrap break-words text-label text-ink">{p.context}</p>}
+          {p.context && <p className="m-0 max-w-3xl whitespace-pre-wrap break-words text-label text-ink">{p.context}</p>}
           {p.task_list && <PlanTaskList planId={p.id} list={p.task_list} states={p.tasks} current={t.id} onOpenTask={onOpenTask} />}
           {onOpenPlan && <div><Button size="sm" variant="secondary" onClick={() => onOpenPlan(p.id)}>Open<span className="sr-only">{` plan ${p.id}`}</span></Button></div>}
         </>

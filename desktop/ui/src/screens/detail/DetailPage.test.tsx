@@ -66,6 +66,17 @@ test("task page: CTAs at the top of the right card in one row; Progress card the
   expect(cards[1]).toBeLessThan(descAt);
   expect(descAt).toBeLessThan(out.indexOf('aria-label="Plan · EFK self-improvement"'));
   expect(out).toMatch(/<button type="button"[^>]*>self\.t100<\/button>/);
+  expect(out).toContain("xl:grid-cols-3");
+  expect(out).toContain("xl:col-span-2");
+  const aside = out.match(/<aside aria-label="Task facts"[\s\S]*<\/aside>/)![0];
+  for (const g of ["Run", "Usage", "Time", "Delivery"]) expect(aside).toContain(`aria-label="${g}"`);
+  expect(aside.indexOf("data-detail-actions")).toBeLessThan(aside.indexOf('aria-label="Run"'));
+  expect(aside).not.toContain('aria-label="Progress"');
+  expect(aside).not.toContain('aria-label="Description"');
+  expect(aside).toMatch(/data-fact-row="Gates"[\s\S]*?5 of 5 passed/);
+  const desc = out.match(/<section aria-label="Description"[\s\S]*?<\/section>/)![0];
+  expect(desc.match(/<p class="([^"]*)"/)![1].split(" ")).toContain("max-w-3xl");
+  expect(out.match(/<p class="([^"]*)">Improve efk itself; the desktop reads JSON only\.<\/p>/)![1].split(" ")).toContain("max-w-3xl");
 });
 
 test("task page loading and error keep Back and the pager; main spans the full width", () => {

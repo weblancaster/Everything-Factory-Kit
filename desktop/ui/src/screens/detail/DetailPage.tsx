@@ -3,11 +3,14 @@
 import { Fragment, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ds/Button";
+import type { TaskShow } from "@/actions";
 import type { Neighbours } from "@/detailNav";
+import { taskFacts } from "@/taskFacts";
 import { ErrorLine } from "../NeedsYouActions";
 import { Loading, PlanContextSection, PlanMeta, PlanReviewSection, PlanTasksSection, TaskDescription, TaskHead, TaskPlanSection } from "../Detail";
 import { PlanProgress } from "../plan/PlanProgress";
 import type { PlanLive } from "../plan/usePlanLive";
+import { TaskFacts } from "../task/TaskFacts";
 import { TaskLifecycle } from "../task/TaskLifecycle";
 import type { TaskLive } from "../task/useTaskLive";
 
@@ -70,6 +73,12 @@ export function PageFrame({ top, kicker, title, meta, actions, main, aside, asid
   );
 }
 
+const latestLog = (live: TaskLive, t: TaskShow) => {
+  const last = t.runs.at(-1);
+  const l = last ? live.logs[last.run_id] : undefined;
+  return l?.status === "ready" ? l.data : null;
+};
+
 export function TaskPageView({ taskId, title, live, top, actions, onOpenPlan, onOpenTask }: {
   taskId: string; title: string; live: TaskLive; top: ReactNode; actions?: ReactNode;
   onOpenPlan?: (planId: string) => void; onOpenTask?: (taskId: string) => void;
@@ -82,7 +91,9 @@ export function TaskPageView({ taskId, title, live, top, actions, onOpenPlan, on
   const t = show.data;
   return (
     <PageFrame top={top} kicker={kicker} title={title} meta={<TaskHead t={t} />} actions={actions}
-      main={[<TaskLifecycle key="progress" t={t} live={live} />, <Fragment key="desc"><TaskDescription t={t} /><TaskPlanSection t={t} onOpenPlan={onOpenPlan} onOpenTask={onOpenTask} /></Fragment>]} />
+      main={[<TaskLifecycle key="progress" t={t} live={live} />, <Fragment key="desc"><TaskDescription t={t} /><TaskPlanSection t={t} onOpenPlan={onOpenPlan} onOpenTask={onOpenTask} /></Fragment>]}
+      asideLabel="Task facts"
+      aside={<TaskFacts groups={taskFacts(t, latestLog(live, t), live.now)} />} />
   );
 }
 
