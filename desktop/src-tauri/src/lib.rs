@@ -708,6 +708,36 @@ pub fn run_setup(runner: Arc<dyn CommandRunner>, spec: &CommandSpec, env: &HashM
     Err(err)
 }
 
+/// `setup_probe` on a blocking thread: what a picked folder already has. New factory sets a factory
+/// up on THIS computer (its folder, its efk, its registry), so while the app is connected to
+/// another computer this refuses, as `watch_start` does, before anything else runs: a factory set
+/// up here would never appear in the remote factory list. It uses `ctx.runner`, never `efk_target`.
+/// `installed` finds this computer's efk (`check_installed_exists`; a test passes its own).
+fn setup_probe_with(ctx: &AppCtx, root: &str, installed: impl FnOnce() -> Result<PathBuf, ApiError>) -> Result<Value, ApiError> {
+    if is_remote(ctx) {
+        return Err(remote_unsupported());
+    }
+    let env = base_env(ctx);
+    let installed = installed()?;
+    let dir = validate_setup_root(root, &home_dir())?;
+    let out = run_with_mapping(ctx.runner.clone(), &build_factories(&installed), &env)?;
+    let parsed: FactoriesResponse = serde_json::from_str(&out.stdout).map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse factories JSON"))?;
+    Ok(probe_setup_root(&dir, &parsed.factories))
+}
+
+/// `setup_action` on a blocking thread: one `SETUP_ACTIONS` verb in a picked folder. Refuses in
+/// remote mode first, like `setup_probe_with`, which also says what `installed` is.
+fn setup_action_with(ctx: &AppCtx, root: &str, argv: &[String], stdin: Option<&str>, installed: impl FnOnce() -> Result<PathBuf, ApiError>) -> Result<Value, ApiError> {
+    if is_remote(ctx) {
+        return Err(remote_unsupported());
+    }
+    let env = base_env(ctx);
+    let installed = installed()?;
+    let dir = validate_setup_root(root, &home_dir())?;
+    let spec = build_setup_action(&installed, &dir.to_string_lossy(), argv, stdin)?;
+    run_setup(ctx.runner.clone(), &spec, &env)
+}
+
 #[derive(Default)]
 struct WatchState {
     by_id: HashMap<String, WatchRecord>,
@@ -1177,34 +1207,18 @@ mod app_commands {
     #[tauri::command]
     pub async fn setup_probe(root: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
-        let runner = ctx.runner.clone();
-        let env = base_env(&ctx);
-        tauri::async_runtime::spawn_blocking(move || {
-            let installed = check_installed_exists()?;
-            let dir = validate_setup_root(&root, &home_dir())?;
-            let out = run_with_mapping(runner, &build_factories(&installed), &env)?;
-            let parsed: FactoriesResponse = serde_json::from_str(&out.stdout)
-                .map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse factories JSON"))?;
-            Ok(probe_setup_root(&dir, &parsed.factories))
-        })
-        .await
-        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+        tauri::async_runtime::spawn_blocking(move || setup_probe_with(&ctx, &root, check_installed_exists))
+            .await
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
     }
 
     /// New factory sheet: one `SETUP_ACTIONS` verb in a picked folder (not a registered factory yet).
     #[tauri::command]
     pub async fn setup_action(root: String, argv: Vec<String>, stdin: Option<String>, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
-        let runner = ctx.runner.clone();
-        let env = base_env(&ctx);
-        tauri::async_runtime::spawn_blocking(move || {
-            let installed = check_installed_exists()?;
-            let dir = validate_setup_root(&root, &home_dir())?;
-            let spec = build_setup_action(&installed, &dir.to_string_lossy(), &argv, stdin.as_deref())?;
-            run_setup(runner, &spec, &env)
-        })
-        .await
-        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+        tauri::async_runtime::spawn_blocking(move || setup_action_with(&ctx, &root, &argv, stdin.as_deref(), check_installed_exists))
+            .await
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
     }
 
     #[tauri::command]
@@ -1521,6 +1535,8 @@ mod tests {
     #[derive(Default)]
     struct FakeRunner {
         calls: Mutex<Vec<CommandSpec>>,
+        /// The env each call got, in the order of `calls`.
+        envs: Mutex<Vec<HashMap<String, String>>>,
         queue: Mutex<Vec<Result<CommandOutput, String>>>,
     }
 
@@ -1531,8 +1547,9 @@ mod tests {
     }
 
     impl CommandRunner for FakeRunner {
-        fn run(&self, spec: &CommandSpec, _env: &HashMap<String, String>) -> Result<CommandOutput, String> {
+        fn run(&self, spec: &CommandSpec, env: &HashMap<String, String>) -> Result<CommandOutput, String> {
             self.calls.lock().expect("calls lock").push(spec.clone());
+            self.envs.lock().expect("envs lock").push(env.clone());
             self.queue.lock().expect("queue lock").remove(0)
         }
     }
@@ -2550,6 +2567,186 @@ mod tests {
         assert!(!should_retry_restarts(&remote_ctx));
         let local = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), PathBuf::new());
         assert!(should_retry_restarts(&local));
+    }
+
+    fn ok_out(stdout: &str) -> Result<CommandOutput, String> {
+        Ok(CommandOutput { status: 0, stdout: stdout.to_string(), stderr: String::new() })
+    }
+
+    /// This computer's efk, as `check_installed_exists` would find it.
+    fn fake_installed() -> Result<PathBuf, ApiError> {
+        Ok(PathBuf::from("/bin/efk"))
+    }
+
+    #[test]
+    fn local_mode_setup_probe_runs_on_this_computers_runner() {
+        let dir = fs::canonicalize(scratch_dir("local-probe")).expect("canon");
+        fs::create_dir_all(dir.join(".git")).expect("git");
+        let fake = Arc::new(FakeRunner::default());
+        let rows = json!({ "factories": [{ "id": "f1", "root": dir.display().to_string(), "valid": true, "missing": false }], "factories_path": "/p" });
+        fake.push(ok_out(&rows.to_string()));
+        let ctx = test_ctx(fake.clone(), RemoteSlot::default(), PathBuf::new());
+        let v = setup_probe_with(&ctx, &dir.display().to_string(), fake_installed).expect("probe runs");
+        assert_eq!(v["root"], json!(dir.display().to_string()));
+        assert_eq!(v["git"], json!(true));
+        assert_eq!(v["registered_id"], json!("f1"));
+        let calls = fake.calls.lock().expect("calls");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].argv, ["/bin/efk", "factories", "--json"]);
+        drop(calls);
+        assert!(fake.envs.lock().expect("envs")[0].contains_key("PATH"), "the child gets the app's env");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_mode_setup_action_runs_on_this_computers_runner() {
+        let dir = fs::canonicalize(scratch_dir("local-action")).expect("canon");
+        let root = dir.display().to_string();
+        let factory_dir = format!("{root}/.factory");
+        // The folder as a picker may spell it: every command still gets the canonical path.
+        let picked = format!("{root}/.");
+        let fake = Arc::new(FakeRunner::default());
+        fake.push(ok_out(r#"{"mode":"folder"}"#));
+        fake.push(ok_out(r#"{"answered":"goals"}"#));
+        let ctx = test_ctx(fake.clone(), RemoteSlot::default(), PathBuf::new());
+        let init = setup_action_with(&ctx, &picked, &sv(&["init", "--mode", "folder"]), None, fake_installed).expect("init runs");
+        assert_eq!(init, json!({ "mode": "folder" }));
+        let answer = setup_action_with(&ctx, &picked, &sv(&["interview", "answer", "goals", "--stdin"]), Some("-- ship small PRs\n"), fake_installed).expect("answer runs");
+        assert_eq!(answer, json!({ "answered": "goals" }));
+        let calls = fake.calls.lock().expect("calls");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].argv, ["/bin/efk", "init", "--mode", "folder", "--dir", factory_dir.as_str()]);
+        assert_eq!(calls[0].cwd.as_deref(), Some(root.as_str()));
+        assert_eq!(calls[0].stdin, None);
+        assert_eq!(calls[1].argv, ["/bin/efk", "interview", "answer", "goals", "--stdin", "--dir", factory_dir.as_str()]);
+        assert_eq!(calls[1].stdin.as_deref(), Some("-- ship small PRs\n"));
+        drop(calls);
+        let envs = fake.envs.lock().expect("envs");
+        assert!(envs.len() == 2 && envs.iter().all(|e| e.contains_key("PATH")), "the child gets the app's env");
+        drop(envs);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_mode_setup_errors_come_in_the_old_order() {
+        let dir = fs::canonicalize(scratch_dir("local-order")).expect("canon");
+        let root = dir.display().to_string();
+        let fake = Arc::new(FakeRunner::default());
+        let ctx = test_ctx(fake.clone(), RemoteSlot::default(), PathBuf::new());
+        let not_installed = || Err(ApiError::new("NOT_INSTALLED", "EFK is not installed"));
+        let rejected = sv(&["apply", "--confirm", "t"]);
+        // Not installed comes first, then the folder, then the argv.
+        assert_eq!(setup_probe_with(&ctx, "relative/dir", not_installed).expect_err("not installed").code, "NOT_INSTALLED");
+        assert_eq!(setup_action_with(&ctx, "relative/dir", &rejected, None, not_installed).expect_err("not installed").code, "NOT_INSTALLED");
+        assert_eq!(setup_probe_with(&ctx, "relative/dir", fake_installed).expect_err("bad folder").code, "SETUP_ROOT_INVALID");
+        assert_eq!(setup_action_with(&ctx, "relative/dir", &rejected, None, fake_installed).expect_err("bad folder").code, "SETUP_ROOT_INVALID");
+        assert_eq!(setup_action_with(&ctx, &root, &rejected, None, fake_installed).expect_err("rejected").code, "ACTION_REJECTED");
+        assert!(fake.calls.lock().expect("calls").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The app connected to another computer. The saved connection loaded at launch has no runner
+    /// yet (`None`, as `remote_mode_watch_unsupported` sets it up); the first command that uses it
+    /// builds one (`Some`). `local` is this computer's runner.
+    fn remote_mode_ctx(local: Arc<dyn CommandRunner>, remote_runner: Option<Arc<dyn CommandRunner>>) -> AppCtx {
+        let slot = RemoteSlot { saved: Some(saved_with("/srv/efk", "ms-a2", "ms-a2:7643")), runner: remote_runner };
+        let ctx = test_ctx(local, slot, PathBuf::new());
+        assert!(is_remote(&ctx));
+        ctx
+    }
+
+    fn never_looked_up() -> Result<PathBuf, ApiError> {
+        panic!("remote mode refuses before it looks for the installed efk")
+    }
+
+    fn assert_remote_unsupported(err: &ApiError) {
+        assert_eq!(err.code, "REMOTE_UNSUPPORTED");
+        assert_eq!(err.message, "This action runs only on the computer that hosts the factory");
+    }
+
+    #[test]
+    fn remote_mode_setup_probe_unsupported() {
+        let dir = scratch_dir("remote-probe");
+        let root = dir.display().to_string();
+        for remote_runner_built in [false, true] {
+            let (local, remote) = (Arc::new(FakeRunner::default()), Arc::new(FakeRunner::default()));
+            // Either runner could answer, so a probe that ran on one of them would come back Ok.
+            local.push(ok_out(r#"{"factories":[],"factories_path":"/p"}"#));
+            remote.push(ok_out(r#"{"factories":[],"factories_path":"/p"}"#));
+            let ctx = remote_mode_ctx(local.clone(), remote_runner_built.then(|| remote.clone() as Arc<dyn CommandRunner>));
+            assert_remote_unsupported(&setup_probe_with(&ctx, &root, never_looked_up).expect_err("remote mode refuses"));
+            // The folder is not looked at first: a bad one gets the same answer.
+            assert_remote_unsupported(&setup_probe_with(&ctx, "relative/dir", never_looked_up).expect_err("bad folder"));
+            assert!(local.calls.lock().expect("calls").is_empty(), "ran on this computer");
+            assert!(remote.calls.lock().expect("calls").is_empty(), "ran on the remote computer");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_mode_setup_action_unsupported() {
+        let dir = scratch_dir("remote-action");
+        let root = dir.display().to_string();
+        let verbs: [(&[&str], Option<&str>); 3] = [
+            (&["init", "--mode", "folder"], None),
+            (&["interview", "answer", "goals", "--stdin"], Some("-- ship small PRs\n")),
+            (&["daemon", "install"], None),
+        ];
+        for remote_runner_built in [false, true] {
+            let (local, remote) = (Arc::new(FakeRunner::default()), Arc::new(FakeRunner::default()));
+            // Either runner could answer, so an action that ran on one of them would come back Ok.
+            for _ in 0..verbs.len() {
+                local.push(ok_out("{}"));
+                remote.push(ok_out("{}"));
+            }
+            let ctx = remote_mode_ctx(local.clone(), remote_runner_built.then(|| remote.clone() as Arc<dyn CommandRunner>));
+            for (argv, stdin) in verbs {
+                assert_remote_unsupported(&setup_action_with(&ctx, &root, &sv(argv), stdin, never_looked_up).expect_err(&format!("{argv:?} refused")));
+            }
+            // Neither the folder nor the argv is looked at first: a bad one gets the same answer,
+            // an approval verb included.
+            assert_remote_unsupported(&setup_action_with(&ctx, "relative/dir", &sv(&["interview", "start"]), None, never_looked_up).expect_err("bad folder"));
+            assert_remote_unsupported(&setup_action_with(&ctx, &root, &sv(&["apply", "--confirm", "t"]), None, never_looked_up).expect_err("bad argv"));
+            assert!(local.calls.lock().expect("calls").is_empty(), "ran on this computer");
+            assert!(remote.calls.lock().expect("calls").is_empty(), "ran on the remote computer");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn setup_commands_follow_connect_and_disconnect() {
+        let file = remote_tmp("setup-follow");
+        let dir = fs::canonicalize(scratch_dir("follow")).expect("canon");
+        let root = dir.display().to_string();
+        let local = Arc::new(FakeRunner::default());
+        let ctx = test_ctx(local.clone(), RemoteSlot::default(), file.clone());
+        let rows = r#"{"factories":[],"factories_path":"/p"}"#;
+        local.push(ok_out(rows));
+        setup_probe_with(&ctx, &root, fake_installed).expect("not connected: runs here");
+        let id = r#"{"v":1,"efk_bin":"/srv/efk","version":"2.0.0","build":"def","hostname":"host-b"}"#.to_string();
+        connect_with(&ctx, saved_with("/srv/efk", "host-b", "host-b:7643").conn, id_fake(Ok((200, id)))).expect("connect");
+        assert_remote_unsupported(&setup_probe_with(&ctx, &root, never_looked_up).expect_err("connected: refuses"));
+        assert_remote_unsupported(&setup_action_with(&ctx, &root, &sv(&["init", "--mode", "folder"]), None, never_looked_up).expect_err("connected: refuses"));
+        disconnect_with(&ctx);
+        local.push(ok_out(rows));
+        setup_probe_with(&ctx, &root, fake_installed).expect("disconnected: runs here again");
+        assert_eq!(local.calls.lock().expect("calls").len(), 2, "only the two runs while not connected");
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(file.parent().expect("dir"));
+    }
+
+    #[test]
+    fn remote_mode_setup_refuses_before_the_efk_sync_wait() {
+        let ctx = remote_mode_ctx(Arc::new(FakeRunner::default()), None);
+        // `base_env` locks the startup efk sync state first (it waits there, up to 60 s, until the
+        // sync is done). Poison that lock: a command that reached `base_env` before refusing panics.
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = ctx.efk_sync.0.lock().expect("efk sync lock");
+            panic!("poisoning the efk sync lock on purpose");
+        }));
+        assert!(poisoned.is_err());
+        assert_remote_unsupported(&setup_probe_with(&ctx, "relative/dir", never_looked_up).expect_err("probe refuses"));
+        assert_remote_unsupported(&setup_action_with(&ctx, "relative/dir", &sv(&["interview", "start"]), None, never_looked_up).expect_err("action refuses"));
     }
 
     struct IdFake {
