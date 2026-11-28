@@ -177,6 +177,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		if r.Stage == "" || r.Stage == "PRODUCE" {
 			checks = gateChecks(eff)
 		}
+		warnReservedEnv(errw, *role, r.EnvAllow)
 		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, fold, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout)
 		if err != nil {
 			return err
@@ -297,6 +298,21 @@ func newRunID() string {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	return "r-" + time.Now().UTC().Format("20060102T150405") + "-" + hex.EncodeToString(b)
+}
+
+// warnReservedEnv prints one ENV_ALLOW_RESERVED line per reserved name (letter case ignored) in
+// the role's applied env_allow, which worker.Env drops. A factory applied by an older efk may still
+// list them; only apply, config check and config set refuse them (owner decision D-1).
+func warnReservedEnv(errw io.Writer, role string, allow []string) {
+	seen := map[string]bool{}
+	for _, n := range allow {
+		why := config.ReservedEnvReason(n)
+		if why == "" || seen[strings.ToUpper(n)] {
+			continue
+		}
+		seen[strings.ToUpper(n)] = true
+		_, _ = fmt.Fprintf(errw, "ENV_ALLOW_RESERVED: roles.%s.env_allow: %s not passed to the worker (%s); make sure efk.yaml no longer lists it, then run efk apply\n", role, n, why)
+	}
 }
 
 // spawn writes the capsule and runs the role's harness (argv, no shell) or command (sh -c,
