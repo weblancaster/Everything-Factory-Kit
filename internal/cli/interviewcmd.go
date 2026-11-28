@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -48,7 +47,6 @@ func Interview(args []string, out, errw io.Writer) error {
 	wf := fs.String("workflow", "", "clarify: follow-up pass for one recorded workflow")
 	fromStdin := fs.Bool("stdin", false, "answer: read the answer text from stdin (at most 64 KB)")
 	runIt := fs.Bool("run", false, "clarify [--workflow ID]: run your agent CLI once to write the follow-up questions (the workflow's, or the intent-level pass)")
-	_ = runIt
 	if err := fs.Parse(rest); err != nil {
 		return usage
 	}
@@ -101,20 +99,14 @@ func Interview(args []string, out, errw io.Writer) error {
 			return err
 		}
 		return writeJSON(out, map[string]any{"done": s.Done(), "answers": s.Answers, "intent": s.Intent()})
+	case sub == "clarify" && *runIt && !*prompt && len(pos) == 0:
+		return iv.clarifyRun(*wf, out)
 	case sub == "clarify" && *wf != "" && *prompt && len(pos) == 0:
-		s, err := iv.load()
+		w, err := iv.probeTarget(*wf)
 		if err != nil {
 			return err
 		}
-		for _, w := range s.Intent().Workflows {
-			if w.ID == *wf {
-				if id := interview.OpenGap(s, *wf); id != "" {
-					return efkerr.New("INTERVIEW_INCOMPLETE", "unanswered: "+id)
-				}
-				return writeJSON(out, map[string]any{"prompt": workflowClarifyPrompt(w)})
-			}
-		}
-		return efkerr.New("INTERVIEW_CLARIFY_INVALID", "no recorded workflow "+*wf)
+		return writeJSON(out, map[string]any{"prompt": workflowClarifyPrompt(w)})
 	case sub == "clarify" && *wf != "" && len(pos) == 1:
 		return iv.clarifyWorkflow(*wf, pos[0], out)
 	case sub == "clarify" && *prompt && len(pos) == 0:
@@ -223,17 +215,11 @@ func (f ivFiles) clarify(src string, out io.Writer) error {
 }
 
 func (f ivFiles) clarifyWorkflow(id, src string, out io.Writer) error {
-	s, err := f.load()
-	if err != nil {
+	if _, err := f.probeTarget(id); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(s.Workflows, func(w interview.Workflow) bool { return w.ID == id }) {
-		return efkerr.New("INTERVIEW_CLARIFY_INVALID", "no recorded workflow "+id)
-	}
-	if gap := interview.OpenGap(s, id); gap != "" {
-		return efkerr.New("INTERVIEW_INCOMPLETE", "unanswered: "+gap)
-	}
 	var b []byte
+	var err error
 	if src == "-" {
 		b, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 	} else {
@@ -242,16 +228,44 @@ func (f ivFiles) clarifyWorkflow(id, src string, out io.Writer) error {
 	if err != nil {
 		return efkerr.New("INTERVIEW_CLARIFY_INVALID", err.Error())
 	}
-	qs, err := interview.ParseWorkflowClarify(b, s, id)
+	n, err := f.ingestWorkflowClarify(id, b)
 	if err != nil {
 		return err
 	}
+	return writeJSON(out, map[string]any{"added": n, "workflow": id})
+}
+
+// probeTarget returns recorded workflow id (folded with its gap answers) once its gap questions
+// are answered: INTERVIEW_CLARIFY_INVALID for an unknown id, INTERVIEW_INCOMPLETE for an open gap.
+func (f ivFiles) probeTarget(id string) (interview.Workflow, error) {
+	s, err := f.load()
+	if err != nil {
+		return interview.Workflow{}, err
+	}
+	for _, w := range s.Intent().Workflows {
+		if w.ID == id {
+			if gap := interview.OpenGap(s, id); gap != "" {
+				return w, efkerr.New("INTERVIEW_INCOMPLETE", "unanswered: "+gap)
+			}
+			return w, nil
+		}
+	}
+	return interview.Workflow{}, efkerr.New("INTERVIEW_CLARIFY_INVALID", "no recorded workflow "+id)
+}
+
+// ingestWorkflowClarify adds a follow-up reply's questions for workflow id and marks it probed.
+func (f ivFiles) ingestWorkflowClarify(id string, b []byte) (int, error) {
+	s, err := f.load()
+	if err != nil {
+		return 0, err
+	}
+	qs, err := interview.ParseWorkflowClarify(b, s, id)
+	if err != nil {
+		return 0, err
+	}
 	n := s.AddExtra(qs)
 	s.MarkProbed(id)
-	if err := f.save(s); err != nil {
-		return err
-	}
-	return writeJSON(out, map[string]any{"added": n, "workflow": id})
+	return n, f.save(s)
 }
 
 func (f ivFiles) done(out io.Writer) error {

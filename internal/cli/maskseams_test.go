@@ -19,10 +19,11 @@ import (
 // gate.Run): each applies the credential mask when sandbox.mask_credentials is on. File (slash
 // path from the repo root) → enclosing functions.
 var maskSeams = map[string][]string{
-	"internal/cli/next.go":       {"spawn"},
-	"internal/cli/work.go":       {"Verify", "verifyFolder"}, // verifyFolder gets Verify's prefix
-	"internal/cli/improvecmd.go": {"shadowSide"},
-	"internal/gate/gate.go":      {"Run"},
+	"internal/cli/next.go":         {"spawn"},
+	"internal/cli/work.go":         {"Verify", "verifyFolder"}, // verifyFolder gets Verify's prefix
+	"internal/cli/improvecmd.go":   {"shadowSide"},
+	"internal/cli/interviewrun.go": {"runAgentOnce"},
+	"internal/gate/gate.go":        {"Run"},
 }
 
 type seamSite struct{ file, fn, ref, pos string }
