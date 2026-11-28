@@ -25,7 +25,7 @@ func clarifyRunSetup(t *testing.T, script string) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	clearHarnessEnv(t)
-	Register("interview", Interview)
+	Register("interview", sdlcInterview())
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "hermes"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)

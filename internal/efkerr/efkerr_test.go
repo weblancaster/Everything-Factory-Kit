@@ -118,6 +118,25 @@ func TestSandboxUnavailableRemediation(t *testing.T) {
 	}
 }
 
+// PACK_NOT_AVAILABLE comes from the interview (`answer packs`, `done`) and from init. Its
+// remediation names the way out of both, answer packs with an installed pack and then run done and
+// discover again, and docs/reference.md's error table carries the same text.
+func TestPackNotAvailableRemediation(t *testing.T) {
+	r := remediations["PACK_NOT_AVAILABLE"]
+	for _, want := range []string{"efk interview answer packs <installed pack>", "efk interview done", "efk discover", "efk effects"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("remediation lacks %q: %s", want, r)
+		}
+	}
+	doc, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := "| `PACK_NOT_AVAILABLE` | " + r + " |"; !strings.Contains(string(doc), row) {
+		t.Fatalf("docs/reference.md lacks the row %q", row)
+	}
+}
+
 // efk wait exits 124 on WAIT_TIMEOUT (as timeout(1) does), 3 on WAIT_UNREACHABLE and 4 on
 // WAIT_NEEDS_HUMAN, and the reference's error table carries all three remediations verbatim.
 func TestWaitCodes(t *testing.T) {
