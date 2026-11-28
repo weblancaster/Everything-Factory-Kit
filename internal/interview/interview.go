@@ -155,12 +155,44 @@ func NewState() *State { return &State{Answers: map[string]string{}} }
 // set, then the ambiguity rules that currently fire, then extra questions. Deterministic.
 func (s *State) Questions() []Question {
 	qs := slices.Clone(sets["generic"].Questions)
-	for _, p := range splitList(s.Answers["packs"]) {
+	for _, p := range s.packs() {
 		qs = append(qs, sets[p].Questions...)
 	}
 	qs = append(qs, s.ambiguities(qs)...)
 	qs = append(qs, s.workflowGaps()...)
 	return append(qs, s.Extra...)
+}
+
+// packs are the packs the packs answer chooses, each spelled as the packs question spells it and
+// named once.
+func (s *State) packs() []string {
+	q := packQuestion()
+	return canonical(q.Choices, splitList(s.Answers[q.ID]))
+}
+
+// packQuestion is the question of the generic set that chooses the packs (field "packs").
+func packQuestion() Question {
+	for _, q := range sets["generic"].Questions {
+		if q.Field == "packs" {
+			return q
+		}
+	}
+	return Question{}
+}
+
+// canonical maps each of vals to the choice it matches without regard to case (itself when none
+// does) and drops repeats, keeping the order of first appearance.
+func canonical(choices, vals []string) []string {
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if i := slices.IndexFunc(choices, func(c string) bool { return strings.EqualFold(c, v) }); i >= 0 {
+			v = choices[i]
+		}
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // Next returns the first unanswered question, or nil when the interview is done.
@@ -201,6 +233,11 @@ func (s *State) Answer(id, text string) error {
 			return efkerr.New("INTERVIEW_ANSWER_INVALID", fmt.Sprintf("%s: %q is not one of %s", id, v, strings.Join(q.Choices, ", ")))
 		}
 	}
+	if q.Field == "packs" {
+		// The graph looks a pack's questions up by name: keep each pack as the question spells it, once.
+		vals = canonical(q.Choices, vals)
+		text = strings.Join(vals, ", ")
+	}
 	if err := s.checkInstalled(*q, vals); err != nil {
 		return err
 	}
@@ -222,9 +259,9 @@ func (s *State) Answer(id, text string) error {
 	return nil
 }
 
-// checkInstalled refuses a packs answer that names a pack outside s.Installed (nil: no check).
-// Compile enforces the same rule at init; this makes the interview fail first, with nothing
-// recorded, so the human can answer again.
+// checkInstalled refuses a packs answer, vals spelled as the question spells them, that names a
+// pack outside s.Installed (nil: no check). Compile enforces the same rule at init; this makes the
+// interview fail first, with nothing recorded, so the human can answer again.
 func (s *State) checkInstalled(q Question, vals []string) error {
 	if q.Field != "packs" || s.Installed == nil {
 		return nil
@@ -233,13 +270,7 @@ func (s *State) checkInstalled(q Question, vals []string) error {
 	if installed == "" {
 		installed = "none"
 	}
-	for _, v := range vals {
-		p := v
-		for _, c := range q.Choices {
-			if strings.EqualFold(c, v) {
-				p = c
-			}
-		}
+	for _, p := range vals {
 		if slices.Contains(s.Installed, p) {
 			continue
 		}

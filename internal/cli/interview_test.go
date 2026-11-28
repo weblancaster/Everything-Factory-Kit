@@ -3,10 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 )
@@ -399,5 +401,102 @@ func TestInterviewAnswerPacksUsesRegistry(t *testing.T) {
 	b, _ := os.ReadFile(".factory/interview/state.json")
 	if strings.Contains(strings.ToLower(string(b)), "installed") {
 		t.Fatalf("installed set persisted: %s", b)
+	}
+}
+
+// ivErr decodes the efk error JSON an interview verb wrote to stderr.
+func ivErr(t *testing.T, stderr string) efkerr.Error {
+	t.Helper()
+	var e efkerr.Error
+	if err := json.Unmarshal([]byte(stderr), &e); err != nil {
+		t.Fatalf("stderr is not an efk error (%v): %q", err, stderr)
+	}
+	return e
+}
+
+// ivAnswers reads the answers out of .factory/interview/state.json.
+func ivAnswers(t *testing.T) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(".factory/interview/state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Answers map[string]string `json:"answers"`
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st.Answers
+}
+
+// answerAll answers each question `next` returns (out is a `next` or `answer` result) from ans
+// until none is left; it returns the ids asked and the last result.
+func answerAll(t *testing.T, out string, ans map[string]string) ([]string, string) {
+	t.Helper()
+	var asked []string
+	for i := 0; ; i++ {
+		o := ivNext(t, out)
+		if o.Done {
+			return asked, out
+		}
+		id := o.Question.ID
+		a, ok := ans[id]
+		if !ok || i > 30 {
+			t.Fatalf("unexpected question %s after %v", id, asked)
+		}
+		asked = append(asked, id)
+		var c int
+		var e string
+		if c, out, e = run(t, nil, "interview", "answer", id, a); c != 0 {
+			t.Fatalf("answer %s: %s", id, e)
+		}
+	}
+}
+
+// finishInterview records one workflow, answers its gaps, runs its empty follow-up pass and
+// `interview done`, as interviewDone does after the graph's own questions.
+func finishInterview(t *testing.T) {
+	t.Helper()
+	wf := "id: ship-pr\nname: Ship a PR\ntrigger: on request\ndone_when: PR merged\nsteps:\n  - do: write the change\n    human_decides: false\n"
+	if err := os.WriteFile("wf.yaml", []byte(wf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, e := run(t, nil, "interview", "workflow", "wf.yaml"); c != 0 {
+		t.Fatal(e)
+	}
+	finishWorkflows(t, "ship-pr")
+	if c, _, e := run(t, nil, "interview", "done"); c != 0 {
+		t.Fatal(e)
+	}
+}
+
+// The case variants a human types are one pack: " SDLC, sdlc " is stored as sdlc, the sdlc
+// questions are asked, and the intent names the pack once, spelled as init expects it.
+func TestInterviewCaseVariantPacksAskThePackQuestions(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearHarnessEnv(t)
+	Register("interview", sdlcInterview())
+	c, out, e := run(t, nil, "interview", "start")
+	if c != 0 {
+		t.Fatal(e)
+	}
+	withStdin(t, " SDLC, sdlc \n")
+	if c, out, e = run(t, nil, "interview", "answer", "packs", "--stdin"); c != 0 {
+		t.Fatal(e)
+	}
+	if got := ivAnswers(t)["packs"]; got != "sdlc" {
+		t.Fatalf("stored %q, want sdlc", got)
+	}
+	asked, _ := answerAll(t, out, map[string]string{"goals": "ship small PRs", "constraints": "none", "never": "force-push", "metrics": "",
+		"amb.metrics": "PRs merged", "cadence": "on request", "harness": "", "sdlc.repo": "acme/widget", "sdlc.merge": "reviewed"})
+	if !slices.Contains(asked, "sdlc.repo") || !slices.Contains(asked, "sdlc.merge") {
+		t.Fatalf("the sdlc questions were skipped: %v", asked)
+	}
+	finishInterview(t)
+	b, _ := os.ReadFile(".factory/intent.yaml")
+	in, err := interview.ParseIntent(b)
+	if err != nil || !slices.Equal(in.Packs, []string{"sdlc"}) || in.Pack["sdlc"]["repo"] != "acme/widget" || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" {
+		t.Fatalf("%v\n%s", err, b)
 	}
 }

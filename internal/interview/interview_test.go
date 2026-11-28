@@ -3,6 +3,7 @@ package interview
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -253,8 +254,8 @@ func TestAnswerPacksMustBeInstalled(t *testing.T) {
 	if err := s.Answer("packs", "SDLC"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Answers["packs"] != "SDLC" || s.Next().ID != "goals" {
-		t.Fatalf("sdlc not recorded: %v", s.Answers)
+	if s.Answers["packs"] != "sdlc" || s.Next().ID != "goals" {
+		t.Fatalf("sdlc not recorded as the choice spells it: %v", s.Answers)
 	}
 	// Choices still come first: an unknown pack is INTERVIEW_ANSWER_INVALID, not PACK_NOT_AVAILABLE.
 	if code((&State{Answers: map[string]string{}, Installed: s.Installed}).Answer("packs", "crypto")) != "INTERVIEW_ANSWER_INVALID" {
@@ -263,5 +264,70 @@ func TestAnswerPacksMustBeInstalled(t *testing.T) {
 	// Installed nil (library callers) keeps the old behaviour: any offered pack is accepted.
 	if err := NewState().Answer("packs", "marketing"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Pack names are stored as the packs question spells them, once each, before and after the
+// installed check: the graph looks a pack's questions up by name, so "SDLC" must not skip them.
+func TestAnswerPacksStoresTheChoicesSpelling(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		installed []string
+		in        string
+		want      string
+	}{
+		{"upper case", []string{"sdlc"}, "SDLC", "sdlc"},
+		{"case variant and duplicate", []string{"sdlc"}, " SDLC, sdlc ", "sdlc"},
+		{"lines", []string{"sdlc"}, "sdlc\nSDLC\n", "sdlc"},
+		{"bullets", []string{"sdlc"}, "- Sdlc\n- sdlc", "sdlc"},
+		{"first spelling order", []string{"sdlc", "trading"}, "TRADING; Sdlc, trading", "trading, sdlc"},
+		{"no installed set", nil, "MARKETING, marketing", "marketing"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := NewState()
+			s.Installed = c.installed
+			if err := s.Answer("packs", c.in); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Answers["packs"]; got != c.want {
+				t.Fatalf("stored %q, want %q", got, c.want)
+			}
+			want := splitList(c.want)
+			if got := s.Intent().Packs; !slices.Equal(got, want) {
+				t.Fatalf("intent packs %v, want %v", got, want)
+			}
+			asked := map[string]bool{}
+			for _, q := range s.Questions() {
+				asked[q.ID] = true
+			}
+			for _, p := range want {
+				for _, q := range sets[p].Questions {
+					if !asked[q.ID] {
+						t.Errorf("%s: the %s questions are not asked", q.ID, p)
+					}
+				}
+			}
+		})
+	}
+	// A refused answer records nothing, whatever its spelling.
+	s := NewState()
+	s.Installed = []string{"sdlc"}
+	for _, bad := range []string{"MARKETING", "SDLC, Marketing, marketing", "Sdlc\nTrading"} {
+		if code(s.Answer("packs", bad)) != "PACK_NOT_AVAILABLE" || len(s.Answers) != 0 {
+			t.Fatalf("%q: answers %v", bad, s.Answers)
+		}
+	}
+}
+
+// A packs answer stored as typed ("SDLC", what an efk before the canonical form wrote) still names
+// the sdlc pack: its questions are asked, instead of being looked up under the wrong case and skipped.
+func TestStoredCaseVariantPackStillAsksItsQuestions(t *testing.T) {
+	s := NewState()
+	s.Answers = map[string]string{"packs": "SDLC", "goals": "g", "constraints": "none", "never": "x", "metrics": "m", "cadence": "daily", "harness": ""}
+	if q := s.Next(); q == nil || q.ID != "sdlc.repo" {
+		t.Fatalf("next = %v, want the first sdlc question", q)
+	}
+	if in := s.Intent(); !slices.Equal(in.Packs, []string{"sdlc"}) {
+		t.Fatalf("%+v", in)
 	}
 }
