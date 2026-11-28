@@ -647,3 +647,8 @@ test("keepRows: only a tools view replaces a tools view; any other previous or n
   const create: View = { kind: "create" };
   expect(keepRows(tools(row("a")), create)).toBe(create);
 });
+
+test("workflowBody: every field is trimmed, done_when included, and a blank step is dropped (AC-15)", () => {
+  const body = JSON.parse(workflowBody({ name: " N ", trigger: " T ", steps: [" a ", " ", "b"], doneWhen: " D " }, []));
+  expect(body).toEqual({ id: "n", name: "N", trigger: "T", steps: [{ do: "a" }, { do: "b" }], done_when: "D" });
+});

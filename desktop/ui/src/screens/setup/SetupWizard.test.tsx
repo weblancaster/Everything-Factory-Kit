@@ -415,6 +415,12 @@ test("ToolsStep: a skill with audit warnings lists them and offers Add anyway (A
   expect(button(other, "Add")).toBeDefined();
 });
 
+test("ToolsStep: with exactly one recommendation undecided Continue stays off and says so (AC-17)", () => {
+  const out = html(<ToolsStep discover={{ recommendations: [KIT], undecided: [KIT.id] }} />);
+  expect(button(out, "Continue")).toContain('disabled=""');
+  expect(text(out)).toContain("1 left to decide");
+});
+
 test("ToolsStep: no recommendations says so, and Continue is enabled", () => {
   const out = html(<ToolsStep discover={{ recommendations: [], undecided: [] }} />);
   expect(text(out)).toContain("No recommendations for this factory.");
