@@ -2,7 +2,7 @@
 
 `efk <verb> [args] [flags]`. Every verb takes `--dir D` (factory state dir, default `.factory`;
 `EFK_DIR` overrides). Output is JSON on stdout; errors are `{"error_code","message","remediation"}`
-JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
+JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage, 124 = `WAIT_TIMEOUT`, 3 = `WAIT_UNREACHABLE`, 4 = `WAIT_NEEDS_HUMAN`.
 
 ## Setup
 
@@ -316,6 +316,9 @@ factory without `mode:` is a code factory. Everything below keys on the applied 
 | `UNKNOWN_VERB` | Run `efk --help` for the list of verbs. |
 | `USAGE` | Run `efk <verb> --help`. |
 | `VERIFY_FROM_WORKER` | Run efk verify from the supervisor or a human terminal, not from a worker run. |
+| `WAIT_TIMEOUT` | The task is still moving and stdout holds its status now. Run `efk wait` again (a longer --timeout, at most 24h), or check `efk daemon status` when nothing moves. |
+| `WAIT_UNREACHABLE` | The task is released or cancelled and stdout holds its status; neither ever changes, so stop waiting on it. `efk task show <task>` says why (last_error). |
+| `WAIT_NEEDS_HUMAN` | The task waits for a human and stdout holds its status and the waiting item. Show the human `efk pending` and `efk task show <task>`: they approve the listed item, or `efk unblock <task>` a blocked or blocked_human task (`efk requeue <task>` also retries a blocked one). Then run `efk wait` again. |
 | `WORKER_ENV_MISSING` | Add PATH and HOME to roles.<role>.env_allow (harness CLIs need them to start and find their login), then efk apply. |
 | `WORKER_FORBIDDEN` | Ask the supervisor or a human to run this verb. |
 | `WORKER_GONE` | The worker process died without submitting; the task was requeued. |

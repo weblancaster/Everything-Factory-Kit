@@ -117,3 +117,23 @@ func TestSandboxUnavailableRemediation(t *testing.T) {
 		t.Fatal("docs/reference.md error table lacks the SANDBOX_UNAVAILABLE row with its remediation")
 	}
 }
+
+// efk wait exits 124 on WAIT_TIMEOUT (as timeout(1) does), 3 on WAIT_UNREACHABLE and 4 on
+// WAIT_NEEDS_HUMAN, and the reference's error table carries all three remediations verbatim.
+func TestWaitCodes(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		code string
+		exit int
+	}{{"WAIT_TIMEOUT", 124}, {"WAIT_UNREACHABLE", 3}, {"WAIT_NEEDS_HUMAN", 4}} {
+		if got := Write(&bytes.Buffer{}, New(c.code, "x")); got != c.exit || remediations[c.code] == "" {
+			t.Errorf("%s: exit %d remediation %q", c.code, got, remediations[c.code])
+		}
+		if row := "| `" + c.code + "` | " + remediations[c.code] + " |"; !strings.Contains(string(doc), row) {
+			t.Errorf("docs/reference.md lacks the row %q", row)
+		}
+	}
+}
