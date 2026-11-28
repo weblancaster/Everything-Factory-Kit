@@ -488,6 +488,8 @@ func cleanHead(ctx context.Context, ws string) (string, error) {
 	return head, nil
 }
 
+// gateEnv is what gates.fingerprint and every gate command get from the efk process. Gate
+// commands get gateEnv followed by gateIdentity; the gate cache key hashes that whole env.
 func gateEnv() []string {
 	var env []string
 	for _, k := range []string{"PATH", "HOME", "TMPDIR", "LANG"} {
@@ -496,6 +498,25 @@ func gateEnv() []string {
 		}
 	}
 	return env
+}
+
+// gateIdentity is what a gate run knows about its task: EFK_TASK_ID, EFK_WORKSPACE (the absolute
+// directory the gates run in) and EFK_ROOT (the absolute repo or folder-factory root). It is nil,
+// never an empty or relative value, when any input is empty or a path cannot be made absolute.
+// gates.fingerprint does not get it; the cache key covers it through the gate env.
+func gateIdentity(taskID, workspace, root string) []string {
+	if taskID == "" || workspace == "" || root == "" {
+		return nil
+	}
+	ws, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil
+	}
+	rt, err := filepath.Abs(root)
+	if err != nil {
+		return nil
+	}
+	return []string{"EFK_TASK_ID=" + taskID, "EFK_WORKSPACE=" + ws, "EFK_ROOT=" + rt}
 }
 
 var taskVerbs = map[string]struct {
