@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { Badge } from "@/components/ds/Badge";
 import { CopyButton } from "@/components/ds/CopyButton";
 import { SlideOver } from "@/components/shell/SlideOver";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LIST_POLL_MS } from "@/factories";
+import { SETUP_COPY, SetupWizard, type SetupBridge } from "./setup/SetupWizard";
 
 /** CLI steps that turn a repo into a registered factory. */
 export const NEW_FACTORY_STEPS = [
@@ -31,15 +31,22 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   );
 }
 
-/** New factory sheet: one prompt for your AI agent (default), or the CLI steps for a terminal. */
-export function NewFactorySheet({ onClose, defaultMode = "agent" }: { onClose: () => void; defaultMode?: "agent" | "cli" }) {
+/**
+ * New factory sheet: set it up in this app (default; needs the desktop app's `setup` bridge), hand one prompt to your
+ * AI agent, or run the CLI steps in a terminal.
+ */
+export function NewFactorySheet({ onClose, defaultMode = "app", setup }: { onClose: () => void; defaultMode?: "app" | "agent" | "cli"; setup?: SetupBridge }) {
   return (
-    <SlideOver labelId="new-factory-title" title="New factory" subtitle="Let your AI agent set it up, or run the steps yourself in a terminal." onClose={onClose}>
+    <SlideOver labelId="new-factory-title" title="New factory" subtitle="Set it up here, with your AI agent, or in a terminal." onClose={onClose}>
       <Tabs defaultValue={defaultMode}>
         <TabsList aria-label="Setup method">
-          <TabsTrigger value="agent" className="flex items-center gap-2">With your AI agent<Badge tone="accent">Recommended</Badge></TabsTrigger>
+          <TabsTrigger value="app">In this app</TabsTrigger>
+          <TabsTrigger value="agent">With your AI agent</TabsTrigger>
           <TabsTrigger value="cli">In a terminal</TabsTrigger>
         </TabsList>
+        <TabsContent value="app" className="flex flex-col gap-3">
+          {setup ? <SetupWizard {...setup} /> : <p className="m-0 text-label text-ink-2">{SETUP_COPY.browserOnly}</p>}
+        </TabsContent>
         <TabsContent value="agent" className="flex flex-col gap-3">
           <p className="m-0 text-label text-ink-2">Paste this into your AI agent (Claude Code, Codex, Hermes or Pi), started in the repo folder.</p>
           <div className="flex flex-col gap-3 rounded-lg bg-panel p-3">
