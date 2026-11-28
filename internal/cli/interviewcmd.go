@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
@@ -28,8 +29,15 @@ const maxAnswerBytes = 64 << 10
 // Interview implements `efk interview …`. The human's own harness drives it: `next --json`
 // returns the next question, `answer` records the human's words, `done` writes
 // <dir>/intent.yaml and records intent_recorded. Deterministic; no model is called here.
-// `clarify` ingests a planner-LLM ambiguity pass, which may only add questions.
-func Interview(args []string, out, errw io.Writer) error {
+// `clarify` ingests a planner-LLM ambiguity pass, which may only add questions. Every verb reads
+// the state with the packs registered in reg, the set init compiles against: `answer packs`
+// accepts only those (PACK_NOT_AVAILABLE), `next` offers only those and asks packs again while the
+// stored answer names another (an older efk accepted any), and `done` refuses that answer.
+func Interview(reg *effect.Registry) VerbFunc {
+	return func(args []string, out, errw io.Writer) error { return interviewVerb(reg, args, out, errw) }
+}
+
+func interviewVerb(reg *effect.Registry, args []string, out, errw io.Writer) error {
 	usage := efkerr.New("USAGE", interviewUsage)
 	if len(args) == 0 {
 		return usage
@@ -54,7 +62,8 @@ func Interview(args []string, out, errw io.Writer) error {
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot drive the interview")
 	}
-	iv := ivFiles{dir: filepath.Clean(*dir)}
+	// Non-nil even when nothing is installed: nil would skip the check.
+	iv := ivFiles{dir: filepath.Clean(*dir), installed: append([]string{}, installedPacks(reg)...)}
 	switch {
 	case sub == "start" && len(pos) == 0:
 		if _, err := os.Stat(iv.state()); err == nil {
@@ -123,7 +132,12 @@ func Interview(args []string, out, errw io.Writer) error {
 	return usage
 }
 
-type ivFiles struct{ dir string }
+type ivFiles struct {
+	dir string
+	// installed is the set of packs this efk can compile, the one init checks. load hands it to
+	// every state it reads, so each verb sees an uninstalled pack the same way. Nil: no check.
+	installed []string
+}
 
 func (f ivFiles) state() string  { return filepath.Join(f.dir, "interview", "state.json") }
 func (f ivFiles) intent() string { return filepath.Join(f.dir, "intent.yaml") }
@@ -142,6 +156,7 @@ func (f ivFiles) load() (*interview.State, error) {
 	if s.Answers == nil {
 		s.Answers = map[string]string{}
 	}
+	s.Installed = f.installed
 	return s, nil
 }
 
@@ -271,6 +286,11 @@ func (f ivFiles) ingestWorkflowClarify(id string, b []byte) (int, error) {
 func (f ivFiles) done(out io.Writer) error {
 	s, err := f.load()
 	if err != nil {
+		return err
+	}
+	// A pack init cannot compile (an older efk took it at question 1) is not a finished interview,
+	// and no intent is written for it.
+	if err := s.CheckPacks(); err != nil {
 		return err
 	}
 	if q := s.Next(); q != nil {
