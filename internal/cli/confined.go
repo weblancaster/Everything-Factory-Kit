@@ -23,38 +23,12 @@ func readConfined(base, rel string, max int64) ([]byte, error) {
 // readConfinedN is readConfined; with head set, a larger file is not refused but only its first
 // max bytes are returned.
 func readConfinedN(base, rel string, max int64, head bool) ([]byte, error) {
-	parts := strings.Split(rel, "/")
-	for _, p := range parts {
-		if p == "" || p == "." || p == ".." || p != filepath.Base(p) {
-			return nil, errNotConfined
-		}
-	}
-	root, err := filepath.EvalSymlinks(base)
-	if err != nil {
-		return nil, err
-	}
-	src := filepath.Join(append([]string{base}, parts...)...)
-	real, err := filepath.EvalSymlinks(src)
-	if err != nil {
-		return nil, err
-	}
-	if real != filepath.Join(append([]string{root}, parts...)...) {
-		return nil, errNotConfined
-	}
-	fi, err := os.Lstat(src)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() || (!head && fi.Size() > max) {
-		return nil, errNotConfined
-	}
-	// O_NONBLOCK: a file swapped for a FIFO after the Lstat must not hang the open (SameFile then refuses it).
-	f, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, fi, err := openConfined(base, rel)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if ofi, err := f.Stat(); err != nil || !os.SameFile(fi, ofi) {
+	if !head && fi.Size() > max {
 		return nil, errNotConfined
 	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
@@ -68,6 +42,71 @@ func readConfinedN(base, rel string, max int64, head bool) ([]byte, error) {
 		b = b[:max]
 	}
 	return b, nil
+}
+
+// tailConfined reads the last max bytes of base/rel under readConfined's rules; cut reports that
+// the file is larger, so the bytes do not start at its first byte. max <= 0 is refused.
+func tailConfined(base, rel string, max int64) (b []byte, cut bool, err error) {
+	if max <= 0 {
+		return nil, false, errNotConfined
+	}
+	f, fi, err := openConfined(base, rel)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	off := int64(0)
+	if fi.Size() > max {
+		off, cut = fi.Size()-max, true
+	}
+	b = make([]byte, fi.Size()-off)
+	n, err := f.ReadAt(b, off)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	return b[:n], cut, nil
+}
+
+// openConfined opens base/rel for reading after readConfined's checks: plain names only, no
+// symlink anywhere on the way below base, a regular file, and the opened file is the one that
+// was checked. The FileInfo is the opened descriptor's own Stat.
+func openConfined(base, rel string) (*os.File, os.FileInfo, error) {
+	parts := strings.Split(rel, "/")
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." || p != filepath.Base(p) {
+			return nil, nil, errNotConfined
+		}
+	}
+	root, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return nil, nil, err
+	}
+	src := filepath.Join(append([]string{base}, parts...)...)
+	real, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	if real != filepath.Join(append([]string{root}, parts...)...) {
+		return nil, nil, errNotConfined
+	}
+	fi, err := os.Lstat(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, nil, errNotConfined
+	}
+	// O_NONBLOCK: a file swapped for a FIFO after the Lstat must not hang the open (SameFile then refuses it).
+	f, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	ofi, err := f.Stat()
+	if err != nil || !os.SameFile(fi, ofi) {
+		_ = f.Close()
+		return nil, nil, errNotConfined
+	}
+	return f, ofi, nil
 }
 
 // maxLogLine caps the worker.log line shown for a stuck review.

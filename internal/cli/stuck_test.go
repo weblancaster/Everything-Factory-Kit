@@ -222,6 +222,34 @@ func TestReadConfined(t *testing.T) {
 	}
 }
 
+// tailConfined returns the last max bytes of a confined regular file and whether it cut; it
+// refuses what readConfined refuses (symlinked file or dir, FIFO, ..) without blocking, and max <= 0.
+func TestTailConfined(t *testing.T) {
+	base := t.TempDir()
+	_ = os.WriteFile(filepath.Join(base, "f"), []byte("0123456789"), 0o600)
+	if b, cut, err := tailConfined(base, "f", 4); err != nil || string(b) != "6789" || !cut {
+		t.Fatal(string(b), cut, err)
+	}
+	if b, cut, err := tailConfined(base, "f", 10); err != nil || string(b) != "0123456789" || cut {
+		t.Fatal(string(b), cut, err)
+	}
+	out := t.TempDir()
+	_ = os.WriteFile(filepath.Join(out, "f"), []byte("CANARY"), 0o600)
+	_ = os.Symlink(out, filepath.Join(base, "d"))
+	_ = os.Symlink(filepath.Join(base, "f"), filepath.Join(base, "l"))
+	_ = syscall.Mkfifo(filepath.Join(base, "p"), 0o600)
+	for _, rel := range []string{"l", "d/f", "p", "../f", "missing"} {
+		if _, _, err := tailConfined(base, rel, 4); err == nil {
+			t.Fatalf("accepted %q", rel)
+		}
+	}
+	for _, max := range []int64{0, -1} {
+		if _, _, err := tailConfined(base, "f", max); err == nil {
+			t.Fatalf("accepted max %d", max)
+		}
+	}
+}
+
 // AC8 + AC10: a draft plan whose review is blocked is listed once as review-stuck:<plan> with the
 // error code, task id and the first worker.log line; no token.
 func TestPendingReviewStuck(t *testing.T) {
