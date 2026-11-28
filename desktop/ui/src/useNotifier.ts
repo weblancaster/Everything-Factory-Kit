@@ -2,11 +2,13 @@ import { useEffect, useRef } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { isPermissionGranted, onAction, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { factoriesQueryOptions, isUsable, listOverviewOptions } from "./factories";
+import { factoriesQueryOptions, isUsable, listOverviewOptions, type FactoryRow } from "./factories";
 import { FailureStreak } from "./overview";
 import { inTauri } from "./runtime";
 import { useNotifyEnabled } from "./notifySetting";
 import { buildSnapshot, notifierFor, pushIfEnabled, type Notifier, type NotifyDeps } from "./notifier";
+import { createAttention, playChime, selectedFactory, type Attention, type AttentionDeps } from "./attention";
+import { readLastFactory } from "./routes";
 
 function tauriDeps(): NotifyDeps {
   return {
@@ -25,16 +27,37 @@ function tauriDeps(): NotifyDeps {
   };
 }
 
-/** Sends an OS notification for each task state change. Desktop app only; inert in a browser preview. */
+let audio: AudioContext | undefined;
+
+function attentionDeps(rows: () => FactoryRow[]): AttentionDeps {
+  return {
+    setBadge: (count) => getCurrentWindow().setBadgeCount(count),
+    chime: () => {
+      try {
+        void playChime((audio ??= new AudioContext())).catch(() => undefined);
+      } catch {
+        // no audio output: the badge and the notification still tell the user
+      }
+    },
+    hasFocus: () => document.hasFocus(),
+    selected: () => selectedFactory(window.location.hash, rows(), readLastFactory()),
+  };
+}
+
+/** Sends an OS notification for each task state change, keeps the dock badge at the needs-you + blocked total and chimes when something newly needs you. Desktop app only; inert in a browser preview. */
 export function useNotifier(): void {
   const tauri = inTauri();
   const [enabled] = useNotifyEnabled();
   const notifier = useRef<Notifier | null>(null);
   const streaks = useRef(new Map<string, FailureStreak>());
   if (tauri && !notifier.current) notifier.current = notifierFor(tauri, tauriDeps);
+  const attention = useRef<Attention | null>(null);
+  const rows = useRef<FactoryRow[]>([]);
+  if (tauri && !attention.current) attention.current = createAttention(attentionDeps(() => rows.current));
 
   const factories = useQuery({ ...factoriesQueryOptions(), refetchIntervalInBackground: true, enabled: tauri });
   const usable = (factories.data ?? []).filter(isUsable);
+  rows.current = usable;
   const results = useQueries({
     queries: usable.map((r) => {
       let s = streaks.current.get(r.id);
@@ -50,9 +73,16 @@ export function useNotifier(): void {
     return () => n.dispose();
   }, []);
 
+  useEffect(() => {
+    const a = attention.current;
+    return () => void a?.dispose();
+  }, []);
+
   const stamp = results.map((q) => q.dataUpdatedAt).join(",");
   useEffect(() => {
-    if (notifier.current) void pushIfEnabled(notifier.current, enabled, buildSnapshot(usable, results)).catch(() => undefined);
+    const snap = buildSnapshot(usable, results);
+    if (notifier.current) void pushIfEnabled(notifier.current, enabled, snap).catch(() => undefined);
+    if (attention.current) void attention.current.push(snap, enabled).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stamp, enabled]);
 }
