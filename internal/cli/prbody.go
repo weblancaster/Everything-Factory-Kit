@@ -125,11 +125,17 @@ func gateResult(d *eventlog.RunData, n string) (result, dur string) {
 // tableCell escapes s's pipes so it stays one table cell (GitHub reads "\\|" as "|", in code spans too).
 func tableCell(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
 
-// markdownBlock is a markdown section body (What, Why): trimmed, secrets redacted, every "<!--"
-// escaped (an unclosed comment would hide the rest of the body), cut to max bytes, and its fences
-// made safe (closeFence), so the sections after it still render.
+// htmlBlockOpeners escapes the starts of the CommonMark HTML blocks that run to the end of the
+// document when their terminator never comes, and that GitHub then drops from the page: "<?"
+// (a processing instruction), "<!" and a letter (a declaration), "<![CDATA[" and "<!--" (a comment).
+// Escaping every "<?" and "<!" covers them all, wherever they sit on a line.
+var htmlBlockOpeners = strings.NewReplacer("<?", "&lt;?", "<!", "&lt;!")
+
+// markdownBlock is a markdown section body (What, Why): trimmed, secrets redacted, every "<?" and
+// "<!" escaped (htmlBlockOpeners: an unclosed one would hide the rest of the body), cut to max
+// bytes, and its fences made safe (closeFence), so the sections after it still render.
 func markdownBlock(s string, max int) string {
-	s = strings.ReplaceAll(worker.Redact(strings.TrimSpace(s)), "<!--", "&lt;!--")
+	s = htmlBlockOpeners.Replace(worker.Redact(strings.TrimSpace(s)))
 	return closeFence(capBytes(s, max))
 }
 
