@@ -107,20 +107,37 @@ export function createAttention(deps: AttentionDeps): Attention {
 
 export type ChimeAudio = Pick<AudioContext, "state" | "currentTime" | "destination" | "resume" | "createOscillator" | "createGain">;
 
+/** How long a chime waits for a suspended context to resume: resume() stays pending while the webview blocks autoplay. */
+export const CHIME_RESUME_GRACE_MS = 1000;
+/** Audio-clock time at which the last tone scheduled on a context ends: one tone at a time per context. */
+const soundingUntil = new WeakMap<object, number>();
+
 /**
  * One short sine tone (880 Hz, 0.3 s) made with WebAudio: no sound file to ship. A suspended context
- * is resumed first; if it is not running afterwards the tone is dropped, never queued. True if scheduled.
+ * is resumed first; if it is not running within `graceMs`, or another tone is still sounding on it, the tone
+ * is dropped, never queued (a resume() that settles after the grace period plays nothing). True if scheduled.
  */
-export async function playChime(audio: ChimeAudio): Promise<boolean> {
+export async function playChime(audio: ChimeAudio, graceMs = CHIME_RESUME_GRACE_MS): Promise<boolean> {
   if (audio.state === "suspended") {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await audio.resume();
+      const resumed = await Promise.race([
+        audio.resume().then(() => true),
+        new Promise<boolean>((expired) => {
+          timer = setTimeout(() => expired(false), graceMs);
+        }),
+      ]);
+      if (!resumed) return false;
     } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   }
   if (audio.state !== "running") return false;
   const t = audio.currentTime;
+  if (t < (soundingUntil.get(audio) ?? 0)) return false;
+  soundingUntil.set(audio, t + 0.3);
   const osc = audio.createOscillator();
   const gain = audio.createGain();
   osc.type = "sine";
