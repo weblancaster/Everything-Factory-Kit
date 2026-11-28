@@ -232,3 +232,36 @@ func TestParseIntentWorkflows(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A packs answer naming a pack outside Installed fails PACK_NOT_AVAILABLE on question 1, names
+// the pack and the installed set, and records nothing; an installed pack is still accepted.
+func TestAnswerPacksMustBeInstalled(t *testing.T) {
+	s := NewState()
+	s.Installed = []string{"sdlc"}
+	for _, bad := range []string{"marketing", "sdlc, Marketing", "trading"} {
+		err := s.Answer("packs", bad)
+		if code(err) != "PACK_NOT_AVAILABLE" || !strings.Contains(err.Error(), "installed: sdlc") {
+			t.Fatalf("%q: %v", bad, err)
+		}
+		if p := strings.ToLower(strings.TrimSpace(bad[strings.LastIndex(bad, ",")+1:])); !strings.Contains(err.Error(), p+" is not installed") {
+			t.Fatalf("%q: error does not name %s: %v", bad, p, err)
+		}
+		if len(s.Answers) != 0 || s.Next() == nil || s.Next().ID != "packs" {
+			t.Fatalf("%q recorded: %v next=%v", bad, s.Answers, s.Next())
+		}
+	}
+	if err := s.Answer("packs", "SDLC"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Answers["packs"] != "SDLC" || s.Next().ID != "goals" {
+		t.Fatalf("sdlc not recorded: %v", s.Answers)
+	}
+	// Choices still come first: an unknown pack is INTERVIEW_ANSWER_INVALID, not PACK_NOT_AVAILABLE.
+	if code((&State{Answers: map[string]string{}, Installed: s.Installed}).Answer("packs", "crypto")) != "INTERVIEW_ANSWER_INVALID" {
+		t.Fatal("choices")
+	}
+	// Installed nil (library callers) keeps the old behaviour: any offered pack is accepted.
+	if err := NewState().Answer("packs", "marketing"); err != nil {
+		t.Fatal(err)
+	}
+}

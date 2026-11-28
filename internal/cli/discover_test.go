@@ -50,7 +50,7 @@ func discSetup(t *testing.T, src discover.Source) (repo, home string) {
 	discoverSrc = src
 	t.Cleanup(func() { discoverSrc = old })
 	Register("discover", Discover)
-	Register("interview", Interview)
+	Register("interview", sdlcInterview())
 	return repo, home
 }
 
@@ -202,7 +202,7 @@ func TestDiscoverSkillsLine(t *testing.T) {
 
 func TestInterviewDoneNextDiscover(t *testing.T) {
 	t.Chdir(t.TempDir())
-	Register("interview", Interview)
+	Register("interview", sdlcInterview())
 	c, out, e := run(t, nil, "interview", "start")
 	if c != 0 {
 		t.Fatal(e)

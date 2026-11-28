@@ -27,7 +27,7 @@ func withStdin(t *testing.T, s string) {
 func TestInterviewAnswerStdin(t *testing.T) {
 	t.Chdir(t.TempDir())
 	clearHarnessEnv(t)
-	Register("interview", Interview)
+	Register("interview", sdlcInterview())
 	if c, _, e := run(t, nil, "interview", "start"); c != 0 {
 		t.Fatal(e)
 	}

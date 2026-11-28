@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
@@ -28,8 +29,13 @@ const maxAnswerBytes = 64 << 10
 // Interview implements `efk interview …`. The human's own harness drives it: `next --json`
 // returns the next question, `answer` records the human's words, `done` writes
 // <dir>/intent.yaml and records intent_recorded. Deterministic; no model is called here.
-// `clarify` ingests a planner-LLM ambiguity pass, which may only add questions.
-func Interview(args []string, out, errw io.Writer) error {
+// `clarify` ingests a planner-LLM ambiguity pass, which may only add questions. `answer packs`
+// accepts only packs registered in reg, the set init compiles against (PACK_NOT_AVAILABLE).
+func Interview(reg *effect.Registry) VerbFunc {
+	return func(args []string, out, errw io.Writer) error { return interviewVerb(reg, args, out, errw) }
+}
+
+func interviewVerb(reg *effect.Registry, args []string, out, errw io.Writer) error {
 	usage := efkerr.New("USAGE", interviewUsage)
 	if len(args) == 0 {
 		return usage
@@ -84,6 +90,8 @@ func Interview(args []string, out, errw io.Writer) error {
 		if err != nil {
 			return err
 		}
+		// Same installed set init compiles against: an uninstalled pack fails here, on question 1.
+		s.Installed = append([]string{}, installedPacks(reg)...)
 		if err := s.Answer(pos[0], text); err != nil {
 			return err
 		}

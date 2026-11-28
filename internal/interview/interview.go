@@ -142,6 +142,10 @@ type State struct {
 	// IntentProbed is set once an intent-level follow-up pass was ingested (`clarify <file|->`
 	// or `clarify --run`); optional, so `done` never requires it.
 	IntentProbed bool `json:"intent_probed,omitempty"`
+	// Installed lists the packs this efk can compile (compile.Env.Installed). When non-nil,
+	// Answer refuses a packs answer naming any other pack (PACK_NOT_AVAILABLE), so the choice
+	// fails on question 1 instead of at efk init. Nil skips the check. Never persisted.
+	Installed []string `json:"-"`
 }
 
 // NewState is an empty interview.
@@ -197,6 +201,9 @@ func (s *State) Answer(id, text string) error {
 			return efkerr.New("INTERVIEW_ANSWER_INVALID", fmt.Sprintf("%s: %q is not one of %s", id, v, strings.Join(q.Choices, ", ")))
 		}
 	}
+	if err := s.checkInstalled(*q, vals); err != nil {
+		return err
+	}
 	if strings.HasPrefix(q.Field, "workflow:") && utf8.RuneCountInString(text) > 600 {
 		return efkerr.New("INTERVIEW_ANSWER_INVALID", id+": answer is over 600 characters")
 	}
@@ -211,6 +218,36 @@ func (s *State) Answer(id, text string) error {
 			}
 			return err
 		}
+	}
+	return nil
+}
+
+// checkInstalled refuses a packs answer that names a pack outside s.Installed (nil: no check).
+// Compile enforces the same rule at init; this makes the interview fail first, with nothing
+// recorded, so the human can answer again.
+func (s *State) checkInstalled(q Question, vals []string) error {
+	if q.Field != "packs" || s.Installed == nil {
+		return nil
+	}
+	installed := strings.Join(s.Installed, ", ")
+	if installed == "" {
+		installed = "none"
+	}
+	for _, v := range vals {
+		p := v
+		for _, c := range q.Choices {
+			if strings.EqualFold(c, v) {
+				p = c
+			}
+		}
+		if slices.Contains(s.Installed, p) {
+			continue
+		}
+		ms := Milestone(p)
+		if ms == "" {
+			ms = "an unscheduled milestone"
+		}
+		return efkerr.New("PACK_NOT_AVAILABLE", fmt.Sprintf("%s: %s is not installed (planned for %s); installed: %s", q.ID, p, ms, installed))
 	}
 	return nil
 }

@@ -169,7 +169,7 @@ var remediations = map[string]string{
 	"IMPROVE_NOT_PROMOTED":           "Only a promoted candidate can be reverted; see `efk improve list`.",
 	"IMPROVE_NO_REVIEWER":            "Add a role with `checks: <role>` (efk init adds `reviewer`) so shadow runs can be judged blind.",
 	"IMPROVE_SHADOW_FAILED":          "Shadow runs need a git repo with a HEAD commit; check `git worktree list` and retry.",
-	"PACK_NOT_AVAILABLE":             "That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them).",
+	"PACK_NOT_AVAILABLE":             "That pack is not built yet; the message names the pack, its milestone and the installed packs. Answer packs with an installed pack (efk effects lists them); at init, interview again with one.",
 	"DISCOVER_NO_INTENT":             "Run `efk interview start` and finish it with `efk interview done` first; discover reads .factory/intent.yaml.",
 	"DISCOVER_REQUIRED":              "Run `efk discover` (it reads .factory/intent.yaml) and ask the human to accept or decline each recommendation, then rerun `efk init --from-intent .factory/intent.yaml`.",
 	"KIT_UNDECIDED":                  "The human has not decided these yet. Ask them about each one, one at a time (`efk discover` shows its ask): on a yes run its install command, on a no `efk kit decline <id>`. Never decide for them; then rerun `efk init`.",

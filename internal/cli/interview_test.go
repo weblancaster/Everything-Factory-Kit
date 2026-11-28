@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/interview"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 )
 
 type ivOut struct {
@@ -27,7 +29,7 @@ func TestInterviewDrivenByHarness(t *testing.T) {
 	t.Chdir(t.TempDir())
 	clearHarnessEnv(t)
 	t.Setenv("HERMES_HOME", "/tmp/h")
-	Register("interview", Interview)
+	Register("interview", sdlcInterview())
 	Register("verify-log", VerifyLog)
 	c, out, e := run(t, nil, "interview", "start")
 	if c != 0 {
@@ -235,7 +237,7 @@ func finishWorkflows(t *testing.T, ids ...string) {
 // follow-up pass) and runs `interview done`, which records the intent blob init checks.
 func interviewDone(t *testing.T, harnessAnswer string) {
 	t.Helper()
-	Register("interview", Interview)
+	Register("interview", sdlcInterview())
 	ans := map[string]string{"packs": "sdlc", "goals": "ship small PRs", "constraints": "none", "never": "force-push",
 		"metrics": "", "amb.metrics": "PRs merged", "cadence": "on request", "harness": harnessAnswer, "sdlc.repo": "", "sdlc.merge": "REVIEWED"}
 	c, out, e := run(t, nil, "interview", "start")
@@ -274,7 +276,7 @@ func interviewDone(t *testing.T, harnessAnswer string) {
 func TestInterviewScheduleGap(t *testing.T) {
 	t.Chdir(t.TempDir())
 	clearHarnessEnv(t)
-	Register("interview", Interview)
+	Register("interview", sdlcInterview())
 	ans := map[string]string{"packs": "sdlc", "goals": "ship small PRs", "constraints": "none", "never": "force-push",
 		"metrics": "", "amb.metrics": "PRs merged", "cadence": "on request", "harness": "", "sdlc.repo": "", "sdlc.merge": "REVIEWED"}
 	c, out, e := run(t, nil, "interview", "start")
@@ -335,5 +337,45 @@ func TestInterviewScheduleGap(t *testing.T) {
 	if err != nil || len(in.Workflows) != 1 || in.Workflows[0].Schedule != "30 8 * * 1-5" || in.Workflows[0].Timezone != "America/New_York" ||
 		!strings.Contains(string(b), "schedule: 30 8 * * 1-5\n") || !strings.Contains(string(b), "timezone: America/New_York\n") {
 		t.Fatalf("%v\n%s", err, b)
+	}
+}
+
+// sdlcInterview is the interview verb wired to a registry with the sdlc pack, as in cmd/efk.
+func sdlcInterview() VerbFunc {
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	return Interview(reg)
+}
+
+// `interview answer packs marketing` fails fast with PACK_NOT_AVAILABLE naming the installed
+// packs (from the effect registry, like init) and leaves state.json byte-identical, so the human
+// answers again; `answer packs sdlc` still advances to goals.
+func TestInterviewAnswerPacksRefusesUninstalled(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearHarnessEnv(t)
+	Register("interview", sdlcInterview())
+	if c, _, e := run(t, nil, "interview", "start"); c != 0 {
+		t.Fatal(e)
+	}
+	before, err := os.ReadFile(".factory/interview/state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"marketing", "sdlc, marketing"} {
+		c, _, e := run(t, nil, "interview", "answer", "packs", bad)
+		if c == 0 || !strings.Contains(e, "PACK_NOT_AVAILABLE") || !strings.Contains(e, "marketing is not installed") || !strings.Contains(e, "installed: sdlc") {
+			t.Fatalf("%q: exit %d: %s", bad, c, e)
+		}
+		after, _ := os.ReadFile(".factory/interview/state.json")
+		if string(after) != string(before) {
+			t.Fatalf("%q changed state:\n%s\n---\n%s", bad, before, after)
+		}
+		if _, out, _ := run(t, nil, "interview", "next"); ivNext(t, out).Question.ID != "packs" {
+			t.Fatalf("%q advanced: %s", bad, out)
+		}
+	}
+	c, out, e := run(t, nil, "interview", "answer", "packs", "sdlc")
+	if c != 0 || ivNext(t, out).Question.ID != "goals" {
+		t.Fatalf("sdlc: exit %d: %s %s", c, out, e)
 	}
 }
