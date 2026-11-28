@@ -200,6 +200,7 @@ factory without `mode:` is a code factory. Everything below keys on the applied 
 | `EFFECT_IN_FLIGHT` | Another process is executing this effect; wait, or restart the daemon so Recover reconciles it. |
 | `EFFECT_SECRET_IN_WORKER_ENV` | Remove the effect secret from roles.<id>.env_allow; only the kernel executor reads it. |
 | `EFFECT_UNKNOWN` | Use an effect kind registered by an enabled pack (`efk effects`). |
+| `ENV_ALLOW_RESERVED` | Remove every listed name from roles.<id>.env_allow in efk.yaml first (efk config set refuses any edit while one is listed), then efk apply. EFK sets EFK_* itself, GitHub access is an EFK effect, and loader, shell-startup and git-command variables run code in every worker process (docs/reference.md#worker-environment). |
 | `EVENT_LOG_CORRUPT` | Restore .factory/events.jsonl from backup; mutations are refused until it verifies. |
 | `EVENT_LOG_TAMPERED` | The hash chain is broken. Run `efk verify-log` to find the first bad seq; restore from backup. |
 | `FACTORY_EXISTS` | This repo already has a factory; edit .factory/efk.yaml and run `efk apply` (or remove .factory/ to start over). |

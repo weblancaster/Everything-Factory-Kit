@@ -1,0 +1,73 @@
+package config
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+var strict = Options{RefuseReservedEnv: true}
+
+const reservedSrc = "roles:\n  e: {env_allow: [PATH, ld_preload, GH_TOKEN, NODE_OPTIONS, GIT_CONFIG_KEY_0]}\n  f: {env_allow: [EFK_RUN_ID, BASH_ENV, ENV, _java_options]}\n"
+
+// Strict validation refuses every reserved name in a role's env_allow with ENV_ALLOW_RESERVED,
+// each named with its reason in one message; matching ignores case; look-alikes pass (AC-W7-1, -2).
+func TestEnvAllowReserved(t *testing.T) {
+	_, err := Parse("efk.yaml", []byte(reservedSrc), strict)
+	c, msg := code(t, err)
+	if c != "ENV_ALLOW_RESERVED" {
+		t.Fatalf("code %s: %s", c, msg)
+	}
+	for _, want := range []string{
+		"efk.yaml:2 roles.e.env_allow: ld_preload is reserved (LD_*: ",
+		"roles.e.env_allow: GH_TOKEN is reserved (GH_*: ",
+		"roles.e.env_allow: NODE_OPTIONS is reserved (NODE_OPTIONS: ",
+		"roles.e.env_allow: GIT_CONFIG_KEY_0 is reserved (GIT_CONFIG_KEY_*: ",
+		"efk.yaml:3 roles.f.env_allow: EFK_RUN_ID is reserved (EFK_*: ",
+		"roles.f.env_allow: BASH_ENV is reserved (BASH_ENV: ",
+		"roles.f.env_allow: ENV is reserved (ENV: ",
+		"roles.f.env_allow: _java_options is reserved (_JAVA_OPTIONS: ",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message lacks %q:\n%s", want, msg)
+		}
+	}
+	if n := strings.Count(msg, " is reserved ("); n != 8 {
+		t.Errorf("%d reserved problems, want 8:\n%s", n, msg)
+	}
+	ok := "roles:\n  e: {env_allow: [PATH, HOME, LDFLAGS, ENVIRONMENT, NODE_PATH, PYTHONPATH, ZDOTDIR, GITHUB_ACTIONS, SSH_AUTH_SOCK, SSH_ASKPASS, GIT_AUTHOR_NAME, GIT_CONFIG_NOSYSTEM]}\n"
+	if _, err := Parse("efk.yaml", []byte(ok), strict); err != nil {
+		t.Fatalf("look-alike names must pass: %v", err)
+	}
+}
+
+// Tolerant loading (no RefuseReservedEnv) accepts the same file, and ReservedEnvAllowed lists
+// each reserved entry for the warning (AC-W7-4).
+func TestEnvAllowReservedTolerant(t *testing.T) {
+	c, err := Parse("efk.yaml", []byte(reservedSrc), Options{})
+	if err != nil {
+		t.Fatalf("tolerant load must pass: %v", err)
+	}
+	got := ReservedEnvAllowed(c)
+	want := []string{"roles.e.env_allow: ld_preload", "roles.e.env_allow: GH_TOKEN", "roles.e.env_allow: NODE_OPTIONS", "roles.e.env_allow: GIT_CONFIG_KEY_0",
+		"roles.f.env_allow: EFK_RUN_ID", "roles.f.env_allow: BASH_ENV", "roles.f.env_allow: ENV", "roles.f.env_allow: _java_options"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
+// Strict: a reserved name that is also an effect secret is reported once, as reserved (AC-W7-3).
+// Tolerant: the effect-secret refusal is unchanged.
+func TestEnvAllowReservedBeatsSecret(t *testing.T) {
+	src := []byte("effects:\n  gh.pr_create: {enabled: true}\nroles:\n  e: {env_allow: [GH_TOKEN]}\n")
+	kinds := map[string][]string{"gh.pr_create": {"GH_TOKEN"}}
+	_, err := Parse("efk.yaml", src, Options{Kinds: kinds, RefuseReservedEnv: true})
+	c, msg := code(t, err)
+	if c != "ENV_ALLOW_RESERVED" || strings.Contains(msg, "secret of effect") {
+		t.Fatalf("strict: %s: %s", c, msg)
+	}
+	_, err = Parse("efk.yaml", src, Options{Kinds: kinds})
+	if c, msg := code(t, err); c != "EFFECT_SECRET_IN_WORKER_ENV" {
+		t.Fatalf("tolerant: %s: %s", c, msg)
+	}
+}

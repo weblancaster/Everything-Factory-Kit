@@ -22,6 +22,10 @@ type Options struct {
 	// Kinds maps each registered effect kind to the secret names its executor reads.
 	// nil skips the effect-kind and secret checks (e.g. `efk config docs`).
 	Kinds map[string][]string
+	// RefuseReservedEnv refuses ReservedEnv names in roles.<id>.env_allow (ENV_ALLOW_RESERVED).
+	// Strict commands set it (apply, config check, config set); loading an applied factory
+	// leaves it off, so an older allowlist keeps loading and worker.Env drops the names.
+	RefuseReservedEnv bool
 }
 
 // Problem is one config error, located when possible.
