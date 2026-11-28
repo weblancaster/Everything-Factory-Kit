@@ -31,6 +31,8 @@ efk daemon --once            # PRODUCE → VERIFY → RELEASE one step per task;
 efk board                    # where every task is
 ```
 
+In the desktop app: **New factory → In this app** runs the same steps (interview, recommendations, `efk init`, `efk daemon install`) in a folder you pick, and asks your agent CLI for each workflow's follow-up questions (`efk interview clarify --workflow <id> --run`).
+
 What each daemon tick does for a task:
 
 1. **queued** → `git worktree add .worktrees/<task> -b efk/<task>`, then `efk next --task <task>`
