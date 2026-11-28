@@ -187,6 +187,10 @@ var remediations = map[string]string{
 	"SCHEDULE_INVALID":               "Use 5 cron fields (minute hour day-of-month month day-of-week, Sunday = 0), evaluated in the routine's IANA timezone (UTC elsewhere), with numbers, lists, ranges and steps; the schedule must fire within 5 years. A timezone is an IANA name such as America/Los_Angeles, never Local.",
 	"UI_BUNDLE_INVALID":              "Rebuild the bundle with `make desktop-ui-bundle` and install the resulting dist/ui-<version>.tar.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
+	"SERVE_STATE_CORRUPT":            "Move ~/.efk/serve aside and run `efk serve pair` again; every device must pair again.",
+	"SERVE_CLIENT_EXISTS":            "Pick another --name, or run `efk serve revoke <name>` first.",
+	"SERVE_CLIENT_UNKNOWN":           "Run `efk serve clients` for the paired names.",
+	"SERVE_UNSUPPORTED":              "Run efk serve on a Linux or macOS computer.",
 }
 
 // Write prints err as JSON to w and returns the process exit code.
