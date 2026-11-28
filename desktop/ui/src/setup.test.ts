@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Call } from "./actions";
 import {
-  ARGV, addWorkflow, answer, answerText, create, decide, finish, followUp, followUpKey, inflight, inflightStore, isScheduleQuestion, lastRoot, listedId, load, preview, register, rememberRoot,
+  ARGV, addWorkflow, answer, answerText, create, decide, finish, followUp, followUpKey, inflight, inflightStore, isMcpCommand, isScheduleQuestion, lastRoot, listedId, load, preview, register, rememberRoot,
   resume, route, saveWorkflow, setupError, skipFollowUp, workflowBody, workflowFormError, workflowId,
   type Decision, type Discover, type InitResult, type InterviewNext, type Question, type SetupProbe, type WorkflowForm,
 } from "./setup";
@@ -94,6 +94,11 @@ test("isScheduleQuestion: only a workflow's schedule gap question", () => {
   for (const id of ["schedule", "goals", "cadence", "wf.ship-pr.ask.1", "wf.ship-pr.1.schedule", "wf..schedule", "wf.Ship.schedule", "wf.ship-pr.schedule.x", "xwf.ship-pr.schedule"]) {
     expect(isScheduleQuestion({ id } as Question)).toBe(false);
   }
+});
+
+test("isMcpCommand: one program name or path, nothing else (AC-17)", () => {
+  for (const ok of ["/usr/local/bin/x", "github-mcp", "./bin/server", "a", "x@1.2+3", "a".repeat(4096)]) expect([ok.slice(0, 20), isMcpCommand(ok)]).toEqual([ok.slice(0, 20), true]);
+  for (const bad of ["npx -y x", "-rf", "--flag", "", "a\nb", " x", "x ", "x;y", "$(x)", "x|y", "~x", "é", "a".repeat(4097)]) expect([bad.slice(0, 20), isMcpCommand(bad)]).toEqual([bad.slice(0, 20), false]);
 });
 
 test("ARGV: exactly the UI argv column of the setup contract (AC-14, AC-15)", () => {

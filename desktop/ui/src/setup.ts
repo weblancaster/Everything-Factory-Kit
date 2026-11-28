@@ -258,3 +258,6 @@ export async function register(call: Call, root: string, sleep?: (ms: number) =>
   await runSetup(call, root, ARGV.register());
   return listedId(call, root, 3, 1000, sleep);
 }
+
+/** One program name or path, no spaces or arguments: the characters of Go's `commandRe` (kitdiscovered.go) and Rust's `Val::Command`, which also refuse a leading dash. */
+export const isMcpCommand = (v: string) => /^[A-Za-z0-9_./@+][A-Za-z0-9_./@+-]*$/.test(v) && v.length <= 4096;
