@@ -157,3 +157,11 @@ test("runWork: a claim expiry with no run id (store sweep) ends the run before t
   ] });
   expect(taskWork(t, "2026-11-17T21:10:00Z")).toEqual({ build: 3_000_000, verify: null, total: 3_000_000 });
 });
+
+test("runWork: a run with no end event stops at the next claim; it does not take the next run's submit or verdict", () => {
+  const t = base({ status: "verified_pass", attempt: 2, runs: [{ ...r1, outcome: "unblocked" }, { run_id: "r2", started_at: "2026-11-17T20:20:00Z", outcome: "verified_pass" }], events: [
+    ...claimed, ev("unblocked", "2026-11-17T20:19:00Z"), ev("claimed", "2026-11-17T20:20:00Z", "r2"), ev("submitted", "2026-11-17T20:25:00Z", "r2"), ev("verified_pass", "2026-11-17T20:27:00Z", "r2"),
+  ] });
+  expect(runWork(t, t.runs[0], "2026-11-17T21:00:00Z")).toEqual({ build: null, verify: null, submittedAt: undefined, verdictAt: undefined });
+  expect(taskWork(t, "2026-11-17T21:00:00Z")).toEqual({ build: 300_000, verify: 120_000, total: 420_000 });
+});
