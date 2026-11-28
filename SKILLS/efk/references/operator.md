@@ -100,6 +100,7 @@ Show the human the run folder before asking. Approval hashes the folder again: a
 ## Inspect
 
 - `efk board` — status of every task.
+- `efk wait <task> --until released` — blocks until the task is released; `WAIT_NEEDS_HUMAN` (exit 4) when it is blocked or blocked_human or has an `efk pending` item (merge approval, folder output), `WAIT_UNREACHABLE` (exit 3) when it is cancelled, `WAIT_TIMEOUT` (exit 124) after `--timeout` (default 30m).
 - `efk pending` — anything waiting on the human, each with a token and the exact command.
 - `efk effects` — registered effect kinds.
 

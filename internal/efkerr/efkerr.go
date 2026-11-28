@@ -19,7 +19,7 @@ func New(code, msg string) *Error {
 	return &Error{Code: code, Message: msg, Remediation: remediations[code]}
 }
 
-var exitCodes = map[string]int{"BOARD_LOCKED": 75, "UNKNOWN_VERB": 2, "USAGE": 2}
+var exitCodes = map[string]int{"BOARD_LOCKED": 75, "UNKNOWN_VERB": 2, "USAGE": 2, "WAIT_TIMEOUT": 124, "WAIT_UNREACHABLE": 3, "WAIT_NEEDS_HUMAN": 4}
 
 var remediations = map[string]string{
 	"BOARD_LOCKED":                   "Wait and retry; the lock is released automatically when the holder exits.",
@@ -191,6 +191,9 @@ var remediations = map[string]string{
 	"SCHEDULE_INVALID":               "Use 5 cron fields (minute hour day-of-month month day-of-week, Sunday = 0), evaluated in the routine's IANA timezone (UTC elsewhere), with numbers, lists, ranges and steps; the schedule must fire within 5 years. A timezone is an IANA name such as America/Los_Angeles, never Local.",
 	"UI_BUNDLE_INVALID":              "Rebuild the bundle with `make desktop-ui-bundle` and install the resulting dist/ui-<version>.tar.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
+	"WAIT_TIMEOUT":                   "The task is still moving and stdout holds its status now. Run `efk wait` again (a longer --timeout, at most 24h), or check `efk daemon status` when nothing moves.",
+	"WAIT_UNREACHABLE":               "The task is released or cancelled and stdout holds its status; neither ever changes, so stop waiting on it. `efk task show <task>` says why (last_error).",
+	"WAIT_NEEDS_HUMAN":               "The task waits for a human and stdout holds its status and the waiting item. Show the human `efk pending` and `efk task show <task>`: they approve the listed item, or `efk unblock <task>` a blocked or blocked_human task (`efk requeue <task>` also retries a blocked one). Then run `efk wait` again.",
 	"SERVE_STATE_CORRUPT":            "Move ~/.efk/serve aside and run `efk serve pair` again; every device must pair again.",
 	"SERVE_CLIENT_EXISTS":            "Pick another --name, or run `efk serve revoke <name>` first.",
 	"SERVE_CLIENT_UNKNOWN":           "Run `efk serve clients` for the paired names.",
