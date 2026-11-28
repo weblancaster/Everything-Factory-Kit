@@ -21,7 +21,10 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
-const interviewUsage = "efk interview start | next [--json] | answer <id> \"<text>\" | workflow <file|-> | show | clarify [--workflow ID] (--prompt | <file|->) | done  [--dir D]"
+const interviewUsage = "efk interview start | next [--json] | answer <id> (\"<text>\" | --stdin) | workflow <file|-> | show | clarify [--workflow ID] (--prompt | <file|->) | clarify [--workflow ID] --run | done  [--dir D]"
+
+// maxAnswerBytes caps an answer read with --stdin.
+const maxAnswerBytes = 64 << 10
 
 // Interview implements `efk interview …`. The human's own harness drives it: `next --json`
 // returns the next question, `answer` records the human's words, `done` writes
@@ -43,6 +46,9 @@ func Interview(args []string, out, errw io.Writer) error {
 	_ = fs.Bool("json", true, "JSON output (always on)")
 	prompt := fs.Bool("prompt", false, "clarify: print the prompt for the planner role")
 	wf := fs.String("workflow", "", "clarify: follow-up pass for one recorded workflow")
+	fromStdin := fs.Bool("stdin", false, "answer: read the answer text from stdin (at most 64 KB)")
+	runIt := fs.Bool("run", false, "clarify [--workflow ID]: run your agent CLI once to write the follow-up questions (the workflow's, or the intent-level pass)")
+	_ = runIt
 	if err := fs.Parse(rest); err != nil {
 		return usage
 	}
@@ -62,12 +68,25 @@ func Interview(args []string, out, errw io.Writer) error {
 		return iv.next(out)
 	case sub == "next" && len(pos) == 0:
 		return iv.next(out)
-	case sub == "answer" && len(pos) == 2:
+	case sub == "answer" && ((len(pos) == 2 && !*fromStdin) || (len(pos) == 1 && *fromStdin)):
+		text := ""
+		if *fromStdin {
+			b, err := io.ReadAll(io.LimitReader(os.Stdin, maxAnswerBytes+1))
+			if err != nil {
+				return err
+			}
+			if len(b) > maxAnswerBytes {
+				return efkerr.New("INTERVIEW_ANSWER_INVALID", pos[0]+": answer is over 64 KB")
+			}
+			text = string(b)
+		} else {
+			text = pos[1]
+		}
 		s, err := iv.load()
 		if err != nil {
 			return err
 		}
-		if err := s.Answer(pos[0], pos[1]); err != nil {
+		if err := s.Answer(pos[0], text); err != nil {
 			return err
 		}
 		if err := iv.save(s); err != nil {
