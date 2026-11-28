@@ -140,8 +140,9 @@ var (
 
 // LogTail makes the end of a worker log safe to quote in a capsule. cut says raw is a window that
 // does not start at the log's first byte. Steps: drop the window's partial first line when whole
-// lines with content follow it; SanitizeOutput (no line limit); stripPrivateKeys; Redact; then,
-// when anything was left out (cut, or the text is over maxBytes), keep at most the last
+// lines with content follow it; SanitizeOutput (no line limit); stripPrivateKeys (which also takes
+// the base64 lines a cut window opens with for the end of a key that began before it); Redact;
+// then, when anything was left out (cut, or the text is over maxBytes), keep at most the last
 // maxBytes-len(OmittedMarker)-1 bytes behind an OmittedMarker line, so the result is never over
 // maxBytes. That tail starts after a newline when whole lines with content follow it; otherwise
 // (one long line) it starts at a rune boundary inside the line. "" when only whitespace is left,
@@ -153,7 +154,7 @@ func LogTail(raw string, cut bool, maxBytes int) string {
 	if cut {
 		raw = dropPartialLine(raw)
 	}
-	s := Redact(stripPrivateKeys(SanitizeOutput(raw, 0, 0)))
+	s := Redact(stripPrivateKeys(SanitizeOutput(raw, 0, 0), cut))
 	if strings.TrimSpace(s) == "" {
 		return ""
 	}
@@ -180,25 +181,41 @@ func dropPartialLine(s string) string {
 // stripPrivateKeys replaces each PEM private-key block in s, from its BEGIN line through the next
 // END line, with one redactedKey line. Redact alone only catches the BEGIN line. A BEGIN with no
 // END strips to the end of s; an END before any BEGIN (a window that starts inside a key) strips
-// from the start of s.
-func stripPrivateKeys(s string) string {
-	if !strings.Contains(s, "PRIVATE KEY-----") {
+// from the start of s. A cut window can also start inside a key with no END in it either (a body
+// longer than the window, or one that never ends): its leading keyBodyHead lines are replaced the
+// same way.
+func stripPrivateKeys(s string, cut bool) string {
+	hasKey := strings.Contains(s, "PRIVATE KEY-----")
+	if !hasKey && !cut {
 		return s
 	}
 	lines := strings.SplitAfter(s, "\n")
+	armor := func(l string) (begin, end bool) {
+		if !hasKey {
+			return false, false
+		}
+		return pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l)
+	}
 	in := false
 	for _, l := range lines {
-		if begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l); begin || end {
+		if begin, end := armor(l); begin || end {
 			in = end && !begin
 			break
 		}
 	}
+	head := 0
+	if cut && !in {
+		head = keyBodyHead(lines)
+	}
+	if !hasKey && head == 0 {
+		return s
+	}
 	var b strings.Builder
-	if in {
+	if in || head > 0 {
 		b.WriteString(redactedKey + "\n")
 	}
-	for _, l := range lines {
-		begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l)
+	for _, l := range lines[head:] {
+		begin, end := armor(l)
 		switch {
 		case in:
 			in = !end
@@ -210,6 +227,56 @@ func stripPrivateKeys(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// The base64 lines of a PEM key body are wrapped at 64, 70 or 76 columns: keyBodyHead takes a line
+// for body when it has between minKeyBodyLine and maxKeyBodyLine characters, so a long base64 blob
+// on one line is not mistaken for it, and every line but a key's last is at least minKeyBodyLine.
+const (
+	minKeyBodyLine = 16
+	maxKeyBodyLine = 128
+)
+
+// keyBodyHead is how many of the first lines are the base64 body of a PEM key whose BEGIN line
+// lies before them, with no END among them. The run is lines of the base64 alphabet (indentation
+// ignored) between minKeyBodyLine and maxKeyBodyLine characters long, with blank lines (a
+// double-spaced body) in and after it, and one shorter base64 line after it, which is taken for
+// the key's last. Any other line ends the run; it is not part of it. 0 when the first line with
+// content does not open a run.
+func keyBodyHead(lines []string) int {
+	open := false
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		switch {
+		case t == "":
+		case !isBase64(t) || len(t) > maxKeyBodyLine:
+			if open {
+				return i
+			}
+			return 0
+		case len(t) < minKeyBodyLine:
+			if open {
+				return i + 1
+			}
+			return 0
+		default:
+			open = true
+		}
+	}
+	if open {
+		return len(lines)
+	}
+	return 0
+}
+
+// isBase64 reports whether s is made only of the standard base64 alphabet and padding.
+func isBase64(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '=') {
+			return false
+		}
+	}
+	return true
 }
 
 // Render executes the capsule template.
