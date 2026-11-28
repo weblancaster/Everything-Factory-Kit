@@ -441,4 +441,32 @@ mod tests {
         let err = fetch_identity(&https(&down).expect("client")).expect_err("down");
         assert_eq!(err.code, "REMOTE_UNREACHABLE", "{err:?}");
     }
+
+    /// AC-21 (pre-merge): the app's Rust remote path (RemoteRunner + the real command builders)
+    /// against a live `efk serve`. EFK_REMOTE_E2E is the connection string `efk serve pair` printed.
+    #[test]
+    #[ignore]
+    fn live_remote_factories_e2e() {
+        let raw = std::env::var("EFK_REMOTE_E2E").expect("set EFK_REMOTE_E2E to a connection string");
+        let conn = parse_conn(&raw).expect("connection string");
+        let t = Arc::new(https(&conn).expect("client"));
+        let identity = fetch_identity(t.as_ref()).expect("identity");
+        let runner: Arc<dyn CommandRunner> = Arc::new(RemoteRunner { t });
+        let bin = std::path::PathBuf::from(&identity.efk_bin);
+        let out = crate::run_with_mapping(runner.clone(), &crate::build_factories(&bin), &HashMap::new()).expect("factories");
+        let factories: Value = serde_json::from_str(&out.stdout).expect("factories json");
+        println!("factories: {}", serde_json::to_string_pretty(&factories).expect("json"));
+        let first = factories["factories"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|r| r["valid"] == json!(true) && r["missing"] == json!(false)))
+            .cloned();
+        if let Some(row) = first {
+            let root = row["root"].as_str().expect("root");
+            let out = crate::run_with_mapping(runner, &crate::build_overview(&bin, root), &HashMap::new()).expect("overview");
+            let overview: Value = serde_json::from_str(&out.stdout).expect("overview json");
+            println!("overview {} stages: {}", row["id"], overview["stages"]);
+        } else {
+            println!("no valid factory registered on the server");
+        }
+    }
 }
