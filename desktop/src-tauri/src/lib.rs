@@ -1,5 +1,6 @@
 mod efksync;
 mod paths;
+mod remote;
 mod runner;
 mod uiboot;
 mod update;
