@@ -190,6 +190,7 @@ var remediations = map[string]string{
 	"SERVE_STATE_CORRUPT":            "Move ~/.efk/serve aside and run `efk serve pair` again; every device must pair again.",
 	"SERVE_CLIENT_EXISTS":            "Pick another --name, or run `efk serve revoke <name>` first.",
 	"SERVE_CLIENT_UNKNOWN":           "Run `efk serve clients` for the paired names.",
+	"SERVE_LISTEN_FAILED":            "Pick a free address with efk serve --listen HOST:PORT.",
 	"SERVE_UNSUPPORTED":              "Run efk serve on a Linux or macOS computer.",
 	"REMOTE_ARGV_REJECTED":           "Install the same EFK release on both computers; efk serve runs only the commands the desktop app sends.",
 	"REMOTE_UNAUTHORIZED":            "Pair this computer again: on the EFK computer run `efk serve pair --name <device>` and paste the new line into the app's Connection dialog.",
