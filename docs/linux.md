@@ -83,7 +83,7 @@ What reaches the processes EFK starts:
 
 | Process | Environment |
 | :-- | :-- |
-| Worker (harness run) | `roles.<id>.env_allow` (`efk init` writes `[PATH, HOME]`), EFK's own variables and an empty `GH_CONFIG_DIR` (`internal/worker/env.go`); under bubblewrap with [credential masking](#credential-masking) on |
+| Worker (harness run) | `roles.<id>.env_allow` (`efk init` writes `[PATH, HOME]`; [reserved names](reference.md#worker-environment) are refused and never passed), EFK's own variables and an empty `GH_CONFIG_DIR` (`internal/worker/env.go`); under bubblewrap with [credential masking](#credential-masking) on |
 | Gate command | `PATH`, `HOME`, `TMPDIR` and `LANG` of the process running `efk` (`gateEnv` in `internal/cli/work.go`); under bubblewrap with [credential masking](#credential-masking) on |
 | Daemon service | The PATH of the shell that ran `efk daemon install` |
 

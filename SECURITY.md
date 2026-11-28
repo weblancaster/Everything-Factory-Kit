@@ -13,8 +13,14 @@ creation and merge are EFK effects (`gh.pr_create`, `git.merge_pr`) that run `gi
 EFK process with the user's ambient login (`gh auth login`, git credential helper). Each effect
 preflights `gh auth status` and fails with `GH_AUTH_MISSING` (remediation: `gh auth login`).
 
-Workers never receive `GH_*`/`GITHUB_TOKEN` (dropped even if a role allowlists them) and run with
-`GH_CONFIG_DIR` pointed at an empty per-run directory, so `gh` inside a worker is logged out.
+Workers never receive `GH_*`/`GITHUB_TOKEN` and run with `GH_CONFIG_DIR` pointed at an empty
+per-run directory, so `gh` inside a worker is logged out. A role's `env_allow` cannot name them:
+`efk apply`, `efk config check` and `efk config set` refuse `GH_*`, `GITHUB_TOKEN`,
+`GITHUB_ENTERPRISE_TOKEN`, `EFK_*`, and loader, shell-startup and git-command variables
+(`LD_*`, `NODE_OPTIONS`, `BASH_ENV`, `GIT_SSH_COMMAND`, `GIT_CONFIG_*` and the rest of the
+[table](docs/reference.md#worker-environment)) with `ENV_ALLOW_RESERVED`, and every spawn drops
+them, including from a factory an older efk applied. The table is defence in depth against an
+accidental or hostile allowlist entry, not complete isolation: a worker still runs as you.
 
 **Trade-off:** the effects act with the user's full GitHub identity rather than a narrowly scoped
 token, so EFK's approval gates (policy tiers, `pr-gates`, `--match-head-commit`) are the only

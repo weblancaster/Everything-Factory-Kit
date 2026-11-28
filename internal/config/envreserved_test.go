@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -69,5 +70,27 @@ func TestEnvAllowReservedBeatsSecret(t *testing.T) {
 	_, err = Parse("efk.yaml", src, Options{Kinds: kinds})
 	if c, msg := code(t, err); c != "EFFECT_SECRET_IN_WORKER_ENV" {
 		t.Fatalf("tolerant: %s: %s", c, msg)
+	}
+}
+
+// docs/reference.md's Worker environment section names every ReservedEnv entry (AC-W7-7).
+func TestReservedEnvDocumented(t *testing.T) {
+	b, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sec, ok := strings.Cut(string(b), "\n## Worker environment\n")
+	if !ok {
+		t.Fatal("docs/reference.md lacks a ## Worker environment section")
+	}
+	sec, _, _ = strings.Cut(sec, "\n## ")
+	for _, r := range ReservedEnv {
+		label := r.Name
+		if strings.HasSuffix(label, "_") {
+			label += "*"
+		}
+		if !strings.Contains(sec, "`"+label+"`") {
+			t.Errorf("Worker environment section lacks `%s`", label)
+		}
 	}
 }
