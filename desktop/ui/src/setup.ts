@@ -79,6 +79,43 @@ export function setupError(err: unknown): SetupError {
   return ws ? { ...base, warnings: ws } : base;
 }
 
+// ---- a pack efk will not build ----
+/** efk's refusal of a pack that is not installed: from `init`, and from `interview answer packs` and `interview done` in an efk that checks it earlier. */
+export const isPackRefusal = (e: { code?: string } | null | undefined): boolean => e?.code === "PACK_NOT_AVAILABLE";
+
+/** The packs efk names at the end of its refusal (`…; installed: sdlc, trading`): the ones to offer instead. None for `installed: none` or a message without the list. */
+export function installedIn(message: string): string[] {
+  const list = /installed:[ \t]*([^\n]*?)\s*$/.exec(message)?.[1] ?? "";
+  return list.split(",").map((p) => p.trim()).filter((p) => /^[a-z0-9][a-z0-9_-]*$/i.test(p) && p.toLowerCase() !== "none");
+}
+
+/** The name `act` gives the Change pack action, so its button spins and the others only wait. */
+export const CHANGE_PACK = "change-pack";
+
+/** The packs question for a refused pack, when efk has none to ask: its refusal says which pack and which are installed. */
+function packsQuestion(refusal?: Pick<ActionError, "message"> | null): Question {
+  const choices = refusal ? installedIn(refusal.message) : [];
+  return {
+    id: "packs", pack: "generic", kind: "list", field: "packs", text: "Which pack should this factory use?",
+    ...(refusal?.message ? { why: refusal.message } : {}),
+    ...(choices.length ? { choices } : {}),
+  };
+}
+
+/** efk's own `packs` question carries no why: the refusal's words go under it, so the user sees which pack was refused. */
+const withRefusal = (q: Question, refusal?: Pick<ActionError, "message"> | null): Question =>
+  q.id === "packs" && refusal?.message && !q.why ? { ...q, why: refusal.message } : q;
+
+/**
+ * Change pack: back to the question that picks it. It is efk's own when efk asks one (a `packs` it asks again for an
+ * uninstalled answer, or a question the interview still has open); else it is built from the refusal. Reads only: the
+ * answer goes through `answer`, which keeps every other answer, and Finish interview runs `done` and `discover` again.
+ */
+export async function changePack(call: Call, root: string, refusal?: ActionError | null): Promise<View> {
+  const n = (await runSetup(call, root, ARGV.next())) as InterviewNext;
+  return { kind: "question", question: n.done ? packsQuestion(refusal) : withRefusal(n.question, refusal) };
+}
+
 // ---- questions ----
 export const isScheduleQuestion = (q: Pick<Question, "id">) => /^wf\.[a-z0-9-]+\.schedule$/.test(q.id);
 /** List answers with choices are sent in the order picked, comma-separated; everything else as typed. */

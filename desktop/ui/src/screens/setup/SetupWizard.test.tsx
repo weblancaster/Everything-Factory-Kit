@@ -563,3 +563,52 @@ test("every step that shows an error shows efk's message, then its remediation o
     expect([name, count(out, 'role="alert"')]).toEqual([name, 1]);
   }
 });
+
+test("CreateStep: a refused pack offers Change pack as the primary action; Create factory stays, as the other one (C-1)", () => {
+  const out = html(<CreateStep git mode="code" error={REFUSED} />);
+  expect(text(alertOf(out))).toContain("installed: sdlc");
+  expect(button(out, "Change pack")).toContain('data-variant="primary"');
+  expect(button(out, "Change pack")).not.toContain('disabled=""');
+  expect(button(out, "Create factory")).toContain('data-variant="secondary"');
+  expect(button(out, "Create factory")).not.toContain('disabled=""');
+  // The way out comes after the message and before the retry, so the primary button is the last one.
+  expect(out.indexOf("Create factory")).toBeLessThan(out.indexOf("Change pack"));
+});
+
+test("CreateStep: any other state keeps Create factory as the only, primary action (C-1)", () => {
+  for (const error of [undefined, null, { code: "FACTORY_EXISTS", message: "efk.yaml exists", remediation: "Edit it." }]) {
+    const out = html(<CreateStep git mode="code" error={error} />);
+    expect(button(out, "Change pack")).toBeUndefined();
+    expect(button(out, "Create factory")).toContain('data-variant="primary"');
+  }
+});
+
+test("CreateStep: while Change pack runs the spinner is not on Create factory, which only waits; a Create in flight spins it (C-1)", () => {
+  const changing = html(<CreateStep git mode="code" error={REFUSED} busy pending="change-pack" />);
+  expect(button(changing, "Create factory")).toContain('disabled=""');
+  expect(button(changing, "Create factory")).not.toContain("aria-busy");
+  expect(button(changing, "Change pack")).toContain('aria-busy="true"');
+  const creating = html(<CreateStep git mode="code" error={REFUSED} busy />);
+  expect(button(creating, "Create factory")).toContain('aria-busy="true"');
+  expect(button(creating, "Change pack")).toContain('disabled=""');
+  expect(button(creating, "Change pack")).not.toContain("aria-busy");
+});
+
+test("FinishStep: a refused pack offers Change pack there too; the other buttons wait while it runs and 'Finding recommendations' stays off (C-1)", () => {
+  const out = html(<FinishStep names={["Ship a PR"]} error={REFUSED} />);
+  expect(text(alertOf(out))).toContain("installed: sdlc");
+  expect(button(out, "Change pack")).toContain('data-variant="primary"');
+  expect(button(out, "Finish interview")).toContain('data-variant="secondary"');
+  expect(button(out, "Add another workflow")).toBeDefined();
+  expect(button(html(<FinishStep names={["a"]} error={{ code: "X", message: "m" }} />), "Change pack")).toBeUndefined();
+  expect(button(html(<FinishStep names={["a"]} />), "Finish interview")).toContain('data-variant="primary"');
+
+  const changing = html(<FinishStep names={["a"]} error={REFUSED} busy pending="change-pack" />);
+  expect(button(changing, "Change pack")).toContain('aria-busy="true"');
+  expect(button(changing, "Finish interview")).toContain('disabled=""');
+  expect(button(changing, "Finish interview")).not.toContain("aria-busy");
+  expect(button(changing, "Add another workflow")).toContain('disabled=""');
+  expect(text(changing)).not.toContain("Finding recommendations");
+  // A finish in flight still says what it is doing.
+  expect(text(html(<FinishStep names={["a"]} busy />))).toContain("Finding recommendations");
+});
