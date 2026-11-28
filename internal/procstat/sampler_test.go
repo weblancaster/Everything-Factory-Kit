@@ -352,6 +352,27 @@ func TestDirSizeIsApparentSize(t *testing.T) {
 	}
 }
 
+// A file with several names (a hard link, e.g. cargo's target/release binary) is one file on disk:
+// counted once, as `du --apparent-size` does.
+func TestDirSizeCountsHardLinksOnce(t *testing.T) {
+	if !inodeSupported {
+		t.Skip("no inode identity on this platform")
+	}
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "a", "b"), 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "a", "bin"), make([]byte, 5000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "a", "bin"), filepath.Join(dir, "a", "b", "bin-copy")); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "a", "other"), make([]byte, 200), 0o644)
+	n, ok := dirSize(dir)
+	if !ok || n != 5200 {
+		t.Fatalf("dirSize = %d %v, want 5200 (hard-linked 5000 B file counted once)", n, ok)
+	}
+}
+
 // A slow workspace walk must not skew CPU: the source is read at the time the sample is stamped
 // with. clock is the true time; a child burns exactly one core, so every window reads 100% of 1 core.
 func TestRunnerSlowWalkDoesNotSkewCPU(t *testing.T) {
