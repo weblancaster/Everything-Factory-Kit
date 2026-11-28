@@ -149,6 +149,16 @@ func TestRoutinePreviewListShow(t *testing.T) {
 	if c != 0 || json.Unmarshal([]byte(out), &pv) != nil || pv.Text != "Every weekday (Mon–Fri) at 08:30" || len(pv.Next) != 3 {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
+	// */31 leaves the day unrestricted: it fires daily, so the text stays raw.
+	c, out, e = run(t, nil, "routine", "preview", "--schedule", "0 9 */31 * *", "--timezone", "UTC", "--json")
+	if c != 0 || json.Unmarshal([]byte(out), &pv) != nil || pv.Text != "0 9 */31 * *" || len(pv.Next) != 3 {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	d0, err0 := time.Parse(time.RFC3339, pv.Next[0])
+	d1, err1 := time.Parse(time.RFC3339, pv.Next[1])
+	if err0 != nil || err1 != nil || d1.Sub(d0) != 24*time.Hour {
+		t.Fatalf("*/31 should fire daily: %v", pv.Next)
+	}
 	if c, _, e := run(t, nil, "routine", "preview", "--schedule", "x"); c == 0 || !strings.Contains(e, "SCHEDULE_INVALID") {
 		t.Fatal(e)
 	}

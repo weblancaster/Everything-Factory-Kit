@@ -2,6 +2,8 @@ package schedule
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +95,122 @@ func TestNextIn(t *testing.T) {
 	}
 }
 
+// predictFirings reads a Describe text back into the UTC slots it promises in
+// [from, to). It reports false for text it cannot read (raw cron).
+func predictFirings(text string, from, to time.Time) ([]time.Time, bool) {
+	var hr, min int
+	var day func(time.Time) bool
+	if text == "Every hour" {
+		hr = -1
+		day = func(time.Time) bool { return true }
+	} else {
+		prefix, clock, ok := strings.Cut(text, " at ")
+		if !ok {
+			return nil, false
+		}
+		if _, err := fmt.Sscanf(clock, "%02d:%02d", &hr, &min); err != nil || len(clock) != 5 {
+			return nil, false
+		}
+		var dom int
+		switch {
+		case prefix == "Every day":
+			day = func(time.Time) bool { return true }
+		case prefix == "Every weekday (Mon–Fri)":
+			day = func(d time.Time) bool { return d.Weekday() != time.Saturday && d.Weekday() != time.Sunday }
+		case strings.HasPrefix(prefix, "On day "):
+			if n, err := fmt.Sscanf(prefix, "On day %d of every month", &dom); n != 1 || err != nil {
+				return nil, false
+			}
+			day = func(d time.Time) bool { return d.Day() == dom }
+		case strings.HasPrefix(prefix, "Every "):
+			days := map[time.Weekday]bool{}
+			for _, n := range strings.FieldsFunc(strings.ReplaceAll(strings.TrimPrefix(prefix, "Every "), " and ", ","), func(r rune) bool { return r == ',' }) {
+				found := false
+				for i, w := range weekdayNames {
+					if strings.TrimSpace(n) == w {
+						days[time.Weekday(i)], found = true, true
+					}
+				}
+				if !found {
+					return nil, false
+				}
+			}
+			day = func(d time.Time) bool { return days[d.Weekday()] }
+		default:
+			return nil, false
+		}
+	}
+	var out []time.Time
+	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
+		if !day(d) {
+			continue
+		}
+		if hr < 0 {
+			for h := 0; h < 24; h++ {
+				out = append(out, d.Add(time.Duration(h)*time.Hour))
+			}
+			continue
+		}
+		out = append(out, d.Add(time.Duration(hr)*time.Hour+time.Duration(min)*time.Minute))
+	}
+	return out, true
+}
+
+// Every described schedule fires exactly on the days and times its text names.
+func TestDescribeMatchesNext(t *testing.T) {
+	// Jan-Feb 2028: a 31-day month, a leap February, every weekday.
+	from, to := ts("2028-01-01T00:00Z"), ts("2028-03-01T00:00Z")
+	described := 0
+	for _, mi := range []string{"0", "45", "*", "*/60"} {
+		for _, h := range []string{"9", "*", "*/24", "23"} {
+			for _, dom := range []string{"*", "1", "15", "29", "31", "*/31", "*/45", "*/1", "*/2", "*/16", "31/31", "1-31", "1,15", "1-1"} {
+				for _, mon := range []string{"*", "1", "*/1"} {
+					for _, dow := range []string{"*", "*/1", "*/2", "*/7", "0", "1", "1-5", "1-5/2", "0-6", "0,6", "1,3,5", "*/6"} {
+						expr := strings.Join([]string{mi, h, dom, mon, dow}, " ")
+						s, err := Parse(expr)
+						if err != nil {
+							continue
+						}
+						text := s.Describe(expr)
+						if text == expr {
+							continue
+						}
+						described++
+						want, ok := predictFirings(text, from, to)
+						if !ok {
+							t.Errorf("%s: Describe gave unreadable text %q", expr, text)
+							continue
+						}
+						var got []time.Time
+						for at := from.Add(-time.Minute); ; {
+							next, ok := s.Next(at)
+							if !ok || !next.Before(to) {
+								break
+							}
+							got = append(got, next)
+							at = next
+						}
+						if fmt.Sprint(got) != fmt.Sprint(want) {
+							t.Errorf("%s: text %q promises %d slots, Next fires %d (first got %v, first want %v)",
+								expr, text, len(want), len(got), first(got), first(want))
+						}
+					}
+				}
+			}
+		}
+	}
+	if described < 100 {
+		t.Fatalf("only %d expressions were described; the generator lost coverage", described)
+	}
+}
+
+func first(ts []time.Time) any {
+	if len(ts) == 0 {
+		return "none"
+	}
+	return ts[0]
+}
+
 func TestDescribe(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		// Shapes described before weekday lists: unchanged.
@@ -121,6 +239,13 @@ func TestDescribe(t *testing.T) {
 		{"0,30 9 * * 1-5", "0,30 9 * * 1-5"},
 		{"0 9-17 * * 1-5", "0 9-17 * * 1-5"},
 		{"0 9 * * */2", "0 9 * * */2"},
+		// A '*'-prefixed day-of-month step leaves the day unrestricted (fires
+		// daily), even when its mask holds one value.
+		{"0 9 */31 * *", "0 9 */31 * *"},
+		{"0 9 */45 * *", "0 9 */45 * *"},
+		{"0 9 */1 * *", "0 9 */1 * *"},
+		{"0 9 */31 * 1", "0 9 */31 * 1"},
+		{"0 9 31/31 * *", "On day 31 of every month at 09:00"},
 		{"bad", "bad"},
 	} {
 		if got := Describe(c.in); got != c.want {
