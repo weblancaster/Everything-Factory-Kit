@@ -64,7 +64,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 15] = [
+pub const ALLOW_LIST: [&str; 18] = [
     "install_self",
     "efk_sync_status",
     "guide",
@@ -80,6 +80,9 @@ pub const ALLOW_LIST: [&str; 15] = [
     "run_action",
     "ui_ready",
     "ui_status",
+    "remote_status",
+    "remote_connect",
+    "remote_disconnect",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -849,8 +852,71 @@ fn kill_pid(pid: u32) {
     }
 }
 
+/// Pairs with a server: identity first, then save, then swap the slot. Any failure leaves the
+/// previous connection (slot and remote.json) untouched.
+fn connect_with(ctx: &AppCtx, conn: remote::Conn, t: Arc<dyn remote::Transport>) -> Result<Value, ApiError> {
+    let identity = remote::fetch_identity(t.as_ref())?;
+    let saved = remote::Saved { conn, identity };
+    remote::save(&ctx.remote_file, &saved).map_err(|e| ApiError::new("COMMAND_FAILED", e.to_string()))?;
+    let mut slot = ctx.remote.lock().expect("remote lock poisoned");
+    slot.saved = Some(saved.clone());
+    slot.runner = Some(Arc::new(remote::RemoteRunner { t }));
+    Ok(remote::status_value(Some(&saved)))
+}
+
+fn disconnect_with(ctx: &AppCtx) -> Value {
+    remote::forget(&ctx.remote_file);
+    let mut slot = ctx.remote.lock().expect("remote lock poisoned");
+    *slot = RemoteSlot::default();
+    remote::status_value(None)
+}
+
+/// Saved view plus a live probe: `reachable` and, on failure, `error` (code, message, remediation).
+fn status_with_probe(ctx: &AppCtx) -> Value {
+    let saved = ctx.remote.lock().expect("remote lock poisoned").saved.clone();
+    let mut v = remote::status_value(saved.as_ref());
+    if let Some(s) = saved {
+        match remote::https(&s.conn).map_err(|e| ApiError::new("REMOTE_UNREACHABLE", e)).and_then(|t| remote::fetch_identity(&t)) {
+            Ok(_) => v["reachable"] = json!(true),
+            Err(e) => {
+                v["reachable"] = json!(false);
+                v["error"] = serde_json::to_value(e).unwrap_or(Value::Null);
+            }
+        }
+    }
+    v
+}
+
 mod app_commands {
     use super::*;
+
+    #[tauri::command]
+    pub async fn remote_status(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || Ok(status_with_probe(&ctx)))
+            .await
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn remote_connect(connection: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let conn = remote::parse_conn(&connection)?;
+            let t = remote::https(&conn).map_err(|e| ApiError::new("REMOTE_UNREACHABLE", e))?;
+            connect_with(&ctx, conn, Arc::new(t))
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    #[tauri::command]
+    pub async fn remote_disconnect(state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || Ok(disconnect_with(&ctx)))
+            .await
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
 
     /// No-op unless this is the selected bundle still inside its deadline; never touches `.bad`.
     #[tauri::command]
@@ -1280,7 +1346,10 @@ pub fn run() {
             app_commands::overview,
             app_commands::run_action,
             app_commands::ui_ready,
-            app_commands::ui_status
+            app_commands::ui_status,
+            app_commands::remote_status,
+            app_commands::remote_connect,
+            app_commands::remote_disconnect
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1322,9 +1391,10 @@ mod tests {
     }
 
     #[test]
-    fn ac3_allow_list_has_exact_8_commands() {
-        assert_eq!(ALLOW_LIST.len(), 15);
+    fn ac3_allow_list_has_exact_commands() {
+        assert_eq!(ALLOW_LIST.len(), 18);
         assert!(ALLOW_LIST.contains(&"overview"));
+        assert!(ALLOW_LIST.contains(&"remote_connect"));
     }
 
     #[test]
@@ -2176,5 +2246,91 @@ mod tests {
         assert!(!should_retry_restarts(&remote_ctx));
         let local = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), PathBuf::new());
         assert!(should_retry_restarts(&local));
+    }
+
+    struct IdFake {
+        reply: Mutex<Option<Result<(u16, String), String>>>,
+    }
+
+    impl remote::Transport for IdFake {
+        fn send(&self, _method: &str, _path: &str, _body: Option<&Value>) -> Result<(u16, String), String> {
+            self.reply.lock().expect("reply").take().expect("one reply")
+        }
+        fn address(&self) -> String {
+            "fake:7643".to_string()
+        }
+    }
+
+    fn id_fake(reply: Result<(u16, String), String>) -> Arc<dyn remote::Transport> {
+        Arc::new(IdFake { reply: Mutex::new(Some(reply)) })
+    }
+
+    fn remote_tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("efk-remote-{name}-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).expect("time").as_nanos()));
+        fs::create_dir_all(&dir).expect("dir");
+        dir.join("remote.json")
+    }
+
+    #[test]
+    fn connect_failure_keeps_previous() {
+        let file = remote_tmp("keep");
+        let a = saved_with("/srv/efk", "host-a", "host-a:7643");
+        remote::save(&file, &a).expect("save a");
+        let before = fs::read(&file).expect("read");
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot { saved: Some(a.clone()), runner: None }, file.clone());
+        let mut b = saved_with("/srv/efk", "host-b", "host-b:7643").conn;
+        b.token = "c".repeat(64);
+        let body = "{\"error_code\":\"REMOTE_UNAUTHORIZED\",\"message\":\"m\",\"remediation\":\"r\"}\n".to_string();
+        let err = connect_with(&ctx, b, id_fake(Ok((401, body)))).expect_err("401");
+        assert_eq!(err.code, "REMOTE_UNAUTHORIZED");
+        assert_eq!(ctx.remote.lock().expect("slot").saved, Some(a));
+        assert_eq!(fs::read(&file).expect("read"), before);
+        let _ = fs::remove_dir_all(file.parent().expect("dir"));
+    }
+
+    #[test]
+    fn connect_success_swaps() {
+        let file = remote_tmp("swap");
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), file.clone());
+        let b = saved_with("/srv/efk", "host-b", "host-b:7643").conn;
+        let id = r#"{"v":1,"efk_bin":"/srv/efk","version":"2.0.0","build":"def","hostname":"host-b"}"#.to_string();
+        let v = connect_with(&ctx, b.clone(), id_fake(Ok((200, id)))).expect("connect");
+        assert_eq!(v["mode"], "remote");
+        assert_eq!(v["hostname"], "host-b");
+        assert!(!v.to_string().contains(&b.token));
+        assert!(!v.to_string().contains(&b.fingerprint));
+        let slot = ctx.remote.lock().expect("slot");
+        assert_eq!(slot.saved.as_ref().map(|s| s.conn.clone()), Some(b.clone()));
+        assert!(slot.runner.is_some());
+        drop(slot);
+        assert_eq!(remote::load(&file).map(|s| s.conn), Some(b));
+        let _ = fs::remove_dir_all(file.parent().expect("dir"));
+    }
+
+    #[test]
+    fn disconnect_removes_file() {
+        let file = remote_tmp("forget");
+        let a = saved_with("/srv/efk", "host-a", "host-a:7643");
+        remote::save(&file, &a).expect("save");
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot { saved: Some(a), runner: None }, file.clone());
+        assert_eq!(disconnect_with(&ctx), json!({"mode":"local"}));
+        assert!(!file.exists());
+        let slot = ctx.remote.lock().expect("slot");
+        assert!(slot.saved.is_none() && slot.runner.is_none());
+        drop(slot);
+        let _ = fs::remove_dir_all(file.parent().expect("dir"));
+    }
+
+    #[test]
+    fn status_probe_unreachable() {
+        let a = saved_with("/srv/efk", "host-a", "127.0.0.1:1");
+        let ctx = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot { saved: Some(a), runner: None }, PathBuf::new());
+        let v = status_with_probe(&ctx);
+        assert_eq!(v["mode"], "remote");
+        assert_eq!(v["reachable"], json!(false));
+        assert_eq!(v["error"]["code"], "REMOTE_UNREACHABLE");
+        assert!(!v.to_string().contains(&"b".repeat(64)));
+        let local = test_ctx(Arc::new(FakeRunner::default()), RemoteSlot::default(), PathBuf::new());
+        assert_eq!(status_with_probe(&local), json!({"mode":"local"}));
     }
 }
