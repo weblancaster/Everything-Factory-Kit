@@ -708,9 +708,15 @@ pub fn run_setup(runner: Arc<dyn CommandRunner>, spec: &CommandSpec, env: &HashM
     Err(err)
 }
 
-/// `setup_probe` on a blocking thread: what a picked folder already has. `installed` finds this
-/// computer's efk (`check_installed_exists`; a test passes its own).
+/// `setup_probe` on a blocking thread: what a picked folder already has. New factory sets a factory
+/// up on THIS computer (its folder, its efk, its registry), so while the app is connected to
+/// another computer this refuses, as `watch_start` does, before anything else runs: a factory set
+/// up here would never appear in the remote factory list. It uses `ctx.runner`, never `efk_target`.
+/// `installed` finds this computer's efk (`check_installed_exists`; a test passes its own).
 fn setup_probe_with(ctx: &AppCtx, root: &str, installed: impl FnOnce() -> Result<PathBuf, ApiError>) -> Result<Value, ApiError> {
+    if is_remote(ctx) {
+        return Err(remote_unsupported());
+    }
     let env = base_env(ctx);
     let installed = installed()?;
     let dir = validate_setup_root(root, &home_dir())?;
@@ -719,9 +725,12 @@ fn setup_probe_with(ctx: &AppCtx, root: &str, installed: impl FnOnce() -> Result
     Ok(probe_setup_root(&dir, &parsed.factories))
 }
 
-/// `setup_action` on a blocking thread: one `SETUP_ACTIONS` verb in a picked folder. `installed`
-/// is as in `setup_probe_with`.
+/// `setup_action` on a blocking thread: one `SETUP_ACTIONS` verb in a picked folder. Refuses in
+/// remote mode first, like `setup_probe_with`, which also says what `installed` is.
 fn setup_action_with(ctx: &AppCtx, root: &str, argv: &[String], stdin: Option<&str>, installed: impl FnOnce() -> Result<PathBuf, ApiError>) -> Result<Value, ApiError> {
+    if is_remote(ctx) {
+        return Err(remote_unsupported());
+    }
     let env = base_env(ctx);
     let installed = installed()?;
     let dir = validate_setup_root(root, &home_dir())?;
@@ -2634,6 +2643,110 @@ mod tests {
         assert_eq!(setup_action_with(&ctx, &root, &rejected, None, fake_installed).expect_err("rejected").code, "ACTION_REJECTED");
         assert!(fake.calls.lock().expect("calls").is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The app connected to another computer. The saved connection loaded at launch has no runner
+    /// yet (`None`, as `remote_mode_watch_unsupported` sets it up); the first command that uses it
+    /// builds one (`Some`). `local` is this computer's runner.
+    fn remote_mode_ctx(local: Arc<dyn CommandRunner>, remote_runner: Option<Arc<dyn CommandRunner>>) -> AppCtx {
+        let slot = RemoteSlot { saved: Some(saved_with("/srv/efk", "ms-a2", "ms-a2:7643")), runner: remote_runner };
+        let ctx = test_ctx(local, slot, PathBuf::new());
+        assert!(is_remote(&ctx));
+        ctx
+    }
+
+    fn never_looked_up() -> Result<PathBuf, ApiError> {
+        panic!("remote mode refuses before it looks for the installed efk")
+    }
+
+    fn assert_remote_unsupported(err: &ApiError) {
+        assert_eq!(err.code, "REMOTE_UNSUPPORTED");
+        assert_eq!(err.message, "This action runs only on the computer that hosts the factory");
+    }
+
+    #[test]
+    fn remote_mode_setup_probe_unsupported() {
+        let dir = scratch_dir("remote-probe");
+        let root = dir.display().to_string();
+        for remote_runner_built in [false, true] {
+            let (local, remote) = (Arc::new(FakeRunner::default()), Arc::new(FakeRunner::default()));
+            // Either runner could answer, so a probe that ran on one of them would come back Ok.
+            local.push(ok_out(r#"{"factories":[],"factories_path":"/p"}"#));
+            remote.push(ok_out(r#"{"factories":[],"factories_path":"/p"}"#));
+            let ctx = remote_mode_ctx(local.clone(), remote_runner_built.then(|| remote.clone() as Arc<dyn CommandRunner>));
+            assert_remote_unsupported(&setup_probe_with(&ctx, &root, never_looked_up).expect_err("remote mode refuses"));
+            // The folder is not looked at first: a bad one gets the same answer.
+            assert_remote_unsupported(&setup_probe_with(&ctx, "relative/dir", never_looked_up).expect_err("bad folder"));
+            assert!(local.calls.lock().expect("calls").is_empty(), "ran on this computer");
+            assert!(remote.calls.lock().expect("calls").is_empty(), "ran on the remote computer");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_mode_setup_action_unsupported() {
+        let dir = scratch_dir("remote-action");
+        let root = dir.display().to_string();
+        let verbs: [(&[&str], Option<&str>); 3] = [
+            (&["init", "--mode", "folder"], None),
+            (&["interview", "answer", "goals", "--stdin"], Some("-- ship small PRs\n")),
+            (&["daemon", "install"], None),
+        ];
+        for remote_runner_built in [false, true] {
+            let (local, remote) = (Arc::new(FakeRunner::default()), Arc::new(FakeRunner::default()));
+            // Either runner could answer, so an action that ran on one of them would come back Ok.
+            for _ in 0..verbs.len() {
+                local.push(ok_out("{}"));
+                remote.push(ok_out("{}"));
+            }
+            let ctx = remote_mode_ctx(local.clone(), remote_runner_built.then(|| remote.clone() as Arc<dyn CommandRunner>));
+            for (argv, stdin) in verbs {
+                assert_remote_unsupported(&setup_action_with(&ctx, &root, &sv(argv), stdin, never_looked_up).expect_err(&format!("{argv:?} refused")));
+            }
+            // Neither the folder nor the argv is looked at first: a bad one gets the same answer,
+            // an approval verb included.
+            assert_remote_unsupported(&setup_action_with(&ctx, "relative/dir", &sv(&["interview", "start"]), None, never_looked_up).expect_err("bad folder"));
+            assert_remote_unsupported(&setup_action_with(&ctx, &root, &sv(&["apply", "--confirm", "t"]), None, never_looked_up).expect_err("bad argv"));
+            assert!(local.calls.lock().expect("calls").is_empty(), "ran on this computer");
+            assert!(remote.calls.lock().expect("calls").is_empty(), "ran on the remote computer");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn setup_commands_follow_connect_and_disconnect() {
+        let file = remote_tmp("setup-follow");
+        let dir = fs::canonicalize(scratch_dir("follow")).expect("canon");
+        let root = dir.display().to_string();
+        let local = Arc::new(FakeRunner::default());
+        let ctx = test_ctx(local.clone(), RemoteSlot::default(), file.clone());
+        let rows = r#"{"factories":[],"factories_path":"/p"}"#;
+        local.push(ok_out(rows));
+        setup_probe_with(&ctx, &root, fake_installed).expect("not connected: runs here");
+        let id = r#"{"v":1,"efk_bin":"/srv/efk","version":"2.0.0","build":"def","hostname":"host-b"}"#.to_string();
+        connect_with(&ctx, saved_with("/srv/efk", "host-b", "host-b:7643").conn, id_fake(Ok((200, id)))).expect("connect");
+        assert_remote_unsupported(&setup_probe_with(&ctx, &root, never_looked_up).expect_err("connected: refuses"));
+        assert_remote_unsupported(&setup_action_with(&ctx, &root, &sv(&["init", "--mode", "folder"]), None, never_looked_up).expect_err("connected: refuses"));
+        disconnect_with(&ctx);
+        local.push(ok_out(rows));
+        setup_probe_with(&ctx, &root, fake_installed).expect("disconnected: runs here again");
+        assert_eq!(local.calls.lock().expect("calls").len(), 2, "only the two runs while not connected");
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(file.parent().expect("dir"));
+    }
+
+    #[test]
+    fn remote_mode_setup_refuses_before_the_efk_sync_wait() {
+        let ctx = remote_mode_ctx(Arc::new(FakeRunner::default()), None);
+        // `base_env` locks the startup efk sync state first (it waits there, up to 60 s, until the
+        // sync is done). Poison that lock: a command that reached `base_env` before refusing panics.
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = ctx.efk_sync.0.lock().expect("efk sync lock");
+            panic!("poisoning the efk sync lock on purpose");
+        }));
+        assert!(poisoned.is_err());
+        assert_remote_unsupported(&setup_probe_with(&ctx, "relative/dir", never_looked_up).expect_err("probe refuses"));
+        assert_remote_unsupported(&setup_action_with(&ctx, "relative/dir", &sv(&["interview", "start"]), None, never_looked_up).expect_err("action refuses"));
     }
 
     struct IdFake {
