@@ -12,7 +12,7 @@ func TestReceiptCodesDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []string{"GATE_FAILED", "RECEIPT_WRITE_FAILED"} {
+	for _, code := range []string{"GATE_FAILED", "RECEIPT_WRITE_FAILED", "INTERVIEW_CLARIFY_RUN_FAILED", "INTERVIEW_CLARIFY_TIMEOUT", "INTERVIEW_NO_HARNESS", "INTERVIEW_CLARIFY_BUSY"} {
 		if row := "| `" + code + "` | " + remediations[code] + " |"; !strings.Contains(string(b), row) {
 			t.Errorf("docs/reference.md lacks the row %q", row)
 		}
