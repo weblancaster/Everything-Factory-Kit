@@ -29,8 +29,9 @@ const maxAnswerBytes = 64 << 10
 // Interview implements `efk interview …`. The human's own harness drives it: `next --json`
 // returns the next question, `answer` records the human's words, `done` writes
 // <dir>/intent.yaml and records intent_recorded. Deterministic; no model is called here.
-// `clarify` ingests a planner-LLM ambiguity pass, which may only add questions. `answer packs`
-// accepts only packs registered in reg, the set init compiles against (PACK_NOT_AVAILABLE).
+// `clarify` ingests a planner-LLM ambiguity pass, which may only add questions. Every verb reads
+// the state with the packs registered in reg, the set init compiles against: `answer packs`
+// accepts only those (PACK_NOT_AVAILABLE) and `next` offers only those.
 func Interview(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error { return interviewVerb(reg, args, out, errw) }
 }
@@ -60,7 +61,8 @@ func interviewVerb(reg *effect.Registry, args []string, out, errw io.Writer) err
 	if isWorker() {
 		return efkerr.New("WORKER_FORBIDDEN", "workers cannot drive the interview")
 	}
-	iv := ivFiles{dir: filepath.Clean(*dir)}
+	// Non-nil even when nothing is installed: nil would skip the check.
+	iv := ivFiles{dir: filepath.Clean(*dir), installed: append([]string{}, installedPacks(reg)...)}
 	switch {
 	case sub == "start" && len(pos) == 0:
 		if _, err := os.Stat(iv.state()); err == nil {
@@ -90,8 +92,6 @@ func interviewVerb(reg *effect.Registry, args []string, out, errw io.Writer) err
 		if err != nil {
 			return err
 		}
-		// Same installed set init compiles against: an uninstalled pack fails here, on question 1.
-		s.Installed = append([]string{}, installedPacks(reg)...)
 		if err := s.Answer(pos[0], text); err != nil {
 			return err
 		}
@@ -131,7 +131,12 @@ func interviewVerb(reg *effect.Registry, args []string, out, errw io.Writer) err
 	return usage
 }
 
-type ivFiles struct{ dir string }
+type ivFiles struct {
+	dir string
+	// installed is the set of packs this efk can compile, the one init checks. load hands it to
+	// every state it reads, so each verb sees an uninstalled pack the same way. Nil: no check.
+	installed []string
+}
 
 func (f ivFiles) state() string  { return filepath.Join(f.dir, "interview", "state.json") }
 func (f ivFiles) intent() string { return filepath.Join(f.dir, "intent.yaml") }
@@ -150,6 +155,7 @@ func (f ivFiles) load() (*interview.State, error) {
 	if s.Answers == nil {
 		s.Answers = map[string]string{}
 	}
+	s.Installed = f.installed
 	return s, nil
 }
 

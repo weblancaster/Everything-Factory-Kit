@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"slices"
@@ -404,6 +405,23 @@ func TestInterviewAnswerPacksUsesRegistry(t *testing.T) {
 	}
 }
 
+// interviewWith is the interview verb wired to a registry that holds the sdlc pack and one inert
+// effect kind for each extra pack named: more packs installed than cmd/efk registers.
+func interviewWith(t *testing.T, extra ...string) VerbFunc {
+	t.Helper()
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	noop := func(context.Context, string, json.RawMessage, effect.ExecEnv) (json.RawMessage, error) {
+		return nil, nil
+	}
+	for _, p := range extra {
+		if err := reg.Register(effect.Kind{Name: p + ".noop", Pack: p, Schema: []byte(`{}`), Execute: noop}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Interview(reg)
+}
+
 // ivErr decodes the efk error JSON an interview verb wrote to stderr.
 func ivErr(t *testing.T, stderr string) efkerr.Error {
 	t.Helper()
@@ -498,5 +516,51 @@ func TestInterviewCaseVariantPacksAskThePackQuestions(t *testing.T) {
 	in, err := interview.ParseIntent(b)
 	if err != nil || !slices.Equal(in.Packs, []string{"sdlc"}) || in.Pack["sdlc"]["repo"] != "acme/widget" || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" {
 		t.Fatalf("%v\n%s", err, b)
+	}
+}
+
+// `next` offers only the packs this efk can compile as the packs question's choices (the YAML is
+// unchanged and every other question keeps its choices), so a wizard built on it cannot offer a
+// pack that init would refuse.
+func TestInterviewNextOffersOnlyInstalledPacks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearHarnessEnv(t)
+	for _, tc := range []struct {
+		name string
+		verb VerbFunc
+		want []string
+	}{
+		{"sdlc only", sdlcInterview(), []string{"sdlc"}},
+		{"sdlc and trading", interviewWith(t, "trading"), []string{"sdlc", "trading"}},
+		{"nothing installed", Interview(effect.NewRegistry()), nil},
+	} {
+		Register("interview", tc.verb)
+		if _, err := os.Stat(".factory/interview/state.json"); err != nil {
+			if c, _, e := run(t, nil, "interview", "start"); c != 0 {
+				t.Fatal(e)
+			}
+		}
+		before := must(os.ReadFile(".factory/interview/state.json"))
+		_, out, _ := run(t, nil, "interview", "next")
+		o := ivNext(t, out)
+		if o.Question == nil || o.Question.ID != "packs" || !slices.Equal(o.Question.Choices, tc.want) {
+			t.Fatalf("%s: %s", tc.name, out)
+		}
+		if after := must(os.ReadFile(".factory/interview/state.json")); string(after) != string(before) {
+			t.Fatalf("%s: next wrote state", tc.name)
+		}
+	}
+	Register("interview", sdlcInterview())
+	_, out, _ := run(t, nil, "interview", "next")
+	for _, a := range []string{"sdlc", "g", "none", "x", "m", "daily"} {
+		o := ivNext(t, out)
+		var c int
+		var e string
+		if c, out, e = run(t, nil, "interview", "answer", o.Question.ID, a); c != 0 {
+			t.Fatal(e)
+		}
+	}
+	if o := ivNext(t, out); o.Question == nil || o.Question.ID != "harness" || len(o.Question.Choices) != 5 {
+		t.Fatalf("other questions keep their choices: %s", out)
 	}
 }

@@ -331,3 +331,42 @@ func TestStoredCaseVariantPackStillAsksItsQuestions(t *testing.T) {
 		t.Fatalf("%+v", in)
 	}
 }
+
+// Next offers only installed packs as the packs question's choices; the graph itself keeps the
+// YAML's list, so an uninstalled pack is still PACK_NOT_AVAILABLE (not "not one of"), and the
+// embedded set is never edited.
+func TestNextOffersOnlyInstalledPacks(t *testing.T) {
+	all := []string{"sdlc", "trading", "marketing"}
+	for _, c := range []struct {
+		installed []string
+		want      []string
+	}{
+		{nil, all},
+		{[]string{"sdlc"}, []string{"sdlc"}},
+		{[]string{"marketing", "sdlc"}, []string{"sdlc", "marketing"}},
+		{[]string{}, nil},
+	} {
+		s := NewState()
+		s.Installed = c.installed
+		q := s.Next()
+		if q == nil || q.ID != "packs" || !slices.Equal(q.Choices, c.want) {
+			t.Fatalf("installed %v: next = %+v, want choices %v", c.installed, q, c.want)
+		}
+	}
+	s := NewState()
+	s.Installed = []string{"sdlc"}
+	for _, q := range s.Questions() {
+		if q.ID == "packs" && !slices.Equal(q.Choices, all) {
+			t.Fatalf("the graph's packs choices are %v", q.Choices)
+		}
+		if q.ID == "harness" && len(q.Choices) != 5 {
+			t.Fatalf("harness choices %v", q.Choices)
+		}
+	}
+	if code(s.Answer("packs", "marketing")) != "PACK_NOT_AVAILABLE" {
+		t.Fatal("an uninstalled pack is still refused as not available")
+	}
+	if got := NewState().Next().Choices; !slices.Equal(got, all) {
+		t.Fatalf("the embedded choices were edited: %v", got)
+	}
+}

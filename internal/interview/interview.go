@@ -144,7 +144,8 @@ type State struct {
 	IntentProbed bool `json:"intent_probed,omitempty"`
 	// Installed lists the packs this efk can compile (compile.Env.Installed). When non-nil,
 	// Answer refuses a packs answer naming any other pack (PACK_NOT_AVAILABLE), so the choice
-	// fails on question 1 instead of at efk init. Nil skips the check. Never persisted.
+	// fails on question 1 instead of at efk init, and Next lists only these packs as the
+	// question's choices. Nil skips the checks. Never persisted.
 	Installed []string `json:"-"`
 }
 
@@ -195,10 +196,16 @@ func canonical(choices, vals []string) []string {
 	return out
 }
 
-// Next returns the first unanswered question, or nil when the interview is done.
+// Next returns the first unanswered question, or nil when the interview is done. The packs
+// question is returned with only the installed packs as its choices (Installed nil: all), so a
+// harness or wizard cannot offer a pack init would refuse. Questions keeps the full list, so
+// naming an uninstalled pack is still PACK_NOT_AVAILABLE rather than "not one of".
 func (s *State) Next() *Question {
 	for _, q := range s.Questions() {
 		if _, ok := s.Answers[q.ID]; !ok {
+			if q.Field == "packs" && s.Installed != nil {
+				q.Choices = slices.DeleteFunc(slices.Clone(q.Choices), func(c string) bool { return !slices.Contains(s.Installed, c) })
+			}
 			return &q
 		}
 	}
