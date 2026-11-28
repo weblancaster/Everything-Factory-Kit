@@ -113,3 +113,24 @@ func TestTaskRunsOutcomeIgnoresRunUsage(t *testing.T) {
 		t.Fatalf("%+v %v", runs, err)
 	}
 }
+
+func TestCaptureUsageCarriesActivity(t *testing.T) {
+	s, dir := seedClaimed(t, "m")
+	_ = os.WriteFile(filepath.Join(dir, "usage.json"), []byte(`{"input_tokens":1,"output_tokens":1,"model":"m","session_id":"s-1"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "activity.json"), []byte(`{"tools":{"terminal":2,"bad name":9},"skills":["ship-it"],"source":"hermes-session"}`), 0o600)
+	captureUsage(context.Background(), s, dir, "t1", "r1", os.Stderr)
+	ev := usageEvents(t, s)
+	if len(ev) != 1 || ev[0].Tools["terminal"] != 2 || len(ev[0].Tools) != 1 || len(ev[0].Skills) != 1 || ev[0].Skills[0] != "ship-it" || ev[0].ActivitySource != "hermes-session" || ev[0].ActivityPartial {
+		t.Fatalf("%+v", ev)
+	}
+}
+
+func TestCaptureUsageIgnoresBadActivity(t *testing.T) {
+	s, dir := seedClaimed(t, "m")
+	_ = os.WriteFile(filepath.Join(dir, "activity.json"), []byte(`not json`), 0o600)
+	captureUsage(context.Background(), s, dir, "t1", "r1", os.Stderr)
+	ev := usageEvents(t, s)
+	if len(ev) != 1 || ev[0].Tools != nil || ev[0].ActivitySource != "" || ev[0].UsageSource != "none" {
+		t.Fatalf("%+v", ev)
+	}
+}
