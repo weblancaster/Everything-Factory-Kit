@@ -1,5 +1,6 @@
-// Package usage reads a run's token usage from the harness usage file or the worker's result.json
-// and normalizes it into one record. Only counts and the model id are kept; no text.
+// Package usage reads a run's token usage from the harness usage file or the worker's result.json,
+// and a Hermes run's tool and skill names from its session export, and normalizes them. Only
+// counts, the model id and validated tool/skill names are kept; no text.
 package usage
 
 import (
