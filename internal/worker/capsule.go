@@ -150,8 +150,9 @@ var (
 // over maxBytes. That tail starts at a line start when whole lines with content follow it (the cut
 // falls right after a newline, or the line it falls in is dropped); otherwise (one long line) it
 // starts at a rune boundary inside the line. For a cut window the kept text then loses the base64
-// lines it opens with, the end of a key that began before the window (dropKeyBody). "" when only
-// whitespace is left, or when maxBytes cannot hold the marker line plus one byte.
+// lines it opens with, and the armor headers of a PGP key before them: the end of a key that began
+// before the window (dropKeyBody). "" when only whitespace is left, or when maxBytes cannot hold
+// the marker line plus one byte.
 func LogTail(raw string, cut bool, maxBytes int) string {
 	if maxBytes <= len(OmittedMarker)+1 {
 		return ""
@@ -245,12 +246,12 @@ func stripPrivateKeys(s string) string {
 // it for the end of a key: far less than any key, and more than a word like "done".
 const minKeyBody = 16
 
-// dropKeyBody replaces the base64 lines that s opens with by one redactedKey line. A window cut out
-// of a log can start inside a key whose BEGIN line lies before it, with no END in the window either
-// (a body longer than the window, or one that never ends), and stripPrivateKeys has no armor line
-// to go by. It reads the text LogTail keeps, after the final cap: a line the cap cuts into is gone
-// with it and is not taken for a key. s is returned as it is when it does not open with a run
-// (keyBodyHead).
+// dropKeyBody replaces the base64 lines that s opens with (and the armor headers of a PGP key
+// before them) by one redactedKey line. A window cut out of a log can start inside a key whose
+// BEGIN line lies before it, with no END in the window either (a body longer than the window, or
+// one that never ends), and stripPrivateKeys has no armor line to go by. It reads the text LogTail
+// keeps, after the final cap: a line the cap cuts into is gone with it and is not taken for a key.
+// s is returned as it is when it does not open with a run (keyBodyHead).
 func dropKeyBody(s string) string {
 	lines := strings.SplitAfter(s, "\n")
 	n := keyBodyHead(lines)
@@ -260,17 +261,20 @@ func dropKeyBody(s string) string {
 	return redactedKey + "\n" + strings.Join(lines[n:], "")
 }
 
-// keyBodyHead is how many of the first lines are the base64 body of a PEM key whose BEGIN line
-// lies before them: the lines up to the first one that is neither blank nor made only of the
-// base64 alphabet (indentation ignored). They can be of any width (a key wrapped at 64 columns or
-// not wrapped at all, a line the size of the whole window included). The run is a key unless it
-// is one lone line of fewer than minKeyBody characters: a word like "done" or "whole" is not one,
-// and that single short line is all that can stay. 0 when the run is that or empty.
+// keyBodyHead is how many of the first lines are the body of a key whose BEGIN line lies before
+// them: the lines up to the first one that is neither blank nor made only of the base64 alphabet
+// (indentation ignored). A PGP key's checksum line ("=" and four base64 characters) is that
+// alphabet too. They can be of any width (a key wrapped at 64 columns or not wrapped at all, a
+// line the size of the whole window included). The run is a key unless it is one lone line of
+// fewer than minKeyBody characters: a word like "done" or "whole" is not one, and that single
+// short line is all that can stay. 0 when the run is that or empty. A PGP key's armor headers
+// and the blank line that ends them come before its body: when the lines open with them
+// (armorHeadLen), they count with the run that follows, and stay with it when it is not a key.
 func keyBodyHead(lines []string) int {
 	total, nonblank := 0, 0
 	end := len(lines)
-	for i, l := range lines {
-		t := strings.TrimSpace(l)
+	for i := armorHeadLen(lines); i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
 		if !isBase64(t) {
 			end = i
 			break
@@ -282,6 +286,30 @@ func keyBodyHead(lines []string) int {
 	}
 	if nonblank >= 2 || total >= minKeyBody {
 		return end
+	}
+	return 0
+}
+
+// armorHeader is one PGP armor header, "Key: value" once trimmed. RFC 9580 section 6.2.2 defines
+// Version, Comment, Hash and Charset, says unknown keys are to be ignored, and puts no limit on
+// what a key is made of, so a key is any text before the first colon. The colon is followed by a
+// space (or ends the line, for an empty value): "12:00 started" is no header.
+var armorHeader = regexp.MustCompile(`^[^\s:][^:]*:( .*)?$`)
+
+// armorHeadLen is how many of the first lines are PGP armor headers and the blank line that ends
+// them: at least one header, then a blank line. 0 when the lines do not open with that (a blank
+// line first, a line that is no header, or no blank line after the headers).
+func armorHeadLen(lines []string) int {
+	for i, l := range lines {
+		switch t := strings.TrimSpace(l); {
+		case t == "":
+			if i == 0 {
+				return 0
+			}
+			return i + 1
+		case !armorHeader.MatchString(t):
+			return 0
+		}
 	}
 	return 0
 }
