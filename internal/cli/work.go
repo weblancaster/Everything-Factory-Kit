@@ -286,7 +286,8 @@ func Verify(reg *effect.Registry) VerbFunc {
 			}
 			return efkerr.New("BASE_CONFLICT_UNRESOLVED", msg)
 		}
-		spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
+		root := repoRoot(e.dir)
+		spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Slots: eff.Limits.MaxConcurrentGates,
 			LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Log: errw}
 		if eff.Gates.Cache == "on" {
 			if fp := gateFingerprint(ctx, ws, eff.Gates.Fingerprint, prefix); fp != "" {
@@ -296,7 +297,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 		}
 		gs := ""
 		if *baseDir != "" {
-			spec.Dir = *baseDir
+			spec.Dir, spec.Env = *baseDir, append(gateEnv(), gateIdentity(id, *baseDir, root)...)
 			if spec.Cache != nil {
 				spec.Cache.Tree = gitOutIn(*baseDir, "rev-parse", "--verify", "HEAD^{tree}")
 			}
@@ -325,7 +326,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 				}
 			}
 		}
-		spec.Dir = ws
+		spec.Dir, spec.Env = ws, append(gateEnv(), gateIdentity(id, ws, root)...)
 		if spec.Cache != nil && *baseDir != "" {
 			spec.Cache.Tree = gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
 		}
@@ -394,8 +395,8 @@ func (e *cfgEnv) verifyFolder(ctx context.Context, s store.Store, t *board.Task,
 		d.TaskRef = ref
 		return recordVerdict(ctx, s, actor(ctx, s), t, typ, d)
 	}
-	spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: gateEnv(), Slots: eff.Limits.MaxConcurrentGates,
-		LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Dir: ws}
+	spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: append(gateEnv(), gateIdentity(t.TaskID, ws, root)...),
+		Slots: eff.Limits.MaxConcurrentGates, LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Dir: ws}
 	tail := gate.NewTail(gate.ReceiptBytes)
 	live := openLiveGateLog(e.dir, t.RunID, errw)
 	defer live.discard()
