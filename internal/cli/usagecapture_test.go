@@ -134,3 +134,13 @@ func TestCaptureUsageIgnoresBadActivity(t *testing.T) {
 		t.Fatalf("%+v", ev)
 	}
 }
+
+func TestCaptureUsageCarriesPartialActivity(t *testing.T) {
+	s, dir := seedClaimed(t, "m")
+	_ = os.WriteFile(filepath.Join(dir, "activity.json"), []byte(`{"tools":{"terminal":1},"source":"hermes-session","partial":true}`), 0o600)
+	captureUsage(context.Background(), s, dir, "t1", "r1", os.Stderr)
+	ev := usageEvents(t, s)
+	if len(ev) != 1 || !ev[0].ActivityPartial || ev[0].Tools["terminal"] != 1 {
+		t.Fatalf("%+v", ev)
+	}
+}
