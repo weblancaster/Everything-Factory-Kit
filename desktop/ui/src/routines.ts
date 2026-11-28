@@ -104,6 +104,9 @@ export function formFromShow(s: RoutineShow): RoutineForm {
 
 /** The sheet's preview call: an edit previews in the routine's own zone, a new routine in the machine's. */
 export const sheetPreviewArgv = (form: RoutineForm, machine: string): string[] => routinePreviewArgv(form.cron.trim(), formZone(form, machine));
+/** The sheet's preview request (the effect calls only this). */
+export const loadRoutinePreview = (call: Call, factory: string, form: RoutineForm, machine: string) =>
+  runAction(call, factory, sheetPreviewArgv(form, machine));
 
 /** The routine file body (JSON is valid YAML, which the CLI parses). An edit keeps what `base` holds,
  * including the routine's own zone (`machine` is used only for a new routine); a task's dependencies
@@ -145,9 +148,12 @@ export function parseRoutineError(code: string, message = ""): FieldError {
   }
 }
 
+/** A refused save, mapped to its field. For the field codes the CLI's message names the problem (the
+ * missing task, the bad cron), so it wins over the generic remediation; other codes show the remediation. */
 export const toFieldError = (err: unknown): FieldError => {
   const e: ActionError = normalizeError(err);
-  return parseRoutineError(e.code, e.remediation ?? e.message);
+  const own = e.code === "ROUTINE_INVALID" || e.code === "SCHEDULE_INVALID";
+  return parseRoutineError(e.code, own ? e.message || e.remediation : e.remediation ?? e.message);
 };
 
 // ---- schedule presets (build a cron string; the CLI previews and validates it) ----

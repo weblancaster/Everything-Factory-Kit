@@ -7,7 +7,7 @@ import { FULL } from "./screens/overview.fixtures";
 import { parseRoute, resolveRoute, routinesHash, switchHash } from "./routes";
 import { approveArgv } from "./actions";
 import {
-  emptyForm, emptyTask, fmtWhen, formZone, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, sheetPreviewArgv, zoneLongName,
+  emptyForm, emptyTask, fmtWhen, formZone, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, loadRoutinePreview, routineDecideArgv, routineFormToFile, sheetPreviewArgv, toFieldError, zoneLongName,
   type RoutineForm, type RoutineRow, type RoutineShow,
 } from "./routines";
 
@@ -290,4 +290,30 @@ test("the zone label names the offset of the first previewed run", () => {
   const at = (next: string) => text(html(<RoutineSheetView mode="edit" form={formFromShow(COMPILED)} roles={["wf-scan-s0"]} zone="America/New_York" preview={{ text: "30 8 * * 1-5", next: [next] }} />));
   expect(at("2027-07-12T12:30:00Z")).toContain("Times in Eastern Daylight Time");
   expect(at("2027-01-11T13:30:00Z")).toContain("Times in Eastern Standard Time");
+});
+
+// #528 QA round 1.
+test("the sheet's preview request goes out with the routine's zone for an edit, the machine's for a new routine", async () => {
+  const sent: unknown[] = [];
+  const call = async (cmd: string, args: unknown) => { sent.push([cmd, args]); return { text: "x", next: [] }; };
+  await loadRoutinePreview(call, "f1", formFromShow(COMPILED), "America/Los_Angeles");
+  await loadRoutinePreview(call, "f1", emptyForm("engineer"), "America/Los_Angeles");
+  expect(sent).toEqual([
+    ["run_action", { id: "f1", argv: ["routine", "preview", "--schedule", "30 8 * * 1-5", "--timezone", "America/New_York"] }],
+    ["run_action", { id: "f1", argv: ["routine", "preview", "--schedule", "0 9 * * *", "--timezone", "America/Los_Angeles"] }],
+  ]);
+});
+
+test("a refused save shows the CLI's own message, which names the problem", () => {
+  const refused = { error_code: "ROUTINE_INVALID", message: 'task s2: depends_on "s1" names no task of plan wf-scan', remediation: "Fix the routine file: id, schedule, tier, and tasks." };
+  expect(toFieldError(refused)).toEqual({ field: "tasks", message: 'task s2: depends_on "s1" names no task of plan wf-scan' });
+  expect(toFieldError({ error_code: "SCHEDULE_INVALID", message: 'cron "every day" has 2 fields, want 5', remediation: "Use a 5-field cron." })).toEqual({ field: "schedule", message: 'cron "every day" has 2 fields, want 5' });
+  expect(toFieldError({ error_code: "ROUTINE_INVALID", message: "", remediation: "Fix the routine file." })).toEqual({ field: "tasks", message: "Fix the routine file." });
+  expect(toFieldError({ error_code: "CONFIG_NOT_APPLIED", message: "config not applied", remediation: "Run efk apply." })).toEqual({ field: "form", message: "Run efk apply." });
+});
+
+test("the zone label is not shown next to a preview error", () => {
+  const out = text(html(<RoutineSheetView mode="edit" form={formFromShow(COMPILED)} roles={["wf-scan-s0"]} zone="America/New_York" previewError="That schedule isn't valid." />));
+  expect(out).toContain("That schedule isn't valid.");
+  expect(out).not.toContain("Times in");
 });
