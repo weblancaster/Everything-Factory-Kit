@@ -34,6 +34,9 @@ type cfgEnv struct {
 	dir, path string
 	sets      multi
 	reg       *effect.Registry
+	// strict refuses reserved env_allow names (ENV_ALLOW_RESERVED). Only apply, config check,
+	// config set and config schema set it; every other verb loads an applied factory tolerantly.
+	strict bool
 }
 
 func (e *cfgEnv) flags(fs *flag.FlagSet) {
@@ -69,7 +72,7 @@ func (e *cfgEnv) opts() config.Options {
 			kinds[k.Name] = k.Secrets
 		}
 	}
-	return config.Options{Kinds: kinds}
+	return config.Options{Kinds: kinds, RefuseReservedEnv: e.strict}
 }
 
 func (e *cfgEnv) store() *store.FSStore { return store.Open(filepath.Clean(e.dir), store.Options{}) }
@@ -116,7 +119,7 @@ func Config(reg *effect.Registry) VerbFunc {
 			return usage
 		}
 		sub := args[0]
-		e := &cfgEnv{reg: reg}
+		e := &cfgEnv{reg: reg, strict: sub == "check" || isSetOrSchema(sub)}
 		if isSetOrSchema(sub) {
 			e.dir = ".factory"
 			if v := os.Getenv("EFK_DIR"); v != "" {
