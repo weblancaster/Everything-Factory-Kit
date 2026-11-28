@@ -190,11 +190,11 @@ test("resume: the five probe shapes route to a view, with the exact calls (AC-13
   expect((await resume(f.call, "/p")).view).toEqual({ kind: "register" });
   expect(f.calls).toEqual([PROBE]);
 
-  // the interview is done (intent.yaml exists): the tools step reads discover.
+  // the interview is done (intent.yaml exists): efk is asked once whether it still has a question (it has none), then the tools step reads discover.
   const d = { recommendations: [], undecided: [] };
-  f = fake({ probe: [probe({ intent: true, interview: true })], discover: [d] });
+  f = fake({ probe: [probe({ intent: true, interview: true })], "interview next": [{ done: true, step: "done", intent_probed: true }], discover: [d] });
   expect((await resume(f.call, "/p")).view).toEqual({ kind: "tools", discover: d });
-  expect(f.calls).toEqual([PROBE, act(["discover"])]);
+  expect(f.calls).toEqual([PROBE, act(["interview", "next"]), act(["discover"])]);
 
   // an interview in progress: next.
   f = fake({ probe: [probe({ interview: true })], "interview next": [{ done: false, question: Q }] });
@@ -779,4 +779,81 @@ test("recovery: Create refused, Change pack, the packs answer, the new pack's qu
   ]);
   // Only the one answer changed: no other interview question was answered again.
   expect(f.calls.filter(([, a]) => ((a?.argv as string[]) ?? []).slice(0, 2).join(" ") === "interview answer").map(([, a]) => (a?.argv as string[])[2])).toEqual(["packs", "sdlc.repo"]);
+});
+
+const probeAt = (root: string): Rec_ => ["setup_probe", { root }];
+const D0: Discover = { recommendations: [], undecided: [] };
+
+test("resume: intent.yaml exists but efk still asks a question (a pack it asks again, an answer changed after done): resume there, not at Tools (C-1)", async () => {
+  const asked: Question = { ...PACKS, choices: ["sdlc"] };
+  let f = fake({ probe: [probe({ root: "/c2", intent: true, interview: true })], "interview next": [{ done: false, question: asked }] });
+  const r = await resume(f.call, "/c2");
+  expect(r.view).toEqual({ kind: "question", question: asked });
+  expect(f.calls).toEqual([probeAt("/c2"), nextAt("/c2")]); // no discover: the tools step is not read behind a pending question
+  // Any other open question counts too: an interrupted change of pack leaves the new pack's questions open.
+  f = fake({ probe: [probe({ root: "/c2", intent: true, interview: true })], "interview next": [{ done: false, question: SDLC_REPO }] });
+  expect((await resume(f.call, "/c2")).view).toEqual({ kind: "question", question: SDLC_REPO });
+  expect(f.calls).toEqual([probeAt("/c2"), nextAt("/c2")]);
+});
+
+test("resume: no interview state means nothing to ask, so Tools as before; a failed read of next keeps that route (C-1)", async () => {
+  let f = fake({ probe: [probe({ root: "/c3", intent: true, interview: false })], discover: [D0] });
+  expect((await resume(f.call, "/c3")).view).toEqual({ kind: "tools", discover: D0 });
+  expect(f.calls).toEqual([probeAt("/c3"), act(["discover"], undefined, "/c3")]);
+
+  f = fake({ probe: [probe({ root: "/c3", intent: true, interview: true })], "interview next": [{ code: "INTERVIEW_NOT_STARTED", message: "state.json is damaged" }], discover: [D0] });
+  expect((await resume(f.call, "/c3")).view).toEqual({ kind: "tools", discover: D0 });
+  expect(f.calls).toEqual([probeAt("/c3"), nextAt("/c3"), act(["discover"], undefined, "/c3")]);
+});
+
+test("create: a refused pack is remembered for the folder, so reopening it goes to the packs question; other errors are not (C-1)", async () => {
+  const f = fake({ "init --mode": [REFUSED, { code: "FACTORY_EXISTS", message: "efk.yaml exists" }] });
+  await expect(create(f.call, "/c4", "folder")).rejects.toEqual(REFUSED);
+  // efk has nothing open, but the folder's last Create was refused for its pack: the packs question, with efk's words.
+  const g = fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [FINISHED] });
+  const r = await resume(g.call, "/c4");
+  expect(r.view).toEqual({
+    kind: "question",
+    question: { id: "packs", pack: "generic", kind: "list", field: "packs", text: "Which pack should this factory use?", why: REFUSED.message, choices: ["sdlc"] },
+  });
+  expect(g.calls).toEqual([probeAt("/c4"), nextAt("/c4")]);
+  // Another folder is unaffected.
+  const other = fake({ probe: [probe({ root: "/c4-other", intent: true, interview: true })], "interview next": [FINISHED], discover: [D0] });
+  expect((await resume(other.call, "/c4-other")).view).toEqual({ kind: "tools", discover: D0 });
+  // A refusal for any other reason leaves nothing behind.
+  await expect(create(f.call, "/c4-x", "folder")).rejects.toMatchObject({ code: "FACTORY_EXISTS" });
+  const x = fake({ probe: [probe({ root: "/c4-x", intent: true, interview: true })], "interview next": [FINISHED], discover: [D0] });
+  expect((await resume(x.call, "/c4-x")).view).toEqual({ kind: "tools", discover: D0 });
+});
+
+test("finish: interview done refused for the pack is remembered the same way, and a done that works forgets it (C-1)", async () => {
+  const f = fake({ "interview done": [REFUSED, { done: true }], discover: [D0] });
+  await expect(finish(f.call, "/c5")).rejects.toEqual(REFUSED);
+  expect(f.calls).toEqual([act(["interview", "done"], undefined, "/c5")]); // refused: no discover
+  const g = fake({ probe: [probe({ root: "/c5", intent: true, interview: true })], "interview next": [FINISHED] });
+  expect(((await resume(g.call, "/c5")).view as { question: Question }).question.id).toBe("packs");
+  // The interview is finished again (the pack was changed): the folder resumes at Tools.
+  expect(await finish(f.call, "/c5")).toEqual({ kind: "tools", discover: D0 });
+  const h = fake({ probe: [probe({ root: "/c5", intent: true, interview: true })], "interview next": [FINISHED], discover: [D0] });
+  expect((await resume(h.call, "/c5")).view).toEqual({ kind: "tools", discover: D0 });
+});
+
+test("create: a Create that works forgets an earlier refusal for the folder (C-1)", async () => {
+  const created: InitResult = { config: "/c6/.factory/efk.yaml", mode: "folder", harnesses: [] };
+  const f = fake({ "init --mode": [REFUSED, created] });
+  await expect(create(f.call, "/c6", "folder")).rejects.toEqual(REFUSED);
+  expect(await create(f.call, "/c6", "folder")).toEqual({ kind: "register", created });
+  const g = fake({ probe: [probe({ root: "/c6", intent: true, interview: true })], "interview next": [FINISHED], discover: [D0] });
+  expect((await resume(g.call, "/c6")).view).toEqual({ kind: "tools", discover: D0 });
+});
+
+test("resume: a refusal remembered for the folder and an efk that asks packs again: efk's question, with the remembered message as its why (C-1)", async () => {
+  await create(fake({ "init --mode": [REFUSED] }).call, "/c7", "folder").catch(() => undefined);
+  const asked: Question = { ...PACKS, choices: ["sdlc"] };
+  const f = fake({ probe: [probe({ root: "/c7", intent: true, interview: true })], "interview next": [{ done: false, question: asked }] });
+  expect((await resume(f.call, "/c7")).view).toEqual({ kind: "question", question: { ...asked, why: REFUSED.message } });
+  // Reopening through the picker is the same route: `load` resumes the folder and remembers it.
+  const g = fake({ probe: [probe({ root: "/c7", intent: true, interview: true })], "interview next": [{ done: false, question: asked }] });
+  expect((await load(g.call, "/c7")).view).toEqual({ kind: "question", question: { ...asked, why: REFUSED.message } });
+  rememberRoot(null);
 });

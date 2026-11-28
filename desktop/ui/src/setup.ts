@@ -92,6 +92,22 @@ export function installedIn(message: string): string[] {
 /** The name `act` gives the Change pack action, so its button spins and the others only wait. */
 export const CHANGE_PACK = "change-pack";
 
+/** The refusal efk last gave a folder's pack, until a finish or a create works: reopening the folder asks for the pack again instead of walking to the Create that fails the same way. */
+const packRefusals = new Map<string, SetupError>();
+
+/** Runs a step that depends on the pack: a refusal is remembered for the folder, and a step that works forgets it. */
+async function packStep<T>(root: string, run: () => Promise<T>): Promise<T> {
+  try {
+    const done = await run();
+    packRefusals.delete(root);
+    return done;
+  } catch (e) {
+    const err = setupError(e);
+    if (isPackRefusal(err)) packRefusals.set(root, err);
+    throw e;
+  }
+}
+
 /** The packs question for a refused pack, when efk has none to ask: its refusal says which pack and which are installed. */
 function packsQuestion(refusal?: Pick<ActionError, "message"> | null): Question {
   const choices = refusal ? installedIn(refusal.message) : [];
@@ -210,11 +226,26 @@ export async function load(call: Call, picked: string): Promise<Loaded> {
   return { root: probe.root, probe, view };
 }
 
+/**
+ * A folder whose interview already wrote intent.yaml resumes at Tools, unless efk still has a question open (a pack it
+ * asks again, an answer changed after `done`) or the folder's last Create or Finish was refused for its pack. efk's
+ * answer decides, never a list of packs here. A read of `next` that fails keeps the old route: Tools reports what is wrong.
+ */
+async function pastInterview(call: Call, root: string, interview: boolean): Promise<View> {
+  const refusal = packRefusals.get(root);
+  if (interview) {
+    const n = (await runSetup(call, root, ARGV.next()).catch(() => null)) as InterviewNext | null;
+    if (n && !n.done) return { kind: "question", question: withRefusal(n.question, refusal) };
+    if (n && refusal) return { kind: "question", question: packsQuestion(refusal) };
+  }
+  return tools(call, root);
+}
+
 export async function resume(call: Call, root: string): Promise<{ probe: SetupProbe; view: View }> {
   const probe = await probeFolder(call, root);
   if (probe.registered_id) return { probe, view: { kind: "registered", id: probe.registered_id, name: probe.name } };
   if (probe.config) return { probe, view: { kind: "register" } };
-  if (probe.intent) return { probe, view: await tools(call, root) };
+  if (probe.intent) return { probe, view: await pastInterview(call, root, probe.interview) };
   const n = (await runSetup(call, root, probe.interview ? ARGV.next() : ARGV.start())) as InterviewNext;
   return { probe, view: await route(call, root, n) };
 }
@@ -261,7 +292,7 @@ export async function skipFollowUp(call: Call, root: string, wf: string | null):
 }
 
 export async function finish(call: Call, root: string): Promise<View> {
-  await runSetup(call, root, ARGV.done());
+  await packStep(root, () => runSetup(call, root, ARGV.done()));
   return tools(call, root);
 }
 
@@ -275,7 +306,7 @@ export const preview = async (call: Call, root: string, cron: string, zone: stri
   (await runSetup(call, root, ARGV.preview(cron, zone))) as RoutinePreview;
 
 export async function create(call: Call, root: string, mode: Mode): Promise<View> {
-  return { kind: "register", created: (await runSetup(call, root, ARGV.init(mode))) as InitResult };
+  return { kind: "register", created: (await packStep(root, () => runSetup(call, root, ARGV.init(mode)))) as InitResult };
 }
 
 /** The registry id once the folder is listed: probes up to `tries` times, `gapMs` apart. Never re-installs. */
