@@ -121,3 +121,31 @@ func TestExpiryAndClear(t *testing.T) {
 		t.Fatal("expected rerun after clear")
 	}
 }
+
+// W1 puts the task identity in Spec.Env, so the cache key covers it: another EFK_TASK_ID
+// misses the cache and runs the command; the same identity on the same tree hits.
+func TestCacheKeyCoversIdentity(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "ids")
+	c := mk(t)
+	d := t.TempDir()
+	runAs := func(id string) Result {
+		r, err := Run(context.Background(), Spec{Commands: map[string]string{"t": `echo "$EFK_TASK_ID" >> ` + out}, Dir: d,
+			Env: append(env(), "EFK_TASK_ID="+id), Slots: 1, LockDir: filepath.Join(d, "locks"), Cache: c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := runAs("t1"); !r.OK() || len(r.Cached) != 0 {
+		t.Fatalf("t1: %+v", r)
+	}
+	if r := runAs("t2"); !r.OK() || len(r.Cached) != 0 {
+		t.Fatalf("t2 was answered from t1's cache: %+v", r)
+	}
+	if r := runAs("t1"); !r.OK() || r.Cached["t"] != "r-1" {
+		t.Fatalf("t1 again missed its own cache: %+v", r)
+	}
+	if b, _ := os.ReadFile(out); string(b) != "t1\nt2\n" {
+		t.Fatalf("command saw %q, want %q", b, "t1\nt2\n")
+	}
+}
