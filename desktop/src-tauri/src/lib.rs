@@ -64,7 +64,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 18] = [
+pub const ALLOW_LIST: [&str; 20] = [
     "install_self",
     "efk_sync_status",
     "guide",
@@ -83,6 +83,8 @@ pub const ALLOW_LIST: [&str; 18] = [
     "remote_status",
     "remote_connect",
     "remote_disconnect",
+    "setup_probe",
+    "setup_action",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -91,6 +93,9 @@ pub struct ApiError {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remediation: Option<String>,
+    /// The failed command's JSON stdout, when it printed one (setup_action only; e.g. skill audit warnings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
 }
 
 impl ApiError {
@@ -99,6 +104,7 @@ impl ApiError {
             code: code.to_string(),
             message: message.into(),
             remediation: None,
+            detail: None,
         }
     }
 }
@@ -231,6 +237,12 @@ enum Val {
     OnOff,
     /// An effect ceiling: `reversible`, `irreversible` or `financial`.
     Ceiling,
+    /// A kit id: `valid_action_id`, or `skill:<owner>/<repo>/<skill>` (see `valid_kit_id`).
+    KitId,
+    /// Exactly `code` or `folder`.
+    Mode,
+    /// An MCP server command: `^[A-Za-z0-9_./@+-]+$` (Go `commandRe`, internal/cli/kitdiscovered.go:31), not starting with `-`.
+    Command,
 }
 
 struct ActionSpec {
@@ -306,6 +318,29 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["ask"], ids: 0, flags: &[("--file", Val::Dash, true), ("--id", Val::Id, false)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
 ];
 
+/// Setup verbs the New factory sheet runs in a folder that is not a factory yet (`setup_action`).
+/// None approves or applies anything; `--dir` is pinned to `<folder>/.factory` as in `run_action`.
+/// Text the human typed (answers, workflow, follow-up reply) arrives as stdin, never as argv.
+const SETUP_ACTIONS: &[ActionSpec] = &[
+    ActionSpec { words: &["interview", "start"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["interview", "next"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["interview", "show"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["interview", "answer"], ids: 1, flags: &[("--stdin", Val::Bool, true)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    ActionSpec { words: &["interview", "workflow", "-"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    // Before the plain `clarify`: a reply from stdin (`{"questions":[]}` = continue without follow-up questions).
+    // Without --workflow: the intent-level pass (D4).
+    ActionSpec { words: &["interview", "clarify", "-"], ids: 0, flags: &[("--workflow", Val::Id, false)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    ActionSpec { words: &["interview", "clarify"], ids: 0, flags: &[("--workflow", Val::Id, false), ("--run", Val::Bool, true)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["interview", "done"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["routine", "preview"], ids: 0, flags: &[("--schedule", Val::Cron, true), ("--timezone", Val::Zone, false)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["discover"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["kit", "add"], ids: 1, flags: &[("--accept-warnings", Val::Bool, false), ("--command", Val::Command, false)], approval: false, id_vals: &[Val::KitId], id_prefix: None, stdin: false },
+    ActionSpec { words: &["kit", "decline"], ids: 1, flags: &[], approval: false, id_vals: &[Val::KitId], id_prefix: None, stdin: false },
+    ActionSpec { words: &["init"], ids: 0, flags: &[("--mode", Val::Mode, true)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    // `--efk-bin` is added in Rust (the installed efk), as for run_action.
+    ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+];
+
 /// Largest routine file the app sends (the Go side enforces the same cap).
 pub const MAX_ROUTINE_BYTES: usize = 64 << 10;
 
@@ -336,6 +371,19 @@ pub fn valid_action_id(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
 }
 
+/// A kit id the setup sheet may add or decline: a catalogue or `mcp:` id (`valid_action_id`), or
+/// `skill:<owner>/<repo>/<skill>` with `[A-Za-z0-9._-]` segments (internal/cli/kitdiscovered.go skillIDRe).
+pub fn valid_kit_id(v: &str) -> bool {
+    if let Some(rest) = v.strip_prefix("skill:") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        return parts.len() == 3
+            && parts.iter().all(|p| {
+                !p.is_empty() && *p != "." && *p != ".." && !p.starts_with('-') && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            });
+    }
+    valid_action_id(v)
+}
+
 fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
     let ok = match kind {
         Val::Id => valid_action_id(value),
@@ -358,6 +406,9 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
         Val::Value => valid_config_value(value),
         Val::OnOff => matches!(value, "on" | "off"),
         Val::Ceiling => matches!(value, "reversible" | "irreversible" | "financial"),
+        Val::KitId => valid_kit_id(value),
+        Val::Mode => matches!(value, "code" | "folder"),
+        Val::Command => !value.is_empty() && value.len() <= 4096 && !value.starts_with('-') && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '@' | '+' | '-')),
     };
     if ok {
         Ok(())
@@ -370,7 +421,16 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
 /// `--via app` are added here; the UI cannot send `--dir`, `--via` or `--quote` (nor any flag the
 /// verb does not list, nor a repeated flag).
 pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
-    let spec = ACTIONS
+    build_from(ACTIONS, installed_efk, root, argv, stdin)
+}
+
+/// Validates a setup argv against `SETUP_ACTIONS` (the New factory sheet; `root` is a validated folder).
+pub fn build_setup_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
+    build_from(SETUP_ACTIONS, installed_efk, root, argv, stdin)
+}
+
+fn build_from(table: &[ActionSpec], installed_efk: &Path, root: &str, argv: &[String], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
+    let spec = table
         .iter()
         .find(|a| argv.len() >= a.words.len() && a.words.iter().zip(argv).all(|(w, g)| w == g))
         .ok_or_else(|| action_err("Unknown action"))?;
@@ -458,7 +518,7 @@ pub fn build_action(installed_efk: &Path, root: &str, argv: &[String], stdin: Op
     if spec.words == ["config", "show"] || spec.words == ["config", "show", "--sources"] {
         args.push("--effective".to_string());
     }
-    if spec.words == ["config", "schema"] {
+    if spec.words == ["config", "schema"] || spec.words == ["discover"] {
         args.push("--json".to_string());
     }
     if spec.approval {
@@ -588,6 +648,64 @@ pub fn build_reassign_port(installed_efk: &Path, id: &str) -> CommandSpec {
         cwd: None,
         stdin: None,
     }
+}
+
+/// The user's home folder: `HOME`, else `USERPROFILE` (Windows), else empty (never matches a real folder).
+fn home_dir() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default())
+}
+
+/// The folder the New factory sheet sets up: an absolute, existing directory with a UTF-8 path,
+/// not `/` and not the home folder itself. Returns it canonical (symlinks resolved): the cwd of
+/// every setup command and the base of `--dir`.
+pub fn validate_setup_root(raw: &str, home: &Path) -> Result<PathBuf, ApiError> {
+    let bad = |m: &str| ApiError::new("SETUP_ROOT_INVALID", m);
+    if raw.is_empty() || raw.chars().any(char::is_control) || !Path::new(raw).is_absolute() {
+        return Err(bad("Pick a folder (an absolute path)."));
+    }
+    let root = fs::canonicalize(raw).map_err(|_| bad("That folder does not exist."))?;
+    if !root.is_dir() {
+        return Err(bad("That is a file, not a folder."));
+    }
+    if root.to_str().is_none() {
+        return Err(bad("Folder names must be valid UTF-8."));
+    }
+    let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    if root.parent().is_none() || root == home {
+        return Err(bad("Pick a project folder, not the top of the disk or your home folder."));
+    }
+    Ok(root)
+}
+
+/// What the New factory sheet needs about a folder; `registered_id` is the registry row whose
+/// root resolves to the same canonical path.
+pub fn probe_setup_root(root: &Path, rows: &[FactoryRow]) -> Value {
+    let f = root.join(".factory");
+    let registered = rows
+        .iter()
+        .find(|r| fs::canonicalize(&r.root).map(|p| p == root).unwrap_or(false))
+        .map(|r| r.id.clone());
+    json!({
+        "root": root.display().to_string(),
+        "name": root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        "git": root.join(".git").exists(),
+        "interview": f.join("interview").join("state.json").is_file(),
+        "intent": f.join("intent.yaml").is_file(),
+        "config": f.join("efk.yaml").is_file(),
+        "registered_id": registered,
+    })
+}
+
+/// Like `run_with_mapping` + `parse_json_stdout`, but a failed command's JSON stdout rides along as
+/// `detail` (`kit add skill:…` prints its audit warnings before SKILL_AUDIT_WARNINGS).
+pub fn run_setup(runner: Arc<dyn CommandRunner>, spec: &CommandSpec, env: &HashMap<String, String>) -> Result<Value, ApiError> {
+    let out = runner.run(spec, env).map_err(|err| ApiError::new("COMMAND_FAILED", err))?;
+    if out.status == 0 {
+        return parse_json_stdout(&out.stdout);
+    }
+    let mut err = parse_cli_error(&out.stderr).unwrap_or_else(|| ApiError::new("COMMAND_FAILED", stderr_tail(&out.stderr)));
+    err.detail = serde_json::from_str::<Value>(out.stdout.trim()).ok();
+    Err(err)
 }
 
 #[derive(Default)]
@@ -1055,6 +1173,40 @@ mod app_commands {
         .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
     }
 
+    /// New factory sheet: what a picked folder already has (read-only; files and the registry).
+    #[tauri::command]
+    pub async fn setup_probe(root: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let dir = validate_setup_root(&root, &home_dir())?;
+            let out = run_with_mapping(runner, &build_factories(&installed), &env)?;
+            let parsed: FactoriesResponse = serde_json::from_str(&out.stdout)
+                .map_err(|_| ApiError::new("PARSE_FAILED", "Failed to parse factories JSON"))?;
+            Ok(probe_setup_root(&dir, &parsed.factories))
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
+    /// New factory sheet: one `SETUP_ACTIONS` verb in a picked folder (not a registered factory yet).
+    #[tauri::command]
+    pub async fn setup_action(root: String, argv: Vec<String>, stdin: Option<String>, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        let runner = ctx.runner.clone();
+        let env = base_env(&ctx);
+        tauri::async_runtime::spawn_blocking(move || {
+            let installed = check_installed_exists()?;
+            let dir = validate_setup_root(&root, &home_dir())?;
+            let spec = build_setup_action(&installed, &dir.to_string_lossy(), &argv, stdin.as_deref())?;
+            run_setup(runner, &spec, &env)
+        })
+        .await
+        .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
     #[tauri::command]
     pub async fn overview(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
@@ -1261,6 +1413,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("efkui", |ctx, req| {
             let ui = ctx.app_handle().state::<Arc<UiState>>();
             let served = match ui.active.as_ref().filter(|g| g.is_live()) {
@@ -1349,7 +1502,9 @@ pub fn run() {
             app_commands::ui_status,
             app_commands::remote_status,
             app_commands::remote_connect,
-            app_commands::remote_disconnect
+            app_commands::remote_disconnect,
+            app_commands::setup_probe,
+            app_commands::setup_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1392,9 +1547,20 @@ mod tests {
 
     #[test]
     fn ac3_allow_list_has_exact_commands() {
-        assert_eq!(ALLOW_LIST.len(), 18);
+        assert_eq!(ALLOW_LIST.len(), 20);
         assert!(ALLOW_LIST.contains(&"overview"));
         assert!(ALLOW_LIST.contains(&"remote_connect"));
+        assert!(ALLOW_LIST.contains(&"setup_probe") && ALLOW_LIST.contains(&"setup_action"));
+    }
+
+    #[test]
+    fn every_allow_listed_command_is_registered() {
+        let src = include_str!("lib.rs");
+        let start = src.find("generate_handler![").expect("handler list");
+        let body = &src[start..start + src[start..].find("])").expect("end of handler list")];
+        let registered: HashSet<&str> = body.split("app_commands::").skip(1).map(|s| s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("")).collect();
+        let allowed: HashSet<&str> = ALLOW_LIST.iter().copied().collect();
+        assert_eq!(registered, allowed);
     }
 
     #[test]
@@ -1698,6 +1864,144 @@ mod tests {
 
     fn argv_of(argv: &[&str]) -> Vec<String> {
         act(argv).expect("allowed").argv
+    }
+
+    fn setup(argv: &[&str], stdin: Option<&str>) -> Result<CommandSpec, ApiError> {
+        let v: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        build_setup_action(Path::new("/bin/efk"), "/tmp/r", &v, stdin)
+    }
+
+    fn sv(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn setup_actions_build_the_exact_argv() {
+        let d = ["--dir", "/tmp/r/.factory"];
+        let cases: Vec<(Vec<&str>, Option<&str>, Vec<&str>)> = vec![
+            (vec!["interview", "start"], None, vec!["/bin/efk", "interview", "start"]),
+            (vec!["interview", "next"], None, vec!["/bin/efk", "interview", "next"]),
+            (vec!["interview", "show"], None, vec!["/bin/efk", "interview", "show"]),
+            (vec!["interview", "done"], None, vec!["/bin/efk", "interview", "done"]),
+            (vec!["interview", "answer", "wf.ship-pr.1.inputs", "--stdin"], Some("-- a\nb"), vec!["/bin/efk", "interview", "answer", "wf.ship-pr.1.inputs", "--stdin"]),
+            (vec!["interview", "workflow", "-"], Some("{}"), vec!["/bin/efk", "interview", "workflow", "-"]),
+            (vec!["interview", "clarify", "-", "--workflow", "ship-pr"], Some("{\"questions\":[]}"), vec!["/bin/efk", "interview", "clarify", "-", "--workflow", "ship-pr"]),
+            (vec!["interview", "clarify", "--workflow", "ship-pr", "--run"], None, vec!["/bin/efk", "interview", "clarify", "--workflow", "ship-pr", "--run"]),
+            (vec!["interview", "clarify", "--run"], None, vec!["/bin/efk", "interview", "clarify", "--run"]),
+            (vec!["interview", "clarify", "-"], Some("{\"questions\":[]}"), vec!["/bin/efk", "interview", "clarify", "-"]),
+            (vec!["routine", "preview", "--schedule", "30 8 * * 1-5", "--timezone", "America/New_York"], None, vec!["/bin/efk", "routine", "preview", "--json", "--schedule", "30 8 * * 1-5", "--timezone", "America/New_York"]),
+            (vec!["discover"], None, vec!["/bin/efk", "discover", "--json"]),
+            (vec!["kit", "add", "skill:anthropics/skills/pdf", "--accept-warnings"], None, vec!["/bin/efk", "kit", "add", "skill:anthropics/skills/pdf", "--accept-warnings"]),
+            (vec!["kit", "add", "mcp:github", "--command", "/usr/local/bin/github-mcp"], None, vec!["/bin/efk", "kit", "add", "mcp:github", "--command", "/usr/local/bin/github-mcp"]),
+            (vec!["kit", "decline", "gh-cli"], None, vec!["/bin/efk", "kit", "decline", "gh-cli"]),
+            (vec!["init", "--mode", "folder"], None, vec!["/bin/efk", "init", "--mode", "folder"]),
+        ];
+        for (argv, stdin, want) in cases {
+            let spec = setup(&argv, stdin).unwrap_or_else(|e| panic!("{argv:?}: {}", e.message));
+            let mut w = sv(&want);
+            w.extend(sv(&d));
+            assert_eq!(spec.argv, w, "{argv:?}");
+            assert_eq!(spec.cwd.as_deref(), Some("/tmp/r"));
+            assert_eq!(spec.stdin.as_deref(), stdin);
+        }
+        let install = setup(&["daemon", "install"], None).expect("install");
+        assert_eq!(install.argv, sv(&["/bin/efk", "daemon", "install", "--efk-bin", "/bin/efk", "--dir", "/tmp/r/.factory"]));
+    }
+
+    #[test]
+    fn setup_actions_refuse_other_verbs_and_shapes() {
+        let refused: Vec<(Vec<&str>, Option<&str>)> = vec![
+            (vec!["apply", "--confirm", "t"], None),
+            (vec!["plan", "approve", "p", "--confirm", "t"], None),
+            (vec!["config", "set", "--expect-sha", "x", "--", "a", "b"], None),
+            (vec!["kit", "remove", "gh-cli"], None),
+            (vec!["daemon", "uninstall"], None),
+            (vec!["interview", "answer", "goals", "text"], None),
+            (vec!["interview", "answer", "goals", "--stdin"], None),
+            (vec!["interview", "start"], Some("x")),
+            (vec!["interview", "clarify", "--workflow", "x"], None),
+            (vec!["interview", "clarify", "--workflow", "x", "--prompt"], None),
+            (vec!["interview", "workflow", "wf.yaml"], None),
+            (vec!["kit", "add", "skill:a/b"], None),
+            (vec!["kit", "add", "skill:foo"], None),
+            (vec!["kit", "add", "skill:a/../c"], None),
+            (vec!["kit", "add", "-x"], None),
+            (vec!["kit", "add", "gh-cli", "--command", "-rf"], None),
+            (vec!["kit", "add", "mcp:x", "--command", "npx -y srv"], None),
+            (vec!["kit", "add", "mcp:x", "--command", "--dir"], None),
+            (vec!["kit", "add", "mcp:x", "--command", "a\nb"], None),
+            (vec!["interview", "clarify", "--workflow", "--run"], None),
+            (vec!["init", "--mode", "both"], None),
+            (vec!["init"], None),
+            (vec!["discover", "--dir", "/etc"], None),
+            (vec!["interview", "next", "--dir", "/etc"], None),
+        ];
+        for (argv, stdin) in refused {
+            let err = setup(&argv, stdin).expect_err(&format!("{argv:?} must be refused"));
+            assert_eq!(err.code, "ACTION_REJECTED", "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn run_action_refuses_setup_only_verbs() {
+        for argv in [vec!["interview", "start"], vec!["init", "--mode", "code"], vec!["discover"], vec!["kit", "decline", "gh-cli"]] {
+            assert!(act(&argv).is_err(), "{argv:?}");
+        }
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos();
+        let d = std::env::temp_dir().join(format!("efk-setup-{name}-{nanos}"));
+        fs::create_dir_all(&d).expect("mkdir");
+        d
+    }
+
+    #[test]
+    fn setup_root_validation() {
+        let d = scratch_dir("root");
+        let home = scratch_dir("home");
+        let file = d.join("f.txt");
+        fs::write(&file, "x").expect("write");
+        let canon = fs::canonicalize(&d).expect("canon");
+        assert_eq!(validate_setup_root(&d.display().to_string(), &home).expect("ok"), canon);
+        for bad in ["rel/dir".to_string(), "/no/such/dir/efk".to_string(), file.display().to_string(), "/".to_string(), home.display().to_string(), format!("{}\n", d.display()), String::new()] {
+            assert_eq!(validate_setup_root(&bad, &home).expect_err(&bad).code, "SETUP_ROOT_INVALID", "{bad:?}");
+        }
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn probe_reports_state_and_registration() {
+        let d = fs::canonicalize(scratch_dir("probe")).expect("canon");
+        fs::create_dir_all(d.join(".git")).expect("git");
+        fs::create_dir_all(d.join(".factory")).expect("factory");
+        fs::write(d.join(".factory/intent.yaml"), "packs: [sdlc]\n").expect("intent");
+        let v = probe_setup_root(&d, &[]);
+        assert_eq!(v["git"], json!(true));
+        assert_eq!(v["intent"], json!(true));
+        assert_eq!(v["interview"], json!(false));
+        assert_eq!(v["config"], json!(false));
+        assert_eq!(v["registered_id"], Value::Null);
+        assert_eq!(v["root"], json!(d.display().to_string()));
+        let row = FactoryRow { id: "f1".into(), root: format!("{}/.", d.display()), valid: true, missing: false, name: String::new(), watch_port: 0 };
+        assert_eq!(probe_setup_root(&d, &[row])["registered_id"], json!("f1"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn run_setup_keeps_stdout_as_detail() {
+        let runner = Arc::new(FakeRunner::default());
+        runner.push(Ok(CommandOutput {
+            status: 1,
+            stdout: "{\"id\":\"skill:a/b/c\",\"pass\":true,\"warnings\":[\"runs a script\"]}\n".into(),
+            stderr: "{\"error_code\":\"SKILL_AUDIT_WARNINGS\",\"message\":\"m\",\"remediation\":\"r\"}\n".into(),
+        }));
+        let spec = CommandSpec { argv: vec!["/bin/efk".into()], cwd: None, stdin: None };
+        let err = run_setup(runner, &spec, &HashMap::new()).expect_err("fails");
+        assert_eq!(err.code, "SKILL_AUDIT_WARNINGS");
+        assert_eq!(err.detail.expect("detail")["warnings"][0], json!("runs a script"));
+        assert!(serde_json::to_value(ApiError::new("X", "y")).expect("ser").get("detail").is_none());
     }
 
     #[test]

@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default", "core:window:allow-start-dragging",
-    "core:window:allow-show", "core:window:allow-set-focus", "notification:default"
+    "core:window:allow-show", "core:window:allow-set-focus", "notification:default",
+    "dialog:allow-open"
   ]
 }
