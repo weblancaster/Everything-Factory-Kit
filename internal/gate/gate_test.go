@@ -77,3 +77,23 @@ func TestRunReportsEachGateStartAndDone(t *testing.T) {
 		t.Fatalf("calls = %v, want start/done for a then b, nothing for skipped c", got)
 	}
 }
+
+// Each gate that ran records its wall time; a cached gate and a skipped gate record none.
+func TestRunRecordsGateMillis(t *testing.T) {
+	c := mk(t)
+	if r := cached(t, "true", c, env()); !r.OK() {
+		t.Fatalf("%+v", r)
+	}
+	d := t.TempDir()
+	r, err := Run(context.Background(), Spec{Commands: map[string]string{"a": "sleep 0.2", "b": "true", "t": "true"}, Skip: []string{"b"},
+		Dir: d, Env: env(), Slots: 1, LockDir: filepath.Join(d, "locks"), Cache: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ms, ok := r.Millis["a"]; !ok || ms < 150 {
+		t.Fatalf("Millis[a] = %d, %v; want >= 150", ms, ok)
+	}
+	if r.Cached["t"] != "r-1" || len(r.Millis) != 1 {
+		t.Fatalf("cached t / skipped b must have no duration: cached %v, millis %v", r.Cached, r.Millis)
+	}
+}

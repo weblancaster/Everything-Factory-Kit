@@ -397,7 +397,7 @@ func TestPRTitle(t *testing.T) {
 }
 
 func TestPRBody(t *testing.T) {
-	b := prBody("Did X because Y", firstParagraph("First para.\nstill.\n\nSecond."), "t1", "abc123")
+	b := prBody(prBodyInput{Summary: "Did X because Y", Why: firstParagraph("First para.\nstill.\n\nSecond."), TaskID: "t1", SHA: "abc123"})
 	want := "## What\n\nDid X because Y\n\n## Why\n\nFirst para.\nstill.\n\n---\nOpened by EFK for task t1 (verified abc123)."
 	if b != want {
 		t.Fatalf("%q", b)

@@ -120,6 +120,12 @@ type RunData struct {
 	GateLogSHA256    string         `json:"gate_log_sha256,omitempty"`
 	GateCodes        map[string]int `json:"gate_codes,omitempty"`
 	GateLogTruncated bool           `json:"gate_log_truncated,omitempty"`
+	// Gate record (verified_pass): GateNames is every applied gate (sorted names only, never
+	// the command text), GateSkipped is each gate that was not run → why ("baseline_red"),
+	// GateMS is each gate's wall time in milliseconds for gates that ran (none when cached or skipped).
+	GateNames   []string          `json:"gate_names,omitempty"`
+	GateSkipped map[string]string `json:"gate_skipped,omitempty"`
+	GateMS      map[string]int64  `json:"gate_ms,omitempty"`
 }
 
 // UsageData is the payload of run_usage: one per run, written after the worker process exits.

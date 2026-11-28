@@ -40,13 +40,15 @@ type Result struct {
 	Skipped []string          `json:"skipped,omitempty"`
 	Codes   map[string]int    `json:"codes"`
 	Cached  map[string]string `json:"cached,omitempty"` // gate name → source run id
+	// Millis is each gate's wall time in milliseconds, for gates that ran (not cached, not skipped).
+	Millis map[string]int64 `json:"millis,omitempty"`
 }
 
 func (r Result) OK() bool { return len(r.Failed) == 0 }
 
 // Run holds one slot for the whole gate set and runs commands in name order.
 func Run(ctx context.Context, s Spec) (Result, error) {
-	res := Result{Codes: map[string]int{}}
+	res := Result{Codes: map[string]int{}, Millis: map[string]int64{}}
 	l, i, err := slot(ctx, s.LockDir, max(s.Slots, 1))
 	if err != nil {
 		return res, err
@@ -93,12 +95,14 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 				continue
 			}
 		}
+		began := time.Now()
 		r, err := worker.Run(ctx, worker.Spec{Shell: s.Commands[n], Prefix: s.Prefix, Dir: s.Dir, Env: s.Env, Log: s.Log, Timeout: to,
 			OnStart: func(pg int) { _ = os.WriteFile(pgFile, worker.PgidRecord(pg), 0o600) }})
 		_ = os.Remove(pgFile)
 		if err != nil {
 			return res, err
 		}
+		res.Millis[n] = time.Since(began).Milliseconds()
 		code := r.Code
 		if r.TimedOut || r.Stopped {
 			code = -1

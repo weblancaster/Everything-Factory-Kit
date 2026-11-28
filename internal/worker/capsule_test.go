@@ -64,3 +64,16 @@ func TestCapsuleReview(t *testing.T) {
 	}
 	golden(t, "capsule/review.golden", b)
 }
+
+// A code capsule tells the worker it may report not_tested and risks; a review capsule does not.
+func TestCapsuleAsksForNotTestedAndRisks(t *testing.T) {
+	want := "- If you did not test something, or see a risk, add `\"not_tested\": [\"<one line each>\"]` and `\"risks\": [\"<one line each>\"]`"
+	b, _ := Capsule{TaskID: "t1", Attempt: 1, Role: "engineer", Workspace: "/repo", ArtifactsDir: "/a", ResultPath: "/r/result.json"}.Render()
+	if !strings.Contains(string(b), want) {
+		t.Fatalf("code capsule lacks %q:\n%s", want, b)
+	}
+	b, _ = Capsule{TaskID: "p.plan-review", Attempt: 1, Role: "plan_reviewer", Workspace: "/ws", ArtifactsDir: "/a", ResultPath: "/r/result.json", Review: true}.Render()
+	if strings.Contains(string(b), "not_tested") {
+		t.Fatalf("review capsule asks for not_tested:\n%s", b)
+	}
+}

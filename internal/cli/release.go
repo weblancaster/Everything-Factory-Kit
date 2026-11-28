@@ -261,9 +261,14 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		if why == "" { // plan tasks have no separate title: the task id names it
 			why = t.TaskID
 		}
+		gates, err := verifiedRecord(ctx, s, t)
+		if err != nil {
+			return nil, err
+		}
+		body := prBody(prBodyInput{Summary: r.Summary, Why: why, TaskID: t.TaskID, SHA: t.VerifiedSHA,
+			Gates: gates, NotTested: r.NotTested, Risks: r.Risks})
 		params, _ := json.Marshal(sdlc.PRCreateParams{Repo: repo, Head: r.Branch, Base: base, Title: title,
-			Body:      prBody(r.Summary, why, t.TaskID, t.VerifiedSHA),
-			Workspace: ws, HeadSHA: t.VerifiedSHA})
+			Body: body, Workspace: ws, HeadSHA: t.VerifiedSHA})
 		v, err := effect.Propose(ctx, s, reg, pol, facts, m, policy.Proposal{EffectID: id, Kind: sdlc.PRCreateKind, Params: params})
 		if err != nil {
 			return nil, err
@@ -293,6 +298,21 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		return nil, efkerr.New("EFFECT_FAILED", id+": gh.pr_create returned no PR number")
 	}
 	return &PRRef{Repo: repo, Number: o.Number, HeadSHA: t.VerifiedSHA}, nil
+}
+
+// verifiedRecord is the verified_pass event that verified t's current run at t.VerifiedSHA
+// (the last one), or nil when the log holds none. It reads the log through the store, as
+// readTask (taskread.go) does.
+func verifiedRecord(ctx context.Context, s store.Store, t *board.Task) (*eventlog.RunData, error) {
+	var found *eventlog.RunData
+	err := s.Tail(ctx, 0, func(ev eventlog.Event) error {
+		var d eventlog.RunData
+		if ev.Type == "verified_pass" && json.Unmarshal(ev.Data, &d) == nil && d.TaskID == t.TaskID && d.RunID == t.RunID && d.VerifiedSHA == t.VerifiedSHA {
+			found = &d
+		}
+		return nil
+	})
+	return found, err
 }
 
 // releaseEffectID is the id release uses for task t's effect of the given prefix ("merge" for
@@ -446,12 +466,6 @@ func prTitle(resultTitle, commitSubject, taskID string) string {
 		t = t[:maxTitleLen]
 	}
 	return t
-}
-
-// prBody is the short what/why body plus the EFK footer.
-func prBody(summary, why, taskID, sha string) string {
-	return "## What\n\n" + strings.TrimSpace(summary) + "\n\n## Why\n\n" + why +
-		"\n\n---\nOpened by EFK for task " + taskID + " (verified " + sha + ")."
 }
 
 // firstParagraph is the text up to the first blank line, trimmed.
