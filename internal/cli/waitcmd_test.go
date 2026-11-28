@@ -469,3 +469,29 @@ func TestWaitDocumented(t *testing.T) {
 		}
 	}
 }
+
+// The reference's wait row says which outcomes print no status JSON: USAGE, an unknown task, and a
+// failed read that ends the wait, CONFIG_BASELINE_TAMPERED among them.
+func TestWaitDocumentsTheOutcomesWithoutStdout(t *testing.T) {
+	b, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "| `wait <task> --until ") {
+			rows = append(rows, l)
+		}
+	}
+	if len(rows) != 1 {
+		t.Fatalf("docs/reference.md has %d wait rows, want 1", len(rows))
+	}
+	for _, want := range []string{
+		"in every outcome except `USAGE`, `TASK_NOT_FOUND` (unknown task) and a returned failed read, which print only the JSON error on stderr",
+		"`CONFIG_BASELINE_TAMPERED`",
+	} {
+		if !strings.Contains(rows[0], want) {
+			t.Errorf("the wait row of docs/reference.md lacks %q", want)
+		}
+	}
+}
