@@ -20,6 +20,7 @@ const (
 	maxBodyItem     = 300   // bytes per not_tested / risks item
 	maxBodyGates    = 30    // Verification table rows
 	maxBodyGateName = 100   // bytes of a gate name cell
+	maxBodyFence    = 32    // longest fence run closeFence closes (its closing fence is as long)
 )
 
 // prBodyInput is everything the PR body is rendered from. Gates is the task's verified_pass
@@ -125,39 +126,11 @@ func gateResult(d *eventlog.RunData, n string) (result, dur string) {
 func tableCell(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
 
 // markdownBlock is a markdown section body (What, Why): trimmed, secrets redacted, every "<!--"
-// escaped (an unclosed comment would hide the rest of the body), cut to max bytes, and any fenced
-// code block left open closed, so the sections after it still render.
+// escaped (an unclosed comment would hide the rest of the body), cut to max bytes, and its fences
+// made safe (closeFence), so the sections after it still render.
 func markdownBlock(s string, max int) string {
 	s = strings.ReplaceAll(worker.Redact(strings.TrimSpace(s)), "<!--", "&lt;!--")
 	return closeFence(capBytes(s, max))
-}
-
-// closeFence appends a closing fence when s ends inside a fenced code block. CommonMark: a line
-// indented at most 3 spaces starting with 3+ backticks (no backtick after them) or 3+ tildes
-// opens one; a line of the same character, at least as long, with nothing else, closes it.
-func closeFence(s string) string {
-	open := ""
-	for _, l := range strings.Split(s, "\n") {
-		t := strings.TrimLeft(l, " ")
-		if len(l)-len(t) > 3 || len(t) < 3 || (t[0] != '`' && t[0] != '~') {
-			continue
-		}
-		run := t[:len(t)-len(strings.TrimLeft(t, t[:1]))]
-		rest := t[len(run):]
-		switch {
-		case len(run) < 3:
-		case open == "":
-			if run[0] != '`' || !strings.Contains(rest, "`") {
-				open = run
-			}
-		case run[0] == open[0] && len(run) >= len(open) && strings.TrimSpace(rest) == "":
-			open = ""
-		}
-	}
-	if open != "" {
-		return s + "\n" + open
-	}
-	return s
 }
 
 // workerList renders a worker-supplied list as one inline code span per item, so its text can
