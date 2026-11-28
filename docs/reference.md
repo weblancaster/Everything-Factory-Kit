@@ -33,7 +33,7 @@ JSON on stderr. Exit 75 = `BOARD_LOCKED`, 2 = usage.
 | `approvals [--self]` | Approval history. |
 | `killswitch on [--reason R] \| off --confirm <token> [--quote Q \| --via app]` | Deny every irreversible/financial effect. Merges (`git.merge_pr`, reversible) are not stopped; use `effects.git.merge_pr.tier: HUMAN` or stop the daemon. |
 
-Approval channel `--via app` (on `plan approve`, `apply`, `approve effect:`, `killswitch off`): the desktop app's yes, given after its modal showed the human the item. It needs no TTY and takes no `--quote` (`USAGE` if both), is refused from a worker run (`APPROVAL_FROM_WORKER`), still needs the current `--confirm` token (`APPROVAL_STALE` otherwise), and records `approved_via: "app"` with no quote.
+Approval channel `--via app` (on `plan approve`, `apply`, `approve effect:`, `killswitch off`): the desktop app's yes, given after its modal showed the human the item. It needs no TTY and takes no `--quote` (`USAGE` if both), is refused from a worker run (`APPROVAL_FROM_WORKER`), still needs the current `--confirm` token (`APPROVAL_STALE` otherwise), and records `approved_via: "app"` with no quote. Through efk serve, any program running as you on a paired computer can approve on the host with that computer's connection string, and any program running as you on the host (a worker included) can add its own device to ~/.efk/serve/clients.json and approve the same way; efk serve logs the device name and arguments of each request.
 
 ## Work
 
