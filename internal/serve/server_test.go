@@ -240,7 +240,7 @@ func TestTLS(t *testing.T) {
 	srv := &http.Server{
 		Handler:           f.h,
 		ReadHeaderTimeout: 5 * time.Second,
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}},
+		TLSConfig:         TLSConfig(pair), // the production config, so a downgrade there fails this test
 	}
 	done := make(chan struct{})
 	go func() { _ = srv.ServeTLS(ln, "", ""); close(done) }()

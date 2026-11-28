@@ -13,8 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"regexp"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -78,8 +78,8 @@ func servePair(args []string, out, errw io.Writer) error {
 		return efkerr.New("USAGE", serveUsage+" (--name: 1-64 of A-Z a-z 0-9 . _ -)")
 	}
 	h, port, err := net.SplitHostPort(*address)
-	if n, perr := strconv.Atoi(port); err != nil || h == "" || strings.ContainsAny(h, " \t/?#@") || perr != nil || n < 1 || n > 65535 {
-		return efkerr.New("USAGE", "--address must be HOST:PORT with a host and a port 1-65535")
+	if n, perr := strconv.Atoi(port); err != nil || !validPairHost(h) || perr != nil || n < 1 || n > 65535 {
+		return efkerr.New("USAGE", "--address must be HOST:PORT: an ASCII host name, IPv4 or [IPv6] and a port 1-65535")
 	}
 	dir, err := serve.Dir()
 	if err != nil {
@@ -99,6 +99,22 @@ func servePair(args []string, out, errw io.Writer) error {
 		"connection":  serve.ConnectionString(*address, fp, tok),
 		"note":        "Shown once. Paste it into the desktop app's Connection dialog on " + *name + ". `efk serve revoke " + *name + "` cuts it off.",
 	})
+}
+
+// exposureWarning is the stderr line for a listener other computers can reach; "" on loopback.
+func exposureWarning(addr net.Addr, user string) string {
+	if t, ok := addr.(*net.TCPAddr); ok && t.IP.IsLoopback() {
+		return ""
+	}
+	return "efk serve: listening on " + addr.String() + ": every paired device can run any command as " + user + " on this computer. Prefer a VPN (e.g. Tailscale) over a router port-forward.\n"
+}
+
+// pairHostRe is an ASCII DNS name (labels of letters, digits and inner hyphens), the only
+// non-IP host the app's connection-string parser keeps verbatim.
+var pairHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+
+func validPairHost(h string) bool {
+	return net.ParseIP(h) != nil || (len(h) <= 253 && pairHostRe.MatchString(h))
 }
 
 func currentUser() string {
@@ -149,8 +165,8 @@ func serveRun(args []string, out, errw io.Writer) error {
 	}
 	defer ln.Close()
 	host, _ := os.Hostname()
-	if ip := net.ParseIP(ln.Addr().(*net.TCPAddr).IP.String()); ip == nil || !ip.IsLoopback() {
-		_, _ = io.WriteString(errw, "efk serve: listening on "+ln.Addr().String()+": every paired device can run any command as "+currentUser()+" on this computer. Prefer a VPN (e.g. Tailscale) over a router port-forward.\n")
+	if w := exposureWarning(ln.Addr(), currentUser()); w != "" {
+		_, _ = io.WriteString(errw, w)
 	}
 	srv := &http.Server{
 		Handler: serve.Handler(serve.Config{
@@ -162,7 +178,7 @@ func serveRun(args []string, out, errw io.Writer) error {
 			Log:      errw,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}},
+		TLSConfig:         serve.TLSConfig(pair),
 	}
 	if err := writeJSON(out, map[string]any{"listening": ln.Addr().String(), "fingerprint": fp, "dir": dir}); err != nil {
 		return err

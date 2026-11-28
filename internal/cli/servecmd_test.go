@@ -136,7 +136,7 @@ func TestServeNoSelfPath(t *testing.T) {
 func TestPairAddressValidation(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("EFK_SERVE_DIR", dir)
-	for _, a := range []string{":7643", "h:abc", "h:0", "h:70000", "h"} {
+	for _, a := range []string{":7643", "h:abc", "h:0", "h:70000", "h", "hôst.lan:7643", "-h:7643", "h_x:7643", "a..b:7643"} {
 		var out, errb bytes.Buffer
 		if got := serveCode(t, Serve([]string{"pair", "--name", "x", "--address", a}, &out, &errb)); got != "USAGE" {
 			t.Errorf("%q: code %s", a, got)
@@ -150,5 +150,30 @@ func TestPairAddressValidation(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "clients.json")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("clients.json created")
+	}
+	for i, a := range []string{"ms-a2:7643", "100.64.0.7:7643", "[fd7a:115c::1]:7643", "MS-A2.tail1234.ts.net:7643"} {
+		var out, errb bytes.Buffer
+		if err := Serve([]string{"pair", "--name", "ok" + string(rune('a'+i)), "--address", a}, &out, &errb); err != nil {
+			t.Errorf("%q: %v", a, err)
+		}
+	}
+}
+
+func TestExposureWarning(t *testing.T) {
+	for _, c := range []struct {
+		addr string
+		warn bool
+	}{{"127.0.0.1:7643", false}, {"[::1]:7643", false}, {"0.0.0.0:7643", true}, {"[::]:7643", true}, {"192.168.1.5:7643", true}} {
+		a, err := net.ResolveTCPAddr("tcp", c.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := exposureWarning(a, "alice")
+		if (got != "") != c.warn {
+			t.Errorf("%s: warning %q", c.addr, got)
+		}
+		if c.warn && !strings.Contains(got, "can run any command as alice") {
+			t.Errorf("%s: wording %q", c.addr, got)
+		}
 	}
 }
