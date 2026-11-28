@@ -4,5 +4,5 @@
   "description": "Installed UI bundle served from efkui://: same commands as the embedded UI, including ui_ready",
   "windows": ["main"],
   "remote": { "urls": ["efkui://localhost/*"] },
-  "permissions": ["core:default", "core:window:allow-start-dragging", "dialog:allow-open"]
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-set-badge-count", "dialog:allow-open"]
 }

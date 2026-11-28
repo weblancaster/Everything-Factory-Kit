@@ -3,6 +3,7 @@ import type { Overview, OverviewItem } from "./overview";
 import type { Snapshot } from "./notify";
 import { attentionTotal, createAttention, enteredFactories, playChime, selectedFactory, type AttentionDeps, type ChimeAudio } from "./attention";
 import { EMPTY } from "./screens/overview.fixtures";
+import { readFileSync } from "node:fs";
 
 const item = (id: string): OverviewItem => ({ id, kind: "task", title: `T ${id}`, status: "x", since: null });
 /** One overview with the given item ids per bucket; count = visible items unless overridden. */
@@ -217,4 +218,13 @@ test("playChime: a context that stays suspended schedules nothing (the chime is 
   });
   expect(await playChime(f.audio)).toBe(false);
   expect(f.log).toEqual([]);
+});
+
+/** A capability file, read from disk (not imported) so tsc's program stays inside desktop/ui. */
+const capability = (name: string): { permissions: string[] } =>
+  JSON.parse(readFileSync(new URL(`../../src-tauri/capabilities/${name}.json`, import.meta.url), "utf8"));
+
+test("both capabilities allow setBadgeCount (embedded UI and installed UI bundle)", () => {
+  expect(capability("main").permissions).toContain("core:window:allow-set-badge-count");
+  expect(capability("ui-bundle").permissions).toContain("core:window:allow-set-badge-count");
 });
