@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,14 +24,15 @@ func readConfined(base, rel string, max int64) ([]byte, error) {
 // readConfinedN is readConfined; with head set, a larger file is not refused but only its first
 // max bytes are returned.
 func readConfinedN(base, rel string, max int64, head bool) ([]byte, error) {
-	f, fi, err := openConfined(base, rel)
+	limit := max
+	if head {
+		limit = math.MaxInt64
+	}
+	f, _, err := openConfined(base, rel, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if !head && fi.Size() > max {
-		return nil, errNotConfined
-	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
@@ -50,7 +52,7 @@ func tailConfined(base, rel string, max int64) (b []byte, cut bool, err error) {
 	if max <= 0 {
 		return nil, false, errNotConfined
 	}
-	f, fi, err := openConfined(base, rel)
+	f, fi, err := openConfined(base, rel, math.MaxInt64)
 	if err != nil {
 		return nil, false, err
 	}
@@ -68,9 +70,11 @@ func tailConfined(base, rel string, max int64) (b []byte, cut bool, err error) {
 }
 
 // openConfined opens base/rel for reading after readConfined's checks: plain names only, no
-// symlink anywhere on the way below base, a regular file, and the opened file is the one that
-// was checked. The FileInfo is the opened descriptor's own Stat.
-func openConfined(base, rel string) (*os.File, os.FileInfo, error) {
+// symlink anywhere on the way below base, a regular file of at most limit bytes (as the Lstat
+// before the open sees it: a larger file is refused with errNotConfined without being opened,
+// readable or not), and the opened file is the one that was checked. The FileInfo is the opened
+// descriptor's own Stat.
+func openConfined(base, rel string, limit int64) (*os.File, os.FileInfo, error) {
 	parts := strings.Split(rel, "/")
 	for _, p := range parts {
 		if p == "" || p == "." || p == ".." || p != filepath.Base(p) {
@@ -93,7 +97,7 @@ func openConfined(base, rel string) (*os.File, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if !fi.Mode().IsRegular() {
+	if !fi.Mode().IsRegular() || fi.Size() > limit {
 		return nil, nil, errNotConfined
 	}
 	// O_NONBLOCK: a file swapped for a FIFO after the Lstat must not hang the open (SameFile then refuses it).
