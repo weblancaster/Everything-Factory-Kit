@@ -113,3 +113,13 @@ test("a pending decision keeps the task actions it does not cover", () => {
   expect(skipFor(d("task"))).toEqual(["unblock", "cancel"]);
   expect(skipFor(d("plan-stuck"))).toEqual(["unblock", "cancel"]);
 });
+
+test("the last section of a card has no bottom padding or divider", () => {
+  const task = wrap(<TaskPageView taskId="self.t101" title="t" live={previewTaskLive("taskpassed")!} top={top} onOpenPlan={noop} onOpenTask={noop} />);
+  const cls = (out: string, label: string) => out.match(new RegExp(`<section aria-label="${label}" class="([^"]*)"`))![1].split(" ");
+  for (const label of ["Progress", "Description"]) expect(cls(task, label)).toContain("last:pb-0");
+  expect(cls(task, "Progress")).toContain("last:border-b-0");
+  const plan = html(<PlanPageView planId="self" title="p" live={previewPlanLive("planrunning")} top={top} onOpenTask={noop} />);
+  expect(cls(plan, "Plan progress")).toContain("last:pb-0");
+  expect(cls(plan, "Plan progress")).toContain("last:border-b-0");
+});
