@@ -195,3 +195,42 @@ func TestClarifyRunReleasesTheLockAfterAFailure(t *testing.T) {
 		}
 	}
 }
+
+// The agent owns its run dir, so it can leave anything at result.json. A FIFO there once made --run
+// block for good while still holding clarify.lock (review r1 of PR #537); a link would send efk's read
+// to any file the user can read. Each of these must fail the run (no hang, nothing ingested) and leave
+// the lock free, which the second run proves: it fails the same way instead of INTERVIEW_CLARIFY_BUSY.
+func TestClarifyRunRefusesAResultThatIsNotAPlainFile(t *testing.T) {
+	// A valid reply: if efk followed the link, its question would be ingested.
+	decoy := filepath.Join(t.TempDir(), "reply.json")
+	if err := os.WriteFile(decoy, []byte(`{"questions":[{"text":"Did efk follow the link?","why":"test"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, script string }{
+		{"fifo", "mkfifo result.json"},
+		{"symlink to a valid reply", "ln -s '" + decoy + "' result.json"},
+		{"directory", "mkdir result.json"},
+		{"one byte over 1 MiB", "head -c 1048577 /dev/zero > result.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clarifyRunSetup(t, tc.script)
+			for attempt := 1; attempt <= 2; attempt++ {
+				within(t, "clarify --run", func() {
+					c, _, e := run(t, nil, "interview", "clarify", "--workflow", "ship-pr", "--run")
+					if c == 0 || !strings.Contains(e, "INTERVIEW_CLARIFY_RUN_FAILED") || !strings.Contains(e, "unreadable") {
+						t.Errorf("run %d: exit %d: %s", attempt, c, e)
+					}
+				})
+				stillUnprobed(t)
+			}
+		})
+	}
+}
+
+// The 1 MiB cap refuses only more: a valid reply of exactly 1 MiB (16 bytes of JSON, then spaces) is read.
+func TestClarifyRunReadsAReplyOfExactlyOneMiB(t *testing.T) {
+	clarifyRunSetup(t, `printf '%s' '{"questions":[]}' > result.json; head -c 1048560 /dev/zero | tr '\0' ' ' >> result.json`)
+	if c, out, e := run(t, nil, "interview", "clarify", "--workflow", "ship-pr", "--run"); c != 0 || !strings.Contains(out, `"added":0`) {
+		t.Fatal(out, e)
+	}
+}

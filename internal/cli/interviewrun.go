@@ -148,11 +148,13 @@ func (f ivFiles) runAgentOnce(s *interview.State, prompt, name string) ([]byte, 
 	if res.Code != 0 {
 		return nil, "", efkerr.New("INTERVIEW_CLARIFY_RUN_FAILED", fmt.Sprintf("%s exited %d; log: %s", h, res.Code, logPath))
 	}
-	b, err := os.ReadFile(result)
+	// The agent writes result.json: read it confined (regular file, no links, capped), never with
+	// os.ReadFile, which blocks forever on a FIFO and would hold clarify.lock (review r1 of PR #537).
+	b, err := readConfined(runDir, "result.json", 1<<20)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "", efkerr.New("INTERVIEW_CLARIFY_RUN_FAILED", fmt.Sprintf("%s exited 0 without writing %s; log: %s", h, result, logPath))
 	} else if err != nil {
-		return nil, "", err
+		return nil, "", efkerr.New("INTERVIEW_CLARIFY_RUN_FAILED", fmt.Sprintf("%s wrote an unreadable %s (%v); log: %s", h, result, err, logPath))
 	}
 	return b, h, nil
 }
