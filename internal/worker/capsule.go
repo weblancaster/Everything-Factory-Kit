@@ -142,14 +142,14 @@ var (
 // does not start at the log's first byte. The window's first line is then dropped as cut, when
 // whole lines with content follow it. A caller that reads one byte more than the window it means
 // to keep therefore keeps that window's first line whole when the extra byte is a newline, and
-// loses only the newline. Steps: that drop; SanitizeOutput (no line limit); stripPrivateKeys
-// (which also takes the base64 lines a cut window opens with for the end of a key that began
-// before it); Redact; then, when anything was left out (cut, or the text is over maxBytes), keep
-// at most the last maxBytes-len(OmittedMarker)-1 bytes behind an OmittedMarker line, so the result
-// is never over maxBytes. That tail starts at a line start when whole lines with content follow
-// it (the cut falls right after a newline, or the line it falls in is dropped); otherwise (one
-// long line) it starts at a rune boundary inside the line. "" when only whitespace is left, or
-// when maxBytes cannot hold the marker line plus one byte.
+// loses only the newline. Steps: that drop; SanitizeOutput (no line limit); stripPrivateKeys;
+// Redact; then, when anything was left out (cut, or the text is over maxBytes), keep at most the
+// last maxBytes-len(OmittedMarker)-1 bytes behind an OmittedMarker line, so the result is never
+// over maxBytes. That tail starts at a line start when whole lines with content follow it (the cut
+// falls right after a newline, or the line it falls in is dropped); otherwise (one long line) it
+// starts at a rune boundary inside the line. For a cut window the kept text then loses the base64
+// lines it opens with, the end of a key that began before the window (dropKeyBody). "" when only
+// whitespace is left, or when maxBytes cannot hold the marker line plus one byte.
 func LogTail(raw string, cut bool, maxBytes int) string {
 	if maxBytes <= len(OmittedMarker)+1 {
 		return ""
@@ -157,25 +157,42 @@ func LogTail(raw string, cut bool, maxBytes int) string {
 	if cut {
 		raw = dropPartialLine(raw)
 	}
-	s := Redact(stripPrivateKeys(SanitizeOutput(raw, 0, 0), cut))
+	s := Redact(stripPrivateKeys(SanitizeOutput(raw, 0, 0)))
 	if strings.TrimSpace(s) == "" {
 		return ""
 	}
 	if !cut && len(s) <= maxBytes {
 		return s
 	}
-	if budget := maxBytes - len(OmittedMarker) - 1; len(s) > budget {
-		from := len(s) - budget
-		onLine := s[from-1] == '\n' // the kept bytes start a line: its first line is whole
-		s = s[from:]
-		if !onLine {
-			s = dropPartialLine(s)
-		}
-		for len(s) > 0 && !utf8.RuneStart(s[0]) {
-			s = s[1:]
+	budget := maxBytes - len(OmittedMarker) - 1
+	if len(s) > budget {
+		s = capTail(s, budget)
+	}
+	if cut {
+		if t := dropKeyBody(s); t != s {
+			s = t
+			if len(s) > budget { // the redactedKey line is longer than a short run it replaced
+				s = capTail(s, budget)
+			}
 		}
 	}
 	return OmittedMarker + "\n" + s
+}
+
+// capTail keeps the last budget bytes of s, which is longer than that: from a line start when whole
+// lines with content follow the cut (a cut right after a newline keeps that line whole), else from
+// a rune boundary inside its one long line.
+func capTail(s string, budget int) string {
+	from := len(s) - budget
+	onLine := s[from-1] == '\n' // the kept bytes start a line: its first line is whole
+	s = s[from:]
+	if !onLine {
+		s = dropPartialLine(s)
+	}
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
 }
 
 // dropPartialLine drops s's first line when a line with content follows it; otherwise s is kept.
@@ -189,41 +206,25 @@ func dropPartialLine(s string) string {
 // stripPrivateKeys replaces each PEM private-key block in s, from its BEGIN line through the next
 // END line, with one redactedKey line. Redact alone only catches the BEGIN line. A BEGIN with no
 // END strips to the end of s; an END before any BEGIN (a window that starts inside a key) strips
-// from the start of s. A cut window can also start inside a key with no END in it either (a body
-// longer than the window, or one that never ends): its leading keyBodyHead lines are replaced the
-// same way.
-func stripPrivateKeys(s string, cut bool) string {
-	hasKey := strings.Contains(s, "PRIVATE KEY-----")
-	if !hasKey && !cut {
+// from the start of s.
+func stripPrivateKeys(s string) string {
+	if !strings.Contains(s, "PRIVATE KEY-----") {
 		return s
 	}
 	lines := strings.SplitAfter(s, "\n")
-	armor := func(l string) (begin, end bool) {
-		if !hasKey {
-			return false, false
-		}
-		return pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l)
-	}
 	in := false
 	for _, l := range lines {
-		if begin, end := armor(l); begin || end {
+		if begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l); begin || end {
 			in = end && !begin
 			break
 		}
 	}
-	head := 0
-	if cut && !in {
-		head = keyBodyHead(lines)
-	}
-	if !hasKey && head == 0 {
-		return s
-	}
 	var b strings.Builder
-	if in || head > 0 {
+	if in {
 		b.WriteString(redactedKey + "\n")
 	}
-	for _, l := range lines[head:] {
-		begin, end := armor(l)
+	for _, l := range lines {
+		begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l)
 		switch {
 		case in:
 			in = !end
@@ -237,42 +238,47 @@ func stripPrivateKeys(s string, cut bool) string {
 	return b.String()
 }
 
-// The base64 lines of a PEM key body are wrapped at 64, 70 or 76 columns: keyBodyHead takes a line
-// for body when it has between minKeyBodyLine and maxKeyBodyLine characters, so a long base64 blob
-// on one line is not mistaken for it, and every line but a key's last is at least minKeyBodyLine.
-const (
-	minKeyBodyLine = 16
-	maxKeyBodyLine = 128
-)
+// minKeyBody is how many base64 characters a lone leading line has to have for dropKeyBody to take
+// it for the end of a key: far less than any key, and more than a word like "done".
+const minKeyBody = 16
+
+// dropKeyBody replaces the base64 lines that s opens with by one redactedKey line. A window cut out
+// of a log can start inside a key whose BEGIN line lies before it, with no END in the window either
+// (a body longer than the window, or one that never ends), and stripPrivateKeys has no armor line
+// to go by. It reads the text LogTail keeps, after the final cap: a line the cap cuts into is gone
+// with it and is not taken for a key. s is returned as it is when it does not open with a run
+// (keyBodyHead).
+func dropKeyBody(s string) string {
+	lines := strings.SplitAfter(s, "\n")
+	n := keyBodyHead(lines)
+	if n == 0 {
+		return s
+	}
+	return redactedKey + "\n" + strings.Join(lines[n:], "")
+}
 
 // keyBodyHead is how many of the first lines are the base64 body of a PEM key whose BEGIN line
-// lies before them, with no END among them. The run is lines of the base64 alphabet (indentation
-// ignored) between minKeyBodyLine and maxKeyBodyLine characters long, with blank lines (a
-// double-spaced body) in and after it, and one shorter base64 line after it, which is taken for
-// the key's last. Any other line ends the run; it is not part of it. 0 when the first line with
-// content does not open a run.
+// lies before them: the lines up to the first one that is neither blank nor made only of the
+// base64 alphabet (indentation ignored). They can be of any width (a key wrapped at 64 columns or
+// not wrapped at all, a line the size of the whole window included). The run is a key unless it
+// is one lone line of fewer than minKeyBody characters: a word like "done" or "whole" is not one,
+// and that single short line is all that can stay. 0 when the run is that or empty.
 func keyBodyHead(lines []string) int {
-	open := false
+	total, nonblank := 0, 0
+	end := len(lines)
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
-		switch {
-		case t == "":
-		case !isBase64(t) || len(t) > maxKeyBodyLine:
-			if open {
-				return i
-			}
-			return 0
-		case len(t) < minKeyBodyLine:
-			if open {
-				return i + 1
-			}
-			return 0
-		default:
-			open = true
+		if !isBase64(t) {
+			end = i
+			break
+		}
+		if t != "" {
+			total += len(t)
+			nonblank++
 		}
 	}
-	if open {
-		return len(lines)
+	if nonblank >= 2 || total >= minKeyBody {
+		return end
 	}
 	return 0
 }

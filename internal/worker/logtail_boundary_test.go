@@ -36,9 +36,9 @@ func TestLogTailCapAtLineStartKeepsTheLine(t *testing.T) {
 func TestLogTailCutWindowStartingOnALine(t *testing.T) {
 	om := OmittedMarker + "\n"
 	for _, c := range []struct{ in, want string }{
-		{"\nwhole\nsecond\n", om + "whole\nsecond\n"},
-		{"x\nwhole\nsecond\n", om + "whole\nsecond\n"},
-		{"xhole\nsecond\n", om + "second\n"},
+		{"\nwhole line\nsecond line\n", om + "whole line\nsecond line\n"},
+		{"x\nwhole line\nsecond line\n", om + "whole line\nsecond line\n"},
+		{"xhole line\nsecond line\n", om + "second line\n"},
 		{"\n \n", ""},
 	} {
 		if got := LogTail(c.in, true, 16<<10); got != c.want {

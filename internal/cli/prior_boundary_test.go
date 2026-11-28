@@ -18,12 +18,12 @@ func padLog(size int, head, tail string) string {
 // window is read whole.
 func TestPriorLogWindowStartsOnALine(t *testing.T) {
 	om := worker.OmittedMarker + "\n"
-	window := func(head string) string { return padLog(priorLogRead, head, "LASTLINE\n") }
+	window := func(head string) string { return padLog(priorLogRead, head, "last line\n") }
 	for _, c := range []struct{ name, log, want string }{
-		{"cut right after a newline: the first line is whole", "older line\n" + window("FIRSTLINE\n"), om + "FIRSTLINE\n\nLASTLINE\n"},
-		{"cut inside a line: the rest of it is dropped", "older line\nFIRS" + window("TLINE\n"), om + "\nLASTLINE\n"},
-		{"one byte over the window: the whole log", padLog(priorLogRead+1, "FIRSTLINE\n", "LASTLINE\n"), "FIRSTLINE\n\nLASTLINE\n"},
-		{"two bytes over: the first is only context", padLog(priorLogRead+2, "FIRSTLINE\n", "LASTLINE\n"), om + "\nLASTLINE\n"},
+		{"cut right after a newline: the first line is whole", "older line\n" + window("first line\n"), om + "first line\n\nlast line\n"},
+		{"cut inside a line: the rest of it is dropped", "older line\nfir" + window("st line\n"), om + "\nlast line\n"},
+		{"one byte over the window: the whole log", padLog(priorLogRead+1, "first line\n", "last line\n"), "first line\n\nlast line\n"},
+		{"two bytes over: the first is only context", padLog(priorLogRead+2, "first line\n", "last line\n"), om + "\nlast line\n"},
 	} {
 		if got := priorLog(factoryWithLog(t, c.log), "r1"); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)

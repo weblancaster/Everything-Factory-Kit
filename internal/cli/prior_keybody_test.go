@@ -38,15 +38,38 @@ func TestPriorLogDropsKeyBodyBeyondReadWindow(t *testing.T) {
 	}
 }
 
-// The same log through a real claim: the retry capsule quotes the marker line and the redacted
+// The same holds when the body is one line longer than the whole window (a key written unwrapped).
+func TestPriorLogDropsOneLineKeyBodyBeyondReadWindow(t *testing.T) {
+	begin := "-----BE" + "GIN PRIVATE KEY-----\n"
+	body := strings.Repeat("SENSITIVEKEYBODY0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", 2000)
+	if len(body) <= priorLogRead {
+		t.Fatalf("fixture too short: %d", len(body))
+	}
+	for name, tail := range map[string]string{"no newline": "", "newline": "\n"} {
+		got := priorLog(factoryWithLog(t, "building\n"+begin+body+tail), "r1")
+		if want := worker.OmittedMarker + "\n[REDACTED PRIVATE KEY]\n"; got != want {
+			t.Errorf("%s: %d bytes, %.120q, want %q", name, len(got), got, want)
+		}
+	}
+}
+
+// The same logs through a real claim: the retry capsule quotes the marker line and the redacted
 // line, and none of the key.
 func TestRetryCapsuleDropsKeyBodyBeyondReadWindow(t *testing.T) {
-	priorSetup(t, "", "gates:\n  commands:\n    t: \"true\"\n")
 	begin := "-----BE" + "GIN OPENSSH PRIVATE KEY-----\n"
-	noResultRun(t, "r1", []byte("building\n"+begin+strings.Repeat("SENSITIVEKEYBODY0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\n", 2000)))
-	_, c := claimRun(t, "engineer")
-	m := logBlockRe.FindStringSubmatch(c)
-	if m == nil || m[2] != "[earlier output omitted]\n[REDACTED PRIVATE KEY]" || strings.Contains(c, "SENSITIVEKEYBODY") {
-		t.Fatalf("worker-log block %.200q in:\n%.600s", m, c)
+	line := "SENSITIVEKEYBODY0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	for name, log := range map[string]string{
+		"wrapped":  "building\n" + begin + strings.Repeat(line+"\n", 2000),
+		"one line": "building\n" + begin + strings.Repeat(line, 2000) + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			priorSetup(t, "", "gates:\n  commands:\n    t: \"true\"\n")
+			noResultRun(t, "r1", []byte(log))
+			_, c := claimRun(t, "engineer")
+			m := logBlockRe.FindStringSubmatch(c)
+			if m == nil || m[2] != "[earlier output omitted]\n[REDACTED PRIVATE KEY]" || strings.Contains(c, "SENSITIVEKEYBODY") {
+				t.Fatalf("worker-log block %.200q in:\n%.600s", m, c)
+			}
+		})
 	}
 }
