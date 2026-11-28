@@ -384,6 +384,7 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	// Run SIGKILLs the group before returning, so the pgid is now free for reuse: drop the file
 	// so `efk sweep` never signals a recycled pgid. It survives only if efk next is SIGKILLed.
 	_ = os.Remove(filepath.Join(runDir, "pgid"))
+	refreshActivity(r.Harness, len(efkDir) == 1, env, runDir, os.Stderr) // before captureUsage reads activity.json
 	return res, err
 }
 
