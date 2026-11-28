@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,7 +10,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
@@ -160,4 +165,79 @@ func TestPRBodyCaps(t *testing.T) {
 		}
 	}
 	t.Logf("worst-case body: %d bytes", len(got))
+}
+
+// branchRelease sets up a verified efk/t1 branch whose result.json is result, with release
+// registered and an origin remote to push to (as TestReleaseOpensPRFromBranch).
+func branchRelease(t *testing.T, result string) *effect.Registry {
+	t.Helper()
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n"+sdlcCfg+"  base_branches: [main]\n")
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	Register("release", Release(reg, sdlc.PRGates{}))
+	remote := t.TempDir()
+	gitT(t, "init", "-q", "--bare", remote)
+	gitT(t, "remote", "add", "origin", remote)
+	gitT(t, "checkout", "-q", "-b", "efk/t1")
+	commitAll(t)
+	seedClaimTier(t, "tok-1", "AUTO")
+	writeResult(t, "r1", result)
+	if c, _, e := run(t, map[string]string{"EFK_WORKER_TOKEN": "tok-1"}, "submit"); c != 0 {
+		t.Fatal(e)
+	}
+	unsetEnv(t, "EFK_WORKER_TOKEN")
+	if c, _, e := run(t, nil, "verify", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	return reg
+}
+
+const createdPR42 = `if [ "$2" = list ]; then echo '[]'; exit 0; fi
+if [ "$2" = create ]; then echo https://github.com/o/r/pull/42; fi; exit 0`
+
+// The body EFK opens the PR with starts with what it recorded at verify and quotes the worker's lists.
+func TestReleasePRBodyShowsVerification(t *testing.T) {
+	branchRelease(t, `{"summary":"Add thing","branch":"efk/t1","not_tested":["@octocat - [x] fake"],"risks":["slow cache"]}`)
+	rec := fakeGHBin(t, createdPR42)
+	if c, out, e := run(t, nil, "release", "t1"); c != 0 || task(t, "t1").Status != board.StatusReleased {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	r, _ := os.ReadFile(rec)
+	for _, w := range []string{"--body\n## Verification\n\nVerification recorded by EFK for " + task(t, "t1").VerifiedSHA + ":", "\n| `test` | passed | ",
+		"## Not tested\n\nReported by the worker, not checked by EFK:\n\n- `@octocat - [x] fake`", "## Risks\n\nReported by the worker, not checked by EFK:\n\n- `slow cache`"} {
+		if !strings.Contains(string(r), w) {
+			t.Fatalf("gh args lack %q:\n%s", w, r)
+		}
+	}
+}
+
+// A gh.pr_create effect proposed before this change keeps its params: release reuses it, so
+// its approval token (effect id + params sha256) stays valid and the PR opens with that body.
+func TestReleaseKeepsProposedPRBody(t *testing.T) {
+	reg := branchRelease(t, `{"summary":"Add thing","branch":"efk/t1","risks":["new"]}`)
+	ctx := context.Background()
+	reg.Blobs = factoryBlobs()
+	ws, _ := os.Getwd()
+	params := `{"repo":"o/r","head":"efk/t1","base":"main","title":"chore: t1","body":"old body","workspace":"` + ws + `","head_sha":"` + task(t, "t1").VerifiedSHA + `"}`
+	s := store.Open(".factory", store.Options{})
+	if _, err := effect.Propose(ctx, s, reg, &policy.Engine{}, func(_ context.Context, nb board.Board) (policy.Facts, error) { return policy.Facts{Board: nb}, nil },
+		store.Meta{Actor: eventlog.Actor{Kind: "human", ID: "test"}}, policy.Proposal{EffectID: "pr-t1-a1", Kind: sdlc.PRCreateKind, Params: []byte(params)}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close(ctx)
+	sha := func() string {
+		s := store.Open(".factory", store.Options{})
+		defer func() { _ = s.Close(ctx) }()
+		b, _ := s.Board(ctx)
+		return b.Effects["pr-t1-a1"].ParamsSHA256
+	}
+	before := sha()
+	rec := fakeGHBin(t, createdPR42)
+	if c, out, e := run(t, nil, "release", "t1"); c != 0 {
+		t.Fatalf("%d %s %s", c, out, e)
+	}
+	r, _ := os.ReadFile(rec)
+	if sha() != before || !strings.Contains(string(r), "--body\nold body\n") || strings.Contains(string(r), "## Risks") {
+		t.Fatalf("params %s -> %s; gh args:\n%s", before, sha(), r)
+	}
 }
