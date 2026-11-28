@@ -56,3 +56,16 @@ func TestMaskIntegrationGateReadsNoCredential(t *testing.T) {
 	t.Logf("masked: %v", masked)
 	fx.AssertExposed(t, probe(nil))
 }
+
+// AC-W1-7: the credential mask passes the task identity through unchanged (bwrap only unsets
+// worker.MaskedEnv). Skips unless masking can run here (fails with EFK_REQUIRE_MASK_TESTS=1).
+func TestMaskIntegrationGateKeepsIdentity(t *testing.T) {
+	prefix := masktest.PrefixOrSkip(t, worker.MaskPrefix)
+	d := t.TempDir()
+	var log bytes.Buffer
+	r, err := Run(context.Background(), Spec{Commands: map[string]string{"id": `echo "$EFK_TASK_ID|$EFK_WORKSPACE|$EFK_ROOT"`}, Prefix: prefix, Dir: d,
+		Env: append(env(), "EFK_TASK_ID=p.s1", "EFK_WORKSPACE="+d, "EFK_ROOT=/r"), Slots: 1, LockDir: filepath.Join(d, "locks"), Log: &log})
+	if err != nil || !r.OK() || !strings.Contains(log.String(), "== gate id\np.s1|"+d+"|/r\n") {
+		t.Fatalf("%v %+v\n%s", err, r, log.String())
+	}
+}

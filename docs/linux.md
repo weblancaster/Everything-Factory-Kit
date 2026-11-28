@@ -94,7 +94,7 @@ What reaches the processes EFK starts:
 | Process | Environment |
 | :-- | :-- |
 | Worker (harness run) | `roles.<id>.env_allow` (`efk init` writes `[PATH, HOME]`; [reserved names](reference.md#worker-environment) are refused and never passed), EFK's own variables and an empty `GH_CONFIG_DIR` (`internal/worker/env.go`); under bubblewrap with [credential masking](#credential-masking) on |
-| Gate command | `PATH`, `HOME`, `TMPDIR` and `LANG` of the process running `efk` (`gateEnv` in `internal/cli/work.go`); under bubblewrap with [credential masking](#credential-masking) on |
+| Gate command | `PATH`, `HOME`, `TMPDIR` and `LANG` of the process running `efk` (`gateEnv` in `internal/cli/work.go`), plus the task's identity: `EFK_TASK_ID`, `EFK_WORKSPACE` (absolute directory the gates run in) and `EFK_ROOT` (absolute repo root, or a folder factory's folder) (`gateIdentity`). The identity is part of the gate cache key, so a cached pass only answers the same task in the same directory; `gates.fingerprint` gets `gateEnv` only. The `--base-dir` baseline run gets the same `EFK_TASK_ID` and its own `EFK_WORKSPACE`, so a gate that writes per-task files must key them by `EFK_WORKSPACE` too. Under bubblewrap with [credential masking](#credential-masking) on, which passes all of these through unchanged |
 | Daemon service | The PATH of the shell that ran `efk daemon install` |
 
 In a folder factory (`mode: folder`) workers and gates get the same environment; their working

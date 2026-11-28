@@ -5,12 +5,13 @@ import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ds/Button";
 import type { TaskShow } from "@/actions";
 import type { Neighbours } from "@/detailNav";
+import { planFacts } from "@/planFacts";
 import { taskFacts } from "@/taskFacts";
 import { ErrorLine } from "../NeedsYouActions";
 import { Loading, PlanContextSection, PlanMeta, PlanReviewSection, PlanTasksSection, TaskDescription, TaskHead, TaskPlanSection } from "../Detail";
 import { PlanProgress } from "../plan/PlanProgress";
 import type { PlanLive } from "../plan/usePlanLive";
-import { TaskFacts } from "../task/TaskFacts";
+import { Facts } from "./Facts";
 import { TaskLifecycle } from "../task/TaskLifecycle";
 import type { TaskLive } from "../task/useTaskLive";
 
@@ -93,7 +94,7 @@ export function TaskPageView({ taskId, title, live, top, actions, onOpenPlan, on
     <PageFrame top={top} kicker={kicker} title={title} meta={<TaskHead t={t} />} actions={actions}
       main={[<TaskLifecycle key="progress" t={t} live={live} />, <Fragment key="desc"><TaskDescription t={t} /><TaskPlanSection t={t} onOpenPlan={onOpenPlan} onOpenTask={onOpenTask} /></Fragment>]}
       asideLabel="Task facts"
-      aside={<TaskFacts groups={taskFacts(t, latestLog(live, t), live.now)} />} />
+      aside={<Facts groups={taskFacts(t, latestLog(live, t), live.now)} />} />
   );
 }
 
@@ -106,10 +107,12 @@ export function PlanPageView({ planId, title, live, revising, top, actions, onOp
   // PLAN_NOT_FOUND is normal while a planner drafts the plan; with no planner task the id is unknown: show the error.
   if (plan.status === "error" && (plan.error.code !== "PLAN_NOT_FOUND" || !live.planner)) return <PageFrame top={top} kicker={kicker} title={title} actions={actions} main={<ErrorLine error={plan.error} />} />;
   const p = plan.status === "ready" ? plan.data : null;
+  const ready = (l: TaskLive | null) => (l && l.show.status === "ready" ? l.show.data : null);
+  const progress = <PlanProgress key="progress" live={live} revising={revising} onOpenTask={onOpenTask} />;
   return (
     <PageFrame top={top} kicker={kicker} title={title} meta={p ? <PlanMeta p={p} /> : undefined} actions={actions}
-      main={<><PlanProgress live={live} revising={revising} onOpenTask={onOpenTask} />{p && <PlanTasksSection p={p} onOpenTask={onOpenTask} />}</>}
-      asideLabel={p ? "Plan details" : undefined}
-      aside={p ? <><PlanContextSection p={p} /><PlanReviewSection p={p} revising={revising} /></> : undefined} />
+      main={p ? [progress, <Fragment key="plan"><PlanContextSection p={p} /><PlanReviewSection p={p} revising={revising} /><PlanTasksSection p={p} onOpenTask={onOpenTask} /></Fragment>] : progress}
+      asideLabel={p ? "Plan facts" : undefined}
+      aside={p ? <Facts groups={planFacts(p, ready(live.planner), ready(live.review), live.now)} /> : undefined} />
   );
 }

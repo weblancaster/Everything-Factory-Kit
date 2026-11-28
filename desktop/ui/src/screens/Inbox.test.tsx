@@ -302,9 +302,14 @@ test("merge not checked never reads clean; no Auto-releases without the plan (AC
 });
 test("no evidence / older binary: effect pane unchanged (AC-8)", () => {
   const plain = html(<DecisionPageView item={it("effect", "eff-9")} details={{ kind: "item" }} actions={acts} plans={LEGACY.plans} top={null} />);
-  expect(effectAside(LEGACY, "self.t102")).toBe(plain);
+  // The only difference without evidence: the Decision facts name the effect's task.
+  const facts = /<section data-facts-group="Decision"[\s\S]*?<\/section>/;
+  const noTask = (s: string) => s.replace(facts, "");
+  expect(effectAside(LEGACY, "self.t102").match(facts)![0]).toContain(">self.t102<");
+  expect(effectAside(FULL, "self.t999").match(facts)![0]).toContain(">self.t999<");
+  expect(noTask(effectAside(LEGACY, "self.t102"))).toBe(plain);
   expect(effectAside(FULL, null)).toBe(plain);
-  expect(effectAside(FULL, "self.t999")).toBe(plain);
+  expect(noTask(effectAside(FULL, "self.t999"))).toBe(plain);
   const loading = html(<DecisionPageView item={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "loading" } }} actions={acts} release={decisionRelease(FULL, { kind: "effect", taskId: { status: "loading" } }, relNow)} plans={FULL.plans} top={null} />);
   expect(loading).toBe(plain);
   expect(plain).not.toContain(">Evidence<");
@@ -521,4 +526,29 @@ test("plan: a HUMAN-tier plan approves plainly but never runs autonomously", () 
   expect(primary(out)).not.toContain('disabled=""');
   expect(alt).toContain('disabled=""');
   expect(out).toContain("Tier HUMAN");
+});
+
+test("decision page: evidence in main; CTAs, note and decision facts in the right card", () => {
+  const item = { ...it("improve", "imp-1"), plan_id: "self", since: "2026-11-17T20:00:00Z" };
+  const out = html(<DecisionPageView item={item} details={{ kind: "item" }} actions={acts} plans={FULL.plans} top={null} now="2026-11-17T20:42:10Z" />);
+  const main = out.slice(out.indexOf("</header>"), out.indexOf("<aside"));
+  expect(main).toContain(">Details<");
+  expect(main).not.toContain("Promote it from a terminal");
+  const aside = out.match(/<aside aria-label="Decision facts" class="order-first[^"]*"[\s\S]*?<\/aside>/)![0];
+  expect(aside.indexOf(">Copy<")).toBeLessThan(aside.indexOf("Promote it from a terminal"));
+  expect(aside.indexOf("Promote it from a terminal")).toBeLessThan(aside.indexOf('<section data-facts-group="Decision"'));
+  expect(aside).toMatch(/data-fact-row="Waiting for you"[\s\S]*?>42m 10s</);
+  expect(aside).not.toContain('data-fact-row="Kind"');
+  expect(aside).not.toContain('data-fact-row="Plan"');
+  const eff = html(<DecisionPageView item={it("effect", "eff-9")} details={{ kind: "effect", taskId: { status: "ready", data: "self.t102" } }} actions={acts} plans={FULL.plans} top={null} />);
+  expect(eff).toMatch(/data-fact-row="Task"[\s\S]*?>self\.t102</);
+  expect(eff.slice(eff.indexOf("</header>"), eff.indexOf("<aside"))).not.toContain("bg-panel");
+});
+
+test("stuck review without its task: the log line and note stay in main, not an empty card", () => {
+  const out = html(<DecisionPageView item={{ ...it("plan-stuck", "plan-stuck:p"), error_code: "NO_RESULT", log_line: "boom" }} details={{ kind: "item" }} actions={acts} top={null} now="2026-11-17T20:00:00Z" />);
+  const main = out.slice(out.indexOf("</header>"), out.indexOf("<aside"));
+  expect(main).toContain(">boom<");
+  expect(main).toContain("Review stuck · NO_RESULT");
+  expect(out.slice(out.indexOf("<aside"))).not.toContain(">boom<");
 });

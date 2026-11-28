@@ -141,6 +141,10 @@ var remediations = map[string]string{
 	"INTERVIEW_ANSWER_INVALID":       "Ask the human again; required questions need an answer and choices must match.",
 	"INTERVIEW_INCOMPLETE":           "Keep asking: `efk interview next --json`, then `efk interview answer <id> \"<words>\"`.",
 	"INTERVIEW_CLARIFY_INVALID":      "The ambiguity pass may only return {\"questions\":[{\"text\":\"...?\",\"why\":\"...\"}]}; re-run the planner with `efk interview clarify --prompt`.",
+	"INTERVIEW_CLARIFY_RUN_FAILED":   "Read the run log named in the message, fix your agent CLI (login, model access) and run the same `efk interview clarify [--workflow <id>] --run` again, or ingest a reply yourself with `efk interview clarify [--workflow <id>] <file>`.",
+	"INTERVIEW_CLARIFY_TIMEOUT":      "Your agent CLI did not finish within 5 minutes. Run the same `efk interview clarify [--workflow <id>] --run` again, or ingest a reply yourself with `efk interview clarify [--workflow <id>] <file>`.",
+	"INTERVIEW_NO_HARNESS":           "Install an agent CLI EFK can run (pi, hermes, claude or codex) and put it on PATH, or run the follow-up pass yourself: `efk interview clarify [--workflow <id>] --prompt`, then `efk interview clarify [--workflow <id>] <file>`.",
+	"INTERVIEW_CLARIFY_BUSY":         "Another follow-up run for this interview is still going; wait for it to finish (at most 5 minutes), then try again.",
 	"ASK_INVALID":                    "The request is read with --file <path|->: at most 64 KB of UTF-8 text. Shorten it or fix the encoding, then `efk ask --file <path>`.",
 	"GRANT_INVALID":                  "Request grants were written only by an older efk's `efk ask --autonomous --confirm`; they are folded for history and never honoured, and this plan_added grant has another shape. Restore .factory/events.jsonl from backup if it was edited. To run a plan autonomously, approve it with `efk plan approve <id> --autonomous`.",
 	"ASK_AUTONOMY_MOVED":             "A request's plan always waits for your approval, so `efk ask` takes no --autonomous. Send the request without it; when its plan is in `efk pending`, run `efk plan approve <id> --autonomous [--up-to reversible|irreversible|financial]` for the token, then the same command with `--confirm <token>`.",
@@ -188,6 +192,15 @@ var remediations = map[string]string{
 	"SCHEDULE_INVALID":               "Use 5 cron fields (minute hour day-of-month month day-of-week, Sunday = 0), evaluated in the routine's IANA timezone (UTC elsewhere), with numbers, lists, ranges and steps; the schedule must fire within 5 years. A timezone is an IANA name such as America/Los_Angeles, never Local.",
 	"UI_BUNDLE_INVALID":              "Rebuild the bundle with `make desktop-ui-bundle` and install the resulting dist/ui-<version>.tar.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
+	"SERVE_STATE_CORRUPT":            "Move ~/.efk/serve aside and run `efk serve pair` again; every device must pair again.",
+	"SERVE_CLIENT_EXISTS":            "Pick another --name, or run `efk serve revoke <name>` first.",
+	"SERVE_CLIENT_UNKNOWN":           "Run `efk serve clients` for the paired names.",
+	"SERVE_LISTEN_FAILED":            "Pick a free address with efk serve --listen HOST:PORT.",
+	"SERVE_UNSUPPORTED":              "Run efk serve on a Linux or macOS computer.",
+	"REMOTE_ARGV_REJECTED":           "Install the same EFK release on both computers; efk serve runs only the commands the desktop app sends.",
+	"REMOTE_UNAUTHORIZED":            "Pair this computer again: on the EFK computer run `efk serve pair --name <device>` and paste the new line into the app's Connection dialog.",
+	"REMOTE_RATE_LIMITED":            "Wait one minute, then retry with a valid connection string.",
+	"REMOTE_EXEC_FAILED":             "Read efk serve's log on the EFK computer; the command could not start.",
 }
 
 // Write prints err as JSON to w and returns the process exit code.

@@ -28,6 +28,8 @@ import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
 import { FactoriesView } from "./Factories";
 import { NewFactorySheet } from "./NewFactorySheet";
 import { AboutDialog, aboutHandler } from "./About";
+import { ConnectionDialog } from "./Connection";
+import { connectionLabel, loadConnection } from "@/remote";
 import { LiveRoutines, RoutinesView } from "./Routines";
 import { ConfigView, LiveConfig } from "./Config";
 import { previewConfig } from "./config.fixtures";
@@ -354,7 +356,7 @@ export function previewNewRequest(state: string): NrPreview | null {
 }
 
 /** All factories: one overview query per usable row (shared key with the Overview screen, 15 s poll). */
-function LiveFactories({ rows, notice, call, onNewFactory }: { rows: FactoryRow[]; notice: boolean; call?: Invoke; onNewFactory: () => void }) {
+function LiveFactories({ rows, notice, call, onNewFactory }: { rows: FactoryRow[]; notice: boolean; call?: Invoke; onNewFactory?: () => void }) {
   const factories = useShellFactories(rows, call);
   const streaks = useRef(new Map<string, FailureStreak>());
   const streak = (id: string) => {
@@ -383,15 +385,26 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
   const reg = useQuery({ ...factoriesQueryOptions(call), queryKey: ["factories", tauri ? "" : previewState] as const });
   const [newFactory, setNewFactory] = useState(false);
   const [about, setAbout] = useState(false);
-  const actions = useMemo<ShellActions>(() => ({ onNewFactory: () => setNewFactory(true), onAbout: aboutHandler(tauri, () => setAbout(true)) }), [tauri]);
+  const [connection, setConnection] = useState(false);
+  const conn = useQuery({ queryKey: ["remote_status"], queryFn: () => loadConnection(), enabled: tauri, retry: false });
+  const remoteMode = conn.data?.mode === "remote";
+  // Remote mode hides New factory: host-side setup (init, interview) stays on the host.
+  const actions = useMemo<ShellActions>(() => ({
+    onNewFactory: remoteMode ? undefined : () => setNewFactory(true),
+    onAbout: aboutHandler(tauri, () => setAbout(true)),
+    onConnection: tauri ? () => setConnection(true) : undefined,
+    connectionLabel: connectionLabel(conn.data),
+    connectionRemote: remoteMode,
+  }), [tauri, remoteMode, conn.data]);
   const parsed = parseRoute(hash);
   if (parsed.kind === "gallery") return null;
   // One mount point for the sidebar's app-level sheets: factory views return early (board/routines/settings).
   return (
     <ShellActionsContext.Provider value={actions}>
-      <ShellRoute parsed={parsed} reg={reg} tauri={tauri} previewState={previewState} call={call} onNewFactory={() => setNewFactory(true)} />
+      <ShellRoute parsed={parsed} reg={reg} tauri={tauri} previewState={previewState} call={call} onNewFactory={remoteMode ? undefined : () => setNewFactory(true)} />
       {newFactory && <NewFactorySheet onClose={() => setNewFactory(false)} />}
       {about && <AboutDialog onClose={() => setAbout(false)} />}
+      {connection && <ConnectionDialog onClose={() => setConnection(false)} />}
     </ShellActionsContext.Provider>
   );
 }
@@ -403,7 +416,7 @@ function ShellRoute({ parsed, reg, tauri, previewState, call, onNewFactory }: {
   tauri: boolean;
   previewState: string;
   call?: Invoke;
-  onNewFactory: () => void;
+  onNewFactory?: () => void;
 }) {
   if (parsed.kind === "gallery") return null;
 

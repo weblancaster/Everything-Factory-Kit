@@ -16,7 +16,6 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/gate"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
-	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
 func factoryBlobs() eventlog.Blobs {
@@ -105,27 +104,31 @@ func TestVerifyReceiptOnPass(t *testing.T) {
 	}
 }
 
-// A second verify of the same tree, answered from the gate cache, still records gate_cached; its
-// receipt (the cache notice) is hash-verified like any other.
+// A re-verify of the same task on the same tree, answered from the gate cache, still records
+// gate_cached; its receipt (the cache notice) is hash-verified like any other.
 func TestVerifyReceiptCachedPass(t *testing.T) {
-	counter := filepath.Join(t.TempDir(), "count")
-	workSetup(t, "gates:\n  cache: \"on\"\n  fingerprint: \"echo tc1\"\n  commands:\n    test: \"echo x >> "+counter+"\"\n")
+	tmp := t.TempDir()
+	counter, ok := filepath.Join(tmp, "count"), filepath.Join(tmp, "ok")
+	workSetup(t, "gates:\n  cache: \"on\"\n  fingerprint: \"echo tc1\"\n  commands:\n    ok: \"test -f "+ok+"\"\n    test: \"echo x >> "+counter+"\"\n")
 	seedClaim(t, "tok-1")
 	submitted(t, "tok-1", "r1")
-	if c, out, e := run(t, nil, "verify", "t1"); c != 0 || task(t, "t1").Status != board.StatusVerifiedPass {
+	if c, out, e := run(t, nil, "verify", "t1"); c != 0 || task(t, "t1").Status != board.StatusVerifiedFail {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
-	emitT(t, em("task_queued", eventlog.TaskRef{TaskID: "t2", Role: "engineer"}),
-		em("claimed", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t2", RunID: "r2"}, WorkerTokenSHA256: worker.TokenSHA("tok-2")}))
+	_ = os.WriteFile(ok, nil, 0o644)
+	if c, _, e := run(t, nil, "requeue", "t1"); c != 0 {
+		t.Fatal(e)
+	}
+	seedReclaim(t, "tok-2")
 	submitted(t, "tok-2", "r2")
-	if c, out, e := run(t, nil, "verify", "t2"); c != 0 || task(t, "t2").Status != board.StatusVerifiedPass {
+	if c, out, e := run(t, nil, "verify", "t1"); c != 0 || task(t, "t1").Status != board.StatusVerifiedPass {
 		t.Fatalf("%d %s %s", c, out, e)
 	}
 	if b, _ := os.ReadFile(counter); strings.Count(string(b), "x") != 1 {
 		t.Fatalf("gate command ran %d times, want 1 (second verify cached)", strings.Count(string(b), "x"))
 	}
 	d := lastData(t, "verified_pass")
-	if d.TaskID != "t2" || d.GateCached["test"] != "r1" {
+	if d.TaskID != "t1" || d.GateCached["test"] != "r1" {
 		t.Fatalf("%+v", d)
 	}
 	if d.GateLogSHA256 != "" {

@@ -69,8 +69,8 @@ test("task page: CTAs at the top of the right card in one row; Progress card the
   expect(out).toContain("xl:grid-cols-3");
   expect(out).toContain("xl:col-span-2");
   const aside = out.match(/<aside aria-label="Task facts"[\s\S]*<\/aside>/)![0];
-  for (const g of ["Run", "Usage", "Time", "Delivery"]) expect(aside).toContain(`aria-label="${g}"`);
-  expect(aside.indexOf("data-detail-actions")).toBeLessThan(aside.indexOf('aria-label="Run"'));
+  for (const g of ["Run", "Usage", "Time", "Delivery"]) expect(aside).toContain(`data-facts-group="${g}"`);
+  expect(aside.indexOf("data-detail-actions")).toBeLessThan(aside.indexOf('data-facts-group="Run"'));
   expect(aside).not.toContain('aria-label="Progress"');
   expect(aside).not.toContain('aria-label="Description"');
   expect(aside).toMatch(/data-fact-row="Gates"[\s\S]*?5 of 5 passed/);
@@ -94,20 +94,24 @@ test("task page loading and error keep Back and the pager; main spans the full w
   expect(withCtas.slice(withCtas.indexOf("data-detail-actions"))).toContain(">Unblock<");
 });
 
-test("plan page: progress and tasks in main, CTAs above the Context + Review card", () => {
+test("plan page: Progress card, then a Context + Review + Tasks card; CTAs then plan facts in the right card", () => {
   const out = html(<PlanPageView planId="self" title="EFK self-improvement" live={previewPlanLive("planrunning")} top={top}
     actions={<button type="button">Approve</button>} onOpenTask={noop} />);
   expect(out).toMatch(/<h1[^>]*>EFK self-improvement<\/h1>/);
   expect(text(out)).toContain("Plan · self");
   expect(headerOf(out)).not.toContain("<button");
-  const actionsAt = out.indexOf("data-detail-actions");
-  expect(out.indexOf('aria-label="Tasks · 3"')).toBeLessThan(out.indexOf("<aside"));
-  expect(out.indexOf("<aside")).toBeLessThan(actionsAt);
-  expect(actionsAt).toBeLessThan(out.indexOf('aria-label="Context"'));
-  expect(out.slice(actionsAt, out.indexOf('aria-label="Context"'))).toContain(">Approve<");
-  const aside = out.match(/<aside aria-label="Plan details"[\s\S]*?<\/aside>/)![0];
-  expect(aside).toContain('aria-label="Context"');
-  expect(aside).toContain('aria-label="Review"');
+  const main = out.slice(out.indexOf("</header>"), out.indexOf("<aside"));
+  const cards = main.split('rounded-lg bg-card').slice(1);
+  expect(cards.length).toBe(2);
+  expect(cards[0]).toContain('aria-label="Plan progress"');
+  expect(cards[1].indexOf('aria-label="Context"')).toBeLessThan(cards[1].indexOf('aria-label="Review"'));
+  expect(cards[1].indexOf('aria-label="Review"')).toBeLessThan(cards[1].indexOf('aria-label="Tasks · 3"'));
+  expect(cards[1]).toContain("max-w-3xl");
+  const aside = out.match(/<aside aria-label="Plan facts" class="order-first[^"]*"[\s\S]*?<\/aside>/)![0];
+  expect(aside.indexOf(">Approve<")).toBeLessThan(aside.indexOf('data-facts-group="Plan"'));
+  for (const g of ["Plan", "Review", "Tasks", "Time"]) expect(aside).toContain(`<section data-facts-group="${g}"`);
+  expect(out.match(/aria-label="Review"/g)?.length).toBe(1);
+  expect(aside).toMatch(/data-fact-row="Waiting for approval"[\s\S]*?>4m 45s</);
   expect(out).toMatch(/<button type="button"[^>]*>self\.t101<\/button>/);
 });
 

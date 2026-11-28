@@ -200,3 +200,31 @@ test("resource rows: caption size, label truncates, value right-aligned and neve
   expect(out.match(/<dt class="[^"]*\bmin-w-0 truncate\b/g)?.length).toBe(3);
   expect(out.match(/<dd class="[^"]*\bml-auto shrink-0\b[^"]*\btabular-nums\b/g)?.length).toBe(3);
 });
+
+test("AC-19 Connection row: absent without onConnection", () => {
+  expect(html(<AppShell {...base}><p /></AppShell>)).not.toContain('data-status-row="connection"');
+});
+test("AC-19 Connection row: local mode reads This computer, no Remote badge, after About", () => {
+  const out = card(html(<AppShell {...base} onAbout={() => undefined} onConnection={() => undefined}><p /></AppShell>));
+  const row = out.slice(out.indexOf('data-status-row="connection"'), out.indexOf("</button>", out.indexOf('data-status-row="connection"')));
+  expect(row).toContain('<span class="min-w-0 flex-1 truncate">This computer</span>');
+  expect(row).toContain('title="Connection: This computer"');
+  expect(row).not.toContain("Remote");
+  expect(out.indexOf('data-status-row="about"')).toBeLessThan(out.indexOf('data-status-row="connection"'));
+  expect(out).toMatch(/<button type="button" data-status-row="connection"[^>]*class="[^"]*\bh-8\b/);
+});
+test("AC-19 Connection row: remote mode shows the hostname and an accent Remote badge", () => {
+  const out = card(html(<AppShell {...base} onConnection={() => undefined} connectionLabel="ms-a2" connectionRemote><p /></AppShell>));
+  const row = out.slice(out.indexOf('data-status-row="connection"'), out.indexOf("</button>", out.indexOf('data-status-row="connection"')));
+  expect(row).toContain('<span class="min-w-0 flex-1 truncate">ms-a2</span>');
+  expect(row).toMatch(/data-tone="accent"[^>]*>(<span[^>]*>)?Remote</);
+});
+test("AC-19 Connection row: a label without connectionRemote has no Remote badge", () => {
+  const out = card(html(<AppShell {...base} onConnection={() => undefined} connectionLabel="ms-a2"><p /></AppShell>));
+  expect(out).toContain("ms-a2");
+  expect(out).not.toContain(">Remote<");
+});
+test("AC-19 remote mode: no New factory button when onNewFactory is undefined", () => {
+  const out = html(<AppShell {...base} onNewFactory={undefined} onConnection={() => undefined} connectionLabel="ms-a2" connectionRemote><p /></AppShell>);
+  expect(out).not.toContain("New factory");
+});

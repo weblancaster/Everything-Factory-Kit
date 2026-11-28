@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -21,7 +20,10 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
-const interviewUsage = "efk interview start | next [--json] | answer <id> \"<text>\" | workflow <file|-> | show | clarify [--workflow ID] (--prompt | <file|->) | done  [--dir D]"
+const interviewUsage = "efk interview start | next [--json] | answer <id> (\"<text>\" | --stdin) | workflow <file|-> | show | clarify [--workflow ID] (--prompt | <file|->) | clarify [--workflow ID] --run | done  [--dir D]"
+
+// maxAnswerBytes caps an answer read with --stdin.
+const maxAnswerBytes = 64 << 10
 
 // Interview implements `efk interview …`. The human's own harness drives it: `next --json`
 // returns the next question, `answer` records the human's words, `done` writes
@@ -43,6 +45,8 @@ func Interview(args []string, out, errw io.Writer) error {
 	_ = fs.Bool("json", true, "JSON output (always on)")
 	prompt := fs.Bool("prompt", false, "clarify: print the prompt for the planner role")
 	wf := fs.String("workflow", "", "clarify: follow-up pass for one recorded workflow")
+	fromStdin := fs.Bool("stdin", false, "answer: read the answer text from stdin (at most 64 KB)")
+	runIt := fs.Bool("run", false, "clarify [--workflow ID]: run your agent CLI once to write the follow-up questions (the workflow's, or the intent-level pass)")
 	if err := fs.Parse(rest); err != nil {
 		return usage
 	}
@@ -62,12 +66,25 @@ func Interview(args []string, out, errw io.Writer) error {
 		return iv.next(out)
 	case sub == "next" && len(pos) == 0:
 		return iv.next(out)
-	case sub == "answer" && len(pos) == 2:
+	case sub == "answer" && ((len(pos) == 2 && !*fromStdin) || (len(pos) == 1 && *fromStdin)):
+		text := ""
+		if *fromStdin {
+			b, err := io.ReadAll(io.LimitReader(os.Stdin, maxAnswerBytes+1))
+			if err != nil {
+				return err
+			}
+			if len(b) > maxAnswerBytes {
+				return efkerr.New("INTERVIEW_ANSWER_INVALID", pos[0]+": answer is over 64 KB")
+			}
+			text = string(b)
+		} else {
+			text = pos[1]
+		}
 		s, err := iv.load()
 		if err != nil {
 			return err
 		}
-		if err := s.Answer(pos[0], pos[1]); err != nil {
+		if err := s.Answer(pos[0], text); err != nil {
 			return err
 		}
 		if err := iv.save(s); err != nil {
@@ -82,20 +99,14 @@ func Interview(args []string, out, errw io.Writer) error {
 			return err
 		}
 		return writeJSON(out, map[string]any{"done": s.Done(), "answers": s.Answers, "intent": s.Intent()})
+	case sub == "clarify" && *runIt && !*prompt && len(pos) == 0:
+		return iv.clarifyRun(*wf, out)
 	case sub == "clarify" && *wf != "" && *prompt && len(pos) == 0:
-		s, err := iv.load()
+		w, err := iv.probeTarget(*wf)
 		if err != nil {
 			return err
 		}
-		for _, w := range s.Intent().Workflows {
-			if w.ID == *wf {
-				if id := interview.OpenGap(s, *wf); id != "" {
-					return efkerr.New("INTERVIEW_INCOMPLETE", "unanswered: "+id)
-				}
-				return writeJSON(out, map[string]any{"prompt": workflowClarifyPrompt(w)})
-			}
-		}
-		return efkerr.New("INTERVIEW_CLARIFY_INVALID", "no recorded workflow "+*wf)
+		return writeJSON(out, map[string]any{"prompt": workflowClarifyPrompt(w)})
 	case sub == "clarify" && *wf != "" && len(pos) == 1:
 		return iv.clarifyWorkflow(*wf, pos[0], out)
 	case sub == "clarify" && *prompt && len(pos) == 0:
@@ -153,14 +164,18 @@ func (f ivFiles) next(out io.Writer) error {
 	}
 	q := s.Next()
 	if q == nil {
-		// done:true means "no questions left" (the harness loop stops on it); next says what remains.
-		next := "efk interview workflow <file>"
+		// done:true means "no questions left" (the harness loop stops on it); next and step say what remains.
+		next, step, wf := "efk interview workflow <file>", "workflow", ""
 		if id := s.Unprobed(); len(s.Workflows) > 0 && id != "" {
-			next = "efk interview clarify --workflow " + id + " --prompt"
+			next, step, wf = "efk interview clarify --workflow "+id+" --prompt", "clarify", id
 		} else if len(s.Workflows) > 0 {
-			next = "efk interview done"
+			next, step = "efk interview done", "done"
 		}
-		return writeJSON(out, map[string]any{"done": true, "next": next})
+		res := map[string]any{"done": true, "next": next, "step": step, "intent_probed": s.IntentProbed}
+		if wf != "" {
+			res["workflow"] = wf
+		}
+		return writeJSON(out, res)
 	}
 	res := map[string]any{"done": false, "question": q,
 		"answer_with": fmt.Sprintf("efk interview answer %s \"<the human's words>\"", q.ID)}
@@ -192,6 +207,7 @@ func (f ivFiles) clarify(src string, out io.Writer) error {
 		return err
 	}
 	n := s.AddExtra(qs)
+	s.IntentProbed = true
 	if err := f.save(s); err != nil {
 		return err
 	}
@@ -199,17 +215,11 @@ func (f ivFiles) clarify(src string, out io.Writer) error {
 }
 
 func (f ivFiles) clarifyWorkflow(id, src string, out io.Writer) error {
-	s, err := f.load()
-	if err != nil {
+	if _, err := f.probeTarget(id); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(s.Workflows, func(w interview.Workflow) bool { return w.ID == id }) {
-		return efkerr.New("INTERVIEW_CLARIFY_INVALID", "no recorded workflow "+id)
-	}
-	if gap := interview.OpenGap(s, id); gap != "" {
-		return efkerr.New("INTERVIEW_INCOMPLETE", "unanswered: "+gap)
-	}
 	var b []byte
+	var err error
 	if src == "-" {
 		b, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 	} else {
@@ -218,16 +228,44 @@ func (f ivFiles) clarifyWorkflow(id, src string, out io.Writer) error {
 	if err != nil {
 		return efkerr.New("INTERVIEW_CLARIFY_INVALID", err.Error())
 	}
-	qs, err := interview.ParseWorkflowClarify(b, s, id)
+	n, err := f.ingestWorkflowClarify(id, b)
 	if err != nil {
 		return err
 	}
+	return writeJSON(out, map[string]any{"added": n, "workflow": id})
+}
+
+// probeTarget returns recorded workflow id (folded with its gap answers) once its gap questions
+// are answered: INTERVIEW_CLARIFY_INVALID for an unknown id, INTERVIEW_INCOMPLETE for an open gap.
+func (f ivFiles) probeTarget(id string) (interview.Workflow, error) {
+	s, err := f.load()
+	if err != nil {
+		return interview.Workflow{}, err
+	}
+	for _, w := range s.Intent().Workflows {
+		if w.ID == id {
+			if gap := interview.OpenGap(s, id); gap != "" {
+				return w, efkerr.New("INTERVIEW_INCOMPLETE", "unanswered: "+gap)
+			}
+			return w, nil
+		}
+	}
+	return interview.Workflow{}, efkerr.New("INTERVIEW_CLARIFY_INVALID", "no recorded workflow "+id)
+}
+
+// ingestWorkflowClarify adds a follow-up reply's questions for workflow id and marks it probed.
+func (f ivFiles) ingestWorkflowClarify(id string, b []byte) (int, error) {
+	s, err := f.load()
+	if err != nil {
+		return 0, err
+	}
+	qs, err := interview.ParseWorkflowClarify(b, s, id)
+	if err != nil {
+		return 0, err
+	}
 	n := s.AddExtra(qs)
 	s.MarkProbed(id)
-	if err := f.save(s); err != nil {
-		return err
-	}
-	return writeJSON(out, map[string]any{"added": n, "workflow": id})
+	return n, f.save(s)
 }
 
 func (f ivFiles) done(out io.Writer) error {
