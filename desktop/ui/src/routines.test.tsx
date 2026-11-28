@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { AppShell } from "@/components/shell/AppShell";
-import { RoutinesView, RoutineSheetView, ROUTINES_COPY } from "./screens/Routines";
+import { RoutineSheet, RoutinesView, RoutineSheetView, ROUTINES_COPY } from "./screens/Routines";
 import { shellViews } from "./screens/LiveInbox";
 import { FULL } from "./screens/overview.fixtures";
 import { parseRoute, resolveRoute, routinesHash, switchHash } from "./routes";
 import { approveArgv } from "./actions";
 import {
-  emptyForm, emptyTask, fmtWhen, formZone, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, zoneLongName,
+  emptyForm, emptyTask, fmtWhen, formZone, onlyNonEmpty, formFromShow, lockScroll, parseRoutineError, presetCron, producerRoles, routineDecideArgv, routineFormToFile, sheetPreviewArgv, zoneLongName,
   type RoutineForm, type RoutineRow, type RoutineShow,
 } from "./routines";
 
@@ -224,12 +224,22 @@ test("AC-11: replacing After keeps the hidden dependencies after it, once each",
   expect(deps(padded, "b")).toEqual(["a"]);
 });
 
-test("AC-11: deleting a task drops it from the other tasks' dependencies, shown or hidden", () => {
+// A dependency on a task that is no longer in the form (deleted or renamed) is kept, so `routine edit`
+// refuses the save and names it (ROUTINE_INVALID ... names no task), as before #518; nothing is
+// dropped silently.
+test("a dependency on a deleted task is kept, so the CLI refuses the save and names it", () => {
   const form = formFromShow(COMPILED);
   const without = (id: string) => saved({ ...form, tasks: form.tasks.filter((t) => t.id !== id) });
   expect(without("s2").tasks.map((t) => t.id)).toEqual(["s0", "s1", "s3"]);
-  expect(without("s2").tasks.find((t) => t.id === "s3")?.depends_on).toEqual(["s1"]);
-  expect(without("s1").tasks.find((t) => t.id === "s3")?.depends_on).toEqual(["s2"]);
+  expect(without("s2").tasks.find((t) => t.id === "s3")?.depends_on).toEqual(["s1", "s2"]);
+  expect(without("s1").tasks.find((t) => t.id === "s3")?.depends_on).toEqual(["s1", "s2"]);
+});
+
+test("renaming a task keeps the other tasks' dependencies on its old id, shown or hidden", () => {
+  const form = formFromShow(COMPILED);
+  expect(deps(withTask(form, "s1", { id: "s1-rank" }), "s3")).toEqual(["s1", "s2"]);
+  expect(deps(withTask(form, "s2", { id: "s2-pick" }), "s3")).toEqual(["s1", "s2"]);
+  expect(parseRoutineError("ROUTINE_INVALID", 'task s3: depends_on "s1" names no task of plan wf-scan')).toEqual({ field: "tasks", message: 'task s3: depends_on "s1" names no task of plan wf-scan' });
 });
 
 test("AC-11: a task added to a one-workflow routine files its output under that workflow; a mixed routine adds none", () => {
@@ -262,4 +272,22 @@ test("the routine sheet names the zone its times are in", () => {
 test("renaming a task keeps its hidden dependencies and its workflow", () => {
   const body = saved(withTask(formFromShow(COMPILED), "s3", { id: "s3-final" }));
   expect(body.tasks.find((t) => t.id === "s3-final")).toEqual({ id: "s3-final", role: "wf-scan-s3", description: "Write the journal.", depends_on: ["s1", "s2"], workflow: "scan" });
+});
+
+// The sheet itself: an edit previews in the routine's zone and labels its times with it; a new
+// routine uses the machine's. The label names the zone's offset on the first run, not today.
+const SHEET_CTX = { call: async () => null, factory: "f1", onDone: () => undefined };
+test("the sheet previews and labels times in the routine's zone for an edit, the machine's for a new routine", () => {
+  expect(sheetPreviewArgv(formFromShow(COMPILED), "America/Los_Angeles")).toEqual(["routine", "preview", "--schedule", "30 8 * * 1-5", "--timezone", "America/New_York"]);
+  expect(sheetPreviewArgv({ ...emptyForm("engineer"), cron: " 0 9 * * * " }, "America/Los_Angeles")).toEqual(["routine", "preview", "--schedule", "0 9 * * *", "--timezone", "America/Los_Angeles"]);
+  const edit = text(html(<RoutineSheet ctx={SHEET_CTX} mode="edit" initial={formFromShow(COMPILED)} roles={["wf-scan-s0"]} zone="America/Los_Angeles" onClose={() => undefined} />));
+  expect(edit).toMatch(/Times in Eastern (Standard|Daylight) Time/);
+  const fresh = text(html(<RoutineSheet ctx={SHEET_CTX} mode="new" initial={emptyForm("engineer")} roles={["engineer"]} zone="America/Los_Angeles" onClose={() => undefined} />));
+  expect(fresh).toMatch(/Times in Pacific (Standard|Daylight) Time/);
+});
+
+test("the zone label names the offset of the first previewed run", () => {
+  const at = (next: string) => text(html(<RoutineSheetView mode="edit" form={formFromShow(COMPILED)} roles={["wf-scan-s0"]} zone="America/New_York" preview={{ text: "30 8 * * 1-5", next: [next] }} />));
+  expect(at("2027-07-12T12:30:00Z")).toContain("Times in Eastern Daylight Time");
+  expect(at("2027-01-11T13:30:00Z")).toContain("Times in Eastern Standard Time");
 });

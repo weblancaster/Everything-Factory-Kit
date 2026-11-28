@@ -102,12 +102,15 @@ export function formFromShow(s: RoutineShow): RoutineForm {
   };
 }
 
+/** The sheet's preview call: an edit previews in the routine's own zone, a new routine in the machine's. */
+export const sheetPreviewArgv = (form: RoutineForm, machine: string): string[] => routinePreviewArgv(form.cron.trim(), formZone(form, machine));
+
 /** The routine file body (JSON is valid YAML, which the CLI parses). An edit keeps what `base` holds,
  * including the routine's own zone (`machine` is used only for a new routine); a task's dependencies
- * are its After, then its hidden ones, each once, naming only other tasks still in the form. */
+ * are its After, then its hidden ones, each once, never itself. A dependency on a task that is no
+ * longer in the form (deleted or renamed) is kept, so `routine edit` refuses the save and names it. */
 export function routineFormToFile(form: RoutineForm, machine: string): string {
   const base = form.base;
-  const ids = new Set(form.tasks.map((t) => t.id.trim()));
   return JSON.stringify({
     id: form.id.trim(),
     schedule: form.cron.trim(),
@@ -115,7 +118,7 @@ export function routineFormToFile(form: RoutineForm, machine: string): string {
     tier: form.tier,
     tasks: form.tasks.map((t) => {
       const id = t.id.trim();
-      const deps = [...new Set([t.after, ...(t.extraDependsOn ?? [])].map((d) => d.trim()))].filter((d) => d && d !== id && ids.has(d));
+      const deps = [...new Set([t.after, ...(t.extraDependsOn ?? [])].map((d) => d.trim()))].filter((d) => d && d !== id);
       const workflow = t.workflow ?? base?.workflow;
       return {
         id,

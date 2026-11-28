@@ -12,7 +12,7 @@ import { normalizeError, runAction, type ActionError } from "@/actions";
 import {
   PRESETS, RUN_LABEL, STATUS_PILL, TIERS, emptyForm, emptyTask, fmtRelative, fmtWhen, formFromShow, loadRoutines, lockScroll, machineZone,
   presetCron, producerRoles, routineAddArgv, routineEditArgv, routineFormToFile, routinePauseArgv, routinePreviewArgv, routineShowArgv,
-  formZone, onlyNonEmpty, sendRoutineFile, toFieldError, zoneLongName, type ConfigRoles, type FieldError, type Preset, type RoutineForm, type RoutinePreview, type RoutineRow, type RoutineShow,
+  formZone, onlyNonEmpty, sendRoutineFile, sheetPreviewArgv, toFieldError, zoneLongName, type ConfigRoles, type FieldError, type Preset, type RoutineForm, type RoutinePreview, type RoutineRow, type RoutineShow,
 } from "@/routines";
 import { EFK_UPDATE_COPY } from "@/efkUpdate";
 import { Input } from "@/components/ui/input";
@@ -258,15 +258,17 @@ export function RoutineSheetView({ mode, form, roles, zone, preview, previewErro
           )}
           <div aria-live="polite" data-preview className="flex flex-col gap-1 rounded-md bg-panel p-3 text-label">
             {previewError ? <span className="text-bad-ink">{previewError}</span> : preview ? (
-              <>
-                <span className="font-medium">{`${preview.text} · ${form.cron}`}</span>
-                <span className="text-caption text-ink-2">{`Times in ${zoneLongName(zone)}`}</span>
-                <ul aria-label="Next runs" className="m-0 flex list-none flex-col gap-0.5 p-0 text-ink-2">
-                  {preview.next.map((n) => <li key={n}>{fmtWhen(Math.floor(Date.parse(n) / 1000), zone)}</li>)}
-                </ul>
-              </>
+              <span className="font-medium">{`${preview.text} · ${form.cron}`}</span>
             ) : <span className="text-ink-2">Checking the schedule…</span>}
+            {/* The zone's name on the first run's date, so a run after a DST change names its own offset. */}
+            <span className="text-caption text-ink-2">{`Times in ${zoneLongName(zone, preview?.next[0] ? new Date(preview.next[0]) : undefined)}`}</span>
+            {!previewError && preview && (
+              <ul aria-label="Next runs" className="m-0 flex list-none flex-col gap-0.5 p-0 text-ink-2">
+                {preview.next.map((n) => <li key={n}>{fmtWhen(Math.floor(Date.parse(n) / 1000), zone)}</li>)}
+              </ul>
+            )}
           </div>
+
         </fieldset>
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
           <legend className="mb-1 text-label font-medium text-ink">Merge rule</legend>
@@ -321,7 +323,7 @@ export function RoutineSheet({ ctx, mode, initial, roles, zone, onClose }: { ctx
     setPreview(null);
     setPreviewError(null);
     const t = setTimeout(() => {
-      runAction(ctx.call, ctx.factory, routinePreviewArgv(form.cron.trim(), formTz))
+      runAction(ctx.call, ctx.factory, sheetPreviewArgv(form, zone))
         .then((v) => { if (mine === seq.current) setPreview(v as RoutinePreview); })
         .catch((e) => { if (mine === seq.current) setPreviewError(remediationFor(normalizeError(e))); });
     }, 250);
