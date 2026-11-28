@@ -213,6 +213,14 @@ func dropPartialLine(s string) string {
 // with no END strips to the end of s; an END before any BEGIN (a window that starts inside a key)
 // strips from the start of s. The armor headers, the body and the checksum line of a PGP key are
 // between its armor lines, so they go with it.
+//
+// A line can hold several armor lines (an END run into the next key's BEGIN, a one-line key with
+// another BEGIN after it). They are read in the order they stand: the last one on a line decides
+// whether a block is open after it (a BEGIN opens one, an END closes it, a line with none changes
+// nothing), and the first one in the text decides whether the text opens inside a block (an END
+// does). A line is replaced as a whole, by one redactedKey line when a block starts on it: a BEGIN
+// on a line outside a block, or after the first END on a line inside one. A text that opens inside
+// a block writes one first. Two keys that start on one line share that line's marker.
 func stripPrivateKeys(s string) string {
 	if !strings.Contains(s, "-----") { // every armor line holds five dashes, whatever its label
 		return s
@@ -220,8 +228,8 @@ func stripPrivateKeys(s string) string {
 	lines := strings.SplitAfter(s, "\n")
 	in := false
 	for _, l := range lines {
-		if begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l); begin || end {
-			in = end && !begin
+		if a := armorOn(l); a.has() {
+			in = a.opensInside()
 			break
 		}
 	}
@@ -230,18 +238,74 @@ func stripPrivateKeys(s string) string {
 		b.WriteString(redactedKey + "\n")
 	}
 	for _, l := range lines {
-		begin, end := pemKeyBegin.MatchString(l), pemKeyEnd.MatchString(l)
+		a := armorOn(l)
 		switch {
-		case in:
-			in = !end
-		case begin:
+		case a.starts(in):
 			b.WriteString(redactedKey + "\n")
-			in = !end
-		default:
+		case !in:
 			b.WriteString(l)
 		}
+		in = a.inAfter(in)
 	}
 	return b.String()
+}
+
+// armorLines is where the armor lines of private keys stand on one line of text: the byte offsets
+// at which the first and the last BEGIN, and the first and the last END, start (-1 for none).
+type armorLines struct{ firstBegin, lastBegin, firstEnd, lastEnd int }
+
+// armorOn finds the armor lines on l.
+func armorOn(l string) armorLines {
+	var a armorLines
+	a.firstBegin, a.lastBegin = armorSpan(pemKeyBegin, l)
+	a.firstEnd, a.lastEnd = armorSpan(pemKeyEnd, l)
+	return a
+}
+
+// armorSpan is where the first and the last match of re start in l, or -1 and -1. It takes the
+// matches one after the other, so a line made of a million armor lines costs no list of them.
+func armorSpan(re *regexp.Regexp, l string) (first, last int) {
+	first, last = -1, -1
+	for off := 0; off < len(l); {
+		loc := re.FindStringIndex(l[off:])
+		if loc == nil {
+			break
+		}
+		if first < 0 {
+			first = off + loc[0]
+		}
+		last = off + loc[0]
+		off += loc[1]
+	}
+	return first, last
+}
+
+// has says that the line holds an armor line.
+func (a armorLines) has() bool { return a.lastBegin >= 0 || a.lastEnd >= 0 }
+
+// opensInside says that a text starting with this line opens inside a block: the first armor line
+// on it is an END (an END and a BEGIN on one line: the END closes the block the text opens in).
+func (a armorLines) opensInside() bool {
+	return a.firstEnd >= 0 && (a.firstBegin < 0 || a.firstEnd < a.firstBegin)
+}
+
+// starts says that a block starts on the line, which begins inside one when in is set: a BEGIN on
+// a line outside any block, or a BEGIN after the first END on a line inside one (a BEGIN before
+// the END is part of the block that END closes).
+func (a armorLines) starts(in bool) bool {
+	if in {
+		return a.firstEnd >= 0 && a.lastBegin > a.firstEnd
+	}
+	return a.lastBegin >= 0
+}
+
+// inAfter says that a block is open after the line, which begins inside one when in is set: the
+// last armor line on it decides, and a line with none changes nothing.
+func (a armorLines) inAfter(in bool) bool {
+	if !a.has() {
+		return in
+	}
+	return a.lastBegin > a.lastEnd
 }
 
 // minKeyBody is how many base64 characters a lone leading line has to have for dropKeyBody to take
