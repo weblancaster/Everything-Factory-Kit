@@ -36,7 +36,7 @@ const TITLES: Record<TaskKind, Titles> = {
 };
 
 /** Block codes that park a passed task at release: board prParkCodes plus the dependency base checks. */
-const RELEASE_CODES = new Set(["PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED", "DEPENDENCY_BASE_UNKNOWN", "DEPENDENCY_BASE_MISMATCH"]);
+export const RELEASE_CODES = new Set(["PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED", "DEPENDENCY_BASE_UNKNOWN", "DEPENDENCY_BASE_MISMATCH"]);
 /** Codes only `efk verify` records. */
 const VERIFY_CODES = new Set(["BASELINE_RED", "GATES_EMPTY", "BASE_CONFLICT_UNRESOLVED", "PLAN_TOUCHED_REPO"]);
 /** Events after which a task waits in the queue again. */
@@ -44,7 +44,7 @@ export const REQUEUES = new Set(["task_queued", "requeued", "unblocked", "claim_
 export const VERDICTS = new Set(["verified_pass", "verified_fail", "blocked", "blocked_human", "result_invalid", "claim_expired", "task_cancelled"]);
 const OUTCOME_TEXT: Record<string, string> = {
   verified_pass: "Gates passed", verified_fail: "Gates failed", requeued: "Retried", blocked: "Blocked", blocked_human: "Needed you",
-  claim_expired: "The worker's claim expired", result_invalid: "The result was invalid", task_cancelled: "Cancelled", claimed: "Running", submitted: "Verifying",
+  claim_expired: "The worker's claim expired", unblocked: "Unblocked by you", result_invalid: "The result was invalid", task_cancelled: "Cancelled", claimed: "Running", submitted: "Verifying",
 };
 
 export function taskKind(t: Pick<TaskShow, "id" | "stage">): TaskKind {
@@ -56,6 +56,47 @@ export function taskKind(t: Pick<TaskShow, "id" | "stage">): TaskKind {
 export const runEvents = (t: TaskShow, runId: string): TimelineEvent[] => (t.events ?? []).filter((e) => e.run_id === runId);
 export const lastAt = (evs: TimelineEvent[], types: Set<string> | string): string | undefined =>
   [...evs].reverse().find((e) => (typeof types === "string" ? e.type === types : types.has(e.type)))?.at;
+/** Events that end a run: its verdict, or a requeue without one (NO_RESULT). */
+const RUN_ENDS = new Set([...VERDICTS, "requeued"]);
+
+/** A run's events: the task timeline from its claim up to the next claim (any run id, or none); its own events when the claim is missing. */
+function runWindow(t: TaskShow, run: TaskRun): TimelineEvent[] {
+  const all = t.events ?? [];
+  const c = all.findIndex((e) => e.type === "claimed" && e.run_id === run.run_id);
+  if (c < 0) return runEvents(t, run.run_id);
+  const next = all.findIndex((e, i) => i > c && e.type === "claimed");
+  return all.slice(c + 1, next < 0 ? all.length : next);
+}
+
+/**
+ * A run's working time: build = claim → its submit (no submit: the event that ended it); verify = submit → the
+ * first verdict after it. Only the first end counts: later events (a release park, a cancel) are waiting, not
+ * work. `now` closes the stage the current run is still in.
+ */
+export function runWork(t: TaskShow, run: TaskRun, now: string): { build: number | null; verify: number | null; submittedAt?: string; verdictAt?: string } {
+  const evs = runWindow(t, run);
+  const s = evs.findIndex((e) => e.type === "submitted");
+  const submittedAt = s < 0 ? undefined : evs[s].at;
+  const verdictAt = evs.slice(s < 0 ? 0 : s + 1).find((e) => RUN_ENDS.has(e.type))?.at;
+  const live = run === t.runs[t.runs.length - 1];
+  const build = spanMs(run.started_at, submittedAt ?? verdictAt ?? (live && t.status === "claimed" ? now : undefined));
+  const verify = submittedAt ? spanMs(submittedAt, verdictAt ?? (live && t.status === "submitted" ? now : undefined)) : null;
+  return { build, verify, submittedAt, verdictAt };
+}
+
+const add = (acc: number | null, ms: number | null) => (ms === null ? acc : (acc ?? 0) + ms);
+/** Build and verify time summed over every attempt; null when no attempt has a known span. */
+export function taskWork(t: TaskShow, now: string): { build: number | null; verify: number | null; total: number | null } {
+  let build: number | null = null;
+  let verify: number | null = null;
+  for (const r of t.runs ?? []) {
+    const w = runWork(t, r, now);
+    build = add(build, w.build);
+    verify = add(verify, w.verify);
+  }
+  return { build, verify, total: build === null && verify === null ? null : (build ?? 0) + (verify ?? 0) };
+}
+
 const failedGates = (run: TaskRun): string[] => Object.entries(run.gate_codes ?? {}).filter(([, c]) => c !== 0).map(([g]) => g).sort();
 
 /** One line for an attempt: failed gates, else its error code, else its last event. */
@@ -111,10 +152,8 @@ function position(t: TaskShow, current: TaskRun | null, kind: TaskKind): { at: S
 }
 
 function detailOf(t: TaskShow, key: StageKey, status: StepStatus, current: TaskRun | null, now: string, attempt: number): { detail: string; since?: string } {
-  const evs = current ? runEvents(t, current.run_id) : [];
   const claimAt = current?.started_at;
-  const submittedAt = lastAt(evs, "submitted");
-  const verdictAt = lastAt(evs, VERDICTS);
+  const { submittedAt, verdictAt } = current ? runWork(t, current, now) : { submittedAt: undefined, verdictAt: undefined };
   const reason = t.last_error || t.last_message || "";
   const stopped = (fallback: string) => (status === "error" || status === "human" ? reason || fallback : fallback);
   if (key === "queued") {

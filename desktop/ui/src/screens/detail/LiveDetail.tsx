@@ -8,7 +8,7 @@ import { DecisionPageView, decisionParts, decisionRelease, type CtaParts, type D
 import type { ActionsCtx } from "../NeedsYouActions";
 import { TaskActions, visibleTaskActions } from "../TaskActions";
 import { usePlanLive } from "../plan/usePlanLive";
-import { useTaskLive } from "../task/useTaskLive";
+import { useNow, useTaskLive } from "../task/useTaskLive";
 import { DetailPager, DetailTopBar, PageFrame, PlanPageView, TaskPageView } from "./DetailPage";
 import { useDetailKeys } from "./useDetailKeys";
 import { setReturnFocus } from "./returnFocus";
@@ -69,6 +69,7 @@ export function LiveDetail({ route, ctx, data, decision, lastList, rowIdFor }: {
   const tg = route.target;
   const task = useTaskLive(ctx, tg.type === "task" ? tg.id : "");
   const plan = usePlanLive(ctx, tg.type === "plan" ? tg.id : "");
+  const decisionNow = useNow(tg.type === "decision");
   const shown = task.show.status === "ready" ? task.show.data : null;
   const nav = usePager(route.from, sequenceFor(route.from, data, shown?.plan), lastList, tg);
   useOnItemShown(rowIdFor(tg));
@@ -90,7 +91,7 @@ export function LiveDetail({ route, ctx, data, decision, lastList, rowIdFor }: {
   if (tg.type === "decision") {
     if (!data) return <PageFrame top={top} kicker="Needs you" title={tg.id} main={<Loading what="decision" />} />;
     if (!decision) return <PageFrame top={top} kicker="Needs you" title={tg.id} main={<p className="m-0 text-body text-ink-2">This decision no longer waits for you.</p>} />;
-    return <DecisionPageView item={decision.item} details={decision.details} actions={decision.actions} release={release} plans={data.plans} onOpenPlan={openPlan} top={top} />;
+    return <DecisionPageView item={decision.item} details={decision.details} actions={decision.actions} release={release} plans={data.plans} onOpenPlan={openPlan} top={top} now={decisionNow} />;
   }
   if (tg.type === "task") {
     const planId = shown?.plan?.id;

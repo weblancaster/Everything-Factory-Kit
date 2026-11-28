@@ -47,11 +47,12 @@ export function spanMs(from?: string | null, to?: string | null): number | null 
   return Number.isFinite(ms) && ms >= 0 ? ms : null;
 }
 
-/** "42s", "8m 41s", "2h 05m": a span for stage durations; "" for null. */
+/** "42s", "8m 41s", "2h 05m", "10d 12h": a span for stage durations and waits; "" for null. */
 export function fmtDuration(ms: number | null): string {
   if (ms === null) return "";
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
-  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+  return `${Math.floor(s / 86_400)}d ${String(Math.floor((s % 86_400) / 3600)).padStart(2, "0")}h`;
 }

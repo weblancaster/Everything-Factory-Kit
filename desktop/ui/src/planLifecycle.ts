@@ -1,7 +1,7 @@
 // Plan lifecycle for the planning view: Draft → Review → Your approval → Tasks, from `efk plan show`
 // and the planner (`ask-<id>.plan`) and reviewer (`<id>.plan-review`) tasks. Pure: no React.
 import type { PlanShow, TaskShow } from "@/actions";
-import { taskLifecycle, type StepStatus } from "@/lifecycle";
+import { taskLifecycle, taskWork, type StepStatus } from "@/lifecycle";
 import { fmtDuration, recentStatus, spanMs } from "@/time";
 
 export type PlanStepKey = "draft" | "review" | "approval" | "tasks";
@@ -23,9 +23,7 @@ function draftStep(planner: TaskShow | null, plan: PlanShow | null, now: string)
   const l = taskLifecycle(planner, now);
   const cur = l.steps.find((s) => s.status !== "done") ?? l.steps[l.steps.length - 1];
   if (l.done === l.steps.length || plan) {
-    const r = planner.runs[planner.runs.length - 1];
-    const verdict = [...(planner.events ?? [])].reverse().find((e) => e.type === "verified_pass")?.at;
-    return { key: "draft", status: "done", title: "Drafted the plan", detail: fmtDuration(spanMs(r?.started_at, verdict)) };
+    return { key: "draft", status: "done", title: "Drafted the plan", detail: fmtDuration(taskWork(planner, now).total) };
   }
   return { key: "draft", status: cur.status, title: cur.key === "queued" && cur.status === "running" ? "Waiting for the planner" : cur.title, detail: cur.detail };
 }
@@ -44,17 +42,23 @@ function reviewStep(plan: PlanShow | null, review: TaskShow | null, now: string,
   return { key: "review", status: "pending", title: "Review", detail: "" };
 }
 
-/** How long the plan waited for you: from its last review (or its draft) to your approval, or to now. */
+/** How long the plan waited for you: its last review (or its draft) → your approval; → now while a PASS waits; else null. */
+export function approvalWaitMs(plan: PlanShow | null, now: string): number | null {
+  const ready = [...(plan?.events ?? [])].reverse().find((e) => e.type === "plan_reviewed" || e.type === "plan_revised" || e.type === "plan_added")?.at;
+  if (plan?.status === "approved") return spanMs(ready, lastAt(plan, "plan_approved"));
+  if (plan?.status !== "rejected" && plan?.review?.verdict === "PASS") return spanMs(ready, now);
+  return null;
+}
+
 function approvalStep(plan: PlanShow | null, now: string): PlanStep {
   const s = plan?.status;
-  const ready = lastAt(plan, "plan_reviewed") ?? lastAt(plan, "plan_added");
   if (s === "approved") {
-    const waited = fmtDuration(spanMs(ready, lastAt(plan, "plan_approved")));
+    const waited = fmtDuration(approvalWaitMs(plan, now));
     return { key: "approval", status: "done", title: "Approved", detail: [waited && `after ${waited}`, plan?.autonomous ? "runs on its own" : ""].filter(Boolean).join(" · ") };
   }
   if (s === "rejected") return { key: "approval", status: "error", title: "Rejected", detail: "" };
   if (plan?.review?.verdict === "PASS") {
-    const waiting = fmtDuration(spanMs(ready, now));
+    const waiting = fmtDuration(approvalWaitMs(plan, now));
     return { key: "approval", status: "human", title: "Waiting for your approval", detail: waiting && `for ${waiting}` };
   }
   return { key: "approval", status: "pending", title: "Your approval", detail: "" };
