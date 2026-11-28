@@ -168,33 +168,40 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
       {extras}
     </>
   );
+  const buttons = (
+    <>
+      {s.primary && (
+        <Button primaryAction size="sm" variant={s.primary.destructive ? "destructive" : "primary"} disabled={s.primary.disabled || Boolean(actions.autoBusy)} loading={actions.busy && !actions.autoBusy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
+          {s.primary.label}
+        </Button>
+      )}
+      {s.secondary && <Button size="sm" variant="destructive-outline" disabled={actions.busy || s.secondaryDisabled} onClick={actions.onSecondary}>{s.secondary}</Button>}
+      {k === "improve" && (
+        <Button primaryAction size="sm" variant="primary" onClick={() => actions.onCopy?.(improveCommand(item))}>Copy</Button>
+      )}
+      {s.autonomous && <Button size="sm" variant="secondary" disabled={s.autonomous.disabled || actions.busy} loading={actions.autoBusy} onClick={actions.onAutonomous}>Run autonomously</Button>}
+    </>
+  );
+  const reason = s.autonomous?.reason ? <p className="m-0 text-caption text-ink-2">{s.autonomous.reason}</p> : null;
   // Design system: pill buttons at their natural width (size sm, as on every other screen); one wrapping row; never flex-1 / w-full.
   const footer = (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        {s.primary && (
-          <Button primaryAction size="sm" variant={s.primary.destructive ? "destructive" : "primary"} disabled={s.primary.disabled || Boolean(actions.autoBusy)} loading={actions.busy && !actions.autoBusy} onClick={k === "plan-blocked" ? actions.onRevise : actions.onPrimary}>
-            {s.primary.label}
-          </Button>
-        )}
-        {s.secondary && <Button size="sm" variant="destructive-outline" disabled={actions.busy || s.secondaryDisabled} onClick={actions.onSecondary}>{s.secondary}</Button>}
-        {k === "improve" && (
-          <Button primaryAction size="sm" variant="primary" onClick={() => actions.onCopy?.(improveCommand(item))}>Copy</Button>
-        )}
-        {s.autonomous && <Button size="sm" variant="secondary" disabled={s.autonomous.disabled || actions.busy} loading={actions.autoBusy} onClick={actions.onAutonomous}>Run autonomously</Button>}
-      </div>
-      {s.autonomous?.reason && <p className="m-0 text-caption text-ink-2">{s.autonomous.reason}</p>}
+      <div data-cta-row className="flex flex-wrap items-center gap-2">{buttons}</div>
+      {reason}
     </>
   );
-  return { title: item.title || item.id, subtitle, body, evidence, extras, binding: s.binding ?? null, footer };
+  return { title: item.title || item.id, subtitle, body, evidence, extras, binding: s.binding ?? null, footer, buttons, reason };
 }
+
+/** The parts of a decision a page shows at the top of its right card (see `taskPageActions`). */
+export type CtaParts = { buttons: ReactNode; reason: ReactNode; binding: ReactNode; extras: ReactNode };
 
 /** Release evidence for an effect decision whose task is known (the merge of a passed task); else null. */
 export function decisionRelease(data: Overview, details: DecisionDetails, now: Date): ReleaseView | null {
   return details.kind === "effect" && details.taskId.status === "ready" ? releaseView(data, details.taskId.data, now) : null;
 }
 
-/** A Needs-you decision as a page: evidence in main, its buttons above the right column. */
+/** A Needs-you decision as a page: evidence in main, its buttons at the top of the right card. */
 export function DecisionPageView(props: DecisionPaneProps & { top: ReactNode }) {
   const p = decisionParts(props);
   if (!p) return null;
