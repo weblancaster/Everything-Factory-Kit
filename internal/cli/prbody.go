@@ -131,11 +131,15 @@ func tableCell(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
 // Escaping every "<?" and "<!" covers them all, wherever they sit on a line.
 var htmlBlockOpeners = strings.NewReplacer("<?", "&lt;?", "<!", "&lt;!")
 
-// markdownBlock is a markdown section body (What, Why): trimmed, secrets redacted, every "<?" and
-// "<!" escaped (htmlBlockOpeners: an unclosed one would hide the rest of the body), cut to max
-// bytes, and its fences made safe (closeFence), so the sections after it still render.
+// markdownBlock is a markdown section body (What, Why): each private-key block replaced by one
+// marker line (worker.StripPrivateKeys: Redact works one line at a time and would leave a key's
+// body and END line), trimmed, other secrets redacted, every "<?" and "<!" escaped
+// (htmlBlockOpeners: an unclosed one would hide the rest of the body), cut to max bytes, and its
+// fences made safe (closeFence), so the sections after it still render. The strip comes before
+// Redact, which would take away the BEGIN line it looks for, and before the cut, which could end
+// inside a key.
 func markdownBlock(s string, max int) string {
-	s = htmlBlockOpeners.Replace(worker.Redact(strings.TrimSpace(s)))
+	s = htmlBlockOpeners.Replace(worker.Redact(strings.TrimSpace(worker.StripPrivateKeys(s))))
 	return closeFence(capBytes(s, max))
 }
 
@@ -172,9 +176,11 @@ func codeSpan(s string, max int) string {
 	return "`" + s + "`"
 }
 
-// plainItem makes untrusted text one safe line: secrets redacted, control characters, invisible
-// format characters (Unicode Cf: bidi controls, zero-width, tags) and U+FFFD replaced by a space,
-// backticks by "'", whitespace runs collapsed to one space, cut to max bytes with "…".
+// plainItem makes untrusted text one safe line: each private-key block replaced by one marker
+// (worker.StripPrivateKeys, before the lines are joined and before the cut), other secrets
+// redacted, control characters, invisible format characters (Unicode Cf: bidi controls,
+// zero-width, tags) and U+FFFD replaced by a space, backticks by "'", whitespace runs collapsed to
+// one space, cut to max bytes with "…".
 func plainItem(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
@@ -184,7 +190,7 @@ func plainItem(s string, max int) string {
 			return ' '
 		}
 		return r
-	}, worker.Redact(s))
+	}, worker.Redact(worker.StripPrivateKeys(s)))
 	return capBytes(strings.Join(strings.Fields(s), " "), max)
 }
 
