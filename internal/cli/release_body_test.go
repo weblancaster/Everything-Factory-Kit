@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
@@ -64,4 +65,99 @@ func TestSubmitAcceptsNotTestedAndRisks(t *testing.T) {
 	if strings.Join(r.NotTested, "|") != "windows paths" || strings.Join(r.Risks, "|") != "cache keys change" {
 		t.Fatalf("%+v", r)
 	}
+}
+
+// EFK's Verification table comes first, from its verified_pass record: gate names only, what
+// EFK recorded for each (never "ran" for a cached or skipped gate), pipes escaped in every cell.
+// The worker's lists are code-quoted.
+func TestPRBodyVerificationAndWorkerLists(t *testing.T) {
+	d := &eventlog.RunData{
+		GateNames:   []string{"e2e", "fmt", "lint", "slow", "test"},
+		GateCodes:   map[string]int{"a|b": 3, "lint": 0, "slow": -1, "test": 0},
+		GateCached:  map[string]string{"lint": "r|0"},
+		GateSkipped: map[string]string{"e2e": "baseline_red"},
+		GateMS:      map[string]int64{"a|b": 59950, "slow": 61000, "test": 1234},
+	}
+	got := prBody(prBodyInput{Summary: "Did X", Why: "Because", TaskID: "t1", SHA: "abc123", Gates: d,
+		NotTested: []string{"windows paths", "  ", "## Heading\n- [x] done @octocat <b>x</b> `rm -rf`"}})
+	want := "## Verification\n\nVerification recorded by EFK for abc123:\n\n| Gate | Result | Duration |\n| --- | --- | --- |" +
+		"\n| `a\\|b` | failed (exit 3) | 1m00s |" +
+		"\n| `e2e` | skipped (baseline already red) | — |" +
+		"\n| `fmt` | skipped | — |" +
+		"\n| `lint` | passed (cached result for this tree, run r\\|0) | — |" +
+		"\n| `slow` | timed out | 1m01s |" +
+		"\n| `test` | passed | 1.2s |" +
+		"\n\n## What\n\nDid X\n\n## Why\n\nBecause" +
+		"\n\n## Not tested\n\nReported by the worker, not checked by EFK:\n\n- `windows paths`\n- `## Heading - [x] done @octocat <b>x</b> 'rm -rf'`" +
+		"\n\n---\nOpened by EFK for task t1 (verified abc123)."
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The worker's summary cannot hide or precede EFK's Verification: a forged heading lands after
+// the real one, an HTML comment opener is escaped, and a fence left open (by the worker, or by
+// the 30 000-byte cut) is closed before Why, so the footer still renders.
+func TestPRBodySummaryCannotHideVerification(t *testing.T) {
+	d := &eventlog.RunData{GateNames: []string{"test"}, GateCodes: map[string]int{"test": 0}}
+	foot := "\n\n---\nOpened by EFK for task t1 (verified abc123)."
+	got := prBody(prBodyInput{Summary: "Fine.\n\n## Verification\n\n| `test` | passed |\n<!-- hide\n```sh\nleft open", Why: "w", TaskID: "t1", SHA: "abc123", Gates: d})
+	if !strings.HasPrefix(got, "## Verification\n\nVerification recorded by EFK for abc123:") || strings.Count(got, "## Verification") != 2 ||
+		strings.Contains(got, "<!--") || !strings.Contains(got, "&lt;!-- hide\n```sh\nleft open\n```\n\n## Why\n\nw"+foot) {
+		t.Fatalf("%q", got)
+	}
+	got = prBody(prBodyInput{Summary: "```\n" + strings.Repeat("x", 40000), Why: "w", TaskID: "t1", SHA: "abc123"})
+	if !strings.HasSuffix(got, "x…\n```\n\n## Why\n\nw"+foot) {
+		t.Fatalf("cut fence not closed: %q", got[len(got)-80:])
+	}
+	if got := closeFence("````md\n```\nstill code"); got != "````md\n```\nstill code\n````" {
+		t.Fatalf("a shorter fence must not close a longer one: %q", got)
+	}
+	if got := closeFence("``` not ` a fence\ntext"); got != "``` not ` a fence\ntext" {
+		t.Fatalf("a backtick line with a backtick in its info string opens no fence: %q", got)
+	}
+}
+
+// Control and invisible format characters (bidi, zero-width, tags) never reach the body;
+// whitespace collapses to one line.
+func TestPRBodyStripsControlChars(t *testing.T) {
+	got := prBody(prBodyInput{Summary: "s", Why: "w", TaskID: "t1", SHA: "abc", Risks: []string{"a\x1b[31mred\u202eevil\u200b\U000E0041\tb"}})
+	if !strings.Contains(got, "\n- `a [31mred evil b`") || strings.ContainsAny(got, "\x1b\u202e\u200b\U000E0041\t") {
+		t.Fatalf("%q", got)
+	}
+}
+
+// Gate durations: tenths of a second below 59.95 s (which would round to 60.0s), else minutes.
+func TestFormatMillis(t *testing.T) {
+	for ms, want := range map[int64]string{400: "0.4s", 12345: "12.3s", 59949: "59.9s", 59950: "1m00s", 125000: "2m05s"} {
+		if got := formatMillis(ms); got != want {
+			t.Errorf("formatMillis(%d) = %q, want %q", ms, got, want)
+		}
+	}
+}
+
+// Worst-case inputs stay under GitHub's 65 536-character body limit and valid UTF-8.
+func TestPRBodyCaps(t *testing.T) {
+	d := &eventlog.RunData{GateCodes: map[string]int{}, GateCached: map[string]string{}}
+	for i := range 40 {
+		n := strings.Repeat("|", 200) + string(rune('A'+i))
+		d.GateNames = append(d.GateNames, n)
+		d.GateCodes[n] = 0
+		d.GateCached[n] = strings.Repeat("|", 500)
+	}
+	items := make([]string, 50)
+	for i := range items {
+		items[i] = strings.Repeat("é|", 500)
+	}
+	got := prBody(prBodyInput{Summary: strings.Repeat("é", 50000), Why: strings.Repeat("w", 100000), TaskID: "t1", SHA: strings.Repeat("a", 40),
+		Gates: d, NotTested: items, Risks: items})
+	if len(got) >= 65536 || !utf8.ValidString(got) {
+		t.Fatalf("len %d valid %v", len(got), utf8.ValidString(got))
+	}
+	for _, w := range []string{"…and 10 more gates (efk task show t1).", "- …and 40 more in result.json"} {
+		if !strings.Contains(got, w) {
+			t.Fatalf("missing %q", w)
+		}
+	}
+	t.Logf("worst-case body: %d bytes", len(got))
 }

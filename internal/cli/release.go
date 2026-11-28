@@ -261,9 +261,9 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		if why == "" { // plan tasks have no separate title: the task id names it
 			why = t.TaskID
 		}
+		body := prBody(prBodyInput{Summary: r.Summary, Why: why, TaskID: t.TaskID, SHA: t.VerifiedSHA})
 		params, _ := json.Marshal(sdlc.PRCreateParams{Repo: repo, Head: r.Branch, Base: base, Title: title,
-			Body:      prBody(r.Summary, why, t.TaskID, t.VerifiedSHA),
-			Workspace: ws, HeadSHA: t.VerifiedSHA})
+			Body: body, Workspace: ws, HeadSHA: t.VerifiedSHA})
 		v, err := effect.Propose(ctx, s, reg, pol, facts, m, policy.Proposal{EffectID: id, Kind: sdlc.PRCreateKind, Params: params})
 		if err != nil {
 			return nil, err
@@ -446,12 +446,6 @@ func prTitle(resultTitle, commitSubject, taskID string) string {
 		t = t[:maxTitleLen]
 	}
 	return t
-}
-
-// prBody is the short what/why body plus the EFK footer.
-func prBody(summary, why, taskID, sha string) string {
-	return "## What\n\n" + strings.TrimSpace(summary) + "\n\n## Why\n\n" + why +
-		"\n\n---\nOpened by EFK for task " + taskID + " (verified " + sha + ")."
 }
 
 // firstParagraph is the text up to the first blank line, trimmed.
