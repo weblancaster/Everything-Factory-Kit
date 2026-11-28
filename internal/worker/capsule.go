@@ -130,12 +130,14 @@ func SanitizeOutput(s string, maxLines, maxBytes int) string {
 // OmittedMarker is the first line of a worker-log tail that does not start at the log's start.
 const OmittedMarker = "[earlier output omitted]"
 
-// redactedKey replaces a whole PEM private-key block in a worker-log tail.
+// redactedKey replaces a whole PEM or PGP private-key block in a worker-log tail.
 const redactedKey = "[REDACTED PRIVATE KEY]"
 
+// The armor lines of a private key: PEM (`BEGIN RSA PRIVATE KEY`, `BEGIN PRIVATE KEY`, ...) and
+// PGP (`BEGIN PGP PRIVATE KEY BLOCK`). A PGP PUBLIC KEY BLOCK is no private key and does not match.
 var (
-	pemKeyBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
-	pemKeyEnd   = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	pemKeyBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----`)
+	pemKeyEnd   = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----`)
 )
 
 // LogTail makes the end of a worker log safe to quote in a capsule. cut says raw is a window that
@@ -203,12 +205,13 @@ func dropPartialLine(s string) string {
 	return s
 }
 
-// stripPrivateKeys replaces each PEM private-key block in s, from its BEGIN line through the next
-// END line, with one redactedKey line. Redact alone only catches the BEGIN line. A BEGIN with no
-// END strips to the end of s; an END before any BEGIN (a window that starts inside a key) strips
-// from the start of s.
+// stripPrivateKeys replaces each PEM or PGP private-key block in s, from its BEGIN line through
+// the next END line, with one redactedKey line. Redact alone only catches the BEGIN line. A BEGIN
+// with no END strips to the end of s; an END before any BEGIN (a window that starts inside a key)
+// strips from the start of s. The armor headers, the body and the checksum line of a PGP key are
+// between its armor lines, so they go with it.
 func stripPrivateKeys(s string) string {
-	if !strings.Contains(s, "PRIVATE KEY-----") {
+	if !strings.Contains(s, "PRIVATE KEY") {
 		return s
 	}
 	lines := strings.SplitAfter(s, "\n")
