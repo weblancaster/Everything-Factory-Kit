@@ -1301,6 +1301,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("efkui", |ctx, req| {
             let ui = ctx.app_handle().state::<Arc<UiState>>();
             let served = match ui.active.as_ref().filter(|g| g.is_live()) {
