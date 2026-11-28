@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -14,12 +15,21 @@ const (
 	priorBytes = 16 << 10
 )
 
-// priorAttempt is the Previous attempt section of a retried PRODUCE claim, or nil. It is set only
-// when the run right before the one just claimed (runID) ended verified_fail with GATE_FAILED and
-// a gate receipt; older runs are never used. t is the task as it was before the claim, so
-// t.Attempt is that run's attempt number. The claim's store is already closed: the lookup opens
-// its own. A receipt blob that cannot be read (missing, tampered) still gives the section, whose
-// output then names the error. The nonce is drawn here, once per claim.
+// The Previous attempt worker log a retry capsule quotes: at most 16 KiB (the gate output's cap),
+// taken from the last 64 KiB of runs/<run>/worker.log (room for the escapes SanitizeOutput drops).
+const (
+	priorLogBytes = 16 << 10
+	priorLogRead  = 64 << 10
+)
+
+// priorAttempt is the Previous attempt section of a retried PRODUCE claim, or nil. It looks only
+// at the run right before the one just claimed (runID); older runs are never used. It carries
+// that run's gate failure when the run ended verified_fail with GATE_FAILED and a gate receipt,
+// and the end of its worker.log when that is a non-empty regular file in its run dir; nil when it
+// has neither. t is the task as it was before the claim, so t.Attempt is that run's attempt
+// number. The claim's store is already closed: the lookup opens its own. A receipt blob that
+// cannot be read (missing, tampered) still gives the gate part, whose output then names the
+// error. The nonce is drawn here, once per claim.
 func (e *cfgEnv) priorAttempt(ctx context.Context, t *board.Task, runID string) *worker.PriorAttempt {
 	s := e.store()
 	_, _, _, _, runs, err := taskRuns(ctx, s, t.TaskID)
@@ -37,21 +47,38 @@ func (e *cfgEnv) priorAttempt(ctx context.Context, t *board.Task, runID string) 
 		return nil
 	}
 	p := runs[k-1]
-	if p.verdict != "verified_fail" || p.ErrorCode != "GATE_FAILED" || p.GateLogSHA256 == "" {
-		return nil
-	}
-	var failed []string
-	for name, code := range p.GateCodes {
-		if code != 0 {
-			failed = append(failed, name)
+	pa := &worker.PriorAttempt{Attempt: t.Attempt, RunID: p.RunID, Log: priorLog(e.absDir(), p.RunID), Nonce: worker.NewNonce()}
+	if p.verdict == "verified_fail" && p.ErrorCode == "GATE_FAILED" && p.GateLogSHA256 != "" {
+		pa.Gate, pa.Codes = true, p.GateCodes
+		for name, code := range p.GateCodes {
+			if code != 0 {
+				pa.Failed = append(pa.Failed, name)
+			}
+		}
+		sort.Strings(pa.Failed)
+		if body, err := e.blobs().Get(p.GateLogSHA256); err != nil {
+			pa.Output = "(gate output unavailable: " + err.Error() + ")"
+		} else {
+			pa.Output = worker.SanitizeOutput(string(body), priorLines, priorBytes)
 		}
 	}
-	sort.Strings(failed)
-	out := ""
-	if body, err := e.blobs().Get(p.GateLogSHA256); err != nil {
-		out = "(gate output unavailable: " + err.Error() + ")"
-	} else {
-		out = worker.SanitizeOutput(string(body), priorLines, priorBytes)
+	if !pa.Gate && pa.Log == "" {
+		return nil
 	}
-	return &worker.PriorAttempt{Attempt: t.Attempt, RunID: p.RunID, Gate: true, Failed: failed, Codes: p.GateCodes, Output: out, Nonce: worker.NewNonce()}
+	return pa
+}
+
+// priorLog is the LogTail of runs/<runID>/worker.log under factoryDir, read confined relative to
+// factoryDir itself, so a symlinked runs or runs/<runID> dir is refused like a symlinked
+// worker.log (also no FIFO, regular file only); "" when there is none, it cannot be read safely,
+// or it is blank.
+func priorLog(factoryDir, runID string) string {
+	if runID == "" || runID != filepath.Base(runID) || runID == "." || runID == ".." {
+		return ""
+	}
+	b, cut, err := tailConfined(factoryDir, "runs/"+runID+"/worker.log", priorLogRead)
+	if err != nil {
+		return ""
+	}
+	return worker.LogTail(string(b), cut, priorLogBytes)
 }
