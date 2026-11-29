@@ -13,7 +13,7 @@ export function stepDetails(s: PackStep): string[] {
 }
 
 const List = ({ items }: { items: string[] }) => (
-  <ul className="m-0 flex flex-col gap-1 pl-5 text-body text-ink">
+  <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-body text-ink">
     {items.map((t, i) => <li key={i} className="break-words">{t}</li>)}
   </ul>
 );
@@ -25,7 +25,7 @@ function Workflow({ w }: { w: PackWorkflow }) {
     <div data-pack-workflow={w.id} className="flex min-w-0 flex-col gap-1">
       <p className="m-0 break-words text-body font-semibold text-ink">{w.name}</p>
       <p className="m-0 break-words text-label text-ink-2">{starts}</p>
-      <ol className="m-0 flex flex-col gap-1 pl-5 text-body text-ink">
+      <ol className="m-0 flex list-decimal flex-col gap-1 pl-5 text-body text-ink">
         {w.steps.map((s, i) => {
           const d = stepDetails(s);
           return (
@@ -50,8 +50,9 @@ export function PackContent({ pack }: { pack: Pack }): ReactNode {
   const never = pack.never_without_me ?? [];
   const constraints = pack.constraints ?? [];
   return (
-    <div data-pack-content className="flex min-w-0 flex-col gap-4">
-      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+    <div data-pack-content className="@container flex min-w-0 flex-col gap-4">
+      {/* Two columns only when this box is wide (the pack page); the Share sheet's 432 px stays one column. */}
+      <div className="grid min-w-0 grid-cols-1 gap-4 @xl:grid-cols-2">
         <Panel title="Goals"><List items={pack.goals} /></Panel>
         {never.length > 0 && <Panel title="Never without asking"><List items={never} /></Panel>}
         {constraints.length > 0 && <Panel title="Constraints"><List items={constraints} /></Panel>}
