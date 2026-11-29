@@ -56,5 +56,6 @@ func main() {
 	cli.Register("daemon", cli.Daemon(effects, sdlc.PRGates{}))
 	cli.Register("release", cli.Release(effects, sdlc.PRGates{}))
 	cli.Register("serve", cli.Serve)
+	cli.Register("pack", cli.Pack)
 	os.Exit(cli.Run(os.Args, os.Stdout, os.Stderr))
 }
