@@ -64,7 +64,7 @@ impl Harness {
     }
 }
 
-pub const ALLOW_LIST: [&str; 20] = [
+pub const ALLOW_LIST: [&str; 21] = [
     "install_self",
     "efk_sync_status",
     "guide",
@@ -85,6 +85,7 @@ pub const ALLOW_LIST: [&str; 20] = [
     "remote_disconnect",
     "setup_probe",
     "setup_action",
+    "market_action",
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -347,6 +348,17 @@ const SETUP_ACTIONS: &[ActionSpec] = &[
     // Start this folder's interview from a shared pack (fresh folder only; efk refuses MARKET_FOLDER_IN_USE).
     ActionSpec { words: &["pack", "install"], ids: 1, flags: &[], approval: false, id_vals: &[Val::PackId], id_prefix: None, stdin: false },
 ];
+
+/// Marketplace verbs (`market_action`): read the public pack registry through the local efk. No folder:
+/// `build_from` gets the OS temp dir as root, so the pinned `--dir` names a path these verbs never read.
+const MARKET_ACTIONS: &[ActionSpec] = &[
+    ActionSpec { words: &["pack", "list"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["pack", "show"], ids: 1, flags: &[], approval: false, id_vals: &[Val::PackId], id_prefix: None, stdin: false },
+];
+
+pub fn build_market_action(installed_efk: &Path, argv: &[String]) -> Result<CommandSpec, ApiError> {
+    build_from(MARKET_ACTIONS, installed_efk, &std::env::temp_dir().display().to_string(), argv, None)
+}
 
 /// Largest routine file the app sends (the Go side enforces the same cap).
 pub const MAX_ROUTINE_BYTES: usize = 64 << 10;
@@ -718,6 +730,17 @@ pub fn run_setup(runner: Arc<dyn CommandRunner>, spec: &CommandSpec, env: &HashM
     let mut err = parse_cli_error(&out.stderr).unwrap_or_else(|| ApiError::new("COMMAND_FAILED", stderr_tail(&out.stderr)));
     err.detail = serde_json::from_str::<Value>(out.stdout.trim()).ok();
     Err(err)
+}
+
+/// `market_action` on a blocking thread: one `MARKET_ACTIONS` verb. It always runs THIS computer's
+/// efk (the registry is public and needs no host), so it works in remote mode and never goes through
+/// `efk_target`. `installed` finds this computer's efk (`check_installed_exists`; a test passes its own).
+fn market_action_with(ctx: &AppCtx, argv: &[String], installed: impl FnOnce() -> Result<PathBuf, ApiError>) -> Result<Value, ApiError> {
+    let env = base_env(ctx);
+    let installed = installed()?;
+    let spec = build_market_action(&installed, argv)?;
+    let out = run_with_mapping(ctx.runner.clone(), &spec, &env)?;
+    parse_json_stdout(&out.stdout)
 }
 
 /// `setup_probe` on a blocking thread: what a picked folder already has. New factory sets a factory
@@ -1233,6 +1256,15 @@ mod app_commands {
             .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
     }
 
+    /// Marketplace: `pack list` / `pack show <id>` through this computer's efk (works in remote mode).
+    #[tauri::command]
+    pub async fn market_action(argv: Vec<String>, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
+        let ctx = state.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || market_action_with(&ctx, &argv, check_installed_exists))
+            .await
+            .map_err(|err| ApiError::new("COMMAND_FAILED", err.to_string()))?
+    }
+
     #[tauri::command]
     pub async fn overview(id: String, state: tauri::State<'_, Arc<AppCtx>>) -> Result<Value, ApiError> {
         let ctx = state.inner().clone();
@@ -1530,7 +1562,8 @@ pub fn run() {
             app_commands::remote_connect,
             app_commands::remote_disconnect,
             app_commands::setup_probe,
-            app_commands::setup_action
+            app_commands::setup_action,
+            app_commands::market_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1576,7 +1609,8 @@ mod tests {
 
     #[test]
     fn ac3_allow_list_has_exact_commands() {
-        assert_eq!(ALLOW_LIST.len(), 20);
+        assert_eq!(ALLOW_LIST.len(), 21);
+        assert!(ALLOW_LIST.contains(&"market_action"));
         assert!(ALLOW_LIST.contains(&"overview"));
         assert!(ALLOW_LIST.contains(&"remote_connect"));
         assert!(ALLOW_LIST.contains(&"setup_probe") && ALLOW_LIST.contains(&"setup_action"));
@@ -1991,6 +2025,28 @@ mod tests {
         assert!(err.message.contains("Missing input"), "{}", err.message);
         assert_eq!(act(&["pack", "install", "x1"]).expect_err("install is a setup verb").code, "ACTION_REJECTED");
         assert_eq!(act(&["pack", "list"]).expect_err("list is a market verb").code, "ACTION_REJECTED");
+    }
+
+    #[test]
+    fn market_actions_build_and_refuse() {
+        let tmp = std::env::temp_dir();
+        let dir = tmp.join(".factory").display().to_string();
+        let market = |argv: &[&str]| build_market_action(Path::new("/bin/efk"), &sv(argv));
+        let list = market(&["pack", "list"]).expect("list");
+        assert_eq!(list.argv, ["/bin/efk", "pack", "list", "--dir", dir.as_str()]);
+        assert_eq!(list.stdin, None);
+        let show = market(&["pack", "show", "weekly-newsletter"]).expect("show");
+        assert_eq!(show.argv, ["/bin/efk", "pack", "show", "weekly-newsletter", "--dir", dir.as_str()]);
+        for argv in [
+            vec!["pack", "install", "weekly-newsletter"],
+            vec!["pack", "publish", "--stdin"],
+            vec!["pack", "show", "Bad"],
+            vec!["pack", "show", "../a"],
+            vec!["pack", "list", "--dir", "/etc"],
+            vec!["interview", "start"],
+        ] {
+            assert_eq!(market(&argv).expect_err(&format!("{argv:?} must be refused")).code, "ACTION_REJECTED", "{argv:?}");
+        }
     }
 
     #[test]
