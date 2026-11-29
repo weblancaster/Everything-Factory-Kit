@@ -11,3 +11,6 @@ e2e: build ; scripts/e2e-fresh.sh
 soak: build ; scripts/soak.sh $${SOAK_MIN:-5}
 desktop-check: ; GOOS= GOARCH= go build -o dist/efk-$$(go env GOOS)-$$(go env GOARCH) ./cmd/efk && cd desktop && bun install --frozen-lockfile && bun run prepare:sidecar && bun run build && bun run typecheck && bun test && cd src-tauri && cargo test
 desktop-ui-bundle: ; cd desktop && bun install --frozen-lockfile && bun run build && bun scripts/build-ui-bundle.ts
+```make
+.PHONY: site-test
+site-test: ; node --test site/test/
