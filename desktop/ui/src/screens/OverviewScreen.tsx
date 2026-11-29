@@ -418,6 +418,7 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
         canUsePack={tauri && !remoteMode} onUsePack={(id, name) => setNewFactory({ pack: { id, name } })} />
       {newFactory && (
         <NewFactorySheet
+          pack={newFactory.pack}
           onClose={() => setNewFactory(false)}
           setup={tauri ? { call: invoke, pick: () => pickFolder(), onOpened: (id) => { setNewFactory(false); void reg.refetch(); window.location.hash = openedHash(id); } } : undefined}
         />

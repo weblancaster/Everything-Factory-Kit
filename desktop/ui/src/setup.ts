@@ -56,6 +56,7 @@ export const ARGV = {
   kitDecline: (id: string) => ["kit", "decline", id],
   init: (mode: Mode) => ["init", "--mode", mode],
   register: () => ["daemon", "install"],
+  packInstall: (id: string) => ["pack", "install", id],
 };
 
 export const runSetup = (call: Call, root: string, argv: string[], stdin?: string) =>
@@ -239,6 +240,27 @@ async function pastInterview(call: Call, root: string, interview: boolean): Prom
     if (n && refusal) return { kind: "question", question: packsQuestion(refusal) };
   }
   return tools(call, root);
+}
+
+/**
+ * Use this pack: seed a fresh folder's interview from a shared pack, then ask for its next question. A folder that
+ * already has an interview, an intent, a config or a registration is refused before anything runs (efk refuses the
+ * same, `MARKET_FOLDER_IN_USE`); the pack never overwrites an existing interview.
+ */
+export async function startFromPack(call: Call, root: string, id: string): Promise<{ probe: SetupProbe; view: View }> {
+  const first = await probeFolder(call, root);
+  if (first.registered_id || first.config || first.intent || first.interview) {
+    throw {
+      code: "MARKET_FOLDER_IN_USE",
+      message: "This folder already has an interview or a factory.",
+      remediation: "Install a pack into a folder with no interview, intent or factory yet: pick another folder.",
+    } satisfies ActionError;
+  }
+  await runSetup(call, root, ARGV.packInstall(id));
+  const n = (await runSetup(call, root, ARGV.next())) as InterviewNext;
+  const probe = await probeFolder(call, root);
+  rememberRoot(probe.root);
+  return { probe, view: await route(call, root, n) };
 }
 
 export async function resume(call: Call, root: string): Promise<{ probe: SetupProbe; view: View }> {
