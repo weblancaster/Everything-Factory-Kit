@@ -23,6 +23,10 @@ export function validateConnection(s: string): string | null {
 
 export const connectionLabel = (c: Connection | undefined): string => (c?.mode === "remote" ? c.hostname : "This computer");
 
+/** Why New factory is unavailable while connected to `host`: setup runs only on the computer that hosts the factory. */
+export const newFactoryRemoteNote = (host: string): string =>
+  `New factories are set up on the computer that runs them. Disconnect to set one up on this computer, or open EFK on ${host} to set one up there.`;
+
 export const loadConnection = (call: Invoke = invoke) => call("remote_status") as Promise<Connection>;
 export const connectRemote = (connection: string, call: Invoke = invoke) => call("remote_connect", { connection: connection.trim() }) as Promise<Connection>;
 export const disconnectRemote = (call: Invoke = invoke) => call("remote_disconnect") as Promise<Connection>;
