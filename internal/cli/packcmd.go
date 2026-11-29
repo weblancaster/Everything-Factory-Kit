@@ -66,7 +66,7 @@ func Pack(args []string, out, errw io.Writer) error {
 		return packInstall(ctx, filepath.Clean(*dir), pos[0], out)
 	case sub == "export" && len(pos) == 0:
 		return packExport(filepath.Clean(*dir), *id, *name, *summary, out)
-	case sub == "validate" && ((len(pos) == 1 && !*fromStdin) || (len(pos) == 0 && *fromStdin)):
+	case (sub == "validate" || sub == "publish") && ((len(pos) == 1 && !*fromStdin) || (len(pos) == 0 && *fromStdin)):
 		b, err := readPack(pos, *fromStdin)
 		if err != nil {
 			return err
@@ -75,7 +75,10 @@ func Pack(args []string, out, errw io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return writeJSON(out, map[string]any{"valid": true, "id": p.ID, "workflows": len(p.Workflows)})
+		if sub == "validate" {
+			return writeJSON(out, map[string]any{"valid": true, "id": p.ID, "workflows": len(p.Workflows)})
+		}
+		return packPublish(ctx, p, out)
 	}
 	return usage
 }
