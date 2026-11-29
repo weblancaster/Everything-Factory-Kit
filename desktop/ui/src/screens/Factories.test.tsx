@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { FactoriesView, COPY } from "./Factories";
 import { DAEMON_COPY, REASON_COPY, factoryRowLabel } from "@/components/ds/FactoryRow";
-import { toRowModel } from "@/factories";
+import { toRowModel, type FactoryRow } from "@/factories";
+import { newFactoryRemoteNote } from "@/remote";
+import type { QueryClient } from "@tanstack/react-query";
 import { FULL } from "./overview.fixtures";
 import { PREVIEW_FACTORIES, previewInvoke, previewRows } from "./factories.fixtures";
 
@@ -156,4 +158,55 @@ test("New factory button looks like the Inbox New request button: same classes, 
   expect(nr).toContain("lucide-plus");
   const header = html(<FactoriesView rows={[]} onNewFactory={() => undefined} />).match(/<header[^>]*>/)![0];
   expect(header).toContain('class="flex items-start justify-between gap-3"');
+});
+
+// ---- Remote mode wiring: OverviewScreen hands the note to the sidebar and to All factories (AC-6) ----
+// SSR with query data seeded into the cache: `tauri` is false here, so nothing fetches and `remote_status` and the registry read the seed.
+const remoteConn = { mode: "remote" as const, hostname: "ms-a2", address: "ms-a2:7643", version: "0.9.0", build: "abc1234" };
+async function overviewHtml(seed: (qc: QueryClient) => void): Promise<string> {
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { OverviewScreen } = await import("./OverviewScreen");
+  const qc = new QueryClient();
+  seed(qc);
+  const store = new Map<string, string>();
+  const g = globalThis as Record<string, unknown>;
+  const had = "window" in g;
+  g.window = { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {}, location: { hash: "#factories" } };
+  try {
+    return html(<QueryClientProvider client={qc}><OverviewScreen hash="#factories" previewState="many" /></QueryClientProvider>);
+  } finally {
+    if (!had) delete g.window;
+  }
+}
+const newFactoryButtons = (out: string) => [...out.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).filter((b) => b.includes("New factory"));
+const openTag = (button: string) => button.match(/^<button[^>]*>/)![0];
+
+test("remote mode: OverviewScreen shows New factory disabled in the sidebar and in the header, with the note, before and after the registry loads (AC-6)", async () => {
+  const note = newFactoryRemoteNote("ms-a2");
+  const phases: [string, FactoryRow[] | undefined][] = [["registry loading: ShellRoute's own FactoriesView", undefined], ["registry loaded: LiveFactories", previewRows("many")]];
+  for (const [phase, rows] of phases) {
+    const out = await overviewHtml((qc) => {
+      qc.setQueryData(["remote_status"], remoteConn);
+      if (rows) qc.setQueryData(["factories", "many"], rows);
+    });
+    const buttons = newFactoryButtons(out);
+    expect([phase, buttons.length]).toEqual([phase, 2]);
+    for (const b of buttons) expect([phase, openTag(b).includes('disabled=""')]).toEqual([phase, true]);
+    // The note: the sidebar row's title, its sr-only span, and the paragraph under the header.
+    expect([phase, out.split(note).length - 1]).toEqual([phase, 3]);
+    expect([phase, out.includes(`<span id="new-factory-note" class="sr-only">${note}</span>`)]).toEqual([phase, true]);
+    expect([phase, out.includes(`</header><p class="m-0 text-label text-ink-2">${note}</p>`)]).toEqual([phase, true]);
+  }
+});
+
+test("local mode: OverviewScreen leaves both New factory buttons enabled and shows no note (AC-6)", async () => {
+  const seeds: [string, (qc: QueryClient) => void][] = [["no connection read yet (browser preview)", () => undefined], ["remote_status: local", (qc) => void qc.setQueryData(["remote_status"], { mode: "local" })]];
+  for (const [name, seed] of seeds) {
+    const out = await overviewHtml(seed);
+    const buttons = newFactoryButtons(out);
+    expect([name, buttons.length]).toEqual([name, 2]);
+    for (const b of buttons) expect([name, openTag(b).includes('disabled=""')]).toEqual([name, false]);
+    expect([name, out.includes("new-factory-note")]).toEqual([name, false]);
+    expect([name, out.includes("New factories are set up")]).toEqual([name, false]);
+  }
 });
