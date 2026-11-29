@@ -190,7 +190,7 @@ function RailView({ id, label, count, onExpand }: { id: string; label: string; c
     <section data-board-rail={id} aria-label={label} className="flex w-11 shrink-0 flex-col items-center gap-2 rounded-lg border border-line bg-panel py-2">
       {onExpand && <IconButton size="sm" variant="ghost" label={`Expand ${label}`} icon={<ChevronsRight className="stroke-icon" />} onClick={onExpand} />}
       <Badge tone="neutral">{fmtCount(count)}</Badge>
-      <span className="writing-vertical-rl text-label font-semibold text-ink-2">{label}</span>
+      <span className="[writing-mode:vertical-rl] text-label font-semibold text-ink-2">{label}</span>
     </section>
   );
 }
@@ -259,7 +259,7 @@ export function BoardView({ stages, onStages, data, error, loading, onBack, tabs
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {onInbox && inboxCount > 0 && <Button size="sm" variant="secondary" onClick={onInbox}>{`${fmtCount(inboxCount)} more in Inbox`}</Button>}
-          {data && <Button size="sm" variant="secondary" pressed={showCancelled} onClick={() => setShowCancelled((v) => !v)}>Show cancelled</Button>}
+          {data && <Button size="sm" variant={showCancelled ? "primary" : "secondary"} pressed={showCancelled} onClick={() => setShowCancelled((v) => !v)}>Show cancelled</Button>}
           {back}
         </div>
       </header>

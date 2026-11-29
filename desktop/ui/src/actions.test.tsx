@@ -239,12 +239,12 @@ test("AC-2: each action shows only in the states the CLI accepts", () => {
   expect(taskActionsFor("queued")).toEqual(["cancel"]);
 });
 
-test("AC-2 (rev 2): Board task rows get actions when wired and a Details button when pages open", () => {
-  const withA = text(html(<BoardView data={FULL} stages={["queued"]} actions={ctx} onBack={() => {}} />));
-  expect(withA).toMatch(/\bCancel\b/);
-  expect(withA).not.toContain("Details");
-  expect(text(html(<BoardView data={FULL} stages={["queued"]} onBack={() => {}} />))).not.toMatch(/\bCancel\b/);
-  expect(text(html(<BoardView data={FULL} stages={["queued"]} actions={ctx} onOpen={() => {}} onBack={() => {}} />))).toContain("Details");
+test("AC-2 (rev 3): Board cards get a ⋯ actions menu when wired and open their page when onOpen is set", () => {
+  const withA = html(<BoardView data={FULL} stages={["queued"]} actions={ctx} onBack={() => {}} />);
+  expect(withA).toContain('aria-label="Actions for self.t110"'); // queued: Cancel lives in the menu
+  expect(text(withA)).not.toContain("Details");
+  expect(html(<BoardView data={FULL} stages={["queued"]} onBack={() => {}} />)).not.toContain("Actions for");
+  expect(html(<BoardView data={FULL} stages={["queued"]} actions={ctx} onOpen={() => {}} onBack={() => {}} />)).toContain('id="board-row-task-self.t110"');
 });
 
 test("AC-3: cancel sends --expect-status only after the confirm; closing runs nothing", async () => {
