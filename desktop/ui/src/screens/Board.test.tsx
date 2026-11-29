@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { BoardView, boardHash, stageFromHash, toggleStage } from "./Board";
 import { STAGE_META } from "./Overview";
-import { FULL } from "./overview.fixtures";
+import { boardColumns } from "@/board";
+import { EMPTY, FULL } from "./overview.fixtures";
 import { STAGE_IDS, type Overview } from "@/overview";
 import { routeFor } from "../App";
 import { boardHashFor, parseRoute } from "@/routes";
@@ -19,63 +20,149 @@ test("routing: #board?stage=<id> (AC-11)", () => {
   for (const id of STAGE_IDS) expect(stageFromHash(boardHash(id))).toBe(id);
 });
 
-test("board lists that stage's items from the overview payload, not reclassified (AC-11)", () => {
-  for (const s of FULL.stages) {
-    const out = html(<BoardView data={FULL} stages={[s.id]} onBack={() => {}} />);
-    const t = text(out);
-    expect(t).toContain(STAGE_META[s.id].label);
-    expect((out.match(/<ul data-board-items[\s\S]*?<\/ul>/)?.[0].match(/<li /g)?.length ?? 0)).toBe(s.items.length);
-    for (const it of s.items) expect(t).toContain(it.title || it.id);
-    expect(t).toContain(`${s.count} items`);
-  }
-  expect(text(html(<BoardView data={FULL} stages={["queued"]} onBack={() => {}} />))).toContain("Back to overview");
+const columnHtml = (out: string, id: string) => out.match(new RegExp(`<section[^>]*data-board-column="${id}"[\\s\\S]*?</section>`))?.[0] ?? "";
+const railIds = (out: string) => [...out.matchAll(/data-board-rail="([a-z]+)"/g)].map((m) => m[1]);
+const columnIds = (out: string) => [...out.matchAll(/data-board-column="([a-z]+)"/g)].map((m) => m[1]);
+const cardsOf = (colHtml: string) => [...colHtml.matchAll(/<li[^>]*data-board-card[^>]*>[\s\S]*?<\/li>/g)].map((m) => m[0]);
+const actionsCtx = { call: async () => ({}), factory: "f", onDone: () => {} };
+const noStage = (id: string): Overview => ({ ...FULL, off_path: FULL.off_path.map((b) => ({ ...b, items: b.items.map((i) => (i.id === id ? { ...i, stage: undefined } : i)) })) });
+
+test("title Pipeline and the attention sub-line (AC-7)", () => {
+  const out = html(<BoardView data={FULL} stages={[]} />);
+  expect(out).toContain(">Pipeline<");
+  expect(out).not.toContain(">Board<");
+  expect(text(out)).toContain("17 in flight · 5 need attention");
+  const one: Overview = { ...FULL, metrics: { ...FULL.metrics, in_flight: 1 }, off_path: FULL.off_path.map((b) => (b.id === "needs_you" ? { ...b, count: 1 } : { ...b, count: 0 })) };
+  expect(text(html(<BoardView data={one} stages={[]} />))).toContain("1 in flight · 1 needs attention");
+  expect(text(html(<BoardView data={EMPTY} stages={[]} />))).toContain("0 in flight · 0 need attention");
 });
 
-test("'Showing 20 of N' only when N > items", () => {
+test("six columns in STAGE_IDS order with the stage label, sub-line and count from boardColumns (AC-5)", () => {
+  const out = html(<BoardView data={FULL} stages={[]} />);
+  expect(columnIds(out)).toEqual([...STAGE_IDS]);
+  const counts = boardColumns(FULL).columns.map((c) => c.count);
+  STAGE_IDS.forEach((id, i) => {
+    const col = text(columnHtml(out, id));
+    expect(col).toContain(STAGE_META[id].label);
+    expect(col).toContain(STAGE_META[id].sub);
+    expect(col).toContain(String(counts[i]));
+  });
+  expect(out).not.toContain("Filter by stage");
+  expect(out).not.toContain('aria-pressed="true"');
+});
+
+test("no selection expands all six columns", () => {
+  const out = html(<BoardView data={FULL} stages={[]} onStages={() => {}} />);
+  expect(columnIds(out).length).toBe(6);
+  expect(railIds(out)).toEqual([]);
+});
+
+test("collapsed columns render as rails, expanded as columns, in STAGE_IDS order", () => {
+  const out = html(<BoardView data={FULL} stages={["building", "queued"]} onStages={() => {}} />);
+  expect(columnIds(out)).toEqual(["queued", "building"]);
+  expect(railIds(out)).toEqual(["planning", "verifying", "passed", "released"]);
+  const rail = out.match(/<[a-z]+[^>]*data-board-rail="passed"[\s\S]*?<\/(?:section|aside)>/)![0];
+  expect(text(rail)).toContain("Passed");
+  expect(text(rail)).toContain("7");
+  expect(rail).toContain('aria-label="Expand Passed"');
+});
+
+test("collapse and expand buttons are labelled; the last expanded column cannot collapse", () => {
+  const out = html(<BoardView data={FULL} stages={["queued", "building"]} onStages={() => {}} />);
+  expect(out).toContain('aria-label="Collapse Queued"');
+  expect(out).toContain('aria-label="Expand Planning"');
+  expect(html(<BoardView data={FULL} stages={[]} onStages={() => {}} />)).toContain('aria-label="Collapse Released (7d)"');
+  expect(html(<BoardView data={FULL} stages={["queued"]} onStages={() => {}} />)).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Collapse Queued"|<button[^>]*aria-label="Collapse Queued"[^>]*disabled=""/);
+  // Collapse over "none selected" means all six are expanded: toggleStage over that set leaves five.
+  expect(toggleStage([...STAGE_IDS], "queued")).toEqual(["planning", "building", "verifying", "passed", "released"]);
+});
+
+test("cards: flagged first with a badge; one open button per card with id board-row-<type>-<id> (AC-8)", () => {
+  const out = html(<BoardView data={FULL} stages={[]} actions={actionsCtx} onOpen={() => {}} onInbox={() => {}} />);
+  const passed = columnHtml(out, "passed");
+  expect([...passed.matchAll(/id="(board-row-[^"]+)"/g)].map((m) => m[1])).toEqual(["board-row-task-self.t101", "board-row-task-self.t102", "board-row-task-self.t105"]);
+  expect(text(cardsOf(passed)[0])).toContain("Needs you");
+  const verifying = cardsOf(columnHtml(out, "verifying"));
+  expect(verifying[0]).toContain("self.t98");
+  expect(text(verifying[0])).toContain("Retrying");
+  const all = cardsOf(out);
+  expect(all.length).toBe(16);
+  for (const c of all) expect((c.match(/id="board-row-/g) ?? []).length).toBe(1);
+});
+
+test("without onOpen a card has no open button", () => {
+  const out = html(<BoardView data={FULL} stages={[]} actions={actionsCtx} />);
+  expect(out).not.toContain('id="board-row-');
+  expect(text(columnHtml(out, "queued"))).toContain("Sidecar health check");
+});
+
+test("card body: mono id, title clamp, status text; the plan chip is its own button", () => {
+  const out = html(<BoardView data={FULL} stages={[]} onOpen={() => {}} />);
+  const card = cardsOf(columnHtml(out, "queued"))[0];
+  expect(card).toContain("font-mono");
+  expect(text(card)).toContain("self.t110");
+  expect(text(card)).toContain("Sidecar health check");
+  expect(text(card)).toContain("Queued");
+  expect(card).toContain("line-clamp-2");
+  expect(card).toContain("data-plan-chip");
+  expect(card.match(/<button/g)!.length).toBe(2);
+});
+
+test("decision badges and the Release button land on the right cards (AC-7)", () => {
+  const out = html(<BoardView data={FULL} stages={[]} actions={actionsCtx} onOpen={() => {}} />);
+  const cardOf = (col: string, id: string) => cardsOf(columnHtml(out, col)).find((c) => c.includes(`id="board-row-`) && c.includes(`-${id}"`))!;
+  expect(text(cardOf("planning", "billing"))).toContain("Approve plan");
+  expect(text(cardOf("passed", "self.t102"))).toContain("Approve effect");
+  expect(text(cardOf("passed", "self.t105"))).toContain("Ready to release");
+  expect(cardOf("passed", "self.t105")).toMatch(/<button[^>]*>(?:<span[^>]*>)?Release/);
+  expect(text(cardOf("passed", "self.t102"))).not.toMatch(/Ready to release|Approve plan/);
+  expect(text(cardOf("planning", "desktop-logs"))).not.toContain("Approve plan");
+});
+
+test("evidence badges on Passed cards, shortened wording", () => {
+  const passed = text(columnHtml(html(<BoardView data={FULL} stages={[]} onOpen={() => {}} />), "passed"));
+  expect(passed).toContain("Gates passed");
+  expect(passed).toContain("Merges cleanly");
+  expect(passed).toContain("Merge not checked");
+  expect(passed).toContain("Overlaps 1");
+  expect(passed).not.toContain("Conflicts");
+});
+
+test("⋯ menu only when the card has actions; Release is not duplicated inside it", () => {
+  const out = html(<BoardView data={FULL} stages={[]} actions={actionsCtx} onOpen={() => {}} />);
+  expect(out).toContain('aria-label="Actions for self.t101"');
+  expect(out).toContain('aria-label="Actions for self.t98"');
+  expect(out).not.toContain('aria-label="Actions for self.t104"'); // released: no actions
+  expect(out).not.toContain('aria-label="Actions for billing"');
+  expect(html(<BoardView data={FULL} stages={[]} onOpen={() => {}} />)).not.toContain("Actions for");
+});
+
+test("'Showing N of M' when the column count exceeds its cards", () => {
   const items = Array.from({ length: 20 }, (_, i) => ({ id: `self.t${i}`, kind: "task", title: `T${i}`, status: "queued", since: null }));
   const big: Overview = { ...FULL, stages: FULL.stages.map((s) => (s.id === "queued" ? { ...s, count: 25, task_count: 25, items } : s)) };
-  expect(text(html(<BoardView data={big} stages={["queued"]} onBack={() => {}} />))).toContain("Showing 20 of 25");
-  expect(text(html(<BoardView data={FULL} stages={["building"]} onBack={() => {}} />))).not.toContain("Showing");
+  expect(text(columnHtml(html(<BoardView data={big} stages={[]} />), "queued"))).toContain("Showing 20 of 25");
+  expect(text(columnHtml(html(<BoardView data={FULL} stages={[]} />), "building"))).not.toContain("Showing");
 });
 
-test("empty stage, loading", () => {
-  const z: Overview = { ...FULL, stages: FULL.stages.map((s) => (s.id === "passed" ? { ...s, count: 0, task_count: 0, items: [] } : s)) };
-  expect(text(html(<BoardView data={z} stages={["passed"]} onBack={() => {}} />))).toContain("Nothing in this stage");
-  expect(html(<BoardView loading stages={["queued"]} onBack={() => {}} />)).toContain('aria-busy="true"');
+test("'more in Inbox' is absent for FULL and reads '1 more in Inbox' when a flagged task has no stage (AC-9)", () => {
+  expect(text(html(<BoardView data={FULL} stages={[]} onInbox={() => {}} />))).not.toContain("more in Inbox");
+  expect(text(html(<BoardView data={noStage("self.t98")} stages={[]} onInbox={() => {}} />))).toContain("1 more in Inbox");
+  expect(html(<BoardView data={noStage("self.t98")} stages={[]} />)).not.toContain("more in Inbox");
 });
 
-test("owner feedback: running board items show aria-hidden spinner + status text", () => {
-  for (const stage of ["building", "verifying"] as const) {
-    const out = html(<BoardView data={FULL} stages={[stage]} onBack={() => {}} />);
-    const list = out.match(/<ul data-board-items[\s\S]*?<\/ul>/)![0];
-    const n = FULL.stages.find((s) => s.id === stage)!.items.length;
-    expect(list.match(/animate-spin motion-reduce:animate-pulse/g)?.length).toBe(n);
-    expect(list).not.toContain('role="status"');
-    expect(text(list)).toContain(stage === "building" ? "Building" : "Verifying");
-  }
-  expect(html(<BoardView data={FULL} stages={["queued"]} onBack={() => {}} />)).not.toContain("animate-spin");
+test("Show cancelled is a toggle, off by default", () => {
+  const out = html(<BoardView data={FULL} stages={[]} />);
+  expect(out).toMatch(/aria-pressed="false"[^>]*>[\s\S]*?Show cancelled/);
+  expect(columnIds(out)).not.toContain("cancelled");
 });
 
-const chipsOf = (out: string) => [...out.matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => [text(m[2]).trim(), m[1]]);
-const panels = (out: string) => STAGE_IDS.filter((id) => out.includes(`<h2`) && text(out).includes(STAGE_META[id].sub));
-
-test("renders selected stages only, in STAGE_IDS order", () => {
-  const out = html(<BoardView data={FULL} stages={["building", "queued"]} onStages={() => {}} />);
-  expect((out.match(/<ul data-board-items/g) ?? []).length).toBe(2);
-  expect(out.indexOf(STAGE_META.queued.sub)).toBeLessThan(out.indexOf(STAGE_META.building.sub));
-  expect(text(out)).not.toContain(STAGE_META.released.sub);
-  const pressed = Object.fromEntries(chipsOf(out).map(([l, p]) => [l.replace(/\s*\d.*$/, ""), p]));
-  expect(pressed.All).toBe("false");
-  expect(pressed[STAGE_META.queued.label]).toBe("true");
-  expect(pressed[STAGE_META.passed.label]).toBe("false");
-  expect(chipsOf(out).length).toBe(STAGE_IDS.length + 1);
-  expect(panels(out).length).toBeGreaterThan(0);
-});
-
-test("no selection shows every stage with All pressed", () => {
-  const out = html(<BoardView data={FULL} stages={[]} onStages={() => {}} />);
-  expect(chipsOf(out)[0]).toEqual(["All", "true"]);
-  for (const s of FULL.stages) expect(text(out)).toContain(STAGE_META[s.id].label);
+test("empty columns say so; loading shows skeleton columns; post-ask error keeps its copy", () => {
+  expect(html(<BoardView data={EMPTY} stages={[]} />).match(/Nothing in this stage/g)?.length).toBe(6);
+  const loading = html(<BoardView loading stages={[]} />);
+  expect(loading).toContain('aria-busy="true"');
+  expect(loading).toContain("data-skeleton");
+  expect(text(html(<BoardView stages={[]} awaitingPostAsk error={{ code: "E", message: "m" }} onRetry={() => {}} />))).toContain("Couldn't load the pipeline.");
+  expect(text(html(<BoardView stages={[]} error={{ code: "E_X", message: "m" }} />))).toContain("Couldn't read the factory. E_X");
 });
 
 test("toggle updates the selection; last deselect and select-all reset to All", () => {
@@ -91,34 +178,6 @@ test("hash: legacy single stage, multi stage, unknown", () => {
   expect(parseRoute("#f/a/board?stage=building,queued")).toEqual({ kind: "board", id: "a", stages: ["queued", "building"] });
   expect(parseRoute("#board")).toEqual({ kind: "board", id: null, stages: [] });
   expect(boardHashFor("a", toggleStage(["queued"], "building"))).toBe("#f/a/board?stage=queued,building");
-});
-
-test("each selected stage has its own empty state", () => {
-  const z: Overview = { ...FULL, stages: FULL.stages.map((s) => (s.id === "passed" || s.id === "released" ? { ...s, count: 0, task_count: 0, items: [] } : s)) };
-  const out = text(html(<BoardView data={z} stages={["passed", "released", "queued"]} />));
-  expect(out.match(/Nothing in this stage/g)?.length).toBe(2);
-});
-
-test("error and loading states unchanged with chips", () => {
-  expect(html(<BoardView loading stages={[]} onStages={() => {}} />)).toContain('aria-busy="true"');
-  expect(text(html(<BoardView stages={[]} error={{ code: "E_X", message: "m" } as never} />))).toContain("Couldn't read the factory. E_X");
-});
-
-// Planning rows open the read-only plan sheet (StaticMarkup: no DOM, so wiring is asserted via markup + the argv helper).
-const rowButtons = (out: string) => [...out.matchAll(/<button[^>]*data-row-button[^>]*>/g)].map((m) => m[0]);
-const actionsCtx = { call: async () => ({}), factory: "f", onDone: () => {} };
-
-const detailsButtons = (out: string) => [...out.matchAll(/<button[^>]*id="(board-row-[^"]+)"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => [m[1], text(m[2]).trim()]);
-test("task and plan rows get a Details button that opens their page; rows are not buttons", () => {
-  const out = html(<BoardView data={FULL} stages={["planning"]} actions={actionsCtx} onOpen={() => {}} />);
-  expect(detailsButtons(out)).toEqual([
-    ["board-row-plan-desktop-logs", "Details desktop-logs"],
-    ["board-row-plan-billing", "Details billing"],
-    ["board-row-task-ops.review", "Details Review plan ops"],
-  ]);
-  expect(rowButtons(out)).toEqual([]);
-  expect(detailsButtons(html(<BoardView data={FULL} stages={["planning"]} actions={actionsCtx} />))).toEqual([]);
-  expect(detailsButtons(html(<BoardView data={FULL} stages={["queued"]} onOpen={() => {}} />)).length).toBe(3);
 });
 
 test("planning bucket lists a planner task by its readable request title (not empty)", () => {
@@ -156,7 +215,7 @@ test("pipeline screen has no breadcrumb: no 'All factories' link or factory swit
   } finally {
     if (!had) delete g.window;
   }
-  expect(text(out)).toContain("Board");
+  expect(text(out)).toContain("Pipeline");
   expect(out).not.toContain('aria-label="Breadcrumb"');
   // "All factories" lives in the sidebar now; the main column (where the breadcrumb sat) has none.
   const main = out.slice(out.indexOf("<main"));

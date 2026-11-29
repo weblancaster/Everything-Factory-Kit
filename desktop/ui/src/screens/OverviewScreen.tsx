@@ -169,7 +169,7 @@ function LiveFactory({ route, rows, call }: { route: FactoryRoute; rows: Factory
   if (route.kind === "routines") return shell("routines", <LiveRoutines ctx={inner} />);
   if (route.kind === "settings") return shell("settings", <LiveConfig ctx={inner} />);
   if (route.kind === "board") {
-    return shell("pipeline", <BoardView actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} onOpen={(t: DetailTarget) => go(detailHash(route.id, t, { list: "board", stages: route.stages }))} />);
+    return shell("pipeline", <BoardView actions={inner} stages={route.stages} onStages={(next) => go(boardHashFor(route.id, next))} data={q.data} error={q.error as OverviewError | null} loading={q.isPending} awaitingPostAsk={awaitingPostAsk} onRetry={() => void q.refetch()} onOpen={(t: DetailTarget) => go(detailHash(route.id, t, { list: "board", stages: route.stages }))} onInbox={() => go(inboxHash(route.id))} />);
   }
   if (route.kind === "detail") {
     const from = route.from;
@@ -272,7 +272,7 @@ function PreviewFactory({ kind, state, stages }: { kind: "inbox" | "activity" | 
   if (kind === "settings") return shell("settings", <ConfigView factoryId={id} {...previewConfig(state)} />);
   if (kind === "routines") return shell("routines", <RoutinesView rows={[]} zone="UTC" />);
   if (kind === "board") {
-    return shell("pipeline", <BoardView stages={stages} onStages={(next) => go(`#board${next.length ? `?stage=${next.join(",")}` : ""}${state ? `${next.length ? "&" : "?"}state=${state}` : ""}`)} onBack={() => go("#inbox")} data={previewData(state)} onOpen={(t: DetailTarget) => go(previewDetailHash(t, { list: "board", stages }, state))} />);
+    return shell("pipeline", <BoardView stages={stages} onStages={(next) => go(`#board${next.length ? `?stage=${next.join(",")}` : ""}${state ? `${next.length ? "&" : "?"}state=${state}` : ""}`)} onBack={() => go("#inbox")} data={previewData(state)} onOpen={(t: DetailTarget) => go(previewDetailHash(t, { list: "board", stages }, state))} onInbox={() => go("#inbox")} />);
   }
   const body = FactoryBody({
     kind, factoryId: id, factoryName: factoryName(rows[0]), data, onNewRequest: () => setSheet(true), hasDraft: nr?.draft ?? false, error: "error" in props ? (props.error as OverviewError) : null, loading: "loading" in props, stale: "stale" in props, staleMinutes: "staleMinutes" in props ? props.staleMinutes : undefined,
