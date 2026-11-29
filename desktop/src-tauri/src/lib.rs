@@ -237,6 +237,8 @@ enum Val {
     OnOff,
     /// An effect ceiling: `reversible`, `irreversible` or `financial`.
     Ceiling,
+    /// A shared-pack id: `^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$` (Go `market.idRe`, internal/market/market.go).
+    PackId,
     /// A kit id: `valid_action_id`, or `skill:<owner>/<repo>/<skill>` (see `valid_kit_id`).
     KitId,
     /// Exactly `code` or `folder`.
@@ -316,6 +318,9 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["routine", "pause"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     // New request: the request text arrives as stdin (`ask --file -`); it only queues a planning task, never approves.
     ActionSpec { words: &["ask"], ids: 0, flags: &[("--file", Val::Dash, true), ("--id", Val::Id, false)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
+    // Share as pack (Settings): export prints the draft; publish takes the edited pack on stdin and opens a registry PR with the host's gh.
+    ActionSpec { words: &["pack", "export"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    ActionSpec { words: &["pack", "publish"], ids: 0, flags: &[("--stdin", Val::Bool, true)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
 ];
 
 /// Setup verbs the New factory sheet runs in a folder that is not a factory yet (`setup_action`).
@@ -339,6 +344,8 @@ const SETUP_ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["init"], ids: 0, flags: &[("--mode", Val::Mode, true)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     // `--efk-bin` is added in Rust (the installed efk), as for run_action.
     ActionSpec { words: &["daemon", "install"], ids: 0, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    // Start this folder's interview from a shared pack (fresh folder only; efk refuses MARKET_FOLDER_IN_USE).
+    ActionSpec { words: &["pack", "install"], ids: 1, flags: &[], approval: false, id_vals: &[Val::PackId], id_prefix: None, stdin: false },
 ];
 
 /// Largest routine file the app sends (the Go side enforces the same cap).
@@ -408,6 +415,11 @@ fn check_val(kind: Val, flag: &str, value: &str) -> Result<(), ApiError> {
         Val::Ceiling => matches!(value, "reversible" | "irreversible" | "financial"),
         Val::KitId => valid_kit_id(value),
         Val::Mode => matches!(value, "code" | "folder"),
+        Val::PackId => {
+            let b = value.as_bytes();
+            let end = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+            (2..=48).contains(&b.len()) && end(b[0]) && end(b[b.len() - 1]) && b.iter().all(|&c| end(c) || c == b'-')
+        }
         Val::Command => !value.is_empty() && value.len() <= 4096 && !value.starts_with('-') && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '@' | '+' | '-')),
     };
     if ok {
@@ -1912,6 +1924,7 @@ mod tests {
             (vec!["kit", "add", "mcp:github", "--command", "/usr/local/bin/github-mcp"], None, vec!["/bin/efk", "kit", "add", "mcp:github", "--command", "/usr/local/bin/github-mcp"]),
             (vec!["kit", "decline", "gh-cli"], None, vec!["/bin/efk", "kit", "decline", "gh-cli"]),
             (vec!["init", "--mode", "folder"], None, vec!["/bin/efk", "init", "--mode", "folder"]),
+            (vec!["pack", "install", "weekly-newsletter"], None, vec!["/bin/efk", "pack", "install", "weekly-newsletter"]),
         ];
         for (argv, stdin, want) in cases {
             let spec = setup(&argv, stdin).unwrap_or_else(|e| panic!("{argv:?}: {}", e.message));
@@ -1952,11 +1965,38 @@ mod tests {
             (vec!["init"], None),
             (vec!["discover", "--dir", "/etc"], None),
             (vec!["interview", "next", "--dir", "/etc"], None),
+            (vec!["pack", "install", "Bad_ID"], None),
+            (vec!["pack", "install", "-x"], None),
+            (vec!["pack", "install", "ab-"], None),
+            (vec!["pack", "install", "../a"], None),
+            (vec!["pack", "list"], None),
+            (vec!["pack", "publish", "--stdin"], Some("{}")),
         ];
         for (argv, stdin) in refused {
             let err = setup(&argv, stdin).expect_err(&format!("{argv:?} must be refused"));
             assert_eq!(err.code, "ACTION_REJECTED", "{argv:?}");
         }
+    }
+
+    #[test]
+    fn pack_actions_build_and_refuse() {
+        let dir = "/tmp/r/.factory";
+        assert_eq!(argv_of(&["pack", "export"]), ["/bin/efk", "pack", "export", "--dir", dir]);
+        let v = sv(&["pack", "publish", "--stdin"]);
+        let spec = build_action(Path::new("/bin/efk"), "/tmp/r", &v, Some("{}")).expect("publish");
+        assert_eq!(spec.argv, ["/bin/efk", "pack", "publish", "--stdin", "--dir", dir]);
+        assert_eq!(spec.stdin.as_deref(), Some("{}"));
+        let err = act(&["pack", "publish", "--stdin"]).expect_err("publish needs stdin");
+        assert_eq!(err.code, "ACTION_REJECTED");
+        assert!(err.message.contains("Missing input"), "{}", err.message);
+        assert_eq!(act(&["pack", "install", "x1"]).expect_err("install is a setup verb").code, "ACTION_REJECTED");
+        assert_eq!(act(&["pack", "list"]).expect_err("list is a market verb").code, "ACTION_REJECTED");
+    }
+
+    #[test]
+    fn pack_export_output_parses() {
+        let out = parse_action_output(&["pack".into(), "export".into()], "{\n  \"schema\": 1,\n  \"id\": \"a1\"\n}\n").expect("parses");
+        assert_eq!(out, json!({"schema": 1, "id": "a1"}));
     }
 
     #[test]
@@ -2072,7 +2112,7 @@ mod tests {
         // `config set` needs --expect-sha and `--` pairs (see config_editor_actions_*).
         assert!(act(&["config", "set"]).is_err());
         // The full action surface, pinned: adding a verb must update this count deliberately.
-        assert_eq!(ACTIONS.len(), 36);
+        assert_eq!(ACTIONS.len(), 38);
         assert!(ACTIONS.iter().filter(|a| a.words[0] == "config" && a.words.get(1) == Some(&"set")).all(|a| !a.approval));
     }
 
