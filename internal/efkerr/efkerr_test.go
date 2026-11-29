@@ -118,21 +118,41 @@ func TestSandboxUnavailableRemediation(t *testing.T) {
 	}
 }
 
-// PACK_NOT_AVAILABLE comes from the interview (`answer packs`, `done`) and from init. Its
-// remediation names the way out of both, answer packs with an installed pack and then run done and
-// discover again, and docs/reference.md's error table carries the same text.
+// PACK_NOT_AVAILABLE now comes from init alone, for an intent an older efk wrote (the interview no
+// longer asks for packs). Its remediation names the way out, the interview's own verbs and then
+// discover and init again, never a packs question, and docs/reference.md's error table carries the
+// same text.
 func TestPackNotAvailableRemediation(t *testing.T) {
 	r := remediations["PACK_NOT_AVAILABLE"]
-	for _, want := range []string{"efk interview answer packs <installed pack>", "efk interview done", "efk discover", "efk effects"} {
+	for _, want := range []string{"efk interview next", "efk interview done", "efk discover", "efk init"} {
 		if !strings.Contains(r, want) {
 			t.Errorf("remediation lacks %q: %s", want, r)
 		}
+	}
+	if strings.Contains(r, "answer packs") {
+		t.Errorf("remediation still sends the human to a packs question: %s", r)
 	}
 	doc, err := os.ReadFile("../../docs/reference.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if row := "| `PACK_NOT_AVAILABLE` | " + r + " |"; !strings.Contains(string(doc), row) {
+		t.Fatalf("docs/reference.md lacks the row %q", row)
+	}
+}
+
+// INTENT_INVALID no longer asks for a pack (an intent names none), and docs/reference.md's error
+// table carries the same text.
+func TestIntentInvalidRemediation(t *testing.T) {
+	r := remediations["INTENT_INVALID"]
+	if strings.Contains(r, "at least one pack") {
+		t.Errorf("remediation still requires a pack: %s", r)
+	}
+	doc, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := "| `INTENT_INVALID` | " + r + " |"; !strings.Contains(string(doc), row) {
 		t.Fatalf("docs/reference.md lacks the row %q", row)
 	}
 }

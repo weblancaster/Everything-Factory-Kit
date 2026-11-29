@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,5 +78,89 @@ func TestKitSuggestFolderFactoryWithoutPacks(t *testing.T) {
 	c, out, e := run(t, nil, "kit", "suggest")
 	if c != 0 || strings.TrimSpace(out) != "[]" {
 		t.Fatalf("exit %d: %s %s", c, out, e)
+	}
+}
+
+// AC-16: a Folder factory end to end, through the verbs, with no pack anywhere. The interview never
+// asks for one (packlessFolderFactory fails on a question it has no answer for), the intent and the
+// stored state name none, and init --mode folder writes a config with no packs, effects or sdlc.
+func TestInterviewToFolderFactoryWithoutPacks(t *testing.T) {
+	packlessFolderFactory(t)
+	cfg := string(must(os.ReadFile(".factory/efk.yaml")))
+	if !strings.Contains(cfg, "\nmode: folder\n") {
+		t.Fatalf("no mode: folder:\n%s", cfg)
+	}
+	for _, l := range strings.Split(cfg, "\n") {
+		if strings.HasPrefix(l, "packs:") || strings.HasPrefix(l, "effects:") || strings.HasPrefix(l, "sdlc:") {
+			t.Errorf("folder config line %q", l)
+		}
+	}
+	for _, f := range []string{".factory/intent.yaml", ".factory/interview/state.json"} {
+		if b := string(must(os.ReadFile(f))); strings.Contains(b, "packs") {
+			t.Errorf("%s names packs:\n%s", f, b)
+		}
+	}
+}
+
+// AC-15 through the verbs: an interview an older efk started (its state.json holds the packs answer and
+// the answers to that pack's own questions, never the two code-factory ones) resumes at sdlc.repo and
+// finishes, and the `done` it ends with names no pack: not in its JSON, not in intent.yaml and not in
+// the intent_recorded event.
+func TestOlderInterviewFinishesWithoutPacks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearHarnessEnv(t)
+	Register("interview", sdlcInterview())
+	older := `{"answers": {"packs": "marketing", "marketing.clients": "clients/acme", "marketing.networks": "linkedin", "marketing.cadence": "", "marketing.voice": "",
+  "goals": "grow the brand", "constraints": "none", "never": "post unreviewed", "metrics": "followers gained per week", "cadence": "weekly", "harness": ""}}` + "\n"
+	if err := os.MkdirAll(".factory/interview", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".factory/interview/state.json", []byte(older), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, out, e := run(t, nil, "interview", "next")
+	if o := ivNext(t, out); c != 0 || o.Done || o.Question.ID != "sdlc.repo" {
+		t.Fatalf("an older interview resumes at %q, want sdlc.repo: %s %s", o.Question.ID, out, e)
+	}
+	// answerAll fails on a question it has no answer for: a packs question, or any other, would stop it here.
+	answerAll(t, out, map[string]string{"sdlc.repo": "", "sdlc.merge": ""})
+	wf := "id: post\nname: Post to LinkedIn\ntrigger: every Monday\ndone_when: the post is scheduled\nsteps:\n  - do: draft and schedule the post\n    human_decides: false\n"
+	if err := os.WriteFile("wf.yaml", []byte(wf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, e := run(t, nil, "interview", "workflow", "wf.yaml"); c != 0 {
+		t.Fatal(e)
+	}
+	finishWorkflows(t, "post")
+	c, out, e = run(t, nil, "interview", "done")
+	if c != 0 || strings.Contains(out, `"packs"`) {
+		t.Fatalf("done: exit %d: %s %s", c, out, e)
+	}
+	for _, f := range []string{".factory/intent.yaml", ".factory/events.jsonl"} {
+		if b := must(os.ReadFile(f)); bytes.Contains(b, []byte("packs")) || bytes.Contains(b, []byte("marketing")) {
+			t.Errorf("%s names a pack:\n%s", f, b)
+		}
+	}
+	// What the old interview kept stays where it was put: nothing reads it, and nothing deleted it.
+	if got := ivAnswers(t)["packs"]; got != "marketing" {
+		t.Errorf("state.json lost the stored packs answer: %q", got)
+	}
+}
+
+// AC-14: `efk kit suggest` follows the applied config's packs. A config with none (no key, or an empty
+// list) gets none, not the catalogue; a code factory's sdlc gets the sdlc entries for its stages.
+func TestKitSuggestFollowsTheConfigsPacks(t *testing.T) {
+	for _, c := range []struct{ name, packs, want string }{
+		{"no packs key", "", "[]"},
+		{"empty packs", "packs: []\n", "[]"},
+		{"sdlc", "packs: [sdlc]\n", `[{"id":"git-cli","stage":"PRODUCE"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			kitSetupPacks(t, c.packs)
+			code, out, e := run(t, nil, "kit", "suggest")
+			if out = strings.TrimSpace(out); code != 0 || !(out == c.want || (c.want != "[]" && strings.HasPrefix(out, c.want))) {
+				t.Fatalf("exit %d: %s %s", code, out, e)
+			}
+		})
 	}
 }

@@ -189,6 +189,26 @@ func TestParseIntentWithoutPacks(t *testing.T) {
 	}
 }
 
+// AC-15: an interview an older efk started resumes cleanly. Its stored packs answer and the answers
+// to that pack's own questions are read by nothing; the questions every interview asks come next,
+// and the intent it writes names no pack.
+func TestOlderInterviewResumesAtTheCodeFactoryQuestions(t *testing.T) {
+	s := NewState()
+	s.Answers = map[string]string{"packs": "marketing", "marketing.channels": "x", "goals": "g", "constraints": "none",
+		"never": "none", "metrics": "m", "cadence": "daily", "harness": ""}
+	if q := s.Next(); q == nil || q.ID != "sdlc.repo" {
+		t.Fatalf("next = %v, want sdlc.repo", q)
+	}
+	if in := s.Intent(); len(in.Packs) != 0 || len(in.Pack) != 0 || !reflect.DeepEqual(in.Goals, []string{"g"}) {
+		t.Fatalf("%+v", in)
+	}
+	// "never: none" gets its ambiguity follow-up, as it does in a new interview.
+	drive(t, s, map[string]string{"sdlc.repo": "", "sdlc.merge": "", "amb.never": "none"})
+	if !s.Done() || len(s.Intent().Packs) != 0 {
+		t.Fatalf("done %v: %+v", s.Done(), s.Intent())
+	}
+}
+
 func TestSplitList(t *testing.T) {
 	multi := "- Brainstorm ideas to improve EFK, Plan tasks.\n- Open a PR, review the PR, and merge the PR."
 	for _, c := range []struct {
