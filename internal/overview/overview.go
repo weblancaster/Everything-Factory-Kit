@@ -69,10 +69,13 @@ type Item struct {
 	// Blockers is the review blocker count (plan-blocked items only).
 	Blockers int `json:"blockers,omitempty"`
 	// ErrorCode, TaskID and LogLine are set on a plan-stuck item: the blocked review task, its
-	// error code and the first line of its worker.log.
+	// error code and the first line of its worker.log. TaskID is also set on effect items
+	// (the effect's task, when it has one).
 	ErrorCode string `json:"error_code,omitempty"`
 	TaskID    string `json:"task_id,omitempty"`
 	LogLine   string `json:"log_line,omitempty"`
+	// Stage is the stage an off-path task was in (needs_you, retrying, blocked task items only).
+	Stage string `json:"stage,omitempty"`
 	// Evidence is the release checklist (passed-stage tasks only; null elsewhere).
 	Evidence *Evidence `json:"evidence"`
 }
@@ -276,9 +279,25 @@ func inFlightStatus(s string) bool {
 	return s == board.StatusQueued || s == board.StatusClaimed || s == board.StatusSubmitted || s == board.StatusVerifiedPass
 }
 
+// pathStage maps an on-path task status to its stage; "" for any other status.
+func pathStage(status string) string {
+	switch status {
+	case board.StatusQueued:
+		return "queued"
+	case board.StatusClaimed:
+		return "building"
+	case board.StatusSubmitted:
+		return "verifying"
+	case board.StatusVerifiedPass:
+		return "passed"
+	}
+	return ""
+}
+
 // facts are the event-derived timestamps, gathered in one pass over the log.
 type facts struct {
 	changed      map[string]time.Time // task -> ts of the event that moved it into its current status
+	lastStage    map[string]string    // task -> stage of the last on-path status it held
 	planAdded    map[string]time.Time
 	planReviewed map[string]time.Time
 	planRejected map[string]time.Time
@@ -309,7 +328,7 @@ var taskEvents = map[string]bool{
 // just before the first event after each end.
 func replay(head uint64, events []eventlog.Event, ends [WindowDays]time.Time) facts {
 	f := facts{
-		changed: map[string]time.Time{}, planAdded: map[string]time.Time{}, planReviewed: map[string]time.Time{},
+		changed: map[string]time.Time{}, lastStage: map[string]string{}, planAdded: map[string]time.Time{}, planReviewed: map[string]time.Time{},
 		planRejected: map[string]time.Time{}, effProposed: map[string]time.Time{},
 		candProposed: map[string]time.Time{}, candEval: map[string]time.Time{},
 	}
@@ -376,6 +395,9 @@ func replay(head uint64, events []eventlog.Event, ends [WindowDays]time.Time) fa
 			continue
 		}
 		f.changed[taskID] = e.TS
+		if s := pathStage(after); s != "" {
+			f.lastStage[taskID] = s
+		}
 		if !build {
 			continue
 		}
@@ -561,8 +583,14 @@ func Build(in Input) Overview {
 	for id, t := range b.Tasks {
 		at, has := lookup(f.changed, id)
 		it := Item{ID: id, Kind: "task", Status: t.Status, PlanID: t.PlanID}
+		offPath := it // off-path buckets also carry the stage the task was in
+		if isPlanner(t) {
+			offPath.Stage = "planning"
+		} else {
+			offPath.Stage = f.lastStage[id]
+		}
 		if t.Status == board.StatusBlockedHuman {
-			st["needs_you"].add(it, at, has, true)
+			st["needs_you"].add(offPath, at, has, true)
 			continue
 		}
 		if t.Stage == stagePlan && strings.HasPrefix(t.PlanID, "ask-") {
@@ -572,7 +600,7 @@ func Build(in Input) Overview {
 				st["planning"].add(it, at, has, true)
 				continue
 			case board.StatusBlocked:
-				st["blocked"].add(it, at, has, true)
+				st["blocked"].add(offPath, at, has, true)
 				continue
 			}
 		}
@@ -610,9 +638,9 @@ func Build(in Input) Overview {
 				ov.Older.Released++
 			}
 		case board.StatusVerifiedFail:
-			st["retrying"].add(it, at, has, true)
+			st["retrying"].add(offPath, at, has, true)
 		case board.StatusBlocked:
-			st["blocked"].add(it, at, has, true)
+			st["blocked"].add(offPath, at, has, true)
 		case board.StatusCancelled:
 			if has && inWindow(at) {
 				st["cancelled"].add(it, at, has, true)
@@ -665,6 +693,7 @@ func Build(in Input) Overview {
 			eid := strings.TrimPrefix(p.ID, "effect:")
 			at, has = lookup(f.effProposed, eid)
 			if ef := b.Effects[eid]; ef != nil {
+				it.TaskID = ef.TaskID
 				if t := b.Tasks[ef.TaskID]; t != nil {
 					it.PlanID = t.PlanID
 				}
