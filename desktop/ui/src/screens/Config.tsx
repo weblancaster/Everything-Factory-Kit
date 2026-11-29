@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Lock } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { EFK_UPDATE_COPY, UpdateEfkButton } from "@/efkUpdate";
 import { Panel } from "@/components/ds/Panel";
 import { SlideOver } from "@/components/shell/SlideOver";
+import { ShellActionsContext } from "@/components/shell/AppShell";
 import { normalizeError, runAction, type ActionError, type ConfigChange } from "@/actions";
 import {
   CONFIG_ERROR_TITLE, changedEdits, classLabel, currentValue, fieldError, fieldKind, fmtValue, groupKeys, loadConfig, resultError, sectionTitle, setArgv, setYamlArgv,
@@ -19,6 +20,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import type { ActionsCtx } from "./NeedsYouActions";
 import { ApprovalDialog } from "./NeedsYouActions";
+import { SharePackSheet } from "./SharePackSheet";
 
 export type ConfigPhase =
   | { kind: "editing" }
@@ -50,6 +52,8 @@ export type ConfigViewProps = {
   /** Tauri invoke for the Update efk button (defaults to the real one). */
   call?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
   onApprove?: () => void;
+  /** Opens the Share as pack sheet; the panel is omitted when absent (remote mode). */
+  onShare?: () => void;
 };
 
 function ErrorBanner({ error, onReload }: { error: ActionError; onReload?: () => void }) {
@@ -204,6 +208,10 @@ export function ConfigView(p: ConfigViewProps) {
           );
         })
       )}
+      {p.onShare && (
+        <Panel title="Share as pack" subtitle="Publish this factory's goals and workflows to the Marketplace. Commands, repos, models and your examples stay private."
+          actions={<Button variant="secondary" onClick={p.onShare}>Share as pack…</Button>} />
+      )}
       <div className="sticky -bottom-6 z-10 -mx-6 -mb-6 flex items-center justify-end gap-2 border-t border-line bg-canvas px-6 py-3">
         <span className="mr-auto text-caption text-ink-2">{p.tab === "raw" ? "Raw edits replace the whole file." : dirty ? `${dirty} unsaved change${dirty === 1 ? "" : "s"}` : "No changes"}</span>
         <Button variant="destructive-outline" disabled={busy || (p.tab === "form" && dirty === 0)} onClick={p.onDiscard}>Discard</Button>
@@ -230,6 +238,9 @@ export function LiveConfig({ ctx }: { ctx: ActionsCtx }) {
   const [pendingDiff, setPendingDiff] = useState<ConfigChange[]>([]);
   const [preexisting, setPreexisting] = useState<string[]>([]);
   const [approve, setApprove] = useState(false);
+  const [share, setShare] = useState(false);
+  // Sharing runs the host's gh as the host's user: it is not offered while connected to another computer.
+  const remote = useContext(ShellActionsContext).connectionRemote ?? false;
   const readDiff = useCallback(async () => {
     const rows = await runAction(ctx.call, ctx.factory, ["config", "diff"]).catch(() => []);
     return Array.isArray(rows) ? (rows as ConfigChange[]) : [];
@@ -274,7 +285,8 @@ export function LiveConfig({ ctx }: { ctx: ActionsCtx }) {
     <>
       <ConfigView factoryId={ctx.factory} call={ctx.call} load={load} edits={edits} phase={phase} pendingDiff={pendingDiff} preexisting={preexisting} tab={tab} raw={raw}
         onEdit={(k, v) => setEdits((e) => ({ ...e, [k]: v }))} onTab={(t) => void onTab(t)} onRaw={setRaw} onReview={() => void onReview()} onSave={() => void onSave()}
-        onCloseReview={() => setPhase({ kind: "editing" })} onDiscard={() => { setEdits({}); setPhase({ kind: "editing" }); }} onReload={() => void reload()} onApprove={() => setApprove(true)} />
+        onCloseReview={() => setPhase({ kind: "editing" })} onDiscard={() => { setEdits({}); setPhase({ kind: "editing" }); }} onReload={() => void reload()} onApprove={() => setApprove(true)} onShare={remote ? undefined : () => setShare(true)} />
+      {share && <SharePackSheet call={ctx.call} factory={ctx.factory} onClose={() => setShare(false)} />}
       {approve && <ApprovalDialog ctx={{ ...ctx, onDone: async () => { await reload(); await ctx.onDone(); } }} item={{ id: "config", kind: "config", title: "apply safety config changes" }} onClose={() => setApprove(false)} />}
     </>
   );
