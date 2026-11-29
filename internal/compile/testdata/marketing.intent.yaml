@@ -1,7 +1,0 @@
-packs: [marketing]
-goals: [three LinkedIn posts a week for acme]
-success_metrics: [engagement rate]
-pack:
-  marketing:
-    client_folders: clients/acme
-    networks: linkedin
