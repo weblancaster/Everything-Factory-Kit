@@ -73,6 +73,8 @@ export function NotificationsToggle({ enabled, onToggle }: { enabled: boolean; o
 
 export type ShellActions = {
   onNewFactory?: () => void;
+  /** Remote mode: why New factory is unavailable; the sidebar row shows disabled, described by this. */
+  newFactoryNote?: string;
   onAbout?: () => void;
   /** Opens the Connection dialog (Tauri only). */
   onConnection?: () => void;
@@ -90,7 +92,7 @@ const ALL_FACTORIES_HREF = "#factories";
  * Sidebar + main column. `current` null = no factory selected (All factories): no Views nav and no per-factory
  * status rows; the app-level rows (Notifications, Theme, About) always render.
  */
-export function AppShell({ factories, current = null, views, view, controls, onNewFactory, onAbout, onConnection, connectionLabel, connectionRemote, children }: {
+export function AppShell({ factories, current = null, views, view, controls, onNewFactory, newFactoryNote, onAbout, onConnection, connectionLabel, connectionRemote, children }: {
   factories: ShellFactory[];
   current?: string | null;
   views?: ShellView[];
@@ -100,6 +102,7 @@ export function AppShell({ factories, current = null, views, view, controls, onN
 } & ShellActions) {
   const ctx = useContext(ShellActionsContext);
   const newFactory = onNewFactory ?? ctx.onNewFactory;
+  const note = newFactoryNote ?? ctx.newFactoryNote;
   const about = onAbout ?? ctx.onAbout;
   const connection = onConnection ?? ctx.onConnection;
   const label = connectionLabel ?? ctx.connectionLabel ?? "This computer";
@@ -119,12 +122,20 @@ export function AppShell({ factories, current = null, views, view, controls, onN
               <LayoutGrid aria-hidden="true" className="stroke-icon size-4" />
               <span className="flex-1">All factories</span>
             </a>
-            {newFactory && (
+            {newFactory ? (
               <button type="button" onClick={newFactory} className={cn(item(false), "w-full text-left")}>
                 <Plus aria-hidden="true" className="stroke-icon size-4" />
                 <span className="flex-1">New factory</span>
               </button>
-            )}
+            ) : note ? (
+              <>
+                <button type="button" disabled title={note} aria-describedby="new-factory-note" className={cn(item(false), "w-full text-left disabled:cursor-not-allowed disabled:opacity-50")}>
+                  <Plus aria-hidden="true" className="stroke-icon size-4" />
+                  <span className="flex-1">New factory</span>
+                </button>
+                <span id="new-factory-note" className="sr-only">{note}</span>
+              </>
+            ) : null}
             <p className="m-0 mt-3 px-2 text-caption text-ink-2">Factories</p>
             {factories.length === 0 && <p className="m-0 px-2 text-label text-ink-2">No factories yet</p>}
             {factories.map((f) => (
