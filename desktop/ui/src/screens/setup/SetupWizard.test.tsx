@@ -504,11 +504,11 @@ test("SETUP_COPY: the browser-only line is the journey's (AC-20)", () => {
   expect(SETUP_COPY.browserOnly).toBe("Setting up in the app needs the EFK desktop app. In a browser, use your AI agent or a terminal.");
 });
 
-// ---- C-1: efk's message is shown, and a refused pack can be changed ----
+// ---- C-1: efk's message is shown ----
 const REFUSED: SetupError = {
   code: "PACK_NOT_AVAILABLE",
-  message: "the marketing pack is not built yet (planned for M10); installed: sdlc",
-  remediation: "That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them).",
+  message: "the marketing pack is not built yet (planned for an unscheduled milestone); installed: sdlc",
+  remediation: "This efk cannot compile that pack; the message names it, its milestone and the installed packs. The intent came from an older efk that asked for packs: answer what `efk interview next` asks, then run `efk interview done` (it no longer records packs), `efk discover` and `efk init`.",
 };
 
 /** The alert's own markup, up to the end of its element. */
@@ -519,12 +519,24 @@ const alertOf = (out: string) => {
 
 test("SetupErrorLine: PACK_NOT_AVAILABLE shows the pack efk refused and the installed one, then the remediation (C-1)", () => {
   const out = html(<SetupErrorLine error={REFUSED} />);
-  expect(text(out)).toContain("PACK_NOT_AVAILABLE. the marketing pack is not built yet (planned for M10); installed: sdlc");
-  expect(text(out)).toContain("Interview again with an installed pack (efk effects lists them).");
+  expect(text(out)).toContain("PACK_NOT_AVAILABLE. the marketing pack is not built yet (planned for an unscheduled milestone); installed: sdlc");
+  expect(text(out)).toContain("The intent came from an older efk that asked for packs");
   expect(count(out, 'role="alert"')).toBe(1);
   // The message first; the remediation is its own paragraph after it.
-  expect(out.indexOf("installed: sdlc")).toBeLessThan(out.indexOf("Interview again with an installed pack"));
-  expect(out).toMatch(/<p class="m-0">PACK_NOT_AVAILABLE\. the marketing pack[^<]*<\/p><p class="m-0">That pack is not built yet[^<]*<\/p>/);
+  expect(out.indexOf("installed: sdlc")).toBeLessThan(out.indexOf("The intent came from an older efk"));
+  expect(out).toMatch(/<p class="m-0">PACK_NOT_AVAILABLE\. the marketing pack[^<]*<\/p><p class="m-0">This efk cannot compile that pack[^<]*<\/p>/);
+});
+
+// AC-13: a PACK_NOT_AVAILABLE from init (an intent an older efk wrote) reads clearly through the generic error line:
+// the code, efk's message and its remediation, and no way to change the pack from here.
+test("CreateStep: PACK_NOT_AVAILABLE from init shows the code, efk's message and its remediation, and no Change pack (AC-13)", () => {
+  const out = html(<CreateStep git mode="code" error={REFUSED} />);
+  expect(count(out, 'role="alert"')).toBe(1);
+  expect(text(alertOf(out))).toContain("PACK_NOT_AVAILABLE. the marketing pack is not built yet (planned for an unscheduled milestone); installed: sdlc");
+  expect(text(alertOf(out))).toContain("The intent came from an older efk that asked for packs: answer what `efk interview next` asks");
+  expect(text(out)).not.toContain("Change pack");
+  expect(button(out, "Change pack")).toBeUndefined();
+  expect(button(out, "Create factory")).toContain('data-variant="primary"');
 });
 
 test("SetupErrorLine: an error with no remediation of its own shows its message once; a code with an in-app line shows that line (C-1)", () => {
@@ -564,61 +576,12 @@ test("every step that shows an error shows efk's message, then its remediation o
   }
 });
 
-test("CreateStep: a refused pack offers Change pack as the primary action; Create factory stays, as the other one (C-1)", () => {
-  const out = html(<CreateStep git mode="code" error={REFUSED} />);
-  expect(text(alertOf(out))).toContain("installed: sdlc");
-  expect(button(out, "Change pack")).toContain('data-variant="primary"');
-  expect(button(out, "Change pack")).not.toContain('disabled=""');
-  expect(button(out, "Create factory")).toContain('data-variant="secondary"');
-  expect(button(out, "Create factory")).not.toContain('disabled=""');
-  // The way out comes after the message and before the retry, so the primary button is the last one.
-  expect(out.indexOf("Create factory")).toBeLessThan(out.indexOf("Change pack"));
-});
-
 test("CreateStep: any other state keeps Create factory as the only, primary action (C-1)", () => {
   for (const error of [undefined, null, { code: "FACTORY_EXISTS", message: "efk.yaml exists", remediation: "Edit it." }]) {
     const out = html(<CreateStep git mode="code" error={error} />);
     expect(button(out, "Change pack")).toBeUndefined();
     expect(button(out, "Create factory")).toContain('data-variant="primary"');
   }
-});
-
-test("CreateStep: while Change pack runs the spinner is not on Create factory, which only waits; a Create in flight spins it (C-1)", () => {
-  const changing = html(<CreateStep git mode="code" error={REFUSED} busy pending="change-pack" />);
-  expect(button(changing, "Create factory")).toContain('disabled=""');
-  expect(button(changing, "Create factory")).not.toContain("aria-busy");
-  expect(button(changing, "Change pack")).toContain('aria-busy="true"');
-  const creating = html(<CreateStep git mode="code" error={REFUSED} busy />);
-  expect(button(creating, "Create factory")).toContain('aria-busy="true"');
-  expect(button(creating, "Change pack")).toContain('disabled=""');
-  expect(button(creating, "Change pack")).not.toContain("aria-busy");
-});
-
-test("FinishStep: a refused pack offers Change pack there too; the other buttons wait while it runs and 'Finding recommendations' stays off (C-1)", () => {
-  const out = html(<FinishStep names={["Ship a PR"]} error={REFUSED} />);
-  expect(text(alertOf(out))).toContain("installed: sdlc");
-  expect(button(out, "Change pack")).toContain('data-variant="primary"');
-  expect(button(out, "Finish interview")).toContain('data-variant="secondary"');
-  expect(button(out, "Add another workflow")).toBeDefined();
-  expect(button(html(<FinishStep names={["a"]} error={{ code: "X", message: "m" }} />), "Change pack")).toBeUndefined();
-  expect(button(html(<FinishStep names={["a"]} />), "Finish interview")).toContain('data-variant="primary"');
-
-  const changing = html(<FinishStep names={["a"]} error={REFUSED} busy pending="change-pack" />);
-  expect(button(changing, "Change pack")).toContain('aria-busy="true"');
-  expect(button(changing, "Finish interview")).toContain('disabled=""');
-  expect(button(changing, "Finish interview")).not.toContain("aria-busy");
-  expect(button(changing, "Add another workflow")).toContain('disabled=""');
-  expect(text(changing)).not.toContain("Finding recommendations");
-  // A finish in flight still says what it is doing.
-  expect(text(html(<FinishStep names={["a"]} busy />))).toContain("Finding recommendations");
-});
-
-test("FinishStep: a finish in flight spins Finish interview and leaves Change pack waiting (C-1)", () => {
-  const out = html(<FinishStep names={["a"]} error={REFUSED} busy />);
-  expect(button(out, "Finish interview")).toContain('aria-busy="true"');
-  expect(button(out, "Change pack")).toContain('disabled=""');
-  expect(button(out, "Change pack")).not.toContain("aria-busy");
-  expect(text(out)).toContain("Finding recommendations");
 });
 
 const bridge = { call: async () => ({}), pick: async () => null, onOpened: () => undefined };

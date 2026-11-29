@@ -169,9 +169,10 @@ type Suggestion struct {
 
 // Suggest ranks catalogue entries for the factory's domains and the stages its roles use.
 // Deterministic: score = stage gap (a used stage nothing installed covers: 4, covered: 1) ×
-// domain match (2, or 1 for an entry with no domain overlap but the factory has none) × trust
-// (official 3, verified 2, community 1); ties by id. Installed entries and entries for stages no
-// role uses are skipped; each entry is listed once, at its best stage.
+// domain match (2 for an entry that shares a domain with the factory) × trust (official 3,
+// verified 2, community 1); ties by id. An entry that shares no domain is skipped, so a factory
+// with no domains gets no suggestions. Installed entries and entries for stages no role uses are
+// skipped; each entry is listed once, at its best stage.
 func Suggest(domains, usedStages, installed []string) []Suggestion {
 	inst := map[string]bool{}
 	covered := map[string]bool{}
@@ -193,9 +194,6 @@ func Suggest(domains, usedStages, installed []string) []Suggestion {
 			if has(domains, d) {
 				dm = 2
 			}
-		}
-		if dm == 0 && len(domains) == 0 {
-			dm = 1
 		}
 		if dm == 0 {
 			continue

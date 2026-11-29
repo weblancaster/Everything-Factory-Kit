@@ -124,9 +124,19 @@ func TestIntentExcerptTruncates(t *testing.T) {
 	if intentExcerpt(t.TempDir()) != "" {
 		t.Fatal("missing intent.yaml must give empty excerpt")
 	}
-	_ = os.WriteFile(filepath.Join(d, "intent.yaml"), []byte("goals: [x]\n"), 0o644) // invalid: no packs
+	_ = os.WriteFile(filepath.Join(d, "intent.yaml"), []byte("goals: [x]\nbogus: 1\n"), 0o644) // invalid: unknown key
 	if intentExcerpt(d) != "" {
 		t.Fatal("invalid intent.yaml must give empty excerpt")
+	}
+}
+
+// A packless intent, which is every new interview's, has no Packs line; an older intent's packs still show.
+func TestIntentExcerptWithoutPacks(t *testing.T) {
+	d := t.TempDir()
+	_ = os.WriteFile(filepath.Join(d, "intent.yaml"), []byte("goals: [g1]\ncadence: daily\n"), 0o644)
+	want := "- Goals:\n  - g1\n- Cadence: daily"
+	if got := intentExcerpt(d); got != want || strings.Contains(got, "Packs") {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
 

@@ -42,7 +42,7 @@ func Run(ctx context.Context, in interview.Intent, repoRoot string, env Env, ins
 		}
 	}
 	var recs []Rec
-	for _, s := range kit.Suggest(in.Packs, []string{"PLAN", "PRODUCE", "VERIFY", "RELEASE"}, installed) {
+	for _, s := range kit.Suggest(DomainsFor(in, repoRoot), []string{"PLAN", "PRODUCE", "VERIFY", "RELEASE"}, installed) {
 		e, err := kit.Find(s.ID)
 		if err != nil {
 			continue

@@ -161,8 +161,8 @@ func FromIntent(in interview.Intent, id, name, summary string) Pack {
 
 // Seed builds a new interview state holding p: goals, constraints and never-without-me become
 // answers (one item per line), and each workflow is recorded unprobed, so the human continues
-// the normal interview (packs, metrics, cadence, harness, gap questions, one follow-up pass per
-// workflow) before `efk interview done`.
+// the normal interview (metrics, cadence, harness, the repo and merge questions, gap questions, one
+// follow-up pass per workflow) before `efk interview done`.
 func Seed(p Pack) (*interview.State, error) {
 	s := interview.NewState()
 	for _, a := range []struct {

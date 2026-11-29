@@ -10,7 +10,10 @@ import (
 )
 
 // kitSetup: applied config, claude-code engineer at PRODUCE, sdlc+trading packs, fake claude.
-func kitSetup(t *testing.T) string {
+func kitSetup(t *testing.T) string { return kitSetupPacks(t, "packs: [trading]\n") }
+
+// kitSetupPacks is kitSetup with the config's packs line as given ("" for a config with none).
+func kitSetupPacks(t *testing.T, packs string) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	reg := effect.NewRegistry()
@@ -22,7 +25,7 @@ func kitSetup(t *testing.T) string {
 	}
 	rec := fakeHarness(t, "claude")
 	_ = os.MkdirAll(".factory", 0o755)
-	cfg := "packs: [trading]\nroles:\n  analyst: {stage: PRODUCE, harness: claude-code, model: claude-sonnet-4-5, env_allow: [PATH, HOME]}\n"
+	cfg := packs + "roles:\n  analyst: {stage: PRODUCE, harness: claude-code, model: claude-sonnet-4-5, env_allow: [PATH, HOME]}\n"
 	if err := os.WriteFile(".factory/efk.yaml", []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}

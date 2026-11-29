@@ -113,3 +113,18 @@ func TestSuggest(t *testing.T) {
 		}
 	}
 }
+
+// AC-14: a factory with no domains gets no suggestions (it used to get every catalogue entry at
+// the weakest score, trading and marketing ones included), while a domain's suggestions are as
+// TestSuggest pins them.
+func TestSuggestNeedsADomain(t *testing.T) {
+	stages := []string{"PLAN", "PRODUCE", "VERIFY", "RELEASE"}
+	for _, domains := range [][]string{nil, {}} {
+		if got := Suggest(domains, stages, nil); len(got) != 0 {
+			t.Errorf("domains %#v: %+v", domains, got)
+		}
+	}
+	if got := Suggest([]string{"sdlc"}, stages, nil); len(got) == 0 {
+		t.Error("sdlc got no suggestion")
+	}
+}

@@ -47,14 +47,31 @@ var classWeight = map[string]int{classToolchain: 3, classPack: 2, classIntent: 1
 // ambiguousTerms are common English words; as toolchain terms they match only in a name.
 var ambiguousTerms = map[string]bool{"go": true, "next": true, "actions": true}
 
-// Classified derives the search terms: toolchain words from repoRoot, then pack words, then the
-// most frequent intent words; deduped (first occurrence wins, keeping its class) and capped at 12.
+// DomainsFor is the pack domains discover recommends for: the intent's packs (an older intent),
+// else sdlc when root is in a git checkout (the same rule efk init --mode code applies), else none.
+func DomainsFor(in interview.Intent, root string) []string {
+	if len(in.Packs) > 0 {
+		return in.Packs
+	}
+	for d := filepath.Clean(root); ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return []string{"sdlc"}
+		}
+		if filepath.Dir(d) == d {
+			return nil
+		}
+	}
+}
+
+// Classified derives the search terms: toolchain words from repoRoot, then the words of the
+// DomainsFor packs, then the most frequent intent words; deduped (first occurrence wins, keeping
+// its class) and capped at 12.
 func Classified(in interview.Intent, repoRoot string) []Term {
 	var all []Term
 	for _, t := range toolchainTerms(repoRoot) {
 		all = append(all, Term{t, classToolchain})
 	}
-	for _, p := range in.Packs {
+	for _, p := range DomainsFor(in, repoRoot) {
 		for _, t := range packTerms[p] {
 			all = append(all, Term{t, classPack})
 		}

@@ -1,10 +1,5 @@
 pack: generic
 questions:
-  - id: packs
-    kind: list
-    choices: [sdlc, trading, marketing]
-    field: packs
-    text: "What kind of work should this factory do? sdlc = write and ship code in a git repo; trading = research and paper-trade strategies; marketing = write and schedule content. Name one or more."
   - id: goals
     kind: list
     field: goals

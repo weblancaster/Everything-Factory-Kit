@@ -69,7 +69,9 @@ func intentExcerpt(dir string) string {
 			lines = append(lines, "  - "+oneLine(x))
 		}
 	}
-	lines = append(lines, "- Packs: "+strings.Join(in.Packs, ", "))
+	if len(in.Packs) > 0 {
+		lines = append(lines, "- Packs: "+strings.Join(in.Packs, ", "))
+	}
 	list("Goals", in.Goals)
 	list("Constraints", in.Constraints)
 	list("Never without me", in.NeverWithoutMe)

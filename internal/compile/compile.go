@@ -200,10 +200,19 @@ func DetectGates(root string) map[string]string {
 	return g
 }
 
-// Compile renders the draft config for in. Every pack the intent names must be installed;
-// otherwise PACK_NOT_AVAILABLE names the pack and the milestone that ships it.
+// Compile renders the draft config for in. The mode picks the pack: code mode enables sdlc (the
+// pull-request and merge effects), folder mode needs none. Every pack that results (the ones an
+// older intent names, plus sdlc in code mode) must be installed; otherwise PACK_NOT_AVAILABLE names
+// the pack and the milestone that ships it.
 func Compile(in interview.Intent, env Env) ([]byte, error) {
-	for _, p := range in.Packs {
+	folder := env.Mode == config.ModeFolder
+	// Packs come from the mode, not the interview: code mode is the sdlc pack (PR and merge
+	// effects); folder mode needs none. An older intent's packs are kept and must be installed.
+	packs := slices.Clone(in.Packs)
+	if !folder && !slices.Contains(packs, "sdlc") {
+		packs = append(packs, "sdlc")
+	}
+	for _, p := range packs {
 		if !slices.Contains(env.Installed, p) {
 			ms := interview.Milestone(p)
 			if ms == "" {
@@ -211,9 +220,6 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 			}
 			return nil, efkerr.New("PACK_NOT_AVAILABLE", fmt.Sprintf("the %s pack is not built yet (planned for %s); installed: %s", p, ms, strings.Join(env.Installed, ", ")))
 		}
-	}
-	if len(in.Packs) == 0 {
-		return nil, efkerr.New("INTENT_INVALID", "intent names no packs")
 	}
 	if env.LookPath == nil {
 		env.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
@@ -224,7 +230,6 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 	if env.Name == "" {
 		env.Name = filepath.Base(env.Root)
 	}
-	folder := env.Mode == config.ModeFolder
 	sd := in.Pack["sdlc"]
 	repo := sd["repo"]
 	if repo == "" {
@@ -278,7 +283,9 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 		w("# and its verified output waits for your approval there (nothing is pushed, merged or copied).")
 		w("mode: %s", config.ModeFolder)
 	}
-	w("packs: [%s]", strings.Join(in.Packs, ", "))
+	if len(packs) > 0 {
+		w("packs: [%s]", strings.Join(packs, ", "))
+	}
 	w("roles:")
 	writeRole := func(id, stage, checks, comment string, r role) {
 		w("  # %s", comment)
@@ -364,7 +371,7 @@ func Compile(in interview.Intent, env Env) ([]byte, error) {
 		w("  repos: [%s]", repo)
 	}
 	w("  base_branches: [%s]", env.Base)
-	if sug := kit.Suggest(in.Packs, []string{"PLAN", "PLAN_REVIEW", "PRODUCE", "VERIFY", "RELEASE"}, nil); len(sug) > 0 {
+	if sug := kit.Suggest(packs, []string{"PLAN", "PLAN_REVIEW", "PRODUCE", "VERIFY", "RELEASE"}, nil); len(sug) > 0 {
 		w("# Suggested tools (after `efk apply`): %s", suggestIDs(sug))
 	}
 	return []byte(b.String()), nil
@@ -408,7 +415,7 @@ func quote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-// Defaults is a minimal sdlc intent used by compile tests.
+// Defaults is a minimal intent used by compile tests. It names no packs, as no new interview does.
 func Defaults() interview.Intent {
-	return interview.Intent{Packs: []string{"sdlc"}, Goals: []string{"ship changes to this repo through reviewed, gated pull requests"}}
+	return interview.Intent{Goals: []string{"ship changes to this repo through reviewed, gated pull requests"}}
 }

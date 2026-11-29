@@ -207,7 +207,7 @@ func TestInterviewDoneNextDiscover(t *testing.T) {
 	if c != 0 {
 		t.Fatal(e)
 	}
-	ans := map[string]string{"packs": "sdlc", "goals": "ship", "constraints": "none", "never": "x", "metrics": "m", "amb.metrics": "m",
+	ans := map[string]string{"goals": "ship", "constraints": "none", "never": "x", "metrics": "m", "amb.metrics": "m",
 		"cadence": "on request", "harness": "", "sdlc.repo": "", "sdlc.merge": "REVIEWED"}
 	for i := 0; i < 30; i++ {
 		o := ivNext(t, out)
