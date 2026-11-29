@@ -126,6 +126,12 @@ test("New factory in local mode: still enabled, and a note is never shown (AC-3)
   expect(out).not.toContain(">N<");
 });
 
+test("New factory with neither a handler nor a note (browser preview): no button, no note paragraph, the panel follows the header (States table)", () => {
+  const out = html(<FactoriesView rows={[]} />);
+  expect(out).not.toContain("New factory");
+  expect(out).toContain('</header><section aria-label="Factories"');
+});
+
 test("#factories renders inside the AppShell: sidebar, no Views nav, one <main> (AC-4)", async () => {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { OverviewScreen } = await import("./OverviewScreen");
