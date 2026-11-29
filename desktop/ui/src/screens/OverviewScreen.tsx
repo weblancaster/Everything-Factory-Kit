@@ -26,11 +26,12 @@ import { setReturnFocus, useReturnFocus } from "./detail/returnFocus";
 import { backLabel, itemTitle, pageTargetOf, pendingDecisionFor, planRevising, rowDomId, sequenceFor, type SeqEntry } from "@/detailNav";
 import { postAskFlags, useAwaitingPostAsk } from "@/postAsk";
 import { FactoriesView } from "./Factories";
+import { LiveMarketplace } from "./Marketplace";
 import { NewFactorySheet } from "./NewFactorySheet";
 import { openedHash, pickFolder } from "@/setup";
 import { AboutDialog, aboutHandler } from "./About";
 import { ConnectionDialog } from "./Connection";
-import { connectionLabel, loadConnection } from "@/remote";
+import { connectionLabel, loadConnection, newFactoryRemoteNote } from "@/remote";
 import { LiveRoutines, RoutinesView } from "./Routines";
 import { ConfigView, LiveConfig } from "./Config";
 import { previewConfig } from "./config.fixtures";
@@ -357,7 +358,7 @@ export function previewNewRequest(state: string): NrPreview | null {
 }
 
 /** All factories: one overview query per usable row (shared key with the Overview screen, 15 s poll). */
-function LiveFactories({ rows, notice, call, onNewFactory }: { rows: FactoryRow[]; notice: boolean; call?: Invoke; onNewFactory?: () => void }) {
+function LiveFactories({ rows, notice, call, onNewFactory, newFactoryNote }: { rows: FactoryRow[]; notice: boolean; call?: Invoke; onNewFactory?: () => void; newFactoryNote?: string }) {
   const factories = useShellFactories(rows, call);
   const streaks = useRef(new Map<string, FailureStreak>());
   const streak = (id: string) => {
@@ -374,7 +375,17 @@ function LiveFactories({ rows, notice, call, onNewFactory }: { rows: FactoryRow[
   });
   return (
     <AppShell factories={factories}>
-      <FactoriesView rows={models} notice={notice} onNewFactory={onNewFactory} onOpen={(id) => { writeLastFactory(id); go(overviewHash(id)); }} />
+      <FactoriesView rows={models} notice={notice} onNewFactory={onNewFactory} newFactoryNote={newFactoryNote} onOpen={(id) => { writeLastFactory(id); go(overviewHash(id)); }} />
+    </AppShell>
+  );
+}
+
+/** The Marketplace route: a global page, so it renders before the registry resolves (a registry error must not hide it). */
+function LiveMarketplaceRoute({ pack, rows, call, canUse, onUse }: { pack: string | null; rows: FactoryRow[]; call?: Invoke; canUse: boolean; onUse: (id: string, name: string) => void }) {
+  const factories = useShellFactories(rows, call);
+  return (
+    <AppShell factories={factories} page="marketplace">
+      <LiveMarketplace pack={pack} call={call ?? invoke} canUse={canUse} onUse={onUse} />
     </AppShell>
   );
 }
@@ -384,14 +395,17 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
   const tauri = inTauri();
   const call = useMemo<Invoke | undefined>(() => (tauri ? undefined : previewInvoke(previewState)), [tauri, previewState]);
   const reg = useQuery({ ...factoriesQueryOptions(call), queryKey: ["factories", tauri ? "" : previewState] as const });
-  const [newFactory, setNewFactory] = useState(false);
+  /** The New factory sheet: closed, or open (from a pack when `pack` is set). */
+  const [newFactory, setNewFactory] = useState<false | { pack?: { id: string; name: string } }>(false);
   const [about, setAbout] = useState(false);
   const [connection, setConnection] = useState(false);
   const conn = useQuery({ queryKey: ["remote_status"], queryFn: () => loadConnection(), enabled: tauri, retry: false });
   const remoteMode = conn.data?.mode === "remote";
-  // Remote mode hides New factory: host-side setup (init, interview) stays on the host.
+  // Remote mode: New factory shows disabled with a note; setup (init, interview) runs only on the computer that hosts the factory.
+  const remoteNote = remoteMode ? newFactoryRemoteNote(connectionLabel(conn.data)) : undefined;
   const actions = useMemo<ShellActions>(() => ({
-    onNewFactory: remoteMode ? undefined : () => setNewFactory(true),
+    onNewFactory: remoteMode ? undefined : () => setNewFactory({}),
+    newFactoryNote: remoteNote,
     onAbout: aboutHandler(tauri, () => setAbout(true)),
     onConnection: tauri ? () => setConnection(true) : undefined,
     connectionLabel: connectionLabel(conn.data),
@@ -402,9 +416,11 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
   // One mount point for the sidebar's app-level sheets: factory views return early (board/routines/settings).
   return (
     <ShellActionsContext.Provider value={actions}>
-      <ShellRoute parsed={parsed} reg={reg} tauri={tauri} previewState={previewState} call={call} onNewFactory={remoteMode ? undefined : () => setNewFactory(true)} />
+      <ShellRoute parsed={parsed} reg={reg} tauri={tauri} previewState={previewState} call={call} onNewFactory={remoteMode ? undefined : () => setNewFactory({})} newFactoryNote={remoteNote}
+        canUsePack={tauri && !remoteMode} onUsePack={(id, name) => setNewFactory({ pack: { id, name } })} />
       {newFactory && (
         <NewFactorySheet
+          pack={newFactory.pack}
           onClose={() => setNewFactory(false)}
           setup={tauri ? { call: invoke, pick: () => pickFolder(), onOpened: (id) => { setNewFactory(false); void reg.refetch(); window.location.hash = openedHash(id); } } : undefined}
         />
@@ -416,15 +432,20 @@ export function OverviewScreen({ hash, previewState }: { hash: string; previewSt
 }
 
 /** Registry → route → All factories / factory views. */
-function ShellRoute({ parsed, reg, tauri, previewState, call, onNewFactory }: {
+function ShellRoute({ parsed, reg, tauri, previewState, call, onNewFactory, newFactoryNote, canUsePack, onUsePack }: {
   parsed: ReturnType<typeof parseRoute>;
   reg: { data?: FactoryRow[]; error: unknown; refetch: () => unknown };
   tauri: boolean;
   previewState: string;
   call?: Invoke;
   onNewFactory?: () => void;
+  newFactoryNote?: string;
+  /** Use this pack is offered (desktop app, not remote mode, not the browser preview). */
+  canUsePack: boolean;
+  onUsePack: (id: string, name: string) => void;
 }) {
   if (parsed.kind === "gallery") return null;
+  if (parsed.kind === "marketplace") return <LiveMarketplaceRoute pack={parsed.pack} rows={reg.data ?? []} call={call} canUse={canUsePack} onUse={onUsePack} />;
 
   // Browser preview of the single-factory fixture states (`#inbox?state=killswitch`, `#board?stage=x&state=y`).
   if (!tauri && parsed.kind !== "factories" && parsed.kind !== "default" && parsed.id === null) {
@@ -435,11 +456,11 @@ function ShellRoute({ parsed, reg, tauri, previewState, call, onNewFactory }: {
   if (!reg.data) {
     return (
       <AppShell factories={[]}>
-        <FactoriesView loading={!reg.error} error={(reg.error as OverviewError | null) ?? null} onRetry={() => void reg.refetch()} onNewFactory={onNewFactory} />
+        <FactoriesView loading={!reg.error} error={(reg.error as OverviewError | null) ?? null} onRetry={() => void reg.refetch()} onNewFactory={onNewFactory} newFactoryNote={newFactoryNote} />
       </AppShell>
     );
   }
   const route = resolveRoute(parsed, reg.data, readLastFactory());
-  if (route.kind === "factories") return <LiveFactories rows={reg.data} notice={route.notice} call={call} onNewFactory={onNewFactory} />;
+  if (route.kind === "factories") return <LiveFactories rows={reg.data} notice={route.notice} call={call} onNewFactory={onNewFactory} newFactoryNote={newFactoryNote} />;
   return <LiveFactory key={route.id} route={route} rows={reg.data} call={call} />;
 }

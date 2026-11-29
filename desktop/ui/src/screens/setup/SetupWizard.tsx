@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { fmtWhen, machineZone, onlyNonEmpty, type RoutinePreview } from "@/routines";
 import {
   addWorkflow, answer, answerToSend, cancelWorkflow, create, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
-  preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, stepOf, withoutWarning, workflowFormError, workflowId,
+  preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, startFromPack, stepOf, withoutWarning, workflowFormError, workflowId,
   type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
 import { remediationFor, useStore } from "../NeedsYouActions";
@@ -531,8 +531,9 @@ export function RegisterStep({ created, added, busy, error, onRegister, onCheck 
 export type SetupBridge = { call: Call; pick: () => Promise<string | null>; onOpened: (id: string) => void };
 
 /** The live New factory tab: one state object, the helpers of `setup.ts` for every transition, and the steps above as views. */
-export function SetupWizard({ call, pick, onOpened }: SetupBridge) {
-  const [s, setS] = useState<WizardState>(() => initialState(lastRoot));
+/** `pack`: Use this pack. The folder pick installs the pack into a fresh folder, and a pack always starts at the picker. */
+export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack?: { id: string; name: string } }) {
+  const [s, setS] = useState<WizardState>(() => initialState(pack ? null : lastRoot));
   const running = useStore(inflightStore);
   // The state lags a render behind: this ref is what keeps a click and an effect from running two actions at once.
   const working = useRef(false);
@@ -587,13 +588,15 @@ export function SetupWizard({ call, pick, onOpened }: SetupBridge) {
       setS((x) => ({ ...x, error: setupError(e) }));
       return;
     }
-    if (path) await enterFolder(() => load(call, path));
+    if (!path) return;
+    if (pack) await enterFolder(async () => ({ root: path, ...(await startFromPack(call, path, pack.id)) }));
+    else await enterFolder(() => load(call, path));
   }
 
   // Reopening the sheet resumes at the folder picked last, without the picker (StrictMode runs this effect twice).
   const booted = useRef(false);
   useEffect(() => {
-    if (booted.current || !lastRoot) return;
+    if (booted.current || !lastRoot || pack) return;
     booted.current = true;
     const at = lastRoot;
     void enterFolder(async () => ({ root: at, ...(await resume(call, at)) }));
@@ -741,6 +744,7 @@ export function SetupWizard({ call, pick, onOpened }: SetupBridge) {
   }
   return (
     <div data-setup-wizard className="flex flex-col gap-3 break-words">
+      {pack && <p data-setup-pack className="m-0 text-label text-ink-2">{`Starting from: ${pack.name}`}</p>}
       <StepCaption view={view} />
       {view.kind !== "pick" && s.root && <RootLine root={s.root} busy={s.busy} onChoose={() => void choose()} />}
       {step}

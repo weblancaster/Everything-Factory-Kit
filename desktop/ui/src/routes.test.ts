@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { boardHashFor, detailHash, inboxHash, overviewHash, parseRoute, previewDetailHash, readLastFactory, resolveRoute, switchHash, writeLastFactory, LAST_FACTORY_KEY, NO_LIST, type DetailFrom, type DetailTarget } from "./routes";
+import { marketplaceHash, boardHashFor, detailHash, inboxHash, overviewHash, parseRoute, previewDetailHash, readLastFactory, resolveRoute, switchHash, writeLastFactory, LAST_FACTORY_KEY, NO_LIST, type DetailFrom, type DetailTarget } from "./routes";
 import { previewStateFor } from "./App";
 import { activityHash, healthHash } from "./routes";
 import type { FactoryRow } from "./factories";
@@ -129,5 +129,22 @@ describe("detail routes", () => {
     expect(resolveRoute(r, [A, B], "b")).toEqual({ ...r, id: "b" });
     expect(resolveRoute({ ...r, id: "zzz" }, [A], null)).toEqual({ kind: "factories", notice: true });
     expect(switchHash({ ...r, id: "a" }, "b")).toBe("#f/b/inbox");
+  });
+});
+
+describe("marketplace route", () => {
+  test("list, pack page and a bad id (AC-13, AC-14)", () => {
+    expect(parseRoute("#marketplace")).toEqual({ kind: "marketplace", pack: null });
+    expect(parseRoute("#marketplace?state=market-error")).toEqual({ kind: "marketplace", pack: null });
+    expect(parseRoute("#marketplace/weekly-newsletter")).toEqual({ kind: "marketplace", pack: "weekly-newsletter" });
+    expect(parseRoute("#marketplace/weekly-newsletter?state=x")).toEqual({ kind: "marketplace", pack: "weekly-newsletter" });
+    expect(parseRoute("#marketplace/Bad_ID")).toEqual({ kind: "marketplace", pack: null });
+    expect(parseRoute("#marketplace/%E0%A4%A")).toEqual({ kind: "marketplace", pack: null });
+    expect(parseRoute("#marketplace/a/b")).toEqual({ kind: "default" });
+  });
+  test("marketplaceHash round-trips", () => {
+    expect(marketplaceHash()).toBe("#marketplace");
+    expect(marketplaceHash("weekly-newsletter")).toBe("#marketplace/weekly-newsletter");
+    expect(parseRoute(marketplaceHash("ab-1"))).toEqual({ kind: "marketplace", pack: "ab-1" });
   });
 });

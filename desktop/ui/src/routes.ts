@@ -1,6 +1,7 @@
 // Hash routes for the desktop app. Pure: no window access except via the storage helpers.
 import { STAGE_IDS, type StageId } from "./overview";
 import { isUsable, type FactoryRow } from "./factories";
+import { validPackId } from "./market";
 
 /** The list a detail page was opened from; Previous / Next walk it. `none`: no list (Back only). */
 export type DetailFrom = { list: "board"; stages: StageId[] } | { list: "plan"; planId: string } | { list: "inbox" } | { list: "none" };
@@ -12,6 +13,8 @@ export type AppRoute =
   | { kind: "gallery" }
   | { kind: "default" }
   | { kind: "factories" }
+  /** The global Marketplace: the list (`pack` null) or one pack page. */
+  | { kind: "marketplace"; pack: string | null }
   | { kind: "inbox"; id: string | null }
   | { kind: "activity"; id: string | null }
   | { kind: "health"; id: string | null }
@@ -71,6 +74,12 @@ export function parseRoute(hash: string): AppRoute {
   if (path === "board") return { kind: "board", id: null, stages: stagesOf(query) };
   if (path === "routines") return { kind: "routines", id: null };
   if (path === "settings") return { kind: "settings", id: null };
+  if (path === "marketplace") return { kind: "marketplace", pack: null };
+  const mk = path.match(/^marketplace\/([^/]+)$/);
+  if (mk) {
+    const id = decode(mk[1]);
+    return id && validPackId(id) ? { kind: "marketplace", pack: id } : { kind: "marketplace", pack: null };
+  }
   const d = path.match(/^(?:f\/([^/]+)\/)?(task|plan|decision)\/([^/]+)$/);
   if (d) {
     const id = d[1] === undefined ? null : decode(d[1]);
@@ -91,6 +100,7 @@ export function parseRoute(hash: string): AppRoute {
 }
 
 export const factoriesHash = "#factories";
+export const marketplaceHash = (pack?: string) => (pack ? `#marketplace/${encodeURIComponent(pack)}` : "#marketplace");
 export const inboxHash = (id: string) => `#f/${encodeURIComponent(id)}/inbox`;
 /** Legacy alias: the factory home is the inbox. */
 export const overviewHash = inboxHash;
@@ -128,7 +138,8 @@ export function switchHash(route: Resolved, id: string): string {
  */
 export function resolveRoute(route: Exclude<AppRoute, { kind: "gallery" }>, rows: FactoryRow[], last: string | null): Resolved {
   const usable = rows.filter(isUsable);
-  if (route.kind === "factories") return { kind: "factories", notice: false };
+  // The Marketplace is a global page: no factory is selected (the shell renders it before resolving).
+  if (route.kind === "factories" || route.kind === "marketplace") return { kind: "factories", notice: false };
   if (route.kind === "default") return usable.length === 1 ? { kind: "inbox", id: usable[0].id } : { kind: "factories", notice: false };
   let id = route.id;
   if (id === null) {

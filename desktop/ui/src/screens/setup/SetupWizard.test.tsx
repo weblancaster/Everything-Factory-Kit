@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type SetupError, type View } from "@/setup";
-import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, StepCaption, ToolsStep, WorkflowStep } from "./SetupWizard";
+import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, SetupWizard, StepCaption, ToolsStep, WorkflowStep } from "./SetupWizard";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 /** The `<button>` whose visible label is exactly `label` (a loading button also carries the spinner's hidden "Loading"). */
@@ -582,4 +582,24 @@ test("CreateStep: any other state keeps Create factory as the only, primary acti
     expect(button(out, "Change pack")).toBeUndefined();
     expect(button(out, "Create factory")).toContain('data-variant="primary"');
   }
+});
+
+const bridge = { call: async () => ({}), pick: async () => null, onOpened: () => undefined };
+
+test("SetupWizard with a pack: Starting from: <name> on the pick view, above the step caption (AC-15)", () => {
+  const out = html(<SetupWizard {...bridge} pack={{ id: "weekly-newsletter", name: "Weekly newsletter" }} />);
+  expect(text(out)).toContain("Starting from: Weekly newsletter");
+  expect(out.indexOf("Starting from:")).toBeLessThan(out.indexOf("data-setup-caption"));
+  expect(text(out)).toContain("Step 1 of 4 · Folder");
+  expect(text(out)).toContain(SETUP_COPY.chooseFolder);
+});
+
+test("SetupWizard without a pack has no Starting from line", () => {
+  expect(html(<SetupWizard {...bridge} />)).not.toContain("Starting from");
+});
+
+test("SetupErrorLine: MARKET_FOLDER_IN_USE shows its code and remediation (AC-15)", () => {
+  const out = html(<SetupErrorLine error={{ code: "MARKET_FOLDER_IN_USE", message: "This folder already has an interview or a factory.", remediation: "Install a pack into a folder with no interview, intent or factory yet: pick another folder." }} />);
+  expect(text(out)).toContain("MARKET_FOLDER_IN_USE. This folder already has an interview or a factory.");
+  expect(text(out)).toContain("Install a pack into a folder with no interview, intent or factory yet: pick another folder.");
 });
