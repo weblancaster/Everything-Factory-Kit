@@ -316,11 +316,12 @@ func (s *State) storedPacksErr(q Question) error {
 }
 
 // splitList splits a multi-line answer on newlines only, and a single-line answer on commas
-// and semicolons; "none" and blanks are dropped.
+// and semicolons; "none" and blanks are dropped. Answer stores trimmed text, so only a stored
+// trailing newline (market.Seed writes one) keeps a one-item list whose item has a comma whole.
 func splitList(s string) []string {
 	var out []string
 	sep := func(r rune) bool { return r == '\n' || r == ',' || r == ';' }
-	if strings.Contains(strings.TrimSpace(s), "\n") {
+	if strings.Contains(s, "\n") {
 		sep = func(r rune) bool { return r == '\n' }
 	}
 	for _, f := range strings.FieldsFunc(s, sep) {

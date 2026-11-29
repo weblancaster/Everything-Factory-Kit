@@ -182,6 +182,7 @@ func TestSplitList(t *testing.T) {
 		{"a; b", []string{"a", "b"}},
 		{"none", nil},
 		{"a\n\n- \nnone\nb", []string{"a", "b"}},
+		{"Ship features, fix bugs\n", []string{"Ship features, fix bugs"}},
 	} {
 		if got := splitList(c.in); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("splitList(%q) = %q, want %q", c.in, got, c.want)
