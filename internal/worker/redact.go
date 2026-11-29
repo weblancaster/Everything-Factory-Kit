@@ -52,33 +52,39 @@ func (l *lockedWriter) line(s string) {
 	_, _ = io.WriteString(l.w, Redact(s))
 }
 
-var pemEnd = regexp.MustCompile(`-----END[^\n]*`)
+// What pump takes for the armor lines of a block: where a BEGIN line and an END line start, of any
+// label (a certificate or a public key block is blanked as well) and in upper case, as Redact reads
+// a BEGIN line. That is wider than the stripper's pemKeyBegin and pemKeyEnd, which match a private
+// key's armor line in any letter case and nothing else; armorMatching reads either pair alike.
+var (
+	pumpBegin = regexp.MustCompile(`-----BEGIN`)
+	pumpEnd   = regexp.MustCompile(`-----END`)
+)
 
 // pump copies r to w line by line, redacting each line. Inside a PEM block (BEGIN … END) every
-// line is replaced, including the END line.
+// line is replaced, including the END line. The armor lines on a line are read in the order they
+// stand, as the stripper reads them (armorLines.inAfter): the last one decides whether a block is
+// open after the line, so an END run into the next key's BEGIN ends the first block and opens the
+// second, and a line with none leaves the state as it was.
 func pump(r io.Reader, w *lockedWriter, done func()) {
 	defer done()
 	br := bufio.NewReaderSize(r, 64*1024)
 	inPEM := false
 	for {
 		s, err := br.ReadString('\n')
+		open := armorMatching(s, pumpBegin, pumpEnd).inAfter(inPEM)
 		switch {
 		case s == "":
 		case inPEM:
-			if pemEnd.MatchString(s) {
-				inPEM = false
-			}
 			nl := ""
 			if strings.HasSuffix(s, "\n") {
 				nl = "\n"
 			}
 			w.line("[REDACTED]" + nl)
 		default:
-			if b := strings.Index(s, "-----BEGIN"); b >= 0 && !pemEnd.MatchString(s[b:]) {
-				inPEM = true
-			}
 			w.line(s)
 		}
+		inPEM = open
 		if err != nil {
 			return
 		}

@@ -250,15 +250,20 @@ func stripPrivateKeys(s string) string {
 	return b.String()
 }
 
-// armorLines is where the armor lines of private keys stand on one line of text: the byte offsets
-// at which the first and the last BEGIN, and the first and the last END, start (-1 for none).
+// armorLines is where the armor lines stand on one line of text: the byte offsets at which the
+// first and the last BEGIN, and the first and the last END, start (-1 for none).
 type armorLines struct{ firstBegin, lastBegin, firstEnd, lastEnd int }
 
-// armorOn finds the armor lines on l.
-func armorOn(l string) armorLines {
+// armorOn finds the armor lines of private keys on l.
+func armorOn(l string) armorLines { return armorMatching(l, pemKeyBegin, pemKeyEnd) }
+
+// armorMatching finds the armor lines on l: the matches of begin and of end. The stripper reads the
+// armor lines of private keys with it (armorOn) and pump reads every armor line with it, so that
+// both take the order of the armor lines on a line the same way (inAfter).
+func armorMatching(l string, begin, end *regexp.Regexp) armorLines {
 	var a armorLines
-	a.firstBegin, a.lastBegin = armorSpan(pemKeyBegin, l)
-	a.firstEnd, a.lastEnd = armorSpan(pemKeyEnd, l)
+	a.firstBegin, a.lastBegin = armorSpan(begin, l)
+	a.firstEnd, a.lastEnd = armorSpan(end, l)
 	return a
 }
 
