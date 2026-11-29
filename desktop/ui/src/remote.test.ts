@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { afterConnectionChange, connectionLabel, connectRemote, disconnectRemote, loadConnection, validateConnection, INVALID_PASTE } from "./remote";
+import { afterConnectionChange, connectionLabel, connectRemote, disconnectRemote, loadConnection, newFactoryRemoteNote, validateConnection, INVALID_PASTE } from "./remote";
 
 const a64 = "a".repeat(64);
 const b64 = "b".repeat(64);
@@ -47,6 +47,10 @@ test("connectionLabel: This computer in local mode, the hostname in remote mode"
   expect(connectionLabel(undefined)).toBe("This computer");
   expect(connectionLabel({ mode: "local" })).toBe("This computer");
   expect(connectionLabel({ mode: "remote", hostname: "ms-a2", address: "ms-a2:7643", version: "1", build: "b" })).toBe("ms-a2");
+});
+
+test("newFactoryRemoteNote: where factories are set up, and the two ways forward", () => {
+  expect(newFactoryRemoteNote("ms-a2")).toBe("New factories are set up on the computer that runs them. Disconnect to set one up on this computer, or open EFK on ms-a2 to set one up there.");
 });
 
 test("bridge calls: command names and the trimmed connection argument", async () => {

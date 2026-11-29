@@ -24,10 +24,12 @@ export type FactoriesViewProps = {
   onRetry?: () => void;
   /** Opens the New factory sheet; the header shows the button only when given. */
   onNewFactory?: () => void;
+  /** Remote mode: New factory shows disabled and this line explains why (set only when onNewFactory is not). */
+  newFactoryNote?: string;
 };
 
 /** Pure All-factories view: every state is a function of these props. */
-export function FactoriesView({ rows, error, loading, notice, onOpen, onRetry, onNewFactory }: FactoriesViewProps) {
+export function FactoriesView({ rows, error, loading, notice, onOpen, onRetry, onNewFactory, newFactoryNote }: FactoriesViewProps) {
   let body;
   if (!rows && error)
     body = <EmptyState tone="error" title={COPY.errorTitle(error.code)} description={error.remediation ?? error.message} action={onRetry && <Button size="sm" onClick={onRetry}>Retry</Button>} />;
@@ -51,13 +53,19 @@ export function FactoriesView({ rows, error, loading, notice, onOpen, onRetry, o
           <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">{COPY.title}</h1>
           {rows && <p className="m-0 text-label text-ink-2">{COPY.registered(rows.length)}</p>}
         </div>
-        {onNewFactory && (
+        {onNewFactory ? (
           <Button variant="primary" size="md" onClick={onNewFactory}>
             <Plus aria-hidden="true" className="stroke-icon" />
             New factory
           </Button>
-        )}
+        ) : newFactoryNote ? (
+          <Button variant="primary" size="md" disabled>
+            <Plus aria-hidden="true" className="stroke-icon" />
+            New factory
+          </Button>
+        ) : null}
       </header>
+      {!onNewFactory && newFactoryNote && <p className="m-0 text-label text-ink-2">{newFactoryNote}</p>}
       {notice && <p role="status" className="m-0 rounded-lg bg-warn-fill px-4 py-2 text-label text-warn-ink">{COPY.notice}</p>}
       <Panel title="Factories" subtitle="In flight, waiting on you and released in the last 7 days">{body}</Panel>
     </div>

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { AppShell } from "./AppShell";
+import { AppShell, ShellActionsContext } from "./AppShell";
 import type { OverviewResources } from "@/overview";
 
 const base = {
@@ -238,7 +238,45 @@ test("AC-19 Connection row: a label without connectionRemote has no Remote badge
   expect(out).toContain("ms-a2");
   expect(out).not.toContain(">Remote<");
 });
-test("AC-19 remote mode: no New factory button when onNewFactory is undefined", () => {
+test("no note and no onNewFactory: no New factory button", () => {
   const out = html(<AppShell {...base} onNewFactory={undefined} onConnection={() => undefined} connectionLabel="ms-a2" connectionRemote><p /></AppShell>);
   expect(out).not.toContain("New factory");
+});
+
+// ---- New factory in remote mode: disabled row + note (plan: New factory in remote mode) ----
+const factoriesNav = (out: string) => out.match(/aria-label="Factories"[\s\S]*?<\/nav>/)![0];
+const NOTE_SPAN = '<span id="new-factory-note" class="sr-only">N</span>';
+const disabledRow = (out: string) => {
+  const nav = factoriesNav(out);
+  expect(nav.match(/New factory/g)?.length).toBe(1);
+  const btn = nav.match(/<button type="button" disabled[^>]*>[\s\S]*?<\/button>/)![0];
+  expect(btn).toContain("New factory");
+  expect(btn).toContain('title="N"');
+  expect(btn).toContain('aria-describedby="new-factory-note"');
+  const cls = btn.match(/class="([^"]*)"/)![1].split(" ");
+  for (const c of ["w-full", "text-left", "disabled:cursor-not-allowed", "disabled:opacity-50"]) expect(cls).toContain(c);
+  expect(btn).not.toContain(NOTE_SPAN);
+  expect(nav.split(NOTE_SPAN).length - 1).toBe(1);
+  expect(nav).toContain("</button>" + NOTE_SPAN);
+};
+const enabledRow = (out: string) => {
+  const btn = factoriesNav(out).match(/<button type="button"[^>]*>[\s\S]*?<\/button>/)![0];
+  expect(btn).toContain("New factory");
+  expect(btn).not.toContain('disabled=""');
+  expect(btn).not.toContain("aria-describedby");
+  expect(btn).not.toContain("title=");
+  expect(out).not.toContain("new-factory-note");
+  expect(out).not.toContain(">N<");
+};
+test("New factory in remote mode: a disabled sidebar row, titled and described by the note, which also sits in a sr-only span outside the button (AC-4)", () => {
+  disabledRow(html(<AppShell factories={[]} newFactoryNote="N"><p /></AppShell>));
+});
+test("New factory in local mode: the sidebar row stays enabled and no note span renders (AC-5)", () => {
+  enabledRow(html(<AppShell factories={[]} onNewFactory={() => undefined} newFactoryNote="N"><p /></AppShell>));
+});
+test("New factory note through ShellActionsContext, the path OverviewScreen uses: disabled row without a handler, enabled row with one (AC-4, AC-5)", () => {
+  const ctx = (value: { onNewFactory?: () => void; newFactoryNote?: string }) =>
+    html(<ShellActionsContext.Provider value={value}><AppShell factories={[]}><p /></AppShell></ShellActionsContext.Provider>);
+  disabledRow(ctx({ newFactoryNote: "N" }));
+  enabledRow(ctx({ onNewFactory: () => undefined, newFactoryNote: "N" }));
 });
