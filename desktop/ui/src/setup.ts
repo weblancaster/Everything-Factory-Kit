@@ -79,59 +79,6 @@ export function setupError(err: unknown): SetupError {
   return ws ? { ...base, warnings: ws } : base;
 }
 
-// ---- a pack efk will not build ----
-/** efk's refusal of a pack that is not installed: from `init`, and from `interview answer packs` and `interview done` in an efk that checks it earlier. */
-export const isPackRefusal = (e: { code?: string } | null | undefined): boolean => e?.code === "PACK_NOT_AVAILABLE";
-
-/** The packs efk names at the end of its refusal (`…; installed: sdlc, trading`): the ones to offer instead. None for `installed: none` or a message without the list. */
-export function installedIn(message: string): string[] {
-  const list = /installed:[ \t]*([^\n]*?)\s*$/.exec(message)?.[1] ?? "";
-  return list.split(",").map((p) => p.trim()).filter((p) => /^[a-z0-9][a-z0-9_-]*$/i.test(p) && p.toLowerCase() !== "none");
-}
-
-/** The name `act` gives the Change pack action, so its button spins and the others only wait. */
-export const CHANGE_PACK = "change-pack";
-
-/** The refusal efk last gave a folder's pack, until a finish or a create works: reopening the folder asks for the pack again instead of walking to the Create that fails the same way. */
-const packRefusals = new Map<string, SetupError>();
-
-/** Runs a step that depends on the pack: a refusal is remembered for the folder, and a step that works forgets it. */
-async function packStep<T>(root: string, run: () => Promise<T>): Promise<T> {
-  try {
-    const done = await run();
-    packRefusals.delete(root);
-    return done;
-  } catch (e) {
-    const err = setupError(e);
-    if (isPackRefusal(err)) packRefusals.set(root, err);
-    throw e;
-  }
-}
-
-/** The packs question for a refused pack, when efk has none to ask: its refusal says which pack and which are installed. */
-function packsQuestion(refusal?: Pick<ActionError, "message"> | null): Question {
-  const choices = refusal ? installedIn(refusal.message) : [];
-  return {
-    id: "packs", pack: "generic", kind: "list", field: "packs", text: "Which pack should this factory use?",
-    ...(refusal?.message ? { why: refusal.message } : {}),
-    ...(choices.length ? { choices } : {}),
-  };
-}
-
-/** efk's own `packs` question carries no why: the refusal's words go under it, so the user sees which pack was refused. */
-const withRefusal = (q: Question, refusal?: Pick<ActionError, "message"> | null): Question =>
-  q.id === "packs" && refusal?.message && !q.why ? { ...q, why: refusal.message } : q;
-
-/**
- * Change pack: back to the question that picks it. It is efk's own when efk asks one (a `packs` it asks again for an
- * uninstalled answer, or a question the interview still has open); else it is built from the refusal. Reads only: the
- * answer goes through `answer`, which keeps every other answer, and Finish interview runs `done` and `discover` again.
- */
-export async function changePack(call: Call, root: string, refusal?: ActionError | null): Promise<View> {
-  const n = (await runSetup(call, root, ARGV.next())) as InterviewNext;
-  return { kind: "question", question: n.done ? packsQuestion(refusal) : withRefusal(n.question, refusal) };
-}
-
 // ---- questions ----
 export const isScheduleQuestion = (q: Pick<Question, "id">) => /^wf\.[a-z0-9-]+\.schedule$/.test(q.id);
 /** List answers with choices are sent in the order picked, comma-separated; everything else as typed. */
@@ -227,16 +174,14 @@ export async function load(call: Call, picked: string): Promise<Loaded> {
 }
 
 /**
- * A folder whose interview already wrote intent.yaml resumes at Tools, unless efk still has a question open (a pack it
- * asks again, an answer changed after `done`) or the folder's last Create or Finish was refused for its pack. efk's
- * answer decides, never a list of packs here. A read of `next` that fails keeps the old route: Tools reports what is wrong.
+ * A folder whose interview already wrote intent.yaml resumes at Tools, unless efk still has a question open (an interview
+ * an older efk started was never asked the code-factory questions; an answer can change after `done`). efk's answer
+ * decides. A read of `next` that fails keeps the old route: Tools reports what is wrong.
  */
 async function pastInterview(call: Call, root: string, interview: boolean): Promise<View> {
-  const refusal = packRefusals.get(root);
   if (interview) {
     const n = (await runSetup(call, root, ARGV.next()).catch(() => null)) as InterviewNext | null;
-    if (n && !n.done) return { kind: "question", question: withRefusal(n.question, refusal) };
-    if (n && refusal) return { kind: "question", question: packsQuestion(refusal) };
+    if (n && !n.done) return { kind: "question", question: n.question };
   }
   return tools(call, root);
 }
@@ -292,7 +237,7 @@ export async function skipFollowUp(call: Call, root: string, wf: string | null):
 }
 
 export async function finish(call: Call, root: string): Promise<View> {
-  await packStep(root, () => runSetup(call, root, ARGV.done()));
+  await runSetup(call, root, ARGV.done());
   return tools(call, root);
 }
 
@@ -306,7 +251,7 @@ export const preview = async (call: Call, root: string, cron: string, zone: stri
   (await runSetup(call, root, ARGV.preview(cron, zone))) as RoutinePreview;
 
 export async function create(call: Call, root: string, mode: Mode): Promise<View> {
-  return { kind: "register", created: (await packStep(root, () => runSetup(call, root, ARGV.init(mode)))) as InitResult };
+  return { kind: "register", created: (await runSetup(call, root, ARGV.init(mode))) as InitResult };
 }
 
 /** The registry id once the folder is listed: probes up to `tries` times, `gapMs` apart. Never re-installs. */

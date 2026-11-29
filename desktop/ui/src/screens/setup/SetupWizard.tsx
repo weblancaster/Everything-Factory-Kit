@@ -12,7 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { fmtWhen, machineZone, onlyNonEmpty, type RoutinePreview } from "@/routines";
 import {
-  addWorkflow, answer, answerToSend, cancelWorkflow, CHANGE_PACK, changePack, create, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isPackRefusal, isScheduleQuestion, keepRows, lastRoot, listedId, load,
+  addWorkflow, answer, answerToSend, cancelWorkflow, create, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
   preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, stepOf, withoutWarning, workflowFormError, workflowId,
   type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
@@ -91,7 +91,6 @@ export const SETUP_COPY = {
   folderDesc: "Plain files, no git. You approve each output.",
   notGit: "This folder is not a git repo, so only Folder is available.",
   createFactory: "Create factory",
-  changePack: "Change pack",
   created: "Factory created",
   rolesRun: (harnesses: string[]) => `Its roles run on ${harnesses.join(", ")}.`,
   noHarness: "No agent CLI found on PATH yet; set one in its config.",
@@ -118,7 +117,7 @@ const Waiting = ({ children }: { children: ReactNode }) => <p role="status" clas
 
 /**
  * A failure in the wizard: the code and efk's own message, then the remediation on its own line. The message names what
- * failed (the pack and the installed ones, the open question, the exit code and log); the remediation is efk's advice for the code.
+ * failed (the open question, the exit code and log); the remediation is efk's advice for the code.
  */
 export function SetupErrorLine({ error }: { error: ActionError }) {
   const help = remediationFor(error);
@@ -332,11 +331,7 @@ export function WorkflowStep({ form, taken, formError, error, busy, onForm, onSa
   );
 }
 
-export function FinishStep({ names, busy, pending, error, onAdd, onFinish, onChangePack }: Shared & { names: string[]; pending?: string | null; onAdd?: () => void; onFinish?: () => void; onChangePack?: () => void }) {
-  const refused = isPackRefusal(error);
-  const changing = pending === CHANGE_PACK;
-  // The finish itself is running: its button spins and it says what it is doing. Change pack has its own spinner.
-  const finishing = Boolean(busy) && !changing;
+export function FinishStep({ names, busy, error, onAdd, onFinish }: Shared & { names: string[]; onAdd?: () => void; onFinish?: () => void }) {
   return (
     <section data-setup-step="finish" className="flex flex-col gap-3">
       <Heading>{SETUP_COPY.workflowsTitle}</Heading>
@@ -346,10 +341,9 @@ export function FinishStep({ names, busy, pending, error, onAdd, onFinish, onCha
       {error && <SetupErrorLine error={error} />}
       <Actions>
         <Button disabled={busy} onClick={onAdd}>{SETUP_COPY.addAnother}</Button>
-        <Button variant={refused ? undefined : "primary"} disabled={busy && changing} loading={finishing} onClick={onFinish}>{SETUP_COPY.finishInterview}</Button>
-        {refused && <Button variant="primary" disabled={finishing} loading={busy && changing} onClick={onChangePack}>{SETUP_COPY.changePack}</Button>}
+        <Button variant="primary" loading={busy} onClick={onFinish}>{SETUP_COPY.finishInterview}</Button>
       </Actions>
-      {finishing && <Waiting>{SETUP_COPY.finding}</Waiting>}
+      {busy && <Waiting>{SETUP_COPY.finding}</Waiting>}
     </section>
   );
 }
@@ -489,13 +483,8 @@ export function ToolsStep(p: ToolsStepProps) {
   );
 }
 
-/**
- * Code (a git repo) or Folder (plain files). Code is offered only when the folder is a git repo. When efk refuses the
- * pack, Create would fail the same way again: Change pack is the primary action and goes back to the question.
- */
-export function CreateStep({ git, mode, busy, pending, error, onMode, onCreate, onChangePack }: Shared & { git: boolean; mode: Mode | null; pending?: string | null; onMode?: (m: Mode) => void; onCreate?: () => void; onChangePack?: () => void }) {
-  const refused = isPackRefusal(error);
-  const changing = pending === CHANGE_PACK;
+/** Code (a git repo) or Folder (plain files). Code is offered only when the folder is a git repo. */
+export function CreateStep({ git, mode, busy, error, onMode, onCreate }: Shared & { git: boolean; mode: Mode | null; onMode?: (m: Mode) => void; onCreate?: () => void }) {
   return (
     <section data-setup-step="create" className="flex flex-col gap-3">
       <Heading>{SETUP_COPY.createTitle}</Heading>
@@ -510,8 +499,7 @@ export function CreateStep({ git, mode, busy, pending, error, onMode, onCreate, 
       {!git && <Note>{SETUP_COPY.notGit}</Note>}
       {error && <SetupErrorLine error={error} />}
       <Actions>
-        <Button variant={refused ? undefined : "primary"} disabled={!mode || (busy && changing)} loading={busy && !changing} onClick={onCreate}>{SETUP_COPY.createFactory}</Button>
-        {refused && <Button variant="primary" disabled={busy && !changing} loading={busy && changing} onClick={onChangePack}>{SETUP_COPY.changePack}</Button>}
+        <Button variant="primary" disabled={!mode} loading={busy} onClick={onCreate}>{SETUP_COPY.createFactory}</Button>
       </Actions>
     </section>
   );
@@ -712,11 +700,9 @@ export function SetupWizard({ call, pick, onOpened }: SetupBridge) {
       step = (
         <FinishStep
           names={view.names}
-          pending={s.pending}
           {...common}
           onAdd={() => void act(() => addWorkflow(call, root))}
           onFinish={() => void act(() => finish(call, root))}
-          onChangePack={() => void act(() => changePack(call, root, s.error), CHANGE_PACK)}
         />
       );
       break;
@@ -743,11 +729,9 @@ export function SetupWizard({ call, pick, onOpened }: SetupBridge) {
         <CreateStep
           git={s.probe?.git ?? false}
           mode={s.mode}
-          pending={s.pending}
           {...common}
           onMode={(m) => setS((x) => ({ ...x, mode: m }))}
           onCreate={() => { if (s.mode) void act(() => create(call, root, s.mode as Mode)); }}
-          onChangePack={() => void act(() => changePack(call, root, s.error), CHANGE_PACK)}
         />
       );
       break;

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Call } from "./actions";
 import {
-  ARGV, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, changePack, create, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, installedIn, isMcpCommand, isPackRefusal, isScheduleQuestion,
+  ARGV, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
   keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, withoutWarning, workflowBody, workflowFormError, workflowId,
   type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "./setup";
@@ -397,6 +397,24 @@ test("create: init with the mode, then the register view with what init printed 
   expect(f.calls).toEqual([act(["init", "--mode", "folder"])]);
 });
 
+// AC-13, in the state machine: a PACK_NOT_AVAILABLE from init (an intent an older efk wrote) reaches the wizard as efk gave
+// it, and nothing is remembered for the folder: its next load asks efk again, and an interview that is done goes to Tools.
+test("create: init's PACK_NOT_AVAILABLE rejects with efk's own error and leaves nothing behind for the folder (AC-13)", async () => {
+  const refused = {
+    code: "PACK_NOT_AVAILABLE",
+    message: "the marketing pack is not built yet (planned for an unscheduled milestone); installed: sdlc",
+    remediation: "answer what `efk interview next` asks, then run `efk interview done`, `efk discover` and `efk init`",
+  };
+  let f = fake({ "init --mode": [refused] });
+  const err = await create(f.call, "/c9", "code").catch((e: unknown) => e);
+  expect(setupError(err)).toEqual(refused);
+  expect(f.calls).toEqual([act(["init", "--mode", "code"], undefined, "/c9")]);
+
+  f = fake({ probe: [probe({ root: "/c9", intent: true, interview: true })], "interview next": [{ done: true, step: "done" }], discover: [D0] });
+  expect((await resume(f.call, "/c9")).view).toEqual({ kind: "tools", discover: D0 });
+  expect(f.calls).toEqual([probeAt("/c9"), nextAt("/c9"), act(["discover"], undefined, "/c9")]);
+});
+
 test("preview: routine preview with the cron and the zone", async () => {
   const p = { text: "At 08:30 on weekdays", next: ["2026-12-01T16:30:00Z"] };
   const f = fake({ "routine preview": [p] });
@@ -653,147 +671,20 @@ test("workflowBody: every field is trimmed, done_when included, and a blank step
   expect(body).toEqual({ id: "n", name: "N", trigger: "T", steps: [{ do: "a" }, { do: "b" }], done_when: "D" });
 });
 
-// ---- a pack efk will not build: PACK_NOT_AVAILABLE (PR #548 QA round 1, C-1) ----
-// Every test uses its own folder: the app remembers a refusal per folder, and the tests share one module.
-const REFUSED = {
-  code: "PACK_NOT_AVAILABLE",
-  message: "the marketing pack is not built yet (planned for M10); installed: sdlc",
-  remediation: "That pack is not built yet; the message names the milestone. Interview again with an installed pack (efk effects lists them).",
-};
-const PACKS: Question = {
-  id: "packs", pack: "generic", kind: "list", field: "packs", choices: ["sdlc", "trading", "marketing"],
-  text: "What kind of work should this factory do? sdlc = write and ship code in a git repo; trading = research and paper-trade strategies; marketing = write and schedule content. Name one or more.",
-};
-const SDLC_REPO: Question = { id: "sdlc.repo", pack: "sdlc", kind: "text", field: "pack.repo", optional: true, text: "Which GitHub repo (owner/name)? Leave empty to use this checkout's origin." };
-const FINISHED = { done: true, step: "done", intent_probed: true } as const;
+// ---- resuming a folder whose interview already wrote intent.yaml ----
+const SDLC_REPO: Question = { id: "sdlc.repo", pack: "sdlc", kind: "text", field: "pack.repo", optional: true, text: "If this factory works in a git repo: which GitHub repo (owner/name)? Leave empty to use this checkout's origin." };
 const nextAt = (root: string) => act(["interview", "next"], undefined, root);
-
-test("isPackRefusal: only efk's PACK_NOT_AVAILABLE", () => {
-  expect(isPackRefusal(REFUSED)).toBe(true);
-  for (const e of [{ code: "INTERVIEW_ANSWER_INVALID", message: "m" }, { code: "pack_not_available", message: "m" }, { code: "", message: "m" }, null, undefined]) {
-    expect(isPackRefusal(e)).toBe(false);
-  }
-});
-
-test("installedIn: the packs efk names after `installed:`, from both of its messages", () => {
-  const cases: [string, string[]][] = [
-    ["the marketing pack is not built yet (planned for M10); installed: sdlc", ["sdlc"]],
-    ["packs: marketing is not installed (planned for M10); installed: sdlc", ["sdlc"]],
-    ["the trading pack is not built yet (planned for M8); installed: sdlc, trading", ["sdlc", "trading"]],
-    ["installed: sdlc,  trading ,", ["sdlc", "trading"]],
-    ["packs: sdlc is not installed; installed: none", []],
-    ["packs: sdlc is not installed; installed: ", []],
-    ["packs: sdlc is not installed; installed: (none)", []],
-    ["the marketing pack is not installed", []],
-    ["", []],
-  ];
-  for (const [message, want] of cases) expect([message, installedIn(message)]).toEqual([message, want]);
-});
-
-test("changePack: efk has nothing open, so the packs question is built from its refusal (choices = the installed packs, why = its words) (C-1)", async () => {
-  const f = fake({ "interview next": [FINISHED] });
-  const v = await changePack(f.call, "/c1", REFUSED);
-  expect(v).toEqual({
-    kind: "question",
-    question: { id: "packs", pack: "generic", kind: "list", field: "packs", text: "Which pack should this factory use?", why: REFUSED.message, choices: ["sdlc"] },
-  });
-  // One read of `next`, nothing written: the answer goes through the normal `interview answer` path.
-  expect(f.calls).toEqual([nextAt("/c1")]);
-});
-
-test("changePack: an efk that asks `packs` again supplies the question and its choices; the refusal's message rides along as the why (C-1)", async () => {
-  const asked: Question = { ...PACKS, choices: ["sdlc"] };
-  const f = fake({ "interview next": [{ done: false, question: asked }] });
-  expect(await changePack(f.call, "/c1b", REFUSED)).toEqual({ kind: "question", question: { ...asked, why: REFUSED.message } });
-  expect(f.calls).toEqual([nextAt("/c1b")]);
-  // A why of efk's own stays.
-  const own = fake({ "interview next": [{ done: false, question: { ...asked, why: "efk says" } }] });
-  expect(await changePack(own.call, "/c1b", REFUSED)).toEqual({ kind: "question", question: { ...asked, why: "efk says" } });
-});
-
-test("changePack: any other open question is asked as efk gives it, without the refusal (the interview is not finished) (C-1)", async () => {
-  const f = fake({ "interview next": [{ done: false, question: SDLC_REPO }] });
-  expect(await changePack(f.call, "/c1c", REFUSED)).toEqual({ kind: "question", question: SDLC_REPO });
-});
-
-test("changePack: no installed list in the refusal means no choices, and no refusal at all means no why (C-1)", async () => {
-  let f = fake({ "interview next": [FINISHED] });
-  const v = await changePack(f.call, "/c1d", { code: "PACK_NOT_AVAILABLE", message: "that pack is not available" });
-  expect(v.kind === "question" && v.question).toEqual({ id: "packs", pack: "generic", kind: "list", field: "packs", text: "Which pack should this factory use?", why: "that pack is not available" });
-  f = fake({ "interview next": [FINISHED] });
-  const bare = await changePack(f.call, "/c1d", null);
-  expect(bare.kind === "question" && bare.question).toEqual({ id: "packs", pack: "generic", kind: "list", field: "packs", text: "Which pack should this factory use?" });
-});
-
-test("changePack: a failed next rejects with the bridge error and shows nothing else (C-1)", async () => {
-  const err = { code: "INTERVIEW_NOT_STARTED", message: "no state.json" };
-  const f = fake({ "interview next": [err] });
-  await expect(changePack(f.call, "/c1e", REFUSED)).rejects.toEqual(err);
-  expect(f.calls).toEqual([nextAt("/c1e")]);
-});
-
-test("recovery: Create refused, Change pack, the packs answer, the new pack's questions, finish, tools, Create: the views and every argv in order (C-1)", async () => {
-  const root = "/c8";
-  const created: InitResult = { config: "/c8/.factory/efk.yaml", mode: "folder", harnesses: ["hermes"] };
-  const rec: Rec = { id: "gh-cli", kind: "catalogue", name: "gh", source: "catalogue", why: "w", ask: "Add gh?", decision: "accepted" };
-  const d: Discover = { recommendations: [rec], undecided: [] };
-  const f = fake({
-    "init --mode": [REFUSED, created],
-    "interview next": [FINISHED], // Change pack: nothing open, so efk gives no packs question
-    "interview answer": [{ done: false, question: SDLC_REPO }, FINISHED], // packs, then the new pack's one open question
-    "interview show": [{ intent: { workflows: [{ id: "ship-pr", name: "Ship a PR" }] } }],
-    "interview done": [{ done: true }],
-    discover: [d],
-  });
-
-  // 1. Create, refused. The wizard keeps the error on the Create step.
-  const err = await create(f.call, root, "folder").catch((e) => e);
-  expect(err).toEqual(REFUSED);
-  expect(isPackRefusal(setupError(err))).toBe(true);
-
-  // 2. Change pack: back to the packs question, with only the installed pack to pick.
-  const v2 = await changePack(f.call, root, setupError(err));
-  expect(v2.kind).toBe("question");
-  const packs = (v2 as { question: Question }).question;
-  expect([packs.id, packs.choices]).toEqual(["packs", ["sdlc"]]);
-
-  // 3. The answer goes through `interview answer packs --stdin`; the new pack's open question comes next.
-  const v3 = await answer(f.call, root, packs, answerToSend({ answer: ["sdlc"], cron: "", zone: "" }, packs));
-  expect(v3).toEqual({ kind: "question", question: SDLC_REPO });
-  // 4. Skipping it finishes the interview: the finish view (the other answers were never asked again).
-  expect(await answer(f.call, root, SDLC_REPO, "")).toEqual({ kind: "finish", names: ["Ship a PR"] });
-  // 5. Finish interview re-runs `interview done`, then `discover`.
-  expect(await finish(f.call, root)).toEqual({ kind: "tools", discover: d });
-  // 6. Back at Create, it works.
-  expect(await create(f.call, root, "folder")).toEqual({ kind: "register", created });
-
-  expect(f.calls).toEqual([
-    act(["init", "--mode", "folder"], undefined, root),
-    nextAt(root),
-    act(["interview", "answer", "packs", "--stdin"], "sdlc", root),
-    act(["interview", "answer", "sdlc.repo", "--stdin"], "", root),
-    act(["interview", "show"], undefined, root),
-    act(["interview", "done"], undefined, root),
-    act(["discover"], undefined, root),
-    act(["init", "--mode", "folder"], undefined, root),
-  ]);
-  // Only the one answer changed: no other interview question was answered again.
-  expect(f.calls.filter(([, a]) => ((a?.argv as string[]) ?? []).slice(0, 2).join(" ") === "interview answer").map(([, a]) => (a?.argv as string[])[2])).toEqual(["packs", "sdlc.repo"]);
-});
 
 const probeAt = (root: string): Rec_ => ["setup_probe", { root }];
 const D0: Discover = { recommendations: [], undecided: [] };
 
-test("resume: intent.yaml exists but efk still asks a question (a pack it asks again, an answer changed after done): resume there, not at Tools (C-1)", async () => {
-  const asked: Question = { ...PACKS, choices: ["sdlc"] };
-  let f = fake({ probe: [probe({ root: "/c2", intent: true, interview: true })], "interview next": [{ done: false, question: asked }] });
+// AC-15: an interview an older efk started was never asked sdlc.repo and sdlc.merge. Its intent.yaml exists, and this efk
+// still has them open: the folder resumes at that question instead of at Tools.
+test("resume: intent.yaml exists but efk still asks a question (an interview an older efk started, an answer changed after done): resume there, not at Tools (AC-15)", async () => {
+  const f = fake({ probe: [probe({ root: "/c2", intent: true, interview: true })], "interview next": [{ done: false, question: SDLC_REPO }] });
   const r = await resume(f.call, "/c2");
-  expect(r.view).toEqual({ kind: "question", question: asked });
+  expect(r.view).toEqual({ kind: "question", question: SDLC_REPO });
   expect(f.calls).toEqual([probeAt("/c2"), nextAt("/c2")]); // no discover: the tools step is not read behind a pending question
-  // Any other open question counts too: an interrupted change of pack leaves the new pack's questions open.
-  f = fake({ probe: [probe({ root: "/c2", intent: true, interview: true })], "interview next": [{ done: false, question: SDLC_REPO }] });
-  expect((await resume(f.call, "/c2")).view).toEqual({ kind: "question", question: SDLC_REPO });
-  expect(f.calls).toEqual([probeAt("/c2"), nextAt("/c2")]);
 });
 
 test("resume: no interview state means nothing to ask, so Tools as before; a failed read of next keeps that route (C-1)", async () => {
@@ -804,72 +695,4 @@ test("resume: no interview state means nothing to ask, so Tools as before; a fai
   f = fake({ probe: [probe({ root: "/c3", intent: true, interview: true })], "interview next": [{ code: "INTERVIEW_NOT_STARTED", message: "state.json is damaged" }], discover: [D0] });
   expect((await resume(f.call, "/c3")).view).toEqual({ kind: "tools", discover: D0 });
   expect(f.calls).toEqual([probeAt("/c3"), nextAt("/c3"), act(["discover"], undefined, "/c3")]);
-});
-
-test("create: a refused pack is remembered for the folder, so reopening it goes to the packs question; other errors are not (C-1)", async () => {
-  const f = fake({ "init --mode": [REFUSED, { code: "FACTORY_EXISTS", message: "efk.yaml exists" }] });
-  await expect(create(f.call, "/c4", "folder")).rejects.toEqual(REFUSED);
-  // efk has nothing open, but the folder's last Create was refused for its pack: the packs question, with efk's words.
-  const g = fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [FINISHED] });
-  const r = await resume(g.call, "/c4");
-  expect(r.view).toEqual({
-    kind: "question",
-    question: { id: "packs", pack: "generic", kind: "list", field: "packs", text: "Which pack should this factory use?", why: REFUSED.message, choices: ["sdlc"] },
-  });
-  expect(g.calls).toEqual([probeAt("/c4"), nextAt("/c4")]);
-  // Another folder is unaffected.
-  const other = fake({ probe: [probe({ root: "/c4-other", intent: true, interview: true })], "interview next": [FINISHED], discover: [D0] });
-  expect((await resume(other.call, "/c4-other")).view).toEqual({ kind: "tools", discover: D0 });
-  // A refusal for any other reason leaves nothing behind.
-  await expect(create(f.call, "/c4-x", "folder")).rejects.toMatchObject({ code: "FACTORY_EXISTS" });
-  const x = fake({ probe: [probe({ root: "/c4-x", intent: true, interview: true })], "interview next": [FINISHED], discover: [D0] });
-  expect((await resume(x.call, "/c4-x")).view).toEqual({ kind: "tools", discover: D0 });
-});
-
-test("finish: interview done refused for the pack is remembered the same way, and a done that works forgets it (C-1)", async () => {
-  const f = fake({ "interview done": [REFUSED, { done: true }], discover: [D0] });
-  await expect(finish(f.call, "/c5")).rejects.toEqual(REFUSED);
-  expect(f.calls).toEqual([act(["interview", "done"], undefined, "/c5")]); // refused: no discover
-  const g = fake({ probe: [probe({ root: "/c5", intent: true, interview: true })], "interview next": [FINISHED] });
-  expect(((await resume(g.call, "/c5")).view as { question: Question }).question.id).toBe("packs");
-  // The interview is finished again (the pack was changed): the folder resumes at Tools.
-  expect(await finish(f.call, "/c5")).toEqual({ kind: "tools", discover: D0 });
-  const h = fake({ probe: [probe({ root: "/c5", intent: true, interview: true })], "interview next": [FINISHED], discover: [D0] });
-  expect((await resume(h.call, "/c5")).view).toEqual({ kind: "tools", discover: D0 });
-});
-
-test("create: a Create that works forgets an earlier refusal for the folder (C-1)", async () => {
-  const created: InitResult = { config: "/c6/.factory/efk.yaml", mode: "folder", harnesses: [] };
-  const f = fake({ "init --mode": [REFUSED, created] });
-  await expect(create(f.call, "/c6", "folder")).rejects.toEqual(REFUSED);
-  expect(await create(f.call, "/c6", "folder")).toEqual({ kind: "register", created });
-  const g = fake({ probe: [probe({ root: "/c6", intent: true, interview: true })], "interview next": [FINISHED], discover: [D0] });
-  expect((await resume(g.call, "/c6")).view).toEqual({ kind: "tools", discover: D0 });
-});
-
-test("resume: a refusal remembered for the folder and an efk that asks packs again: efk's question, with the remembered message as its why (C-1)", async () => {
-  await create(fake({ "init --mode": [REFUSED] }).call, "/c7", "folder").catch(() => undefined);
-  const asked: Question = { ...PACKS, choices: ["sdlc"] };
-  const f = fake({ probe: [probe({ root: "/c7", intent: true, interview: true })], "interview next": [{ done: false, question: asked }] });
-  expect((await resume(f.call, "/c7")).view).toEqual({ kind: "question", question: { ...asked, why: REFUSED.message } });
-  // Reopening through the picker is the same route: `load` resumes the folder and remembers it.
-  const g = fake({ probe: [probe({ root: "/c7", intent: true, interview: true })], "interview next": [{ done: false, question: asked }] });
-  expect((await load(g.call, "/c7")).view).toEqual({ kind: "question", question: { ...asked, why: REFUSED.message } });
-  rememberRoot(null);
-});
-
-test("changePack: a refusal with an empty message gives the question neither a why nor choices (C-1)", async () => {
-  const f = fake({ "interview next": [FINISHED] });
-  const v = await changePack(f.call, "/c9", { code: "PACK_NOT_AVAILABLE", message: "" });
-  expect(v.kind).toBe("question");
-  const question = (v as { question: Question }).question;
-  expect("why" in question).toBe(false);
-  expect("choices" in question).toBe(false);
-});
-
-test("resume: a remembered refusal does not override a failed read of next: Tools, as before (C-1)", async () => {
-  await create(fake({ "init --mode": [REFUSED] }).call, "/c10", "folder").catch(() => undefined);
-  const f = fake({ probe: [probe({ root: "/c10", intent: true, interview: true })], "interview next": [{ code: "INTERVIEW_NOT_STARTED", message: "state.json is damaged" }], discover: [D0] });
-  expect((await resume(f.call, "/c10")).view).toEqual({ kind: "tools", discover: D0 });
-  expect(f.calls).toEqual([probeAt("/c10"), nextAt("/c10"), act(["discover"], undefined, "/c10")]);
 });
