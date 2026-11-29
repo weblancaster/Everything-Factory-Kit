@@ -872,3 +872,107 @@ func TestPlanReviewTaskHidden(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 }
+
+// stageFx: five tasks, each off the path after a different on-path status.
+func stageFx(t *testing.T) *fx {
+	t.Helper()
+	f := newFx(t)
+	f.queue(ago(5*time.Hour), "p.building", "")
+	f.claim(ago(4*time.Hour), "p.building")
+	f.emit(ago(3*time.Hour), "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "p.building"}})
+	f.queue(ago(5*time.Hour), "p.verifying", "")
+	f.claim(ago(4*time.Hour), "p.verifying")
+	f.submit(ago(4*time.Hour), "p.verifying")
+	f.fail(ago(3*time.Hour), "p.verifying", 3)
+	f.queue(ago(5*time.Hour), "p.passed", "")
+	f.claim(ago(4*time.Hour), "p.passed")
+	f.submit(ago(4*time.Hour), "p.passed")
+	f.pass(ago(3*time.Hour), "p.passed")
+	f.emit(ago(2*time.Hour), "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "p.passed"}, ErrorCode: "PR_CONFLICT"})
+	f.queue(ago(5*time.Hour), "p.queued", "")
+	f.emit(ago(3*time.Hour), "blocked", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "p.queued"}, ErrorCode: "DEP"})
+	f.emit(ago(5*time.Hour), "task_queued", eventlog.TaskRef{TaskID: "ask-x.plan", PlanID: "ask-x", Stage: "PLAN", Role: "planner"})
+	f.claim(ago(4*time.Hour), "ask-x.plan")
+	f.emit(ago(3*time.Hour), "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "ask-x.plan"}})
+	return f
+}
+
+func itemByID(t *testing.T, b Bucket, id string) Item {
+	t.Helper()
+	for _, it := range b.Items {
+		if it.ID == id {
+			return it
+		}
+	}
+	t.Fatalf("no item %s in %s: %+v", id, b.ID, b.Items)
+	return Item{}
+}
+
+func TestOffPathStage(t *testing.T) {
+	o := stageFx(t).build()
+	for _, c := range []struct{ bucket, id, want string }{
+		{"needs_you", "p.building", "building"},
+		{"retrying", "p.verifying", "verifying"},
+		{"needs_you", "p.passed", "passed"},
+		{"blocked", "p.queued", "queued"},
+		{"needs_you", "ask-x.plan", "planning"},
+	} {
+		if got := itemByID(t, stage(o, c.bucket), c.id).Stage; got != c.want {
+			t.Errorf("%s %s: stage %q, want %q", c.bucket, c.id, got, c.want)
+		}
+	}
+	for _, b := range o.Stages {
+		for _, it := range b.Items {
+			if it.Stage != "" {
+				t.Errorf("stage bucket %s item %s has stage %q", b.ID, it.ID, it.Stage)
+			}
+		}
+	}
+}
+
+func TestOffPathStageKeepsCounts(t *testing.T) {
+	o := stageFx(t).build()
+	want := map[string][2]int{ // bucket -> {count, task_count}
+		"planning": {0, 0}, "queued": {0, 0}, "building": {0, 0}, "verifying": {0, 0}, "passed": {0, 0}, "released": {0, 0},
+		"needs_you": {3, 3}, "retrying": {1, 1}, "blocked": {1, 1}, "cancelled": {0, 0},
+	}
+	for id, w := range want {
+		b := stage(o, id)
+		if b.Count != w[0] || b.TaskCount != w[1] {
+			t.Errorf("%s: count %d task_count %d, want %v", id, b.Count, b.TaskCount, w)
+		}
+	}
+}
+
+func TestEffectItemTaskID(t *testing.T) {
+	f := newFx(t)
+	f.queue(ago(2*time.Hour), "p.t1", "")
+	f.emit(ago(time.Hour), "effect_proposed", eventlog.EffectData{TaskRef: eventlog.TaskRef{TaskID: "p.t1"}, EffectID: "e1", Kind: "git.merge_pr"})
+	f.emit(ago(time.Hour), "effect_proposed", eventlog.EffectData{EffectID: "e2", Kind: "notify.post"})
+	o := f.build(Pending{ID: "effect:e1", What: "merge"}, Pending{ID: "effect:e2", What: "post"})
+	ny := stage(o, "needs_you")
+	if got := itemByID(t, ny, "effect:e1").TaskID; got != "p.t1" {
+		t.Errorf("effect with task: TaskID %q, want p.t1", got)
+	}
+	if got := itemByID(t, ny, "effect:e2").TaskID; got != "" {
+		t.Errorf("effect without task: TaskID %q, want empty", got)
+	}
+}
+
+func TestOverviewJSONStageOmitted(t *testing.T) {
+	o := stageFx(t).build()
+	for _, it := range stage(o, "building").Items {
+		raw, _ := json.Marshal(it)
+		if strings.Contains(string(raw), `"stage"`) {
+			t.Errorf("stage key present: %s", raw)
+		}
+	}
+	raw, _ := json.Marshal(Item{ID: "x", Kind: "task"})
+	if strings.Contains(string(raw), `"stage"`) {
+		t.Errorf("stage key present on empty Stage: %s", raw)
+	}
+	raw, _ = json.Marshal(itemByID(t, stage(o, "needs_you"), "p.building"))
+	if !strings.Contains(string(raw), `"stage":"building"`) {
+		t.Errorf("stage key missing on off-path item: %s", raw)
+	}
+}
