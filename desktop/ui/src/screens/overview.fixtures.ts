@@ -62,8 +62,8 @@ export const FULL: Overview = {
     { id: "released", count: 15, task_count: 15, items: [item("self.t104", "feat(desktop): design tokens and drift guard", "released")] },
   ],
   off_path: [
-    { id: "needs_you", count: 4, task_count: 2, items: [item("self.t101", "feat(cli): factories --json for desktop", "blocked_human"), item("plan:billing", "Approve plan billing", "approval", "plan"), item("eff-9", "Merge PR #339", "effect", "effect"), item("release:self.t105", "feat(desktop): activity feed chips", "verified_pass", "release")] },
-    { id: "retrying", count: 1, task_count: 1, items: [item("self.t98", "test(e2e): sidecar boot smoke test", "verified_fail")] },
+    { id: "needs_you", count: 4, task_count: 2, items: [{ ...item("self.t101", "feat(cli): factories --json for desktop", "blocked_human"), stage: "passed" }, item("plan:billing", "Approve plan billing", "approval", "plan"), { ...item("eff-9", "Merge PR #339", "effect", "effect"), task_id: "self.t102" }, item("release:self.t105", "feat(desktop): activity feed chips", "verified_pass", "release")] },
+    { id: "retrying", count: 1, task_count: 1, items: [{ ...item("self.t98", "test(e2e): sidecar boot smoke test", "verified_fail"), stage: "verifying" }] },
     { id: "blocked", count: 0, task_count: 0, items: [] },
     { id: "cancelled", count: 2, task_count: 1, items: [item("self.t96", "chore: bump deps", "cancelled")] },
   ],
@@ -126,7 +126,7 @@ export const LEGACY: Overview = (() => {
   return {
     ...rest,
     stages: FULL.stages.map((s) => ({ ...s, items: s.items.map(({ evidence: _e, plan_id: _q, ...i }) => i) })),
-    off_path: FULL.off_path.map((b) => ({ ...b, items: b.items.map(({ plan_id: _q, ...i }) => i) })),
+    off_path: FULL.off_path.map((b) => ({ ...b, items: b.items.map(({ plan_id: _q, stage: _s, task_id: _t, ...i }) => i) })),
     daemon: { installed: true, label: "dev.efk.daemon" },
   };
 })();
