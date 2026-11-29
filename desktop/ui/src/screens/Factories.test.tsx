@@ -106,6 +106,24 @@ test("New factory: one header button in every state, never inside the empty stat
   expect(html(<FactoriesView rows={[]} />)).not.toContain("New factory");
 });
 
+test("New factory in remote mode: a disabled header button, the note right under the header (AC-2)", () => {
+  const out = html(<FactoriesView rows={[]} newFactoryNote="N" />);
+  expect(out.match(/New factory/g)?.length).toBe(1);
+  const header = out.match(/<header[\s\S]*?<\/header>/)![0];
+  expect(header).toContain("New factory");
+  expect(header.match(/<button[^>]*>/)![0]).toContain('disabled=""');
+  expect(out.match(/>N</g)?.length).toBe(1);
+  expect(out.indexOf(">N<")).toBeGreaterThan(out.indexOf("</header>"));
+  expect(out).toContain('</header><p class="m-0 text-label text-ink-2">N</p>');
+});
+
+test("New factory in local mode: still enabled, and a note is never shown (AC-3)", () => {
+  const out = html(<FactoriesView rows={[]} onNewFactory={() => undefined} newFactoryNote="N" />);
+  expect(out.match(/New factory/g)?.length).toBe(1);
+  expect(out.match(/<header[\s\S]*?<\/header>/)![0].match(/<button[^>]*>/)![0]).not.toContain('disabled=""');
+  expect(out).not.toContain(">N<");
+});
+
 test("#factories renders inside the AppShell: sidebar, no Views nav, one <main> (AC-4)", async () => {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { OverviewScreen } = await import("./OverviewScreen");
