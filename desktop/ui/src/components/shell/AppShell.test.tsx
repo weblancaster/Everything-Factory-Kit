@@ -70,13 +70,15 @@ test("brand: factory mark + Everything Factory wordmark, no EFK text (AC-7)", ()
   expect(out).not.toContain(">EFK<");
 });
 
-test("factories nav: All factories link then New factory button above the caption (AC-1, AC-2)", () => {
+test("factories nav: All factories, Marketplace, then New factory above the caption (AC-1, AC-2, AC-13)", () => {
   const out = html(<AppShell {...base} onNewFactory={() => undefined}><p /></AppShell>);
   const nav = out.match(/aria-label="Factories"[\s\S]*?<\/nav>/)![0];
   expect(out.match(/href="#factories"/g)?.length).toBe(1);
-  const all = nav.indexOf('href="#factories"'), add = nav.indexOf("New factory"), cap = nav.indexOf(">Factories<"), row = nav.indexOf("Alpha");
+  expect(out.match(/href="#marketplace"/g)?.length).toBe(1);
+  const all = nav.indexOf('href="#factories"'), mk = nav.indexOf('href="#marketplace"'), add = nav.indexOf("New factory"), cap = nav.indexOf(">Factories<"), row = nav.indexOf("Alpha");
   expect(all).toBeGreaterThan(-1);
-  expect(all < add && add < cap && cap < row).toBe(true);
+  expect(all < mk && mk < add && add < cap && cap < row).toBe(true);
+  expect(nav).toContain(">Marketplace<");
   expect(nav).toMatch(/<button type="button"[^>]*>[\s\S]*?New factory/);
   expect(nav.match(/<a[^>]*href="#factories"[^>]*>/)![0]).not.toContain("aria-current");
 });
@@ -89,6 +91,18 @@ test("All factories is current when no factory is selected; no Views nav, no per
   expect(out).not.toContain("Killswitch");
   expect(out).toContain("Notifications: On. Click to change.");
   expect(out).toContain("Theme");
+});
+
+test("page=marketplace: exactly one aria-current page, on the Marketplace link (AC-13)", () => {
+  const out = html(<AppShell factories={base.factories} current={null} page="marketplace"><p /></AppShell>);
+  expect(out.match(/aria-current="page"/g)?.length).toBe(1);
+  expect(out.match(/<a[^>]*href="#marketplace"[^>]*>/)![0]).toContain('aria-current="page"');
+  expect(out.match(/<a[^>]*href="#factories"[^>]*>/)![0]).not.toContain("aria-current");
+});
+
+test("a selected factory never marks Marketplace current", () => {
+  const out = html(<AppShell {...base}><p /></AppShell>);
+  expect(out.match(/<a[^>]*href="#marketplace"[^>]*>/)![0]).not.toContain("aria-current");
 });
 
 test("no New factory button without a handler; empty registry shows a caption only", () => {

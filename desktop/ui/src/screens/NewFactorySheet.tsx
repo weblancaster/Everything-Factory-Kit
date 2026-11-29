@@ -35,17 +35,17 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
  * New factory sheet: set it up in this app (default; needs the desktop app's `setup` bridge), hand one prompt to your
  * AI agent, or run the CLI steps in a terminal.
  */
-export function NewFactorySheet({ onClose, defaultMode = "app", setup }: { onClose: () => void; defaultMode?: "app" | "agent" | "cli"; setup?: SetupBridge }) {
+export function NewFactorySheet({ onClose, defaultMode = "app", setup, pack }: { onClose: () => void; defaultMode?: "app" | "agent" | "cli"; setup?: SetupBridge; /** Use this pack: the sheet starts the folder's interview from it. */ pack?: { id: string; name: string } }) {
   return (
-    <SlideOver labelId="new-factory-title" title="New factory" subtitle="Set it up here, with your AI agent, or in a terminal." onClose={onClose}>
-      <Tabs defaultValue={defaultMode}>
+    <SlideOver labelId="new-factory-title" title="New factory" subtitle={pack ? `Start from the pack “${pack.name}”: pick an empty folder.` : "Set it up here, with your AI agent, or in a terminal."} onClose={onClose}>
+      <Tabs defaultValue={pack ? "app" : defaultMode}>
         <TabsList aria-label="Setup method">
           <TabsTrigger value="app">In this app</TabsTrigger>
           <TabsTrigger value="agent">With your AI agent</TabsTrigger>
           <TabsTrigger value="cli">In a terminal</TabsTrigger>
         </TabsList>
         <TabsContent value="app" className="flex flex-col gap-3">
-          {setup ? <SetupWizard {...setup} /> : <p className="m-0 text-label text-ink-2">{SETUP_COPY.browserOnly}</p>}
+          {setup ? <SetupWizard {...setup} pack={pack} /> : <p className="m-0 text-label text-ink-2">{SETUP_COPY.browserOnly}</p>}
         </TabsContent>
         <TabsContent value="agent" className="flex flex-col gap-3">
           <p className="m-0 text-label text-ink-2">Paste this into your AI agent (Claude Code, Codex, Hermes or Pi), started in the repo folder.</p>

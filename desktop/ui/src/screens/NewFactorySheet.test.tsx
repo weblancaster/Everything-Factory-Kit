@@ -97,3 +97,15 @@ test("the agent and terminal tabs are unchanged by the app tab (AC-12)", () => {
   expect(cli.match(/>Copy</g)?.length).toBe(4);
   expect(text(cli)).not.toContain("data-setup-step");
 });
+
+test("from a pack: the subtitle names the pack and the app tab is open (AC-15)", () => {
+  const out = html(<NewFactorySheet pack={{ id: "weekly-newsletter", name: "Weekly newsletter" }} onClose={() => undefined} />);
+  expect(text(out)).toContain("Start from the pack “Weekly newsletter”: pick an empty folder.");
+  expect(trigger(out, "In this app")).toContain('aria-selected="true"');
+  expect(text(html(<NewFactorySheet onClose={() => undefined} />))).toContain("Set it up here, with your AI agent, or in a terminal.");
+});
+
+test("from a pack, even a default of agent opens the app tab", () => {
+  const out = html(<NewFactorySheet defaultMode="agent" pack={{ id: "ab", name: "A" }} onClose={() => undefined} />);
+  expect(trigger(out, "In this app")).toContain('aria-selected="true"');
+});

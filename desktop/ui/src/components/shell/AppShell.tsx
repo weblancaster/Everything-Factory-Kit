@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { type LucideIcon, Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, Globe, HeartPulse, Inbox, Info, LayoutGrid, Plus, Power, Server, Settings, Workflow } from "lucide-react";
+import { type LucideIcon, Activity, Bell, BellOff, Bot, Moon, Sun, SunMoon, CalendarClock, Globe, HeartPulse, Inbox, Info, LayoutGrid, Plus, Power, Server, Settings, Store, Workflow } from "lucide-react";
 import { IconButton } from "@/components/ds/IconButton";
 import { useThemePreference, THEME_LABEL, type ThemePreference } from "@/theme";
 import { useNotifyEnabled } from "@/notifySetting";
@@ -92,9 +92,11 @@ const ALL_FACTORIES_HREF = "#factories";
  * Sidebar + main column. `current` null = no factory selected (All factories): no Views nav and no per-factory
  * status rows; the app-level rows (Notifications, Theme, About) always render.
  */
-export function AppShell({ factories, current = null, views, view, controls, onNewFactory, newFactoryNote, onAbout, onConnection, connectionLabel, connectionRemote, children }: {
+export function AppShell({ factories, current = null, page = "factories", views, view, controls, onNewFactory, newFactoryNote, onAbout, onConnection, connectionLabel, connectionRemote, children }: {
   factories: ShellFactory[];
   current?: string | null;
+  /** The global page shown when no factory is selected: All factories (default) or the Marketplace. */
+  page?: "factories" | "marketplace";
   views?: ShellView[];
   view?: ShellView["id"];
   controls?: ShellControls | null;
@@ -118,9 +120,13 @@ export function AppShell({ factories, current = null, views, view, controls, onN
             -my-1/py-1 leave 4px (focus width + offset) so the first/last item's focus ring and shadow are not clipped. */}
         <div data-sidebar-scroll className="-mx-4 -my-1 flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 py-1">
           <nav aria-label="Factories" className="flex flex-col gap-1">
-            <a href={ALL_FACTORIES_HREF} aria-current={current === null ? "page" : undefined} className={item(current === null)}>
+            <a href={ALL_FACTORIES_HREF} aria-current={current === null && page !== "marketplace" ? "page" : undefined} className={item(current === null && page !== "marketplace")}>
               <LayoutGrid aria-hidden="true" className="stroke-icon size-4" />
               <span className="flex-1">All factories</span>
+            </a>
+            <a href="#marketplace" aria-current={current === null && page === "marketplace" ? "page" : undefined} className={item(current === null && page === "marketplace")}>
+              <Store aria-hidden="true" className="stroke-icon size-4" />
+              <span className="flex-1">Marketplace</span>
             </a>
             {newFactory ? (
               <button type="button" onClick={newFactory} className={cn(item(false), "w-full text-left")}>

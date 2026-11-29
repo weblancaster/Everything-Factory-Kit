@@ -2,7 +2,7 @@
 
 Please report vulnerabilities privately through GitHub private vulnerability reporting.
 
-EFK's CLI holds no keys and makes no network calls itself, except `efk serve` (off unless you start it), which listens for the desktop app on other computers; a paired device can run any command as you on the host, see [docs/remote.md](docs/remote.md). Otherwise it runs the commands you configure (workers, checks, release), which may.
+EFK's CLI holds no keys. Its own network calls are read-only HTTPS fetches of public pages (`efk discover`, `efk kit add skill:`, and `efk pack list|show|install`, which read the public pack registry `weblancaster/efk-packs`), your own `gh` for `efk pack publish` (a pull request on that registry, sent only when you run it), and `efk serve` (off unless you start it), which listens for the desktop app on other computers; a paired device can run any command as you on the host, see [docs/remote.md](docs/remote.md). Otherwise it runs the commands you configure (workers, checks, release), which may.
 
 Known approval-gate limit: [docs/reference.md](docs/reference.md#known-limit-the-approval-gate-is-not-adversary-proof).
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Call } from "./actions";
 import {
   ARGV, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, changePack, create, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, installedIn, isMcpCommand, isPackRefusal, isScheduleQuestion,
-  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, withoutWarning, workflowBody, workflowFormError, workflowId,
+  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
   type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "./setup";
 
@@ -872,4 +872,39 @@ test("resume: a remembered refusal does not override a failed read of next: Tool
   const f = fake({ probe: [probe({ root: "/c10", intent: true, interview: true })], "interview next": [{ code: "INTERVIEW_NOT_STARTED", message: "state.json is damaged" }], discover: [D0] });
   expect((await resume(f.call, "/c10")).view).toEqual({ kind: "tools", discover: D0 });
   expect(f.calls).toEqual([probeAt("/c10"), nextAt("/c10"), act(["discover"], undefined, "/c10")]);
+});
+
+// ---- Use this pack: start a folder's interview from a shared pack ----
+test("ARGV.packInstall is the allowlisted pack install argv (AC-15)", () => {
+  expect(ARGV.packInstall("weekly-newsletter")).toEqual(["pack", "install", "weekly-newsletter"]);
+});
+
+test("startFromPack: a fresh folder probes, installs, asks for the next question, probes again (AC-15)", async () => {
+  const f = fake({
+    probe: [probe(), probe({ interview: true })],
+    "pack install": [{ id: "weekly-newsletter" }],
+    "interview next": [{ done: false, question: Q }],
+  });
+  const r = await startFromPack(f.call, "/p", "weekly-newsletter");
+  expect(f.calls).toEqual([PROBE, act(["pack", "install", "weekly-newsletter"]), act(["interview", "next"]), PROBE]);
+  expect(r.view).toEqual({ kind: "question", question: Q });
+  expect(r.probe.interview).toBe(true);
+});
+
+test("startFromPack: a folder that already has anything is MARKET_FOLDER_IN_USE and nothing else runs (AC-15)", async () => {
+  for (const over of [{ interview: true }, { intent: true }, { config: true }, { registered_id: "f1" }] as Partial<SetupProbe>[]) {
+    const f = fake({ probe: [probe(over)] });
+    const e = await startFromPack(f.call, "/p", "weekly-newsletter").catch((x: unknown) => x as { code: string; message: string; remediation: string });
+    expect((e as { code: string }).code).toBe("MARKET_FOLDER_IN_USE");
+    expect((e as { message: string }).message).toBe("This folder already has an interview or a factory.");
+    expect((e as { remediation: string }).remediation).toBe("Install a pack into a folder with no interview, intent or factory yet: pick another folder.");
+    expect(f.calls).toEqual([PROBE]);
+  }
+});
+
+test("startFromPack: efk's own refusal of the install is passed on, with no next or second probe", async () => {
+  const refused = { code: "MARKET_FOLDER_IN_USE", message: "x exists" };
+  const f = fake({ probe: [probe()], "pack install": [refused] });
+  expect(await startFromPack(f.call, "/p", "weekly-newsletter").catch((x: unknown) => x)).toBe(refused);
+  expect(f.calls).toEqual([PROBE, act(["pack", "install", "weekly-newsletter"])]);
 });
