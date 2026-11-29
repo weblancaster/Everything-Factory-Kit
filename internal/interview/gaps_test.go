@@ -59,7 +59,6 @@ func TestWorkflowGaps(t *testing.T) {
 
 func TestWorkflowGapAnswersFold(t *testing.T) {
 	s := NewState()
-	s.Answers["packs"] = "sdlc"
 	_ = s.PutWorkflow(Workflow{ID: "scan", Name: "Scan", Trigger: "daily", DoneWhen: "list", Steps: []Step{{Do: "pull movers"}}})
 	for id, a := range map[string]string{"wf.scan.1.inputs": "watchlist.csv, finviz", "wf.scan.1.outputs": "none",
 		"wf.scan.1.who": "EFK", "wf.scan.checked_by": "me", "wf.scan.ships_to": "none", "wf.scan.example": "Mon: 40 movers -> 5", "wf.scan.schedule": "none"} {
@@ -92,7 +91,6 @@ func TestWorkflowGapAnswersFold(t *testing.T) {
 
 func TestWorkflowFollowUps(t *testing.T) {
 	s := NewState()
-	s.Answers["packs"] = "sdlc"
 	_ = s.PutWorkflow(Workflow{ID: "scan", Name: "Scan", Trigger: "daily", DoneWhen: "list", Steps: []Step{{Do: "pull"}}})
 	if s.Unprobed() != "scan" {
 		t.Fatal("new workflow must be unprobed")

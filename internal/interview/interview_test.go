@@ -2,9 +2,7 @@ package interview
 
 import (
 	"errors"
-	"maps"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -38,27 +36,26 @@ func drive(t *testing.T, s *State, answers map[string]string) {
 }
 
 func TestSetsLoad(t *testing.T) {
-	if got := Packs(); !reflect.DeepEqual(got, []string{"marketing", "sdlc", "trading"}) {
+	if got := Packs(); !reflect.DeepEqual(got, []string{"sdlc"}) {
 		t.Fatal(got)
-	}
-	if Milestone("trading") != "M8" || Milestone("marketing") != "M10" {
-		t.Fatal("milestones")
 	}
 }
 
 func TestSDLCInterviewDeterministic(t *testing.T) {
-	ans := map[string]string{"packs": "sdlc", "goals": "ship features\nfix bugs", "constraints": "none",
+	ans := map[string]string{"goals": "ship features\nfix bugs", "constraints": "none",
 		"never": "delete branches", "metrics": "PRs merged per week", "cadence": "on request", "harness": "pi, claude-code",
 		"sdlc.repo": "acme/widget", "sdlc.merge": "reviewed"}
 	var order []string
+	texts := map[string]string{}
 	s := NewState()
 	for q := s.Next(); q != nil; q = s.Next() {
 		order = append(order, q.ID)
+		texts[q.ID] = q.Text
 		if err := s.Answer(q.ID, ans[q.ID]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := []string{"packs", "goals", "constraints", "never", "metrics", "cadence", "harness", "sdlc.repo", "sdlc.merge"}
+	want := []string{"goals", "constraints", "never", "metrics", "cadence", "harness", "sdlc.repo", "sdlc.merge"}
 	if !reflect.DeepEqual(order, want) {
 		t.Fatalf("%v", order)
 	}
@@ -67,6 +64,16 @@ func TestSDLCInterviewDeterministic(t *testing.T) {
 		!reflect.DeepEqual(in.Harnesses, []string{"pi", "claude-code"}) || len(in.Constraints) != 0 {
 		t.Fatalf("%+v", in)
 	}
+	// AC-2: the code-factory questions say who they are for, so a Folder user can skip them.
+	for _, id := range []string{"sdlc.repo", "sdlc.merge"} {
+		if !strings.HasPrefix(texts[id], "If this factory works in a git repo") {
+			t.Errorf("%s asks %q", id, texts[id])
+		}
+	}
+	// AC-4: no pack is recorded, so intent.yaml has no packs key.
+	if len(in.Packs) != 0 || strings.Contains(string(mustYAML(t, in)), "packs:") {
+		t.Fatalf("a new interview names packs: %+v\n%s", in.Packs, mustYAML(t, in))
+	}
 }
 
 func TestAnswerValidation(t *testing.T) {
@@ -74,20 +81,23 @@ func TestAnswerValidation(t *testing.T) {
 	if code(s.Answer("goals", "x")) != "" {
 		t.Fatal("goals is in the graph")
 	}
-	if code(s.Answer("packs", "")) != "INTERVIEW_ANSWER_INVALID" {
+	if code(s.Answer("goals", "")) != "INTERVIEW_ANSWER_INVALID" {
 		t.Fatal("required")
 	}
-	if code(s.Answer("packs", "sdlc, crypto")) != "INTERVIEW_ANSWER_INVALID" {
+	if code(s.Answer("sdlc.merge", "SOMETIMES")) != "INTERVIEW_ANSWER_INVALID" {
 		t.Fatal("choices")
 	}
+	if code(s.Answer("packs", "sdlc")) != "INTERVIEW_QUESTION_UNKNOWN" {
+		t.Fatal("packs is no longer a question")
+	}
 	if code(s.Answer("trading.capital", "1")) != "INTERVIEW_QUESTION_UNKNOWN" {
-		t.Fatal("trading not chosen")
+		t.Fatal("no trading set")
 	}
 }
 
 func TestAmbiguityRules(t *testing.T) {
 	s := NewState()
-	drive(t, s, map[string]string{"packs": "sdlc", "goals": "g", "constraints": "", "never": "none", "metrics": "",
+	drive(t, s, map[string]string{"goals": "g", "constraints": "", "never": "none", "metrics": "",
 		"cadence": "daily or weekly", "harness": "", "sdlc.repo": "", "sdlc.merge": "",
 		"amb.metrics": "green main", "amb.never": "none", "amb.cadence": "weekly"})
 	in := s.Intent()
@@ -96,7 +106,7 @@ func TestAmbiguityRules(t *testing.T) {
 	}
 	// amb.metrics is required.
 	s2 := NewState()
-	for _, kv := range [][2]string{{"packs", "sdlc"}, {"goals", "g"}, {"constraints", ""}, {"never", "x"}, {"metrics", ""}} {
+	for _, kv := range [][2]string{{"goals", "g"}, {"constraints", ""}, {"never", "x"}, {"metrics", ""}} {
 		_ = s2.Answer(kv[0], kv[1])
 	}
 	if code(s2.Answer("amb.metrics", "")) != "INTERVIEW_ANSWER_INVALID" {
@@ -137,7 +147,7 @@ func TestClarifyOnlyEmitsQuestions(t *testing.T) {
 	if err != nil || len(qs) != 1 || qs[0].ID != "llm.1" || qs[0].Field != "clarifications" {
 		t.Fatalf("%v %+v", err, qs)
 	}
-	drive(t, s, map[string]string{"packs": "sdlc", "goals": "g", "constraints": "", "never": "x", "metrics": "m",
+	drive(t, s, map[string]string{"goals": "g", "constraints": "", "never": "x", "metrics": "m",
 		"cadence": "", "harness": "", "sdlc.repo": "", "sdlc.merge": ""})
 	before := s.Intent()
 	if s.AddExtra(qs) != 1 || s.AddExtra(qs) != 0 {
@@ -162,12 +172,20 @@ func TestParseIntentStrict(t *testing.T) {
 	if _, err := ParseIntent([]byte("packs: [sdlc]\ngoals: [x]\nroles: {}\n")); code(err) != "INTENT_INVALID" {
 		t.Fatal(err)
 	}
-	if _, err := ParseIntent([]byte("goals: [x]\n")); code(err) != "INTENT_INVALID" {
-		t.Fatal(err)
+	if in, err := ParseIntent([]byte("goals: [x]\n")); err != nil || len(in.Packs) != 0 {
+		t.Fatalf("an intent needs no packs: %v %v", err, in.Packs)
 	}
 	in, err := ParseIntent([]byte("packs: [sdlc]\ngoals: [x]\n"))
 	if err != nil || in.Packs[0] != "sdlc" {
 		t.Fatal(err)
+	}
+}
+
+// AC-4: an intent that names no packs is valid, and an older intent that names them still parses.
+func TestParseIntentWithoutPacks(t *testing.T) {
+	in, err := ParseIntent([]byte("goals: [g]\nworkflows:\n  - id: w\n    name: W\n    trigger: t\n    done_when: d\n    steps:\n      - do: x\n"))
+	if err != nil || len(in.Packs) != 0 || len(in.Workflows) != 1 {
+		t.Fatalf("%v %+v", err, in)
 	}
 }
 
@@ -192,9 +210,6 @@ func TestSplitList(t *testing.T) {
 
 func TestIntentMultiLineGoals(t *testing.T) {
 	s := NewState()
-	if err := s.Answer("packs", "sdlc"); err != nil {
-		t.Fatal(err)
-	}
 	goals := "- Brainstorm ideas to improve EFK, Plan tasks.\n- Open a PR, review the PR, and merge the PR."
 	if err := s.Answer("goals", goals); err != nil {
 		t.Fatal(err)
@@ -236,232 +251,24 @@ func TestParseIntentWorkflows(t *testing.T) {
 	}
 }
 
-// A packs answer naming a pack outside Installed fails PACK_NOT_AVAILABLE on question 1, names
-// the pack and the installed set, and records nothing; an installed pack is still accepted.
-func TestAnswerPacksMustBeInstalled(t *testing.T) {
-	s := NewState()
-	s.Installed = []string{"sdlc"}
-	for _, bad := range []string{"marketing", "sdlc, Marketing", "trading"} {
-		err := s.Answer("packs", bad)
-		if code(err) != "PACK_NOT_AVAILABLE" || !strings.Contains(err.Error(), "installed: sdlc") {
-			t.Fatalf("%q: %v", bad, err)
-		}
-		if p := strings.ToLower(strings.TrimSpace(bad[strings.LastIndex(bad, ",")+1:])); !strings.Contains(err.Error(), p+" is not installed") {
-			t.Fatalf("%q: error does not name %s: %v", bad, p, err)
-		}
-		if len(s.Answers) != 0 || s.Next() == nil || s.Next().ID != "packs" {
-			t.Fatalf("%q recorded: %v next=%v", bad, s.Answers, s.Next())
+// AC-2 and the plan's user journey: the two code-factory questions every interview now asks say that
+// they are about a git repo (so a Folder user knows to skip them), both can be skipped, and the merge
+// question says what an empty answer means.
+func TestCodeFactoryQuestionsSayWhenTheyApply(t *testing.T) {
+	byID := map[string]Question{}
+	for _, q := range NewState().Questions() {
+		byID[q.ID] = q
+	}
+	repo, merge := byID["sdlc.repo"], byID["sdlc.merge"]
+	for _, q := range []Question{repo, merge} {
+		if !q.Optional || !strings.HasPrefix(q.Text, "If this factory works in a git repo: ") {
+			t.Errorf("%s: optional %v, text %q", q.ID, q.Optional, q.Text)
 		}
 	}
-	if err := s.Answer("packs", "SDLC"); err != nil {
-		t.Fatal(err)
+	if !strings.HasSuffix(repo.Text, "Leave empty to use this checkout's origin.") {
+		t.Errorf("sdlc.repo: %q", repo.Text)
 	}
-	if s.Answers["packs"] != "sdlc" || s.Next().ID != "goals" {
-		t.Fatalf("sdlc not recorded as the choice spells it: %v", s.Answers)
-	}
-	// Choices still come first: an unknown pack is INTERVIEW_ANSWER_INVALID, not PACK_NOT_AVAILABLE.
-	if code((&State{Answers: map[string]string{}, Installed: s.Installed}).Answer("packs", "crypto")) != "INTERVIEW_ANSWER_INVALID" {
-		t.Fatal("choices")
-	}
-	// Installed nil (library callers) keeps the old behaviour: any offered pack is accepted.
-	if err := NewState().Answer("packs", "marketing"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// Pack names are stored as the packs question spells them, once each, before and after the
-// installed check: the graph looks a pack's questions up by name, so "SDLC" must not skip them.
-func TestAnswerPacksStoresTheChoicesSpelling(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		installed []string
-		in        string
-		want      string
-	}{
-		{"upper case", []string{"sdlc"}, "SDLC", "sdlc"},
-		{"case variant and duplicate", []string{"sdlc"}, " SDLC, sdlc ", "sdlc"},
-		{"lines", []string{"sdlc"}, "sdlc\nSDLC\n", "sdlc"},
-		{"bullets", []string{"sdlc"}, "- Sdlc\n- sdlc", "sdlc"},
-		{"first spelling order", []string{"sdlc", "trading"}, "TRADING; Sdlc, trading", "trading, sdlc"},
-		{"no installed set", nil, "MARKETING, marketing", "marketing"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := NewState()
-			s.Installed = c.installed
-			if err := s.Answer("packs", c.in); err != nil {
-				t.Fatal(err)
-			}
-			if got := s.Answers["packs"]; got != c.want {
-				t.Fatalf("stored %q, want %q", got, c.want)
-			}
-			want := splitList(c.want)
-			if got := s.Intent().Packs; !slices.Equal(got, want) {
-				t.Fatalf("intent packs %v, want %v", got, want)
-			}
-			asked := map[string]bool{}
-			for _, q := range s.Questions() {
-				asked[q.ID] = true
-			}
-			for _, p := range want {
-				for _, q := range sets[p].Questions {
-					if !asked[q.ID] {
-						t.Errorf("%s: the %s questions are not asked", q.ID, p)
-					}
-				}
-			}
-		})
-	}
-	// A refused answer records nothing, whatever its spelling.
-	s := NewState()
-	s.Installed = []string{"sdlc"}
-	for _, bad := range []string{"MARKETING", "SDLC, Marketing, marketing", "Sdlc\nTrading"} {
-		if code(s.Answer("packs", bad)) != "PACK_NOT_AVAILABLE" || len(s.Answers) != 0 {
-			t.Fatalf("%q: answers %v", bad, s.Answers)
-		}
-	}
-}
-
-// legacyMarketing is an interview an efk without the installed check wrote: it took marketing at
-// the packs question and went on to answer everything the graph then asked.
-func legacyMarketing(t *testing.T) *State {
-	t.Helper()
-	s := NewState()
-	drive(t, s, map[string]string{"packs": "marketing", "goals": "grow the brand", "constraints": "none", "never": "post unreviewed",
-		"metrics": "followers", "cadence": "weekly", "harness": "", "marketing.clients": "clients/acme", "marketing.networks": "linkedin",
-		"marketing.cadence": "3 per week", "marketing.voice": "plain"})
-	if !s.Done() {
-		t.Fatal("the legacy interview is not complete")
-	}
-	return s
-}
-
-// A stored packs answer outside Installed is not an answer: next asks it again, the interview is
-// not done, the intent holds no pack, and answering it again replaces the value and keeps the rest.
-func TestStoredUninstalledPackIsAskedAgain(t *testing.T) {
-	s := legacyMarketing(t)
-	// Without an installed set (library callers) the stored answer stands.
-	if s.Next() != nil || s.CheckPacks() != nil || !slices.Equal(s.Intent().Packs, []string{"marketing"}) {
-		t.Fatalf("no Installed set: next=%v check=%v", s.Next(), s.CheckPacks())
-	}
-	s.Installed = []string{"sdlc"}
-	if q := s.Next(); q == nil || q.ID != "packs" || s.Done() {
-		t.Fatalf("next = %v, done = %v; want the packs question again", q, s.Done())
-	}
-	err := s.CheckPacks()
-	if code(err) != "PACK_NOT_AVAILABLE" || err.Error() != "PACK_NOT_AVAILABLE: packs: marketing is not installed (planned for M10); installed: sdlc" {
-		t.Fatalf("%v", err)
-	}
-	if in := s.Intent(); len(in.Packs) != 0 || len(in.Pack) != 0 || !slices.Equal(in.Goals, []string{"grow the brand"}) {
-		t.Fatalf("the uninstalled pack is still in the intent: %+v", in)
-	}
-	for _, q := range s.Questions() {
-		if q.Pack == "marketing" {
-			t.Fatalf("%s is still in the graph", q.ID)
-		}
-	}
-	kept := maps.Clone(s.Answers)
-	if err := s.Answer("packs", "sdlc"); err != nil {
-		t.Fatal(err)
-	}
-	for id, a := range kept {
-		if id != "packs" && s.Answers[id] != a {
-			t.Fatalf("answer %s changed: %q", id, s.Answers[id])
-		}
-	}
-	if len(s.Answers) != len(kept) || s.Answers["packs"] != "sdlc" || s.CheckPacks() != nil {
-		t.Fatalf("answers %v", s.Answers)
-	}
-	if q := s.Next(); q == nil || q.ID != "sdlc.repo" {
-		t.Fatalf("next = %v, want the first sdlc question", q)
-	}
-	drive(t, s, map[string]string{"sdlc.repo": "acme/widget", "sdlc.merge": "REVIEWED"})
-	if in := s.Intent(); !slices.Equal(in.Packs, []string{"sdlc"}) || in.Pack["sdlc"]["merge_tier"] != "REVIEWED" || in.Pack["marketing"] != nil {
-		t.Fatalf("%+v", in)
-	}
-}
-
-// Whatever mix of packs is stored, one uninstalled name sends the interview back to the packs
-// question, and the first such name is the one reported.
-func TestStoredPacksAnswerIsCheckedAgainstInstalled(t *testing.T) {
-	for _, c := range []struct{ stored, bad, ms string }{
-		{"marketing", "marketing", "M10"},
-		{"sdlc, marketing", "marketing", "M10"},
-		{"Trading, sdlc", "trading", "M8"},
-		{"sdlc\ncrypto", "crypto", "an unscheduled milestone"},
-	} {
-		s := NewState()
-		s.Installed = []string{"sdlc"}
-		s.Answers["packs"] = c.stored
-		if q := s.Next(); q == nil || q.ID != "packs" {
-			t.Fatalf("%q: next = %v", c.stored, q)
-		}
-		want := "PACK_NOT_AVAILABLE: packs: " + c.bad + " is not installed (planned for " + c.ms + "); installed: sdlc"
-		if err := s.CheckPacks(); err == nil || err.Error() != want {
-			t.Fatalf("%q: %v, want %s", c.stored, err, want)
-		}
-	}
-	s := NewState()
-	s.Installed = []string{"sdlc"}
-	for _, stored := range []string{"sdlc", "SDLC", " sdlc , SDLC"} {
-		s.Answers["packs"] = stored
-		if q := s.Next(); s.CheckPacks() != nil || q == nil || q.ID != "goals" {
-			t.Fatalf("%q: an installed pack is an answer: next = %v, check = %v", stored, q, s.CheckPacks())
-		}
-	}
-	s.Installed = []string{}
-	if err := s.CheckPacks(); err == nil || !strings.HasSuffix(err.Error(), "installed: none") {
-		t.Fatalf("no pack installed: %v", err)
-	}
-}
-
-// A packs answer stored as typed ("SDLC", what an efk before the canonical form wrote) still names
-// the sdlc pack: its questions are asked, instead of being looked up under the wrong case and skipped.
-func TestStoredCaseVariantPackStillAsksItsQuestions(t *testing.T) {
-	s := NewState()
-	s.Answers = map[string]string{"packs": "SDLC", "goals": "g", "constraints": "none", "never": "x", "metrics": "m", "cadence": "daily", "harness": ""}
-	if q := s.Next(); q == nil || q.ID != "sdlc.repo" {
-		t.Fatalf("next = %v, want the first sdlc question", q)
-	}
-	if in := s.Intent(); !slices.Equal(in.Packs, []string{"sdlc"}) {
-		t.Fatalf("%+v", in)
-	}
-}
-
-// Next offers only installed packs as the packs question's choices; the graph itself keeps the
-// YAML's list, so an uninstalled pack is still PACK_NOT_AVAILABLE (not "not one of"), and the
-// embedded set is never edited.
-func TestNextOffersOnlyInstalledPacks(t *testing.T) {
-	all := []string{"sdlc", "trading", "marketing"}
-	for _, c := range []struct {
-		installed []string
-		want      []string
-	}{
-		{nil, all},
-		{[]string{"sdlc"}, []string{"sdlc"}},
-		{[]string{"marketing", "sdlc"}, []string{"sdlc", "marketing"}},
-		{[]string{}, nil},
-	} {
-		s := NewState()
-		s.Installed = c.installed
-		q := s.Next()
-		if q == nil || q.ID != "packs" || !slices.Equal(q.Choices, c.want) {
-			t.Fatalf("installed %v: next = %+v, want choices %v", c.installed, q, c.want)
-		}
-	}
-	s := NewState()
-	s.Installed = []string{"sdlc"}
-	for _, q := range s.Questions() {
-		if q.ID == "packs" && !slices.Equal(q.Choices, all) {
-			t.Fatalf("the graph's packs choices are %v", q.Choices)
-		}
-		if q.ID == "harness" && len(q.Choices) != 5 {
-			t.Fatalf("harness choices %v", q.Choices)
-		}
-	}
-	if code(s.Answer("packs", "marketing")) != "PACK_NOT_AVAILABLE" {
-		t.Fatal("an uninstalled pack is still refused as not available")
-	}
-	if got := NewState().Next().Choices; !slices.Equal(got, all) {
-		t.Fatalf("the embedded choices were edited: %v", got)
+	if !strings.Contains(merge.Text, "AUTO (EFK merges), REVIEWED (you approve each), or HUMAN (you merge)? Leave empty for REVIEWED.") {
+		t.Errorf("sdlc.merge: %q", merge.Text)
 	}
 }

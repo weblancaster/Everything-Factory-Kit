@@ -5,10 +5,10 @@ questions:
     kind: text
     field: pack.repo
     optional: true
-    text: "Which GitHub repo (owner/name)? Leave empty to use this checkout's origin."
+    text: "If this factory works in a git repo: which GitHub repo (owner/name)? Leave empty to use this checkout's origin."
   - id: sdlc.merge
     kind: text
     choices: [AUTO, REVIEWED, HUMAN]
     field: pack.merge_tier
     optional: true
-    text: "Who merges green pull requests: AUTO (EFK merges), REVIEWED (you approve each), or HUMAN (you merge)?"
+    text: "If this factory works in a git repo: who merges green pull requests: AUTO (EFK merges), REVIEWED (you approve each), or HUMAN (you merge)? Leave empty for REVIEWED."

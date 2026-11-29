@@ -1,6 +1,7 @@
 // Package interview is the deterministic question graph that turns a human's answers into an
-// intent (goals, constraints, never-without-me list, success metrics, cadence, pack answers).
-// The graph is data (questions/*.yaml, one file per pack); the human's own harness drives it with
+// intent (goals, constraints, never-without-me list, success metrics, cadence, harnesses and the
+// code-factory answers). The graph is data (questions/*.yaml: the generic set, then the sdlc set
+// that holds the code-factory questions); the human's own harness drives it with
 // `efk interview next --json` / `efk interview answer`. Nothing here calls a model: an LLM may
 // only add *questions* (ParseClarify), never intent fields or config.
 package interview
@@ -40,7 +41,7 @@ type Question struct {
 	slot string // inputs|outputs|who|checked_by|ships_to|example|schedule
 }
 
-// Set is the question set of one pack ("generic" is asked first, always).
+// Set is one file of questions: "generic" is asked first, then every set in alwaysAsked.
 type Set struct {
 	Pack      string     `yaml:"pack"`
 	Milestone string     `yaml:"milestone"`
@@ -99,9 +100,10 @@ func Packs() []string {
 // Milestone is the roadmap milestone that ships pack p ("" if unknown).
 func Milestone(p string) string { return sets[p].Milestone }
 
-// Intent is what the interview produces (.factory/intent.yaml).
+// Intent is what the interview produces (.factory/intent.yaml). Packs is set only by an intent an
+// older efk wrote: the interview no longer asks for a pack, and efk init derives it from the mode.
 type Intent struct {
-	Packs          []string                     `yaml:"packs" json:"packs"`
+	Packs          []string                     `yaml:"packs,omitempty" json:"packs,omitempty"`
 	Goals          []string                     `yaml:"goals" json:"goals"`
 	Constraints    []string                     `yaml:"constraints,omitempty" json:"constraints,omitempty"`
 	NeverWithoutMe []string                     `yaml:"never_without_me,omitempty" json:"never_without_me,omitempty"`
@@ -121,9 +123,6 @@ func ParseIntent(b []byte) (Intent, error) {
 	if err := dec.Decode(&in); err != nil {
 		return in, efkerr.New("INTENT_INVALID", err.Error())
 	}
-	if len(in.Packs) == 0 {
-		return in, efkerr.New("INTENT_INVALID", "intent names no packs")
-	}
 	if err := validateWorkflows(in.Workflows); err != nil {
 		return in, err
 	}
@@ -142,22 +141,20 @@ type State struct {
 	// IntentProbed is set once an intent-level follow-up pass was ingested (`clarify <file|->`
 	// or `clarify --run`); optional, so `done` never requires it.
 	IntentProbed bool `json:"intent_probed,omitempty"`
-	// Installed lists the packs this efk can compile (compile.Env.Installed). When non-nil,
-	// Answer refuses a packs answer naming any other pack (PACK_NOT_AVAILABLE), so the choice
-	// fails on question 1 instead of at efk init; a stored packs answer that names one is not an
-	// answer (Next asks the question again, CheckPacks refuses it); and Next lists only these
-	// packs as the question's choices. Nil skips every check. Never persisted.
-	Installed []string `json:"-"`
 }
 
 // NewState is an empty interview.
 func NewState() *State { return &State{Answers: map[string]string{}} }
 
-// Questions is the full ordered graph for the answers so far: generic, then each chosen pack's
-// set, then the ambiguity rules that currently fire, then extra questions. Deterministic.
+// alwaysAsked are the pack question sets every interview asks after the generic ones. The sdlc
+// set holds the code-factory questions (repo, merge tier); efk init uses them in --mode code only.
+var alwaysAsked = []string{"sdlc"}
+
+// Questions is the full ordered graph for the answers so far: generic, then alwaysAsked, then the
+// ambiguity rules that currently fire, then workflow gaps and extra questions. Deterministic.
 func (s *State) Questions() []Question {
 	qs := slices.Clone(sets["generic"].Questions)
-	for _, p := range s.packs() {
+	for _, p := range alwaysAsked {
 		qs = append(qs, sets[p].Questions...)
 	}
 	qs = append(qs, s.ambiguities(qs)...)
@@ -165,62 +162,16 @@ func (s *State) Questions() []Question {
 	return append(qs, s.Extra...)
 }
 
-// packs are the packs the packs answer chooses, each spelled as the packs question spells it and
-// named once. With Installed set, an uninstalled pack adds no questions: it is asked about again
-// (see answered), not interviewed for.
-func (s *State) packs() []string {
-	q := packQuestion()
-	ps := canonical(q.Choices, splitList(s.Answers[q.ID]))
-	if s.Installed != nil {
-		ps = slices.DeleteFunc(ps, func(p string) bool { return !slices.Contains(s.Installed, p) })
-	}
-	return ps
-}
-
-// packQuestion is the question of the generic set that chooses the packs (field "packs").
-func packQuestion() Question {
-	for _, q := range sets["generic"].Questions {
-		if q.Field == "packs" {
-			return q
-		}
-	}
-	return Question{}
-}
-
-// canonical maps each of vals to the choice it matches without regard to case (itself when none
-// does) and drops repeats, keeping the order of first appearance.
-func canonical(choices, vals []string) []string {
-	out := make([]string, 0, len(vals))
-	for _, v := range vals {
-		if i := slices.IndexFunc(choices, func(c string) bool { return strings.EqualFold(c, v) }); i >= 0 {
-			v = choices[i]
-		}
-		if !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-// answered reports whether q has an answer that counts: one is recorded and, for the packs
-// question, it names only installed packs. A stored packs answer outside Installed (an older efk
-// accepted any offered pack) is not one, so the question comes up again and the new answer
-// replaces it.
+// answered reports whether q has a recorded answer.
 func (s *State) answered(q Question) bool {
 	_, ok := s.Answers[q.ID]
-	return ok && (q.Field != "packs" || s.storedPacksErr(q) == nil)
+	return ok
 }
 
-// Next returns the first unanswered question, or nil when the interview is done. The packs
-// question is returned with only the installed packs as its choices (Installed nil: all), so a
-// harness or wizard cannot offer a pack init would refuse. Questions keeps the full list, so
-// naming an uninstalled pack is still PACK_NOT_AVAILABLE rather than "not one of".
+// Next returns the first unanswered question, or nil when the interview is done.
 func (s *State) Next() *Question {
 	for _, q := range s.Questions() {
 		if !s.answered(q) {
-			if q.Field == "packs" && s.Installed != nil {
-				q.Choices = slices.DeleteFunc(slices.Clone(q.Choices), func(c string) bool { return !slices.Contains(s.Installed, c) })
-			}
 			return &q
 		}
 	}
@@ -255,14 +206,6 @@ func (s *State) Answer(id, text string) error {
 			return efkerr.New("INTERVIEW_ANSWER_INVALID", fmt.Sprintf("%s: %q is not one of %s", id, v, strings.Join(q.Choices, ", ")))
 		}
 	}
-	if q.Field == "packs" {
-		// The graph looks a pack's questions up by name: keep each pack as the question spells it, once.
-		vals = canonical(q.Choices, vals)
-		text = strings.Join(vals, ", ")
-	}
-	if err := s.checkInstalled(*q, vals); err != nil {
-		return err
-	}
 	if strings.HasPrefix(q.Field, "workflow:") && utf8.RuneCountInString(text) > 600 {
 		return efkerr.New("INTERVIEW_ANSWER_INVALID", id+": answer is over 600 characters")
 	}
@@ -279,40 +222,6 @@ func (s *State) Answer(id, text string) error {
 		}
 	}
 	return nil
-}
-
-// checkInstalled refuses a packs answer, vals spelled as the question spells them, that names a
-// pack outside s.Installed (nil: no check). Compile enforces the same rule at init; this makes the
-// interview fail first, with nothing recorded, so the human can answer again.
-func (s *State) checkInstalled(q Question, vals []string) error {
-	if q.Field != "packs" || s.Installed == nil {
-		return nil
-	}
-	installed := strings.Join(s.Installed, ", ")
-	if installed == "" {
-		installed = "none"
-	}
-	for _, p := range vals {
-		if slices.Contains(s.Installed, p) {
-			continue
-		}
-		ms := Milestone(p)
-		if ms == "" {
-			ms = "an unscheduled milestone"
-		}
-		return efkerr.New("PACK_NOT_AVAILABLE", fmt.Sprintf("%s: %s is not installed (planned for %s); installed: %s", q.ID, p, ms, installed))
-	}
-	return nil
-}
-
-// CheckPacks refuses a stored packs answer that names a pack outside Installed, with the error
-// Answer gives for it (PACK_NOT_AVAILABLE). `done` uses it to tell an interview that took a pack
-// this efk cannot compile from a finished one. Nil when packs was not answered or Installed is nil.
-func (s *State) CheckPacks() error { return s.storedPacksErr(packQuestion()) }
-
-// storedPacksErr is checkInstalled for the answer stored under the packs question q (none: nil).
-func (s *State) storedPacksErr(q Question) error {
-	return s.checkInstalled(q, canonical(q.Choices, splitList(s.Answers[q.ID])))
 }
 
 // splitList splits a multi-line answer on newlines only, and a single-line answer on commas
@@ -370,8 +279,6 @@ func set(in *Intent, q Question, a string) {
 	switch f := q.Field; {
 	case strings.HasPrefix(f, "workflow"):
 		return
-	case f == "packs":
-		in.Packs = appendNew(in.Packs, list...)
 	case f == "goals":
 		in.Goals = append(in.Goals, list...)
 	case f == "constraints":
