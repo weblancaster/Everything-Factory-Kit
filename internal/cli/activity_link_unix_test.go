@@ -118,7 +118,7 @@ func TestBuildUsageTreatsAnActivityFileThatIsNotRegularAsAbsent(t *testing.T) {
 				defer func() { _ = w.Close() }()
 			}
 			within(t, "buildUsage", func() {
-				d := buildUsage(rd, "t1", "r1", "engineer", "m")
+				d := buildUsage(rd, "t1", "r1", "engineer", "m", "")
 				if d.Tools != nil || d.Skills != nil || d.ActivitySource != "" || d.ActivityPartial {
 					t.Errorf("activity taken from a %s: %+v", name, d)
 				}

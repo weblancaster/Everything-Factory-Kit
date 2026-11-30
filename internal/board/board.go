@@ -87,10 +87,13 @@ type Task struct {
 	// VerifiedSHA is the commit the gates passed on (verified_pass); release merges exactly this.
 	VerifiedSHA string `json:"verified_sha,omitempty"`
 	LastError   string `json:"last_error,omitempty"`
+	// ConsumedReviewID is the highest PR change-request review id handed to a retry capsule
+	// (PR_CHANGES_REQUESTED); release parks instead of re-handing the same one.
+	ConsumedReviewID int64 `json:"consumed_review_id,omitempty"`
 	// LastMessage is the human-readable detail of the last error_code (e.g. which PR conflicts).
 	LastMessage string `json:"last_message,omitempty"`
-	// NoResultCount counts NO_RESULT requeues/blocks since the task was last queued or unblocked;
-	// settle retries a NO_RESULT automatically only while it is 0.
+	// NoResultCount counts NO_RESULT and WORKER_STALLED requeues/blocks since the task was last queued or unblocked;
+	// settle retries a NO_RESULT (or WORKER_STALLED) automatically only while it is 0.
 	NoResultCount int `json:"no_result_count,omitempty"`
 	// WorkerTokenSHA256 identifies the current run's worker credential (set on claimed).
 	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
@@ -245,9 +248,13 @@ type Board struct {
 	// KillswitchSeq is the seq of the last killswitch_engaged; approval tokens bind to it.
 	KillswitchSeq uint64 `json:"killswitch_seq,omitempty"`
 	// ConfigSHA256 is the blob of the last config_applied safety baseline ("" = never applied).
-	ConfigSHA256 string                `json:"config_sha256,omitempty"`
-	Kit          map[string]*KitItem   `json:"kit"`
-	Candidates   map[string]*Candidate `json:"candidates"`
+	ConfigSHA256 string `json:"config_sha256,omitempty"`
+	// GitConfigSHA256 and PostMergeHookSHA256 are the last human-approved git_pinned digests of the
+	// security-relevant git config and the post-merge hook ("" = never pinned / no hook).
+	GitConfigSHA256     string                `json:"git_config_sha256,omitempty"`
+	PostMergeHookSHA256 string                `json:"post_merge_hook_sha256,omitempty"`
+	Kit                 map[string]*KitItem   `json:"kit"`
+	Candidates          map[string]*Candidate `json:"candidates"`
 	// Routines is omitted when the factory has none.
 	Routines map[string]*Routine `json:"routines,omitempty"`
 	OpIDs    map[string]uint64   `json:"op_ids"`

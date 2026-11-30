@@ -7,10 +7,18 @@ export type NotifyDeps = {
   isPermissionGranted(): Promise<boolean>;
   requestPermission(): Promise<"granted" | "denied" | "default">;
   send(n: { title: string; body: string }): void;
-  onAction(handler: () => void): Promise<Unlisten>;
+  onAction?: (handler: () => void) => Promise<Unlisten>;
   focusWindow(): Promise<void>;
 };
 export type Notifier = { push(next: Snapshot): Promise<void>; reset(): void; start(): Promise<void>; dispose(): void };
+
+/**
+ * Whether to listen for notification clicks. On macOS a listener makes tauri-plugin-notification 2.8.1 send every
+ * notification through `show_tracked`, which parks one native thread per notification until the user clicks it
+ * (desktop.rs show_tracked → notify-rust wait_for_action). Unclicked notifications piled up 91 threads and ~50 % CPU
+ * in one evening. macOS Notification Center brings the app forward on a click by itself, so no listener there.
+ */
+export const tracksNotificationClicks = (userAgent: string): boolean => !/Macintosh|Mac OS X/.test(userAgent);
 
 export function createNotifier(deps: NotifyDeps): Notifier {
   let prev: Snapshot | undefined;
@@ -47,7 +55,9 @@ export function createNotifier(deps: NotifyDeps): Notifier {
     start() {
       if (starting) return starting;
       disposed = false;
-      starting = deps.onAction(() => void deps.focusWindow().catch(() => undefined)).then(
+      const listen = deps.onAction;
+      if (!listen) return (starting = Promise.resolve());
+      starting = listen(() => void deps.focusWindow().catch(() => undefined)).then(
         (u) => {
           if (disposed) u();
           else unlisten = u;

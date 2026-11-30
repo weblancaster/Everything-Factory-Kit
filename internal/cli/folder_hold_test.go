@@ -81,12 +81,12 @@ func TestFolderFactoryInsideGitRepo(t *testing.T) {
 	for _, c := range rep.Checks {
 		rows[c.ID] = c
 	}
-	for _, id := range []string{"gh", "base_branch"} {
+	for _, id := range []string{"gh", "base_branch", "git_pin"} {
 		if r := rows[id]; r.Status != diagOK || !strings.Contains(r.Detail, "folder factory") {
 			t.Errorf("%s: %+v", id, r)
 		}
 	}
-	if len(rep.Checks) != 14 {
+	if len(rep.Checks) != 15 {
 		t.Fatalf("%d rows", len(rep.Checks))
 	}
 	withService(t, "linux")

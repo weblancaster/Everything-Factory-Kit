@@ -196,3 +196,27 @@ func TestAntigravityEffortConflict(t *testing.T) {
 		}
 	}
 }
+
+// Only the verified streaming harnesses (agy, pi) run in NDJSON mode.
+func TestNDJSONOnlyForVerifiedHarnesses(t *testing.T) {
+	want := map[string]bool{"antigravity": true, "pi": true}
+	for _, id := range IDs() {
+		a, _ := Get(id)
+		model := "gemini-3-pro"
+		if id == "pi" || id == "hermes" {
+			model = "p/m"
+		}
+		sp, err := a.Build(Invocation{Model: model, CapsulePath: "/c.md", RunDir: "/r"})
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if sp.NDJSON != want[id] {
+			t.Errorf("%s: NDJSON = %v, want %v", id, sp.NDJSON, want[id])
+		}
+	}
+	a, _ := Get("antigravity")
+	sp, _ := a.Build(Invocation{CapsulePath: "/c.md"})
+	if j := strings.Join(sp.Argv, " "); !strings.HasSuffix(j, "--output-format stream-json") {
+		t.Errorf("argv = %s", j)
+	}
+}

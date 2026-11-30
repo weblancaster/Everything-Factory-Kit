@@ -100,3 +100,62 @@ func TestRunCancel(t *testing.T) {
 		t.Fatal(err, res)
 	}
 }
+
+func TestRunStallKillsQuietWorker(t *testing.T) {
+	skipWindows(t)
+	for _, ndjson := range []bool{false, true} {
+		start := time.Now()
+		res, err := Run(context.Background(), Spec{Shell: "echo hi; sleep 30", NDJSON: ndjson, Timeout: 30 * time.Second,
+			StallTimeout: 300 * time.Millisecond, Grace: 200 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Stalled || res.TimedOut || res.Stopped || time.Since(start) > 10*time.Second {
+			t.Fatalf("ndjson=%v: %+v after %s", ndjson, res, time.Since(start))
+		}
+	}
+}
+
+// Output on either pipe resets the idle timer: a worker that never stays quiet for a full
+// StallTimeout runs well past it.
+func TestRunStallTimerResetsOnOutput(t *testing.T) {
+	skipWindows(t)
+	start := time.Now()
+	var log bytes.Buffer
+	res, err := Run(context.Background(), Spec{Shell: "for i in 1 2 3 4 5 6; do echo out$i; echo err$i >&2; sleep 0.2; done",
+		Log: &log, NDJSON: true, Timeout: 30 * time.Second, StallTimeout: 500 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stalled || res.TimedOut || res.Code != 0 || time.Since(start) < 1000*time.Millisecond {
+		t.Fatalf("%+v after %s", res, time.Since(start))
+	}
+}
+
+// Bytes without a newline are activity too: a long line still being written is not a stall.
+func TestRunStallTimerResetsOnPartialLine(t *testing.T) {
+	skipWindows(t)
+	res, err := Run(context.Background(), Spec{Shell: "for i in 1 2 3 4 5 6; do printf x; sleep 0.2; done; echo",
+		Timeout: 30 * time.Second, StallTimeout: 500 * time.Millisecond})
+	if err != nil || res.Stalled || res.Code != 0 {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestRunStallDisabledWhenZero(t *testing.T) {
+	skipWindows(t)
+	res, err := Run(context.Background(), Spec{Shell: "sleep 1", Timeout: 30 * time.Second})
+	if err != nil || res.Stalled || res.TimedOut || res.Code != 0 {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+// The wall clock still wins when it is shorter: TimedOut, not Stalled.
+func TestRunWallClockBeforeStall(t *testing.T) {
+	skipWindows(t)
+	res, err := Run(context.Background(), Spec{Shell: "sleep 30", Timeout: 300 * time.Millisecond,
+		StallTimeout: 20 * time.Second, Grace: 200 * time.Millisecond})
+	if err != nil || !res.TimedOut || res.Stalled {
+		t.Fatalf("%v %+v", err, res)
+	}
+}

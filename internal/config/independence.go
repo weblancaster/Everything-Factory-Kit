@@ -61,6 +61,7 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 		return lineAt(top, ptr)
 	}
 	probs = append(probs, daemonLimitProblems(c, line)...)
+	probs = append(probs, stallLimitProblems(c, line)...)
 	probs = append(probs, worktreeProblems(c, line)...)
 	ids := make([]string, 0, len(c.Roles))
 	for id := range c.Roles {

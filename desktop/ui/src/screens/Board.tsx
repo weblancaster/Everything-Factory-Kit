@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronsLeft, ChevronsRight, Ellipsis } from "lucide-react";
 import { Badge, type BadgeTone } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
@@ -20,6 +20,14 @@ import { itemStatus } from "@/time";
 import { postAskGate } from "@/postAsk";
 
 export const boardHash = (id: StageId) => `#board?stage=${id}`;
+
+/** Cards a column renders before "Show <n>". The overview carries up to 500 items per bucket (internal/overview MaxItems). */
+export const BOARD_CARD_LIMIT = 50;
+
+/** The cards a column renders: the first BOARD_CARD_LIMIT (flagged cards come first), or all when expanded. */
+export function visibleCards<T>(cards: T[], showAll: boolean): T[] {
+  return showAll || cards.length <= BOARD_CARD_LIMIT ? cards : cards.slice(0, BOARD_CARD_LIMIT);
+}
 
 /** Stage id from `#board?stage=<id>`; null when missing or unknown. */
 export function stageFromHash(hash: string): StageId | null {
@@ -163,6 +171,13 @@ function CardView({ card, data, actions, onOpen }: CardProps) {
 type ColumnProps = { id: string; label: string; sub: string; count: number; cards: BoardCard[]; data: Overview; actions?: ActionsCtx; onOpen?: (target: DetailTarget) => void; onCollapse?: () => void; collapseDisabled?: boolean };
 
 function ColumnView({ id, label, sub, count, cards, data, actions, onOpen, onCollapse, collapseDisabled }: ColumnProps) {
+  const [all, setAll] = useState(false);
+  const capped = cards.length > BOARD_CARD_LIMIT;
+  // A column that drops back under the cap forgets "show all", so it is capped again when it regrows.
+  useEffect(() => {
+    if (!capped) setAll(false);
+  }, [capped]);
+  const shown = visibleCards(cards, all);
   return (
     <section data-board-column={id} aria-label={label} className="flex max-h-dvh w-68 shrink-0 flex-col rounded-lg border border-line bg-panel">
       <header className="flex min-w-0 flex-col gap-0.5 px-3 pt-3">
@@ -177,10 +192,15 @@ function ColumnView({ id, label, sub, count, cards, data, actions, onOpen, onCol
         <p className="m-0 p-3 text-caption text-ink-2">Nothing in this stage</p>
       ) : (
         <ul data-board-items className="m-0 flex min-h-0 flex-col gap-2 overflow-y-auto p-3">
-          {cards.map((c) => <CardView key={`${c.item.kind}:${c.item.id}`} card={c} data={data} actions={actions} onOpen={onOpen} />)}
+          {shown.map((c) => <CardView key={`${c.item.kind}:${c.item.id}`} card={c} data={data} actions={actions} onOpen={onOpen} />)}
         </ul>
       )}
-      {count > cards.length && <p className="m-0 px-3 pb-3 text-caption text-ink-2">{`Showing ${cards.length} of ${fmtCount(count)}`}</p>}
+      {capped && (
+        <div className="px-3 pb-3">
+          <Button size="sm" variant="secondary" onClick={() => setAll((v) => !v)}>{all ? "Show fewer" : `Show ${fmtCount(cards.length)}`}</Button>
+        </div>
+      )}
+      {count > shown.length && <p className="m-0 px-3 pb-3 text-caption text-ink-2">{`Showing ${fmtCount(shown.length)} of ${fmtCount(count)}`}</p>}
     </section>
   );
 }

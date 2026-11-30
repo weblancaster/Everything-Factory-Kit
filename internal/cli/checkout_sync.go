@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -143,18 +141,6 @@ func (d *daemon) ckGit(args ...string) (string, *gitErr, error) {
 		return string(out), &gitErr{args: args, out: string(out)}, err
 	}
 	return string(out), nil, nil
-}
-
-// ckGitRaw is ckGit without hook/fsmonitor neutralization, for read-only `rev-parse` only.
-func (d *daemon) ckGitRaw(args ...string) (string, *gitErr, error) {
-	gitMu.Lock()
-	defer gitMu.Unlock()
-	var out bytes.Buffer
-	err := gitExecRaw(context.Background(), "", &out, &out, append([]string{"-C", repoRoot(d.e.dir)}, args...)...)
-	if err != nil {
-		return out.String(), &gitErr{args: args, out: out.String()}, err
-	}
-	return out.String(), nil, nil
 }
 
 // ckState reads the branch ("" when detached), HEAD and the first line of the tracked
@@ -312,21 +298,24 @@ func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 }
 
 // checkoutHook runs the post-merge hook the way git would have (git's hooks were off for the
-// fast-forward): the file `git rev-parse --git-path hooks/post-merge` prints, when it exists and
-// is executable, from the repo root with argument 0. The fast-forward stands whatever happens.
-// Right before it runs, the branch, HEAD (still newHead) and tracked cleanliness are re-checked.
+// fast-forward): <git-common-dir>/hooks/post-merge, when it exists and is executable, from the
+// repo root with argument 0. core.hooksPath is never honored: a worker can set it. The hook runs
+// only when its sha256 equals the one a human pinned with `efk git pin`; a changed or unpinned
+// hook is logged (checkout_hook, reason HOOK_CHANGED) and skipped. The fast-forward stands
+// whatever happens. Right before it runs, the branch, HEAD (still newHead) and tracked
+// cleanliness are re-checked, and then the hook is hashed.
 func (d *daemon) checkoutHook(ctx context.Context, branch, newHead string, released []string, failed func(*gitErr)) {
-	out, ge, err := d.ckGitRaw("rev-parse", "--git-path", "hooks/post-merge")
+	out, ge, err := d.ckGit("rev-parse", "--git-common-dir")
 	if err != nil {
 		failed(ge)
 		return
 	}
-	hook := strings.TrimSpace(out)
-	if !filepath.IsAbs(hook) { // git prints it relative to the checkout it ran in
-		hook = filepath.Join(repoRoot(d.e.dir), hook)
+	common := strings.TrimSpace(out)
+	if !filepath.IsAbs(common) { // git prints it relative to the checkout it ran in
+		common = filepath.Join(repoRoot(d.e.dir), common)
 	}
-	st, err := os.Stat(hook)
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o111 == 0 {
+	hook := postMergeHook(common)
+	if !hookRunnable(hook) {
 		return
 	}
 	if checkoutBeforeHook != nil {
@@ -341,7 +330,27 @@ func (d *daemon) checkoutHook(ctx context.Context, branch, newHead string, relea
 		d.logGlobal("checkout_hook", map[string]any{"hook": hook, "reason": "checkout_changed", "detail": c, "output": ""})
 		return
 	}
+	pinned, ok := d.pinnedHook(ctx)
+	got, herr := hookDigest(hook)
+	if !ok || herr != nil || got == "" || got != pinned {
+		detail := "post-merge hook is not the pinned one; review it, then run `efk git pin`"
+		if pinned == "" {
+			detail = "post-merge hook is not pinned; review it, then run `efk git pin`"
+		}
+		d.logGlobal("checkout_hook", map[string]any{"hook": hook, "reason": "HOOK_CHANGED", "detail": detail, "output": ""})
+		return
+	}
 	d.logGlobal("checkout_hook", runHook(ctx, hook, repoRoot(d.e.dir)))
+}
+
+// pinnedHook is the post-merge hook sha256 the board holds ("" = none pinned); ok is false when the
+// board cannot be read (fail closed).
+func (d *daemon) pinnedHook(ctx context.Context) (string, bool) {
+	b, err := checkoutBoard(ctx, d)
+	if err != nil {
+		return "", false
+	}
+	return b.PostMergeHookSHA256, true
 }
 
 // runHook runs hook with argument 0 in dir, in its own process group, for at most

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { BoardView, boardHash, stageFromHash, toggleStage } from "./Board";
+import { BOARD_CARD_LIMIT, BoardView, boardHash, stageFromHash, toggleStage, visibleCards } from "./Board";
 import { STAGE_META } from "./Overview";
 import { boardColumns } from "@/board";
 import { EMPTY, FULL } from "./overview.fixtures";
@@ -221,4 +221,33 @@ test("board screen has no breadcrumb: no 'All factories' link or factory switche
   const main = out.slice(out.indexOf("<main"));
   expect(main).not.toContain("All factories");
   expect(out.match(/All factories/g)?.length).toBe(1);
+});
+
+test("AC-4: visibleCards caps at BOARD_CARD_LIMIT unless showAll", () => {
+  expect(BOARD_CARD_LIMIT).toBe(50);
+  const xs = Array.from({ length: 60 }, (_, i) => i);
+  expect(visibleCards(xs, false)).toEqual(xs.slice(0, 50));
+  expect(visibleCards(xs, true)).toEqual(xs);
+  expect(visibleCards(xs.slice(0, 10), false)).toEqual(xs.slice(0, 10));
+});
+
+test("AC-5: a 121-card column renders 50 cards, the flagged card first, 'Show 121' and 'Showing 50 of 121'", () => {
+  const items = Array.from({ length: 120 }, (_, i) => ({ id: `self.q${i}`, kind: "task", title: `Q${i}`, status: "queued", since: null }));
+  const flagged = { id: "self.flagq", kind: "task", title: "Flagged", status: "failed", since: null, stage: "queued" as const };
+  const big: Overview = {
+    ...FULL,
+    stages: FULL.stages.map((s) => (s.id === "queued" ? { ...s, count: 120, task_count: 120, items } : s)),
+    off_path: FULL.off_path.map((b) => (b.id === "blocked" ? { ...b, count: b.count + 1, task_count: b.task_count + 1, items: [...b.items, flagged] } : b)),
+  };
+  const q = boardColumns(big).columns.find((c) => c.id === "queued")!;
+  expect(q.cards[0].item.id).toBe("self.flagq");
+  expect(q.cards[0].flag).toBe("blocked");
+  expect(q.cards.length).toBe(121);
+  const col = columnHtml(html(<BoardView data={big} stages={[]} />), "queued");
+  const cards = cardsOf(col);
+  expect(cards.length).toBe(BOARD_CARD_LIMIT);
+  expect(cards[0]).toContain("self.flagq");
+  expect(text(col)).toContain("Show 121");
+  expect(text(col)).toContain("Showing 50 of 121");
+  expect(text(columnHtml(html(<BoardView data={FULL} stages={[]} />), "queued"))).not.toMatch(/Show \d/);
 });

@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import type { Overview, OverviewItem } from "./overview";
 import { toNotification, type Snapshot } from "./notify";
-import { buildSnapshot, createNotifier, notifierFor, type NotifyDeps } from "./notifier";
+import { buildSnapshot, createNotifier, notifierFor, tracksNotificationClicks, type NotifyDeps } from "./notifier";
 import { EMPTY } from "./screens/overview.fixtures";
 
 const item = (id: string): OverviewItem => ({ id, kind: "task", title: `T ${id}`, status: "x", since: null });
@@ -115,4 +115,26 @@ test("buildSnapshot omits unusable rows and rows without data", () => {
   ];
   const s = buildSnapshot(rows, [{ data: ov("queued") }, {}, { data: ov("queued") }]);
   expect([...s.keys()]).toEqual(["a"]);
+});
+
+const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+const WIN_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+const LINUX_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+
+test("AC-1: tracksNotificationClicks is off on macOS, on for Windows and Linux", () => {
+  expect(tracksNotificationClicks(MAC_UA)).toBe(false);
+  expect(tracksNotificationClicks(WIN_UA)).toBe(true);
+  expect(tracksNotificationClicks(LINUX_UA)).toBe(true);
+});
+
+test("AC-2: without onAction, start and dispose are no-ops and notifications still send", async () => {
+  const { d } = deps({ onAction: undefined });
+  const n = createNotifier(d);
+  await n.start();
+  await n.start();
+  n.dispose();
+  await n.push(snap("queued"));
+  await n.push(snap("building"));
+  expect(d.send).toHaveBeenCalledTimes(1);
+  expect(d.focusWindow).not.toHaveBeenCalled();
 });

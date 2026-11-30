@@ -169,7 +169,11 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		diagDisk(dir),
 		diagEnv(),
 	}
-	checks = append(checks, diagSandbox(eff), base(eff), diagWorktree(eff))
+	pin := func() DiagCheck { return diagGitPin(rp, logOK) }
+	if eff.Folder() {
+		pin = func() DiagCheck { return diagFolderRow("git_pin") }
+	}
+	checks = append(checks, diagSandbox(eff), base(eff), pin(), diagWorktree(eff))
 	rep := DiagReport{Status: diagOK, Checks: checks}
 	for _, c := range checks {
 		if c.Status == diagFail {
@@ -497,6 +501,25 @@ func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string, 
 }
 
 // diagFolderRow is row id of a folder factory, which needs no git or GitHub: ok, nothing run.
+// diagGitPin warns while the factory has no git_pinned event: until a human runs `efk git pin` the
+// kernel neither guards its network git calls against a planted git config nor runs the
+// post-merge hook after a checkout sync.
+func diagGitPin(rp replayResult, logOK bool) DiagCheck {
+	c := DiagCheck{ID: "git_pin"}
+	switch {
+	case !logOK:
+		c.Status, c.Detail, c.Fix = diagWarn, "state unknown: event log does not verify", "Run `efk verify-log`"
+	case rp.tail.GitConfigSHA256 == "":
+		c.Status, c.Detail, c.Fix = diagWarn, "git is unpinned: a planted git config is not detected and the post-merge hook does not run", "Review `git config --list --show-scope` and the post-merge hook, then run `efk git pin` and approve it as a human"
+	default:
+		c.Status, c.Detail = diagOK, "git config pinned"
+		if rp.tail.PostMergeHookSHA256 != "" {
+			c.Detail += " with the post-merge hook"
+		}
+	}
+	return c
+}
+
 func diagFolderRow(id string) DiagCheck {
 	return DiagCheck{ID: id, Status: diagOK, Detail: "not used: folder factory (no git or GitHub)"}
 }

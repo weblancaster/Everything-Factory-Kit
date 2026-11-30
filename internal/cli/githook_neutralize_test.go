@@ -47,7 +47,7 @@ func noMarker(t *testing.T, path string) {
 func TestPlantedHooksRunWithoutNeutralization(t *testing.T) {
 	syncSetup(t)
 	pc, _ := plantHooks(t)
-	if err := gitExecRaw(t.Context(), "", nil, nil, "worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "w"), "HEAD"); err != nil {
+	if err := runGit(t.Context(), "", nil, nil, []string{"worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "w"), "HEAD"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(pc); err != nil {

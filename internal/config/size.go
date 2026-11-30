@@ -4,7 +4,37 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"time"
 )
+
+// MinWorkerStallTimeout is the smallest limits.worker_stall_timeout: a shorter window would kill
+// workers that are only thinking or running one tool call.
+const MinWorkerStallTimeout = time.Minute
+
+// StallTimeout parses limits.worker_stall_timeout; empty (or unparsable, which Semantic refuses
+// first) is 0 = disabled.
+func (l Limits) StallTimeout() time.Duration {
+	d, err := time.ParseDuration(l.WorkerStallTimeout)
+	if err != nil || d < MinWorkerStallTimeout {
+		return 0
+	}
+	return d
+}
+
+// stallLimitProblems validates limits.worker_stall_timeout, which JSON Schema cannot.
+func stallLimitProblems(c *Config, line func(string) int) []Problem {
+	if c.Limits.WorkerStallTimeout == "" {
+		return nil
+	}
+	d, err := time.ParseDuration(c.Limits.WorkerStallTimeout)
+	if err != nil {
+		return []Problem{{"CONFIG_INVALID", line("/limits/worker_stall_timeout"), "limits.worker_stall_timeout: " + err.Error()}}
+	}
+	if d < MinWorkerStallTimeout {
+		return []Problem{{"CONFIG_INVALID", line("/limits/worker_stall_timeout"), fmt.Sprintf("limits.worker_stall_timeout: %s is below the 1m minimum", c.Limits.WorkerStallTimeout)}}
+	}
+	return nil
+}
 
 // MinDaemonMemoryMax is the smallest limits.daemon_memory_max (256M): below it the daemon cannot run.
 const MinDaemonMemoryMax int64 = 256 << 20

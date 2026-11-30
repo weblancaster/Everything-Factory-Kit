@@ -358,6 +358,7 @@ func (d *daemon) tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	installGitPin(b)
 	file, applied, _, err := d.e.load(ctx)
 	if err != nil {
 		return err

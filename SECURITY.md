@@ -51,7 +51,13 @@ cannot fetch private dependencies over SSH.
   `efk diagnostics` warns about a global one;
 - network access;
 - Git hooks and config a worker writes into the repository's `.git` (shared by every worktree):
-  EFK's own git commands, such as the `git push` of `gh.pr_create`, run them unmasked with your login;
+  EFK's own git commands neutralize hooks and fsmonitor, and once a human has run `efk git pin` they
+  refuse (`GIT_CONFIG_CHANGED`) to run `fetch`, `ls-remote`, `push`, `pull`, `clone` or `remote`, or the
+  `gh.pr_create` push, while the local, worktree or global git config differs from the pinned one, and
+  the daemon runs the post-merge hook only when it is the pinned one (`HOOK_CHANGED`; `core.hooksPath`
+  is ignored). The pin is defence in depth, not a boundary: a factory that was never pinned
+  (`efk diagnostics` warns) is not checked, and other git commands (diff and filter drivers) still
+  read the config unmasked;
 - anything that runs worker-written code outside EFK. This repository's CI fallback
   (`.github/workflows/ci.yml`) runs `make lint test build docs-check` and `make e2e` from the PR
   checkout on the self-hosted runner labelled `efk-ms-a2` (user unit `efk-actions-runner.service`,

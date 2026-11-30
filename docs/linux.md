@@ -90,7 +90,8 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   window. macOS
   works the same way with `ps -S` and `lstart`.
 - After each EFK merge, the daemon fast-forwards the checkout it runs in and runs the post-merge hook
-  (see [dogfood.md](dogfood.md)); a checkout on another branch, with local changes or with local
+  (see [dogfood.md](dogfood.md)) only when its sha256 is the one a human pinned with `efk git pin`
+  (`checkout_hook` with `reason: "HOOK_CHANGED"` otherwise); a checkout on another branch, with local changes or with local
   commits, is left alone, and `checkout_sync_skipped` in `.factory/daemon.log` says why.
 - A role whose applied `env_allow` still lists a [reserved name](reference.md#worker-environment)
   (a factory an older efk applied) does not stop the daemon, and its workers never get the name.

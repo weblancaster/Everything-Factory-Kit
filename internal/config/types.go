@@ -138,6 +138,10 @@ type Limits struct {
 	DaemonMemoryMax string `yaml:"daemon_memory_max,omitempty" json:"daemon_memory_max,omitempty"`
 	// DaemonTasksMax is rendered as TasksMax= in the Linux systemd daemon unit; 0 means unset.
 	DaemonTasksMax int `yaml:"daemon_tasks_max,omitempty" json:"daemon_tasks_max,omitempty"`
+	// WorkerStallTimeout is a Go duration string (at least 1m): a streaming (NDJSON) harness worker
+	// that writes nothing to stdout or stderr for this long is killed with WORKER_STALLED. Empty
+	// disables the watchdog.
+	WorkerStallTimeout string `yaml:"worker_stall_timeout,omitempty" json:"worker_stall_timeout,omitempty"`
 }
 
 type Tools struct {

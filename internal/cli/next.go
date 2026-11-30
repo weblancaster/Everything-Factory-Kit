@@ -120,6 +120,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		runID := newRunID()
 		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
 		s := e.store()
+		pinGit(ctx, s)
 		// Probe the harness CLI version BEFORE Mutate: the board lock is never held across the
 		// up-to-5s exec. Skipped when nothing is queued so an idle daemon poll execs nothing.
 		var harnessVersion string
@@ -194,7 +195,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			checks = gateChecks(eff)
 		}
 		warnReservedEnv(errw, *role, r.EnvAllow, map[string]bool{})
-		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, fold, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout)
+		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, fold, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout, eff.Limits.StallTimeout())
 		if err != nil {
 			return err
 		}
@@ -252,13 +253,18 @@ func settleRun(dir, taskID, runID, tok string, res worker.Result) string {
 				}
 				// One automatic retry per lineage (reset by task_queued / unblocked), separate from
 				// retries.max_attempts; the second NO_RESULT blocks for a human.
+				// A stall (WORKER_STALLED) draws on the same single retry.
+				code, what := "NO_RESULT", "the worker exited without a result"
+				if res.Stalled {
+					code, what = "WORKER_STALLED", "the worker was killed after a silent stall"
+				}
 				if t.NoResultCount == 0 {
-					_, err := tx.Emit("requeued", eventlog.RunData{TaskRef: ref, ErrorCode: "NO_RESULT",
-						Message: "the worker exited without a result; retried automatically once"})
+					_, err := tx.Emit("requeued", eventlog.RunData{TaskRef: ref, ErrorCode: code,
+						Message: what + "; retried automatically once"})
 					return err
 				}
-				_, err := tx.Emit("blocked", eventlog.RunData{TaskRef: ref, ErrorCode: "NO_RESULT",
-					Message: "the worker exited without a result again after the automatic retry; efk unblock " + taskID + " to run it again"})
+				_, err := tx.Emit("blocked", eventlog.RunData{TaskRef: ref, ErrorCode: code,
+					Message: what + " again after the automatic retry; efk unblock " + taskID + " to run it again"})
 				return err
 			})
 		}
@@ -344,7 +350,7 @@ func warnReservedEnv(errw io.Writer, role string, allow []string, seen map[strin
 // interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN. A
 // non-nil prefix (worker.MaskPrefix) wraps the process. A non-nil folder is a folder factory's
 // run: root is its run folder, and no git is run (no branch).
-func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, checks []string, prior *worker.PriorAttempt, folder *worker.CapsuleFolder, prefix, kitIDs []string, runID, runDir, artDir, root, tok string, timeout time.Duration, efkDir ...string) (worker.Result, error) {
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, checks []string, prior *worker.PriorAttempt, folder *worker.CapsuleFolder, prefix, kitIDs []string, runID, runDir, artDir, root, tok string, timeout, stall time.Duration, efkDir ...string) (worker.Result, error) {
 	factory := e.absDir()
 	if len(efkDir) == 1 {
 		factory = efkDir[0] // shadow runs: a throwaway EFK_DIR, so `efk` inside reaches no real board
@@ -415,6 +421,17 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 			}
 		}
 		spec.Argv = resolve(sp.Argv, env)
+		if sp.NDJSON {
+			sf, err := os.OpenFile(filepath.Join(runDir, "stream.ndjson"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				return worker.Result{}, err
+			}
+			defer func() { _ = sf.Close() }()
+			spec.NDJSON, spec.Stream = true, sf
+			// Only a verified streaming harness is watched for silence: a text-mode harness or a
+			// `command` role may legitimately print nothing for a long time.
+			spec.StallTimeout = stall
+		}
 	} else {
 		spec.Shell = worker.Interpolate(r.Command, worker.Vars{CapsulePath: capsulePath, RunDir: runDir, ArtifactsDir: artDir, Root: root, Model: r.Model})
 	}
@@ -427,13 +444,20 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	spec.OnStart = func(pgid int) {
 		_ = os.WriteFile(filepath.Join(runDir, "pgid"), worker.PgidRecord(pgid), 0o600)
 	}
-	res, err := worker.Run(ctx, spec)
+	run := worker.Run
+	if workerRunHook != nil {
+		run = workerRunHook
+	}
+	res, err := run(ctx, spec)
 	// Run SIGKILLs the group before returning, so the pgid is now free for reuse: drop the file
 	// so `efk sweep` never signals a recycled pgid. It survives only if efk next is SIGKILLed.
 	_ = os.Remove(filepath.Join(runDir, "pgid"))
 	refreshActivity(r.Harness, len(efkDir) == 1, prefix, env, runDir, os.Stderr) // before captureUsage reads activity.json
 	return res, err
 }
+
+// workerRunHook, when set by a test, replaces worker.Run in spawn so the test can observe the Spec.
+var workerRunHook func(context.Context, worker.Spec) (worker.Result, error)
 
 // workerPath is the PATH a worker with this env_allow gets (worker.Env passes the parent's PATH
 // only when allowed).
