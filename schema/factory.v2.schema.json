@@ -112,7 +112,9 @@
         "max_concurrent_gates": {"type": "integer", "minimum": 1, "default": 1, "description": "Gate runs allowed at once.", "x-efk-class": "operational"},
         "min_free_disk_mb": {"type": "integer", "minimum": 0, "default": 2048, "description": "Refuse claims (DISK_LOW) below this free space.", "x-efk-class": "operational"},
         "lock_wait_ms": {"type": "integer", "minimum": 1000, "maximum": 300000, "default": 30000, "description": "How long to wait for the board lock.", "x-efk-class": "operational"},
-        "max_workers": {"type": "integer", "minimum": 1, "maximum": 16, "default": 1, "description": "Worker runs one daemon drives at once (PRODUCE, PLAN, PLAN_REVIEW claims); bookkeeping stays sequential.", "x-efk-class": "operational"}
+        "max_workers": {"type": "integer", "minimum": 1, "maximum": 16, "default": 1, "description": "Worker runs one daemon drives at once (PRODUCE, PLAN, PLAN_REVIEW claims); bookkeeping stays sequential.", "x-efk-class": "operational"},
+        "daemon_memory_max": {"type": "string", "pattern": "^(\\d+)([KMGT]?)$", "description": "Linux only: MemoryMax= of the daemon's systemd user unit, in bytes or with a K, M, G or T suffix (1024-based), at least 256M. Omitted leaves the unit uncapped. Rendered by `efk daemon install` and `efk install-self --restart-daemons`.", "x-efk-class": "operational"},
+        "daemon_tasks_max": {"type": "integer", "minimum": 32, "description": "Linux only: TasksMax= of the daemon's systemd user unit (threads and processes), at least 32. Omitted leaves the unit uncapped. Rendered by `efk daemon install` and `efk install-self --restart-daemons`.", "x-efk-class": "operational"}
       }
     },
     "tools": {

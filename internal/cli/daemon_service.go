@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/config"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/plan"
@@ -61,6 +62,12 @@ ExecStart="{{.Bin}}" daemon --dir {{.Dir}}
 Restart=on-failure
 StandardOutput=append:{{.Log}}
 StandardError=append:{{.Log}}
+{{- if .MemoryMaxBytes}}
+MemoryMax={{.MemoryMaxBytes}}
+{{- end}}
+{{- if .TasksMax}}
+TasksMax={{.TasksMax}}
+{{- end}}
 
 [Install]
 WantedBy=default.target
@@ -68,6 +75,13 @@ WantedBy=default.target
 
 type serviceSpec struct {
 	Label, Bin, Dir, Root, Path, Log, File string
+	// MemoryMaxBytes and TasksMax are limits.daemon_memory_max / limits.daemon_tasks_max; 0 = unset.
+	// Only the systemd unit renders them (the launchd plist is unchanged).
+	MemoryMaxBytes int64
+	TasksMax       int
+	// limitsErr is why those limits could not be read from a present but invalid config. status and
+	// uninstall ignore it; writeService refuses to render a unit that would silently drop a cap.
+	limitsErr error
 	// Legacy lists older service files for this same factory (pre per-factory naming):
 	// Bun-era io.everythingfactory.<id> and folder-only dev.efk.daemon.<slug>.
 	Legacy []legacyService `json:"-"`
@@ -156,6 +170,9 @@ func daemonService(args []string, out, errw io.Writer) error {
 
 // writeService renders sp's launchd plist or systemd unit and writes it to sp.File.
 func writeService(sp serviceSpec) error {
+	if sp.limitsErr != nil {
+		return sp.limitsErr
+	}
 	tmpl := systemdUnit
 	if serviceOS == "darwin" {
 		tmpl = launchdPlist
@@ -253,6 +270,9 @@ func serviceFor(dir, root string) (serviceSpec, error) {
 		svcDir, ext = filepath.Join(home, "Library", "LaunchAgents"), ".plist"
 	}
 	sp.File = filepath.Join(svcDir, sp.Label+ext)
+	if serviceOS == "linux" { // launchd has no equivalent: the plist path never reads the limits
+		sp.MemoryMaxBytes, sp.TasksMax, sp.limitsErr = daemonLimits(sp.Dir)
+	}
 	sp.Legacy = []legacyService{}
 	if f := filepath.Join(svcDir, "io.everythingfactory."+id+ext); fileExists(f) {
 		sp.Legacy = append(sp.Legacy, legacyService{"io.everythingfactory." + id, f})
@@ -262,6 +282,31 @@ func serviceFor(dir, root string) (serviceSpec, error) {
 		sp.Legacy = append(sp.Legacy, legacyService{slug, f})
 	}
 	return sp, nil
+}
+
+// daemonLimits reads limits.daemon_memory_max and limits.daemon_tasks_max from the effective config
+// of the factory dir (both operational: the file wins). A missing efk.yaml means no limits; an
+// unreadable or invalid one returns the error for writeService to surface.
+func daemonLimits(dir string) (int64, int, error) {
+	path := filepath.Join(dir, "efk.yaml")
+	if !fileExists(path) {
+		return 0, 0, nil
+	}
+	file, err := config.Load(path, config.Options{})
+	if err != nil {
+		return 0, 0, err
+	}
+	eff, _, err := config.Effective(file, nil, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	var mem int64
+	if eff.Limits.DaemonMemoryMax != "" {
+		if mem, err = config.ParseSize(eff.Limits.DaemonMemoryMax); err != nil {
+			return 0, 0, efkerr.New("CONFIG_INVALID", "limits.daemon_memory_max: "+err.Error())
+		}
+	}
+	return mem, eff.Limits.DaemonTasksMax, nil
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

@@ -22,6 +22,8 @@
 | `improve.auto_promote` | boolean | safety | true | Promote an agent candidate without asking once it wins improve.min_wins blind comparisons with no rise in gate failures. Promotions never change safety keys, effects, gates or approvals. |
 | `improve.min_wins` | integer | safety | 3 | Blind A/B wins a candidate needs before promotion. |
 | `improve.shadow_tasks` | integer | operational | 5 | Recorded tasks replayed per efk improve run. |
+| `limits.daemon_memory_max` | string | operational |  | Linux only: MemoryMax= of the daemon's systemd user unit, in bytes or with a K, M, G or T suffix (1024-based), at least 256M. Omitted leaves the unit uncapped. Rendered by `efk daemon install` and `efk install-self --restart-daemons`. |
+| `limits.daemon_tasks_max` | integer | operational |  | Linux only: TasksMax= of the daemon's systemd user unit (threads and processes), at least 32. Omitted leaves the unit uncapped. Rendered by `efk daemon install` and `efk install-self --restart-daemons`. |
 | `limits.lock_wait_ms` | integer | operational | 30000 | How long to wait for the board lock. |
 | `limits.max_concurrent_gates` | integer | operational | 1 | Gate runs allowed at once. |
 | `limits.max_workers` | integer | operational | 1 | Worker runs one daemon drives at once (PRODUCE, PLAN, PLAN_REVIEW claims); bookkeeping stays sequential. |
