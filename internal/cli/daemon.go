@@ -480,6 +480,9 @@ func (d *daemon) tick(ctx context.Context) error {
 			}
 		}
 	}
+	if !applied.Folder() {
+		d.reclaimWorktrees(ctx)
+	}
 	return nil
 }
 

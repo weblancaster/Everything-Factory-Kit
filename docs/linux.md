@@ -44,6 +44,22 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   done
   ```
 
+- Cap the daemon's unit in `.factory/efk.yaml` (operational keys, read from the file without an
+  apply; `internal/cli/daemon_service.go`):
+
+  ```yaml
+  limits:
+    daemon_memory_max: 4G   # MemoryMax=<bytes>; bytes or a K/M/G/T suffix (1024-based), at least 256M
+    daemon_tasks_max: 512   # TasksMax=<n>; integer, at least 32
+  ```
+
+  Omit a key to leave that limit unset: the unit has no `MemoryMax=` / `TasksMax=` line. Both
+  `efk daemon install` and `efk install-self --restart-daemons` render them, so a restart keeps
+  the caps and picks up an edited value. A value below the minimum is `CONFIG_INVALID`, and
+  install and restart refuse to write a unit from an invalid config. The macOS launchd plist
+  has no equivalent and ignores them. The caps apply to the whole unit cgroup, daemon and
+  everything it spawns. Once per-worker and per-gate scopes are enabled, `daemon_memory_max`
+  caps the daemon process and the scopes cap workers and gates.
 - One daemon per factory: while the service runs, `efk daemon --once` fails with
   `DAEMON_RUNNING`. Watch with `efk board` and `efk pending`, or run `efk daemon uninstall` first.
 - The service name comes from the folder name and its real path. Run `efk daemon uninstall`

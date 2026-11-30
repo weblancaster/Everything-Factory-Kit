@@ -111,6 +111,11 @@ type Limits struct {
 	MinFreeDiskMB      int `yaml:"min_free_disk_mb,omitempty" json:"min_free_disk_mb,omitempty"`
 	LockWaitMS         int `yaml:"lock_wait_ms,omitempty" json:"lock_wait_ms,omitempty"`
 	MaxWorkers         int `yaml:"max_workers,omitempty" json:"max_workers,omitempty"`
+	// DaemonMemoryMax is a size string (`^(\d+)([KMGT]?)$`, at least 256M) rendered as MemoryMax= in
+	// the Linux systemd daemon unit; empty means unset.
+	DaemonMemoryMax string `yaml:"daemon_memory_max,omitempty" json:"daemon_memory_max,omitempty"`
+	// DaemonTasksMax is rendered as TasksMax= in the Linux systemd daemon unit; 0 means unset.
+	DaemonTasksMax int `yaml:"daemon_tasks_max,omitempty" json:"daemon_tasks_max,omitempty"`
 }
 
 type Tools struct {

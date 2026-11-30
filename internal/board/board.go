@@ -258,6 +258,9 @@ type Board struct {
 	ImportEndSeq uint64 `json:"import_end_seq,omitempty"`
 	// UsageRuns holds the run ids that already have a run_usage event (a second one is refused).
 	UsageRuns map[string]bool `json:"usage_runs,omitempty"`
+	// HarnessVersions maps harness id → the version recorded on its latest `claimed` event that
+	// carried one. Logs written before harness_version existed leave it empty.
+	HarnessVersions map[string]string `json:"harness_versions,omitempty"`
 }
 
 // New returns an empty board with every map non-nil.
@@ -321,6 +324,7 @@ func (b Board) Clone() Board {
 		c.Routines = cloneMap(b.Routines, same[Routine])
 	}
 	c.UsageRuns = maps.Clone(b.UsageRuns)
+	c.HarnessVersions = maps.Clone(b.HarnessVersions)
 	c.OpIDs = maps.Clone(b.OpIDs)
 	if c.OpIDs == nil {
 		c.OpIDs = map[string]uint64{}
