@@ -1,1 +1,1 @@
-Screenshots for PR #599 (feat/new-factory-modal), taken at head d4ac125ead06344655daf6120e1f88916057fd00 by the T1.9 browser drive (Vite preview, scripted fake call, Chromium over CDP). Evidence only: this branch is not part of the PR diff and is never merged.
+Screenshots for PR #599 (feat/new-factory-modal). The folder named for a commit holds what the T1.9 browser drive saw at that head (Vite preview, scripted fake call, Chromium over CDP). Evidence only: this branch is not part of the PR diff and is never merged.
