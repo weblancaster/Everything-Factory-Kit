@@ -29,6 +29,7 @@ func main() {
 	cli.Register("verify", cli.Verify(effects))
 	cli.Register("requeue", cli.TaskVerb("requeue"))
 	cli.Register("unblock", cli.TaskVerb("unblock"))
+	cli.Register("reply", cli.Reply)
 	cli.Register("cancel", cli.TaskVerb("cancel"))
 	cli.Register("board", cli.Board)
 	cli.Register("wait", cli.Wait(effects))

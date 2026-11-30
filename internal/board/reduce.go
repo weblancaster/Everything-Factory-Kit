@@ -313,6 +313,11 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		if prevStatus == StatusBlockedHuman && prev == "PR_CLOSED" && t.VerifiedSHA != "" {
 			t.Status = StatusVerifiedPass
 		}
+		// A run that stopped to ask the human (WORKER_QUESTION) failed nothing: the run after the
+		// answer keeps its attempt number, so a question never uses up retries.max_attempts.
+		if prevStatus == StatusBlockedHuman && prev == QuestionCode && t.Attempt > 0 {
+			t.Attempt--
+		}
 		t.LastError, t.LastMessage, t.NoResultCount = "", "", 0
 	}
 	return nil
