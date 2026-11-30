@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
 )
@@ -19,8 +20,18 @@ func killGroup(pgid int, hard bool) {
 	_ = syscall.Kill(-pgid, sig)
 }
 
-// GroupAlive reports whether any process is in group pgid (signal 0 to the group).
-func GroupAlive(pgid int) bool { return pgid > 1 && syscall.Kill(-pgid, 0) == nil }
+// sysKill is syscall.Kill; a test seam for GroupAlive's errno handling.
+var sysKill = syscall.Kill
+
+// GroupAlive reports whether any process is in group pgid (signal 0 to the group). EPERM means the
+// group exists but a member refuses the signal (a setuid or other-uid process): it is alive.
+func GroupAlive(pgid int) bool {
+	if pgid <= 1 {
+		return false
+	}
+	err := sysKill(-pgid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
 
 // KillGroup SIGKILLs group pgid (stale worker sweep).
 func KillGroup(pgid int) {

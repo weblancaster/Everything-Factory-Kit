@@ -33,6 +33,33 @@ type Spec struct {
 	// commands in name order), so the calls never overlap.
 	OnStart func(name string)
 	OnDone  func(name string, code int)
+	// MemoryMax caps each gate command's memory in bytes (0 = no cap): on Linux every command runs in
+	// its own systemd scope in SliceName, named UnitName(RunID, UnitLabel, n, nonce). A command that
+	// cannot be confined fails Run with CGROUP_UNAVAILABLE; one that is OOM-killed sets Result.OOM.
+	MemoryMax int64
+	SliceName string
+	// RunID and UnitLabel name the scopes. The caller picks UnitLabel so that two Run calls sharing a
+	// RunID (a baseline and a task run, a repeated verify) never share a unit name.
+	RunID     string
+	UnitLabel string
+}
+
+// nonce is the unit-name suffix (4 random bytes in hex); a test seam.
+var nonce = worker.ScopeNonce
+
+// runWorker is worker.Run; a test seam.
+var runWorker = worker.Run
+
+// UnitName is the scope of gate command n (its index among the sorted command names):
+// efk-<runID>-<label>-<n>-<nonce>. The nonce makes a repeated verify or a retained scope collision-free.
+func UnitName(runID, label string, n int, nonce string) string {
+	if runID == "" {
+		runID = "run"
+	}
+	if label == "" {
+		label = "gate"
+	}
+	return fmt.Sprintf("efk-%s-%s-%d-%s", runID, label, n, nonce)
 }
 
 type Result struct {
@@ -42,6 +69,8 @@ type Result struct {
 	Cached  map[string]string `json:"cached,omitempty"` // gate name → source run id
 	// Millis is each gate's wall time in milliseconds, for gates that ran (not cached, not skipped).
 	Millis map[string]int64 `json:"millis,omitempty"`
+	// OOM is set when a gate command was killed for exceeding Spec.MemoryMax; Run stops there.
+	OOM bool `json:"oom,omitempty"`
 }
 
 func (r Result) OK() bool { return len(r.Failed) == 0 }
@@ -66,7 +95,7 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	if to <= 0 {
 		to = 30 * time.Minute
 	}
-	for _, n := range names {
+	for idx, n := range names {
 		if slices.Contains(s.Skip, n) {
 			res.Skipped = append(res.Skipped, n)
 			continue
@@ -96,8 +125,13 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 			}
 		}
 		began := time.Now()
-		r, err := worker.Run(ctx, worker.Spec{Shell: s.Commands[n], Prefix: s.Prefix, Dir: s.Dir, Env: s.Env, Log: s.Log, Timeout: to,
-			OnStart: func(pg int) { _ = os.WriteFile(pgFile, worker.PgidRecord(pg), 0o600) }})
+		ws := worker.Spec{Shell: s.Commands[n], Prefix: s.Prefix, Dir: s.Dir, Env: s.Env, Log: s.Log, Timeout: to,
+			OnStart: func(pg int) { _ = os.WriteFile(pgFile, worker.PgidRecord(pg), 0o600) }}
+		if s.MemoryMax > 0 {
+			ws.MemoryMax, ws.SliceName = s.MemoryMax, s.SliceName
+			ws.ScopeName = UnitName(s.RunID, s.UnitLabel, idx, nonce())
+		}
+		r, err := runWorker(ctx, ws)
 		_ = os.Remove(pgFile)
 		if err != nil {
 			return res, err
@@ -111,8 +145,14 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		if s.OnDone != nil {
 			s.OnDone(n, code)
 		}
+		if r.OOM {
+			res.OOM = true
+		}
 		if code != 0 {
 			res.Failed = append(res.Failed, n)
+			if res.OOM {
+				break // the limit was hit: the verdict is GATE_OOM, the rest would only repeat it
+			}
 		} else if key != "" {
 			if err := s.Cache.Store(key); err != nil && s.Log != nil {
 				_, _ = fmt.Fprintf(s.Log, "gate cache store failed: %v\n", err)

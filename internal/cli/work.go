@@ -230,6 +230,10 @@ func LoadResult(dir, runID string) (Result, error) {
 	return r, err
 }
 
+// gateRunHook, when set by a test, replaces gate.Run in Verify, verifyFolder and the improve shadow
+// gates so the test can observe the Spec and answer with an OOM or CGROUP_UNAVAILABLE result.
+var gateRunHook func(context.Context, gate.Spec) (gate.Result, error)
+
 // Verify implements `efk verify <task> [--base-dir D]`: EFK runs the applied gates (never the
 // worker) and records verified_pass / verified_fail{max_attempts} or blocked{BASELINE_RED}.
 func Verify(reg *effect.Registry) VerbFunc {
@@ -250,6 +254,10 @@ func Verify(reg *effect.Registry) VerbFunc {
 			return efkerr.New("VERIFY_FROM_WORKER", "a worker cannot verify its own (or any) task")
 		}
 		ctx := context.Background()
+		runGate := gate.Run
+		if gateRunHook != nil {
+			runGate = gateRunHook
+		}
 		file, applied, _, err := e.load(ctx)
 		if err != nil {
 			return err
@@ -334,6 +342,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 				spec.Cache = &gate.Cache{Dir: gateCacheDir(e.dir), Tree: tree, Fingerprint: fp, RunID: t.RunID}
 			}
 		}
+		spec = withGateLimits(spec, eff, e.dir, t.RunID, "base")
 		gs := ""
 		if *baseDir != "" {
 			spec.Dir, spec.Env = *baseDir, append(gateEnv(), gateIdentity(id, *baseDir, root)...)
@@ -345,9 +354,12 @@ func Verify(reg *effect.Registry) VerbFunc {
 			// holds baseline output. The tail comes first so a failing errw cannot starve it.
 			baseTail := gate.NewTail(gate.ReceiptBytes)
 			spec.Log = io.MultiWriter(baseTail, errw)
-			br, err := gate.Run(ctx, spec)
+			br, err := runGate(ctx, spec)
 			if err != nil {
-				return err
+				return gateRunFailed(err, emit, ref)
+			}
+			if br.OOM {
+				return gateOOMBlock(emit, ref, id, e, baseTail, br.Codes)
 			}
 			if !br.OK() {
 				if eff.Gates.BaselineRed != "allow" {
@@ -374,15 +386,16 @@ func Verify(reg *effect.Registry) VerbFunc {
 			// Per run: the baseline directory and the task worktree differ in ignored files.
 			spec.Cache.HydrationDigest = hydrationDigest(eff.Worktree, spec.Dir)
 		}
+		spec.UnitLabel = "task"
 		taskTail := gate.NewTail(gate.ReceiptBytes)
 		live := openLiveGateLog(e.dir, t.RunID, errw)
 		// The live files exist only while verify runs; the receipt is the record.
 		defer live.discard()
 		spec.Log = io.MultiWriter(taskTail, errw, live) // live last: it never fails, and never starves the tail
 		spec.OnStart, spec.OnDone = live.start, live.done
-		r, err := gate.Run(ctx, spec)
+		r, err := runGate(ctx, spec)
 		if err != nil {
-			return err
+			return gateRunFailed(err, emit, ref)
 		}
 		// The gates must have tested exactly the committed tree: no edits, no new commits meanwhile.
 		if after, err := cleanHead(ctx, ws); err != nil || after != head {
@@ -391,6 +404,9 @@ func Verify(reg *effect.Registry) VerbFunc {
 				msg += ": " + err.Error()
 			}
 			return efkerr.New("HEAD_MOVED", msg)
+		}
+		if r.OOM {
+			return gateOOMBlock(emit, ref, id, e, taskTail, r.Codes)
 		}
 		if r.OK() {
 			if gs == "" {
@@ -442,14 +458,22 @@ func (e *cfgEnv) verifyFolder(ctx context.Context, s store.Store, t *board.Task,
 	}
 	spec := gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: append(gateEnv(), gateIdentity(t.TaskID, ws, root)...),
 		Slots: eff.Limits.MaxConcurrentGates, LockDir: filepath.Join(filepath.Clean(e.dir), "locks"), Dir: ws}
+	spec = withGateLimits(spec, eff, e.dir, t.RunID, "folder")
 	tail := gate.NewTail(gate.ReceiptBytes)
 	live := openLiveGateLog(e.dir, t.RunID, errw)
 	defer live.discard()
 	spec.Log = io.MultiWriter(tail, errw, live) // live last: it never fails, and never starves the tail
 	spec.OnStart, spec.OnDone = live.start, live.done
-	r, err := gate.Run(ctx, spec)
+	runGate := gate.Run
+	if gateRunHook != nil {
+		runGate = gateRunHook
+	}
+	r, err := runGate(ctx, spec)
 	if err != nil {
-		return err
+		return gateRunFailed(err, emit, ref)
+	}
+	if r.OOM {
+		return gateOOMBlock(emit, ref, t.TaskID, e, tail, r.Codes)
 	}
 	if after, err := outputHash(ws); err != nil || after != before {
 		msg := "run folder " + ws + " changed during the gate run (a gate wrote into it, or it was edited)"

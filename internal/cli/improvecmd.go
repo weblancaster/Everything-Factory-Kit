@@ -423,8 +423,14 @@ func (e *cfgEnv) shadowSide(ctx context.Context, eff *config.Config, role config
 		fails++
 	}
 	if len(eff.Gates.Commands) > 0 {
-		gr, err := gate.Run(ctx, gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: append(gateEnv(), gateIdentity(st.TaskID, ws, repo)...), Dir: ws, Slots: eff.Limits.MaxConcurrentGates,
-			LockDir: filepath.Join(e.absDir(), "locks"), Log: errw})
+		// Shadow tasks are not on the board: an OOM-killed or unconfinable gate is one failed side
+		// (gr.OOM implies !gr.OK(), and CGROUP_UNAVAILABLE is err), never a bypass of the limit.
+		runGate := gate.Run
+		if gateRunHook != nil {
+			runGate = gateRunHook
+		}
+		gr, err := runGate(ctx, withGateLimits(gate.Spec{Commands: eff.Gates.Commands, Prefix: prefix, Env: append(gateEnv(), gateIdentity(st.TaskID, ws, repo)...), Dir: ws, Slots: eff.Limits.MaxConcurrentGates,
+			LockDir: filepath.Join(e.absDir(), "locks"), Log: errw}, eff, e.absDir(), filepath.Base(runs), "shadow-"+side))
 		if err != nil || !gr.OK() {
 			fails++
 		}
