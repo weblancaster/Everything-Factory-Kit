@@ -13,13 +13,13 @@ import { cn } from "@/lib/utils";
 import { fmtWhen, machineZone, onlyNonEmpty, type RoutinePreview } from "@/routines";
 import {
   addWorkflow, answer, answerToSend, cancelWorkflow, createAndRegister, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
-  preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, startFromPack, withoutWarning, workflowFormError, workflowId,
-  type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
+  preview as previewSchedule, register, rememberRoot, resume, reviewView, saveWorkflow, setupError, skipFollowUp, startFromPack, withoutWarning, workflowFormError, workflowId,
+  type Discover, type InitResult, type Mode, type Question, type Rec, type Review, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
 import { remediationFor, useStore } from "../NeedsYouActions";
 import { OtherWays } from "./OtherWays";
 
-/** Every string of the New factory tab (plan § User journey). The steps render only these. */
+/** Every string of the New factory window (plan § User journey). The steps render only these. */
 export const SETUP_COPY = {
   modalTitle: "New factory",
   browserOnly: "Setting up in the app needs the EFK desktop app. In a browser, use your AI agent or a terminal.",
@@ -57,7 +57,7 @@ export const SETUP_COPY = {
   askAgent: "Ask my agent",
   disclosure: " starts your agent CLI in the background with its permission prompts turned off, like the factory's own workers. It can read and change any file your user account can. EFK keeps only the questions it writes.",
   waiting: "Waiting for your agent CLI",
-  waitingHint: "You can close this panel. The questions are saved in the folder when your agent finishes.",
+  waitingHint: "You can close this window. The questions are saved in the folder when your agent finishes.",
   tryAgain: "Try again",
   continueWithout: "Continue without follow-up questions",
   /** In-app lines for the run's failures, shown instead of the CLI remediation. */
@@ -87,7 +87,27 @@ export const SETUP_COPY = {
   leftToDecide: (n: number) => `${n} left to decide`,
   continue: "Continue",
   noRecs: "No recommendations for this factory.",
-  createTitle: "Create the factory",
+  reviewTitle: "Review and create",
+  reviewLead: "Nothing runs until you approve its config in the factory's Inbox.",
+  reviewAbout: "About",
+  reviewNever: "Never without you",
+  reviewWorkflows: "Workflows",
+  reviewTools: "Tools",
+  neverEmpty: "Only EFK's built-in safeguards (merges, posts, trades).",
+  toolsCount: (added: number, declined: number) => `${added} added · ${declined} declined`,
+  /** The About card's lines: the form's own labels, so the review reads as the form did. */
+  metrics: "How you'll know it works",
+  cadence: "How often it works",
+  harness: "Agent that runs it",
+  merge: "Who merges pull requests",
+  limits: "Limits",
+  githubRepo: "GitHub repo",
+  automatic: "Automatic",
+  none: "none",
+  originDefault: "this checkout's origin",
+  harnessLabels: { "claude-code": "Claude Code", codex: "Codex", hermes: "Hermes", pi: "Pi", antigravity: "Antigravity" } as Record<string, string>,
+  mergeLabels: { AUTO: "EFK merges", REVIEWED: "I approve each", HUMAN: "I merge" } as Record<string, string>,
+  kindQuestion: "What kind of factory is it?",
   code: "Code",
   codeDesc: "A git repo. Each change ships as a pull request.",
   folder: "Folder",
@@ -485,20 +505,85 @@ export function ToolsStep(p: ToolsStepProps) {
   );
 }
 
-/** Code (a git repo) or Folder (plain files). Code is offered only when the folder is a git repo. */
-export function CreateStep({ git, mode, busy, error, onMode, onCreate }: Shared & { git: boolean; mode: Mode | null; onMode?: (m: Mode) => void; onCreate?: () => void }) {
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+function ReviewCard({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section data-setup-step="create" className="flex flex-col gap-3">
-      <Heading>{SETUP_COPY.createTitle}</Heading>
-      <ToggleGroup type="single" aria-label="Factory mode" value={mode ?? ""} onValueChange={onlyNonEmpty((v) => onMode?.(v as Mode))}>
-        <ToggleGroupItem value="code" disabled={!git}>{SETUP_COPY.code}</ToggleGroupItem>
-        <ToggleGroupItem value="folder">{SETUP_COPY.folder}</ToggleGroupItem>
-      </ToggleGroup>
-      <p className="m-0 text-label text-ink-2">
-        <span className="font-medium text-ink">{SETUP_COPY.code}</span>{` — ${SETUP_COPY.codeDesc}`}<br />
-        <span className="font-medium text-ink">{SETUP_COPY.folder}</span>{` — ${SETUP_COPY.folderDesc}`}
-      </p>
-      {!git && <Note>{SETUP_COPY.notGit}</Note>}
+    <div className="flex min-w-0 flex-col gap-2 rounded-md border border-line p-4">
+      <h4 className="m-0 text-caption font-semibold uppercase tracking-wide text-ink-2">{title}</h4>
+      {children}
+    </div>
+  );
+}
+const Chips = ({ items }: { items: string[] }) =>
+  items.length === 0 ? <Note>{SETUP_COPY.none}</Note> : (
+    <div className="flex flex-wrap gap-2">{items.map((x, i) => <Badge key={`${i}-${x}`} tone="accent" className="max-w-full">{x}</Badge>)}</div>
+  );
+const ReviewLine = ({ label, children }: { label: string; children: ReactNode }) => (
+  <p className="m-0 text-label text-ink-2"><span className="font-medium text-ink">{`${label}:`}</span> {children}</p>
+);
+
+/** What the interview and the Tools step settled, one card each: About (every value, the defaulted ones too), Never, Workflows, Tools. */
+export function ReviewCards({ review: r, git }: { review: Review; git: boolean }) {
+  return (
+    <div data-review-cards className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <ReviewCard title={SETUP_COPY.reviewAbout}>
+        <Chips items={r.goals} />
+        <ReviewLine label={SETUP_COPY.metrics}>{r.metrics.join(", ") || SETUP_COPY.none}</ReviewLine>
+        <ReviewLine label={SETUP_COPY.cadence}>{cap(r.cadence) || SETUP_COPY.none}</ReviewLine>
+        <ReviewLine label={SETUP_COPY.harness}>{r.harness ? SETUP_COPY.harnessLabels[r.harness] ?? r.harness : SETUP_COPY.automatic}</ReviewLine>
+        <ReviewLine label={SETUP_COPY.limits}>{r.constraints.join(", ") || SETUP_COPY.none}</ReviewLine>
+        {git && <ReviewLine label={SETUP_COPY.githubRepo}>{r.repo || SETUP_COPY.originDefault}</ReviewLine>}
+        {/* An empty answer is efk's default, REVIEWED. */}
+        <ReviewLine label={SETUP_COPY.merge}>{SETUP_COPY.mergeLabels[r.merge || "REVIEWED"] ?? r.merge}</ReviewLine>
+      </ReviewCard>
+      <ReviewCard title={SETUP_COPY.reviewNever}>
+        {r.never.length ? <Chips items={r.never} /> : <Note>{SETUP_COPY.neverEmpty}</Note>}
+      </ReviewCard>
+      <ReviewCard title={SETUP_COPY.reviewWorkflows}>
+        {r.workflows.length === 0 ? (
+          <Note>{SETUP_COPY.none}</Note>
+        ) : (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {r.workflows.map((wf, i) => (
+              <li key={`${i}-${wf.name}`} className="flex flex-col gap-0.5">
+                <p className="m-0 text-body font-medium text-ink">{wf.name}</p>
+                <Note>{wf.chain.join(" → ")}</Note>
+              </li>
+            ))}
+          </ul>
+        )}
+      </ReviewCard>
+      <ReviewCard title={SETUP_COPY.reviewTools}>
+        <Note>{SETUP_COPY.toolsCount(r.added, r.declined)}</Note>
+      </ReviewCard>
+    </div>
+  );
+}
+
+/** Review, then the kind: Code (a git repo) or Folder (plain files). Code is offered only when the folder is a git repo. */
+export function CreateStep({ git, mode, review, busy, error, onMode, onCreate }: Shared & { git: boolean; mode: Mode | null; review?: Review; onMode?: (m: Mode) => void; onCreate?: () => void }) {
+  return (
+    <section data-setup-step="create" className="flex flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <Heading>{SETUP_COPY.reviewTitle}</Heading>
+        <Note>{SETUP_COPY.reviewLead}</Note>
+      </div>
+      {review && <ReviewCards review={review} git={git} />}
+      <div className="flex flex-col gap-2">
+        <p id="setup-kind" className="m-0 text-label font-semibold text-ink">{SETUP_COPY.kindQuestion}</p>
+        <ToggleGroup type="single" aria-labelledby="setup-kind" value={mode ?? ""} onValueChange={onlyNonEmpty((v) => onMode?.(v as Mode))} className="grid grid-cols-2 gap-3">
+          <ToggleGroupItem value="code" disabled={!git} className="h-auto flex-col items-start rounded-md p-4 text-left">
+            <span className="font-semibold">{SETUP_COPY.code}</span>
+            <span className="text-label font-normal">{SETUP_COPY.codeDesc}</span>
+          </ToggleGroupItem>
+          <ToggleGroupItem value="folder" className="h-auto flex-col items-start rounded-md p-4 text-left">
+            <span className="font-semibold">{SETUP_COPY.folder}</span>
+            <span className="text-label font-normal">{SETUP_COPY.folderDesc}</span>
+          </ToggleGroupItem>
+        </ToggleGroup>
+        {!git && <Note>{SETUP_COPY.notGit}</Note>}
+      </div>
       {error && <SetupErrorLine error={error} />}
       <StepFooter>
         <Button variant="primary" disabled={!mode} loading={busy} onClick={onCreate}>{SETUP_COPY.createFactory}</Button>
@@ -725,7 +810,7 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
           onCommand={(v) => setS((x) => ({ ...x, command: v }))}
           onAddServer={(r) => void act(() => decide(call, root, r.id, { add: true, command: s.command.trim() }), r.id)}
           onAddAnyway={(r) => void act(() => decide(call, root, r.id, { add: true, acceptWarnings: true }), r.id)}
-          onContinue={() => enter({ kind: "create" })}
+          onContinue={() => void act(() => reviewView(call, root, view.discover.recommendations))}
         />
       );
       break;
@@ -734,6 +819,7 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
         <CreateStep
           git={s.probe?.git ?? false}
           mode={s.mode}
+          review={view.review}
           {...common}
           onMode={(m) => setS((x) => ({ ...x, mode: m }))}
           onCreate={() => { if (s.mode) void openWith(() => createAndRegister(call, root, s.mode as Mode, s.probe?.interview ?? false, enter)); }}

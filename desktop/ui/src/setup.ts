@@ -24,7 +24,7 @@ export type View =
   | { kind: "follow-up"; workflow: string | null; name: string }
   | { kind: "finish"; names: string[] }
   | { kind: "tools"; discover: Discover }
-  | { kind: "create" }
+  | { kind: "create"; review?: Review }
   | { kind: "register"; created?: InitResult };
 
 export const STAGES = ["Folder", "About", "Workflows", "Tools", "Create"] as const;
@@ -278,6 +278,37 @@ export async function decide(call: Call, root: string, id: string, d: Decision):
   return tools(call, root);
 }
 
+export type Review = {
+  goals: string[]; never: string[]; metrics: string[]; constraints: string[]; cadence: string; harness: string; repo: string; merge: string;
+  workflows: { name: string; chain: string[] }[]; added: number; declined: number;
+};
+type ShownIntent = {
+  answers?: Record<string, string>;
+  intent?: { goals?: string[]; never_without_me?: string[]; success_metrics?: string[]; constraints?: string[]; cadence?: string; harnesses?: string[];
+    workflows?: { id: string; name: string; steps?: { do: string; human_decides?: boolean }[] }[] };
+};
+/** Everything the Create review shows (Sol S1, round 3): every About value, including the defaulted ones. */
+export function reviewOf(show: ShownIntent, recs: Rec[]): Review {
+  const i = show.intent ?? {};
+  const a = show.answers ?? {};
+  return {
+    goals: i.goals ?? [],
+    never: i.never_without_me ?? [],
+    metrics: i.success_metrics ?? [],
+    constraints: i.constraints ?? [],
+    cadence: i.cadence ?? "",
+    harness: (i.harnesses ?? [])[0] ?? "",
+    repo: a["sdlc.repo"] ?? "",
+    merge: a["sdlc.merge"] ?? "",
+    workflows: (i.workflows ?? []).map((w) => ({ name: w.name, chain: (w.steps ?? []).map((s) => (s.human_decides ? `You: ${s.do}` : s.do)) })),
+    added: recs.filter((r) => r.decision === "accepted").length,
+    declined: recs.filter((r) => r.decision === "declined").length,
+  };
+}
+export async function reviewView(call: Call, root: string, recs: Rec[]): Promise<View> {
+  return { kind: "create", review: reviewOf((await runSetup(call, root, ARGV.show())) as ShownIntent, recs) };
+}
+
 export const preview = async (call: Call, root: string, cron: string, zone: string) =>
   (await runSetup(call, root, ARGV.preview(cron, zone))) as RoutinePreview;
 
@@ -359,7 +390,8 @@ export const initialState = (root: string | null): WizardState => ({
 /**
  * The state after entering a view: everything per-step starts clean so a value typed for one step never
  * shows in the next of the same kind. The audit warnings survive only inside the tools step, where each
- * decision re-enters it. Create offers Folder alone for a folder that is not a git repo.
+ * decision re-enters it. Create preselects the kind (D19): Code for a git folder (a kind the user already picked stays),
+ * Folder otherwise, because a folder that is not a git repo can only be a Folder factory.
  */
 export function enterView(s: WizardState, view: View): WizardState {
   const next: WizardState = {
@@ -376,7 +408,7 @@ export function enterView(s: WizardState, view: View): WizardState {
         ...(isScheduleQuestion(q) ? { cron: "", zone: machineZone() || "" } : {}),
       };
     }
-    case "create": return { ...next, mode: s.probe && !s.probe.git ? "folder" : null };
+    case "create": return { ...next, mode: s.probe?.git ? (s.mode ?? "code") : "folder" };
     default: return next;
   }
 }

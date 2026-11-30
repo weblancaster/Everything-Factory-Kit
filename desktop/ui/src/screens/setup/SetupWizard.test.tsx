@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type SetupError } from "@/setup";
+import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type Review, type SetupError } from "@/setup";
 import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, SetupWizard, ToolsStep, WorkflowStep } from "./SetupWizard";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
@@ -264,7 +264,7 @@ test("FollowUpStep: idle shows Ask my agent and neither Try again nor Continue w
 test("FollowUpStep: running shows the waiting state and no buttons that start a run (AC-16)", () => {
   const out = html(<FollowUpStep workflow="ship-pr" name="Ship a PR" running />);
   expect(text(out)).toContain("Waiting for your agent CLI");
-  expect(text(out)).toContain("You can close this panel. The questions are saved in the folder when your agent finishes.");
+  expect(text(out)).toContain("You can close this window. The questions are saved in the folder when your agent finishes.");
   expect(button(out, "Ask my agent")).toBeUndefined();
   expect(button(out, "Try again")).toBeUndefined();
   expect(button(out, "Continue without follow-up questions")).toBeUndefined();
@@ -436,25 +436,29 @@ test("ToolsStep: while a decision runs its own Add spins and every other button 
   expect(button(out, "Continue")).toContain('disabled=""');
 });
 
+/** The kind card (a toggle-group item) whose bold title is `title`. */
+const kind = (out: string, title: string) => [...out.matchAll(/<button[^>]*data-slot="toggle-group-item"[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => b.includes(`>${title}</span>`));
+
 test("CreateStep: Code is disabled and explained when the folder is not a git repo (AC-18)", () => {
   const out = html(<CreateStep git={false} mode="folder" />);
   expect(out).toContain('data-setup-step="create"');
-  expect(out).toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"[^>]*>Code<\/button>/);
-  expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"[^>]*>Folder<\/button>/);
+  expect(kind(out, "Code")).toContain('disabled=""');
+  expect(kind(out, "Folder")).not.toContain('disabled=""');
   expect(text(out)).toContain("This folder is not a git repo, so only Folder is available.");
-  expect(text(out)).toContain("Create the factory");
+  expect(text(out)).toContain("Review and create");
   expect(text(out)).toContain("A git repo. Each change ships as a pull request.");
   expect(text(out)).toContain("Plain files, no git. You approve each output.");
 });
 
 test("CreateStep: in a git repo both modes are open and Create factory waits for a pick (AC-18)", () => {
   const none = html(<CreateStep git mode={null} />);
-  expect(none).not.toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"[^>]*>Code<\/button>/);
+  expect(kind(none, "Code")).not.toContain('disabled=""');
   expect(text(none)).not.toContain("only Folder is available");
   expect(button(none, "Create factory")).toContain('disabled=""');
   const picked = html(<CreateStep git mode="code" />);
   expect(button(picked, "Create factory")).not.toContain('disabled=""');
-  expect(picked).toMatch(/data-state="on"[^>]*data-slot="toggle-group-item"[^>]*>Code</);
+  expect(kind(picked, "Code")).toContain('data-state="on"');
+  expect(kind(picked, "Folder")).toContain('data-state="off"');
   expect(button(html(<CreateStep git mode="code" busy />), "Create factory")).toContain('aria-busy="true"');
 });
 
@@ -495,6 +499,97 @@ test("StepFooter: every step has exactly one, and it is the last thing in the st
   }
   // A step that is running has nothing to press: no footer.
   expect(html(<FollowUpStep workflow="x" name="X" running />)).not.toContain("data-setup-actions");
+});
+
+// ---- T1.7: Review and create ----
+const REVIEW: Review = {
+  goals: ["Write a weekly digest", "Flag follow-ups"], never: ["Email people"], metrics: ["Time saved per week", "Outputs I approve"], constraints: [], cadence: "weekly", harness: "",
+  repo: "", merge: "REVIEWED", workflows: [{ name: "Weekly digest", chain: ["Collect", "Write", "You: Approve and send"] }], added: 2, declined: 3,
+};
+/** The review card whose caption title is `title`: from its <h4> up to the next card's <h4> (or the end). */
+const card = (out: string, title: string) => {
+  const i = out.indexOf(`>${title}</h4>`);
+  const next = out.indexOf("<h4", i);
+  return out.slice(i, next > 0 ? next : undefined);
+};
+
+test("CreateStep: Review and create, four cards in order with a caption title each; goals and never as chips (AC-5)", () => {
+  const out = html(<CreateStep git mode="code" review={REVIEW} />);
+  expect(text(out)).toContain("Review and create");
+  expect(text(out)).toContain("Nothing runs until you approve its config in the factory's Inbox.");
+  expect([...out.matchAll(/<h4[^>]*>([^<]+)<\/h4>/g)].map((m) => m[1])).toEqual(["About", "Never without you", "Workflows", "Tools"]);
+  for (const title of ["About", "Never without you", "Workflows", "Tools"]) {
+    expect(out.match(new RegExp(`<h4[^>]*class="[^"]*\\btext-caption\\b[^"]*\\buppercase\\b[^"]*\\btracking-wide\\b[^"]*"[^>]*>${title}</h4>`))).not.toBeNull();
+  }
+  // Goals and never are accent chips: two goals and one never.
+  expect(count(out, 'data-tone="accent"')).toBe(3);
+  expect(text(card(out, "About"))).toContain("Write a weekly digest");
+  expect(text(card(out, "Never without you"))).toContain("Email people");
+  // The cards sit in one column below lg and two from lg.
+  expect(out).toMatch(/<div[^>]*data-review-cards[^>]*class="[^"]*\bgrid-cols-1\b[^"]*\blg:grid-cols-2\b/);
+  // PR 1 has no Edit link yet (PR 2 and PR 3 add them).
+  expect(button(out, "Edit")).toBeUndefined();
+});
+
+test("CreateStep: the About card shows every About value, the defaulted ones too (AC-5)", () => {
+  const about = text(card(html(<CreateStep git mode="code" review={REVIEW} />), "About"));
+  expect(about).toContain("How you'll know it works: Time saved per week, Outputs I approve");
+  expect(about).toContain("How often it works: Weekly");
+  expect(about).toContain("Agent that runs it: Automatic");
+  expect(about).toContain("Limits: none");
+  expect(about).toContain("GitHub repo: this checkout's origin");
+  expect(about).toContain("Who merges pull requests: I approve each");
+  // Set values show as set: the option labels, the limits and the repo.
+  const set = text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, harness: "claude-code", constraints: ["No weekends", "Under $20"], repo: "o/r", merge: "AUTO", cadence: "on request" }} />), "About"));
+  expect(set).toContain("Agent that runs it: Claude Code");
+  expect(set).toContain("Limits: No weekends, Under $20");
+  expect(set).toContain("GitHub repo: o/r");
+  expect(set).toContain("Who merges pull requests: EFK merges");
+  expect(set).toContain("How often it works: On request");
+  expect(text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, merge: "HUMAN" }} />), "About"))).toContain("Who merges pull requests: I merge");
+  // An empty merge answer is efk's default, REVIEWED; a value this app does not know is shown as stored.
+  expect(text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, merge: "" }} />), "About"))).toContain("Who merges pull requests: I approve each");
+  expect(text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, merge: "SOMETHING", harness: "newcli" }} />), "About"))).toContain("Who merges pull requests: SOMETHING");
+});
+
+test("CreateStep: the GitHub repo line shows for a git folder only (AC-5, D10)", () => {
+  expect(text(html(<CreateStep git mode="code" review={REVIEW} />))).toContain("GitHub repo");
+  const folder = html(<CreateStep git={false} mode="folder" review={REVIEW} />);
+  expect(text(folder)).not.toContain("GitHub repo");
+  expect(text(folder)).toContain("Who merges pull requests");
+});
+
+test("CreateStep: an empty never list says only EFK's safeguards apply; workflows read name then chain; Tools shows the counts (AC-5)", () => {
+  const out = html(<CreateStep git mode="code" review={{ ...REVIEW, never: [] }} />);
+  expect(text(card(out, "Never without you"))).toContain("Only EFK's built-in safeguards (merges, posts, trades).");
+  expect(count(out, 'data-tone="accent"')).toBe(2);
+  const wf = text(card(out, "Workflows"));
+  expect(wf).toContain("Weekly digest");
+  expect(wf).toContain("Collect → Write → You: Approve and send");
+  expect(text(card(out, "Tools"))).toContain("2 added · 3 declined");
+  expect(text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, workflows: [], added: 0, declined: 0 }} />), "Workflows"))).toContain("none");
+});
+
+test("CreateStep: without a review (a folder set up by hand) it is the kind choice and Create factory alone (AC-5)", () => {
+  const out = html(<CreateStep git mode="folder" />);
+  expect(out).not.toContain("<h4");
+  expect(out).not.toContain("data-review-cards");
+  expect(text(out)).toContain("What kind of factory is it?");
+});
+
+test("CreateStep: the kind is two cards with a bold title and a description; Code is off outside a git repo (D19)", () => {
+  const out = html(<CreateStep git mode="folder" review={REVIEW} />);
+  const items = [...out.matchAll(/<button[^>]*data-slot="toggle-group-item"[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]);
+  expect(items).toHaveLength(2);
+  expect(text(items[0])).toBe(" Code A git repo. Each change ships as a pull request. ");
+  expect(text(items[1])).toBe(" Folder Plain files, no git. You approve each output. ");
+  expect(items[0]).toMatch(/class="[^"]*\bh-auto\b[^"]*\bflex-col\b[^"]*\bitems-start\b[^"]*\brounded-md\b[^"]*\bp-4\b[^"]*\btext-left\b/);
+  expect(out).toMatch(/<div[^>]*role="radiogroup"[^>]*class="[^"]*\bgrid\b[^"]*\bgrid-cols-2\b[^"]*\bgap-3\b/);
+  // Folder is the pressed one; Code is off for a folder that is not a git repo.
+  expect(items[1]).toContain('data-state="on"');
+  expect(items[0]).toContain('data-state="off"');
+  expect(html(<CreateStep git={false} mode="folder" />)).toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"[^>]*>[\s\S]*?Code/);
+  expect(html(<CreateStep git mode="code" />)).not.toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"/);
 });
 
 test("RegisterStep: what init created, the roles' harnesses, and Add to EFK and open (AC-19)", () => {

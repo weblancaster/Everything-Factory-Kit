@@ -4,8 +4,8 @@ import { join } from "node:path";
 import type { Call } from "./actions";
 import {
   ARGV, STAGES, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, createAndRegister, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
-  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, stageOf, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
-  type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type SetupProbe, type Stage, type View, type WizardState, type WorkflowForm,
+  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, reviewOf, reviewView, route, saveWorkflow, setupError, skipFollowUp, stageOf, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
+  type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type Review, type SetupProbe, type Stage, type View, type WizardState, type WorkflowForm,
 } from "./setup";
 
 const ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -594,10 +594,8 @@ test("enterView: any other view drops the audit warnings", () => {
   }
 });
 
-test("enterView: create offers Folder alone when the folder is not a git repo, and no pick otherwise (AC-18)", () => {
+test("enterView: create offers Folder alone when the folder is not a git repo (AC-18)", () => {
   expect(enterView({ ...dirty(), probe: probe({ git: false }) }, { kind: "create" }).mode).toBe("folder");
-  expect(enterView({ ...dirty(), probe: probe({ git: true }) }, { kind: "create" }).mode).toBeNull();
-  expect(enterView({ ...dirty(), probe: null }, { kind: "create" }).mode).toBeNull();
 });
 
 test("enterView: register starts with nothing added and no error; the folder, probe and busy flag are untouched (AC-19)", () => {
@@ -861,4 +859,48 @@ test("createAndRegister: an install that failed after the folder got registered 
   const g = createFake({ install: { code: "COMMAND_FAILED", message: "boom" }, listed: null });
   await expect(createAndRegister(g.call, "/r", "code", false, () => undefined, async () => undefined)).rejects.toMatchObject({ code: "COMMAND_FAILED", message: "boom" });
   expect(g.calls.filter((a) => a[0] === "daemon")).toHaveLength(1);
+});
+
+test("reviewOf: goals, never, workflow chains and tool counts for the Create stage (AC-5)", () => {
+  const show = { intent: { goals: ["Write a digest"], never_without_me: ["Email people"], workflows: [{ id: "w", name: "Weekly digest", steps: [{ do: "Collect" }, { do: "Write", human_decides: true }] }] } };
+  const recs = [{ decision: "accepted" }, { decision: "accepted" }, { decision: "declined" }, { decision: "declined" }, { decision: "declined" }] as Rec[];
+  expect(reviewOf(show, recs)).toEqual({ goals: ["Write a digest"], never: ["Email people"], metrics: [], constraints: [], cadence: "", harness: "", repo: "", merge: "",
+    workflows: [{ name: "Weekly digest", chain: ["Collect", "You: Write"] }], added: 2, declined: 3 });
+  // A second case: every About value, from the stored answers and the intent (the first harness is the one shown).
+  const full = { answers: { "sdlc.merge": "REVIEWED", "sdlc.repo": "o/r" }, intent: { goals: ["g1", "g2"], never_without_me: [], success_metrics: ["Time saved per week"], constraints: ["No weekends"], cadence: "weekly", harnesses: ["codex", "claude-code"], workflows: [] } };
+  expect(reviewOf(full, [])).toEqual({ goals: ["g1", "g2"], never: [], metrics: ["Time saved per week"], constraints: ["No weekends"], cadence: "weekly", harness: "codex", repo: "o/r", merge: "REVIEWED", workflows: [], added: 0, declined: 0 });
+});
+
+test("reviewOf: an empty reply reads as empty values, and a recommendation with no decision counts as neither (AC-5)", () => {
+  expect(reviewOf({}, [])).toEqual({ goals: [], never: [], metrics: [], constraints: [], cadence: "", harness: "", repo: "", merge: "", workflows: [], added: 0, declined: 0 });
+  const recs = [{ decision: "undecided" }, { decision: "accepted" }, {}] as Rec[];
+  expect(reviewOf({}, recs)).toMatchObject({ added: 1, declined: 0 });
+  // A workflow with no steps has an empty chain; a human step reads "You: <step>" and an EFK step as written.
+  expect(reviewOf({ intent: { workflows: [{ id: "a", name: "A" }, { id: "b", name: "B", steps: [{ do: "x", human_decides: false }, { do: "y", human_decides: true }] }] } }, []).workflows)
+    .toEqual([{ name: "A", chain: [] }, { name: "B", chain: ["x", "You: y"] }]);
+});
+
+test("reviewView: one interview show, then the create view with the review (AC-5)", async () => {
+  const shown = { answers: { "sdlc.merge": "AUTO" }, intent: { goals: ["g"], never_without_me: ["n"], cadence: "daily", workflows: [{ id: "w", name: "W", steps: [{ do: "s" }] }] } };
+  const f = fake({ "interview show": [shown] });
+  const recs = [{ decision: "accepted" }, { decision: "declined" }] as Rec[];
+  const v = await reviewView(f.call, "/p", recs);
+  expect(v).toEqual({ kind: "create", review: reviewOf(shown, recs) });
+  expect((v as { review: Review }).review).toMatchObject({ goals: ["g"], never: ["n"], cadence: "daily", merge: "AUTO", workflows: [{ name: "W", chain: ["s"] }], added: 1, declined: 1 });
+  expect(f.calls).toEqual([act(["interview", "show"])]);
+  // A failed read is efk's own error, not an empty review.
+  const g = fake({ "interview show": [{ code: "INTERVIEW_NOT_STARTED", message: "no interview here" }] });
+  await expect(reviewView(g.call, "/p", [])).rejects.toMatchObject({ code: "INTERVIEW_NOT_STARTED" });
+});
+
+test("enterView: create preselects the kind, Code for a git folder and Folder otherwise; a chosen kind stays for a git folder (D19)", () => {
+  const into = (over: Partial<WizardState>) => enterView({ ...dirty(), ...over }, { kind: "create" }).mode;
+  expect(into({ probe: probe({ git: true }), mode: null })).toBe("code");
+  expect(into({ probe: probe({ git: false }), mode: null })).toBe("folder");
+  expect(into({ probe: null, mode: null })).toBe("folder");
+  // The user's pick survives a trip back (Edit) and forward again, for a git folder.
+  expect(into({ probe: probe({ git: true }), mode: "folder" })).toBe("folder");
+  expect(into({ probe: probe({ git: true }), mode: "code" })).toBe("code");
+  // A folder that is not a git repo has Folder only: a kind left over from another folder never survives.
+  expect(into({ probe: probe({ git: false }), mode: "code" })).toBe("folder");
 });
