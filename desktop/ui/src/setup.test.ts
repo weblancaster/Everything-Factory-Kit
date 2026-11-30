@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Call } from "./actions";
 import {
-  ARGV, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
-  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
-  type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type SetupProbe, type View, type WizardState, type WorkflowForm,
+  ARGV, STAGES, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, closeAction, create, createAndRegister, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isDirty, isMcpCommand, isScheduleQuestion,
+  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, reviewOf, reviewView, route, saveWorkflow, setupError, skipFollowUp, stageOf, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
+  type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type Review, type SetupProbe, type Stage, type View, type WizardState, type WorkflowForm,
 } from "./setup";
 
 const ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -410,7 +410,7 @@ test("create: init's PACK_NOT_AVAILABLE rejects with efk's own error and leaves 
   expect(setupError(err)).toEqual(refused);
   expect(f.calls).toEqual([act(["init", "--mode", "code"], undefined, "/c9")]);
 
-  f = fake({ probe: [probe({ root: "/c9", intent: true, interview: true })], "interview next": [{ done: true, step: "done" }], discover: [D0] });
+  f = fake({ probe: [probe({ root: "/c9", intent: true, interview: true })], "interview next": [{ done: true, step: "done", intent_probed: true }], discover: [D0] });
   expect((await resume(f.call, "/c9")).view).toEqual({ kind: "tools", discover: D0 });
   expect(f.calls).toEqual([probeAt("/c9"), nextAt("/c9"), act(["discover"], undefined, "/c9")]);
 });
@@ -594,10 +594,8 @@ test("enterView: any other view drops the audit warnings", () => {
   }
 });
 
-test("enterView: create offers Folder alone when the folder is not a git repo, and no pick otherwise (AC-18)", () => {
+test("enterView: create offers Folder alone when the folder is not a git repo (AC-18)", () => {
   expect(enterView({ ...dirty(), probe: probe({ git: false }) }, { kind: "create" }).mode).toBe("folder");
-  expect(enterView({ ...dirty(), probe: probe({ git: true }) }, { kind: "create" }).mode).toBeNull();
-  expect(enterView({ ...dirty(), probe: null }, { kind: "create" }).mode).toBeNull();
 });
 
 test("enterView: register starts with nothing added and no error; the folder, probe and busy flag are untouched (AC-19)", () => {
@@ -697,6 +695,36 @@ test("resume: no interview state means nothing to ask, so Tools as before; a fai
   expect(f.calls).toEqual([probeAt("/c3"), nextAt("/c3"), act(["discover"], undefined, "/c3")]);
 });
 
+// AC-18: a folder whose interview wrote intent.yaml resumes through route(), like every other path: a workflow follow-up
+// or the goals pass that efk still has pending is not skipped, and only a finished, probed interview goes to Tools.
+test("resume: intent.yaml exists and efk has a follow-up pending (a workflow's, or the goals pass): resume there, not at Tools (AC-18)", async () => {
+  const shown = { intent: { workflows: [{ id: "ship-pr", name: "Ship a PR" }] } };
+  const show = act(["interview", "show"], undefined, "/c4");
+  const at = (next: InterviewNext) => fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [next], "interview show": [shown] });
+
+  let f = at({ done: true, step: "clarify", workflow: "ship-pr" });
+  expect((await resume(f.call, "/c4")).view).toEqual({ kind: "follow-up", workflow: "ship-pr", name: "Ship a PR" });
+  expect(f.calls).toEqual([probeAt("/c4"), nextAt("/c4"), show]); // no discover
+
+  f = at({ done: true, step: "done", intent_probed: false });
+  expect((await resume(f.call, "/c4")).view).toEqual({ kind: "follow-up", workflow: null, name: "your goals" });
+  expect(f.calls).toEqual([probeAt("/c4"), nextAt("/c4"), show]);
+
+  // No workflow saved yet: the form, with nothing taken.
+  f = fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [{ done: true, step: "workflow" }], "interview show": [{}] });
+  expect((await resume(f.call, "/c4")).view).toEqual({ kind: "workflow", taken: [] });
+  expect(f.calls).toEqual([probeAt("/c4"), nextAt("/c4"), show]);
+
+  // An interview that is done and probed is the only one that goes on to Tools.
+  f = fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [{ done: true, step: "done", intent_probed: true }], discover: [D0] });
+  expect((await resume(f.call, "/c4")).view).toEqual({ kind: "tools", discover: D0 });
+  expect(f.calls).toEqual([probeAt("/c4"), nextAt("/c4"), act(["discover"], undefined, "/c4")]);
+
+  // An efk older than the app has no `step`: route says so, as it does on every other path.
+  f = fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [{ done: true }] });
+  await expect(resume(f.call, "/c4")).rejects.toMatchObject({ code: "EFK_TOO_OLD" });
+});
+
 // ---- Use this pack: start a folder's interview from a shared pack ----
 test("ARGV.packInstall is the allowlisted pack install argv (AC-15)", () => {
   expect(ARGV.packInstall("weekly-newsletter")).toEqual(["pack", "install", "weekly-newsletter"]);
@@ -730,4 +758,215 @@ test("startFromPack: efk's own refusal of the install is passed on, with no next
   const f = fake({ probe: [probe()], "pack install": [refused] });
   expect(await startFromPack(f.call, "/p", "weekly-newsletter").catch((x: unknown) => x)).toBe(refused);
   expect(f.calls).toEqual([PROBE, act(["pack", "install", "weekly-newsletter"])]);
+});
+
+test("stageOf: every view lands in its stage (AC-2)", () => {
+  const q = (id: string, field = "goals", pack = "generic") => ({ id, field, pack, kind: "text" as const, text: "?" });
+  const cases: [View, Stage][] = [
+    [{ kind: "pick" }, "Folder"],
+    [{ kind: "registered", id: "f", name: "n" }, "Folder"],
+    [{ kind: "question", question: q("goals") }, "About"],
+    [{ kind: "question", question: q("amb.metrics", "success_metrics") }, "About"],
+    [{ kind: "question", question: q("wf.w.1.inputs", "workflow", "workflow") }, "Workflows"],
+    [{ kind: "question", question: q("wf.w.ask.1", "workflow:w") }, "Workflows"],
+    [{ kind: "question", question: q("llm.1", "clarifications") }, "Workflows"],
+    [{ kind: "workflow", taken: [] }, "Workflows"],
+    [{ kind: "follow-up", workflow: null, name: "your goals" }, "Workflows"],
+    [{ kind: "finish", names: [] }, "Workflows"],
+    [{ kind: "tools", discover: { recommendations: [], undecided: [] } }, "Tools"],
+    [{ kind: "create" }, "Create"],
+    [{ kind: "register" }, "Create"],
+  ];
+  for (const [v, want] of cases) expect([v.kind, stageOf(v)]).toEqual([v.kind, want]);
+  expect(STAGES).toEqual(["Folder", "About", "Workflows", "Tools", "Create"]);
+});
+
+test("createAndRegister: init, then daemon install; a failed install leaves Register and never re-runs init (AC-4)", async () => {
+  const calls: string[][] = [];
+  let installs = 0;
+  const call = (async (cmd: string, args: { argv?: string[] }) => {
+    if (cmd === "setup_action") {
+      calls.push(args.argv!);
+      if (args.argv![0] === "init") return { config: ".factory/efk.yaml", mode: "folder", harnesses: ["claude-code"] };
+      if (args.argv![0] === "daemon" && ++installs === 1) throw { code: "COMMAND_FAILED", message: "boom" };
+      return {};
+    }
+    if (cmd === "setup_probe") return { root: "/r", name: "r", git: false, interview: true, intent: true, config: true, registered_id: installs > 1 ? "efk-1" : null };
+    throw new Error(cmd);
+  }) as unknown as Call;
+  const seen: View[] = [];
+  await expect(createAndRegister(call, "/r", "folder", false, (v) => seen.push(v), async () => undefined)).rejects.toMatchObject({ code: "COMMAND_FAILED" });
+  expect(seen.map((v) => v.kind)).toEqual(["register"]);
+  expect(await register(call, "/r", async () => undefined)).toBe("efk-1");
+  expect(calls).toEqual([["init", "--mode", "folder"], ["daemon", "install"], ["daemon", "install"]]);
+});
+
+// A fake bridge for the Create flow: records every setup_action argv, answers init, and takes the rest from `over`.
+function createFake(over: { done?: unknown; install?: unknown; listed?: string | null } = {}) {
+  const calls: string[][] = [];
+  const call = (async (cmd: string, args: { argv?: string[] }) => {
+    if (cmd === "setup_action") {
+      const argv = args.argv!;
+      calls.push(argv);
+      if (argv[0] === "init") return { config: ".factory/efk.yaml", mode: "folder", harnesses: ["claude-code"] };
+      if (argv[0] === "interview" && over.done) throw over.done;
+      if (argv[0] === "daemon" && over.install) throw over.install;
+      return {};
+    }
+    if (cmd === "setup_probe") return { root: "/r", name: "r", git: false, interview: true, intent: true, config: true, registered_id: over.listed === undefined ? "efk-1" : over.listed };
+    throw new Error(cmd);
+  }) as unknown as Call;
+  return { call, calls };
+}
+
+test("createAndRegister: a folder with an interview runs `interview done` right before init, so intent.yaml is never stale (AC-18, D5a)", async () => {
+  const f = createFake();
+  const seen: View[] = [];
+  expect(await createAndRegister(f.call, "/r", "folder", true, (v) => seen.push(v), async () => undefined)).toBe("efk-1");
+  expect(f.calls).toEqual([["interview", "done"], ["init", "--mode", "folder"], ["daemon", "install"]]);
+  // Register shows what init printed.
+  expect(seen).toEqual([{ kind: "register", created: { config: ".factory/efk.yaml", mode: "folder", harnesses: ["claude-code"] } }]);
+  // A folder with no interview state (set up by hand) has no done to run.
+  const g = createFake();
+  await createAndRegister(g.call, "/r", "code", false, () => undefined, async () => undefined);
+  expect(g.calls).toEqual([["init", "--mode", "code"], ["daemon", "install"]]);
+});
+
+test("createAndRegister: a failed `interview done` or init stops there: no Register view, no install (D5, D5a)", async () => {
+  const refused = { code: "INTERVIEW_INCOMPLETE", message: "unanswered: sdlc.repo" };
+  let seen: View[] = [];
+  let f = createFake({ done: refused });
+  await expect(createAndRegister(f.call, "/r", "folder", true, (v) => seen.push(v), async () => undefined)).rejects.toEqual(refused);
+  expect(f.calls).toEqual([["interview", "done"]]);
+  expect(seen).toEqual([]);
+
+  seen = [];
+  const bad = { code: "FACTORY_EXISTS", message: "efk.yaml exists" };
+  const calls: string[][] = [];
+  const call = (async (cmd: string, args: { argv?: string[] }) => { calls.push(args.argv!); if (args.argv![0] === "init") throw bad; return {}; }) as unknown as Call;
+  await expect(createAndRegister(call, "/r", "folder", false, (v) => seen.push(v), async () => undefined)).rejects.toEqual(bad);
+  expect(calls).toEqual([["init", "--mode", "folder"]]);
+  expect(seen).toEqual([]);
+});
+
+test("createAndRegister: an install that failed after the folder got registered opens it, with no second install (D5b)", async () => {
+  const f = createFake({ install: { code: "COMMAND_FAILED", message: "lost the reply" }, listed: "efk-9" });
+  const seen: View[] = [];
+  expect(await createAndRegister(f.call, "/r", "code", false, (v) => seen.push(v), async () => undefined)).toBe("efk-9");
+  expect(f.calls).toEqual([["init", "--mode", "code"], ["daemon", "install"]]);
+  expect(seen.map((v) => v.kind)).toEqual(["register"]);
+  // Not listed either: the install's own error is what the user sees.
+  const g = createFake({ install: { code: "COMMAND_FAILED", message: "boom" }, listed: null });
+  await expect(createAndRegister(g.call, "/r", "code", false, () => undefined, async () => undefined)).rejects.toMatchObject({ code: "COMMAND_FAILED", message: "boom" });
+  expect(g.calls.filter((a) => a[0] === "daemon")).toHaveLength(1);
+});
+
+test("reviewOf: goals, never, workflow chains and tool counts for the Create stage (AC-5)", () => {
+  const show = { intent: { goals: ["Write a digest"], never_without_me: ["Email people"], workflows: [{ id: "w", name: "Weekly digest", steps: [{ do: "Collect" }, { do: "Write", human_decides: true }] }] } };
+  const recs = [{ decision: "accepted" }, { decision: "accepted" }, { decision: "declined" }, { decision: "declined" }, { decision: "declined" }] as Rec[];
+  expect(reviewOf(show, recs)).toEqual({ goals: ["Write a digest"], never: ["Email people"], metrics: [], constraints: [], cadence: "", harness: "", repo: "", merge: "",
+    workflows: [{ name: "Weekly digest", chain: ["Collect", "You: Write"] }], added: 2, declined: 3 });
+  // A second case: every About value, from the stored answers and the intent (the first harness is the one shown).
+  const full = { answers: { "sdlc.merge": "REVIEWED", "sdlc.repo": "o/r" }, intent: { goals: ["g1", "g2"], never_without_me: [], success_metrics: ["Time saved per week"], constraints: ["No weekends"], cadence: "weekly", harnesses: ["codex", "claude-code"], workflows: [] } };
+  expect(reviewOf(full, [])).toEqual({ goals: ["g1", "g2"], never: [], metrics: ["Time saved per week"], constraints: ["No weekends"], cadence: "weekly", harness: "codex", repo: "o/r", merge: "REVIEWED", workflows: [], added: 0, declined: 0 });
+});
+
+test("reviewOf: an empty reply reads as empty values, and a recommendation with no decision counts as neither (AC-5)", () => {
+  expect(reviewOf({}, [])).toEqual({ goals: [], never: [], metrics: [], constraints: [], cadence: "", harness: "", repo: "", merge: "", workflows: [], added: 0, declined: 0 });
+  const recs = [{ decision: "undecided" }, { decision: "accepted" }, {}] as Rec[];
+  expect(reviewOf({}, recs)).toMatchObject({ added: 1, declined: 0 });
+  // A workflow with no steps has an empty chain; a human step reads "You: <step>" and an EFK step as written.
+  expect(reviewOf({ intent: { workflows: [{ id: "a", name: "A" }, { id: "b", name: "B", steps: [{ do: "x", human_decides: false }, { do: "y", human_decides: true }] }] } }, []).workflows)
+    .toEqual([{ name: "A", chain: [] }, { name: "B", chain: ["x", "You: y"] }]);
+});
+
+test("reviewView: one interview show, then the create view with the review (AC-5)", async () => {
+  const shown = { answers: { "sdlc.merge": "AUTO" }, intent: { goals: ["g"], never_without_me: ["n"], cadence: "daily", workflows: [{ id: "w", name: "W", steps: [{ do: "s" }] }] } };
+  const f = fake({ "interview show": [shown] });
+  const recs = [{ decision: "accepted" }, { decision: "declined" }] as Rec[];
+  const v = await reviewView(f.call, "/p", recs);
+  expect(v).toEqual({ kind: "create", review: reviewOf(shown, recs) });
+  expect((v as { review: Review }).review).toMatchObject({ goals: ["g"], never: ["n"], cadence: "daily", merge: "AUTO", workflows: [{ name: "W", chain: ["s"] }], added: 1, declined: 1 });
+  expect(f.calls).toEqual([act(["interview", "show"])]);
+  // A failed read is efk's own error, not an empty review.
+  const g = fake({ "interview show": [{ code: "INTERVIEW_NOT_STARTED", message: "no interview here" }] });
+  await expect(reviewView(g.call, "/p", [])).rejects.toMatchObject({ code: "INTERVIEW_NOT_STARTED" });
+});
+
+test("enterView: create preselects the kind, Code for a git folder and Folder otherwise; a chosen kind stays for a git folder (D19)", () => {
+  const into = (over: Partial<WizardState>) => enterView({ ...dirty(), ...over }, { kind: "create" }).mode;
+  expect(into({ probe: probe({ git: true }), mode: null })).toBe("code");
+  expect(into({ probe: probe({ git: false }), mode: null })).toBe("folder");
+  expect(into({ probe: null, mode: null })).toBe("folder");
+  // The user's pick survives a trip back (Edit) and forward again, for a git folder.
+  expect(into({ probe: probe({ git: true }), mode: "folder" })).toBe("folder");
+  expect(into({ probe: probe({ git: true }), mode: "code" })).toBe("code");
+  // A folder that is not a git repo has Folder only: a kind left over from another folder never survives.
+  expect(into({ probe: probe({ git: false }), mode: "code" })).toBe("folder");
+});
+
+// ---- D4b, D24: no silent loss ----
+test("closeAction: busy ignores, then dirty asks, else closes (AC-16b)", () => {
+  expect(closeAction({ busy: true, dirty: false })).toBe("ignore");
+  expect(closeAction({ busy: true, dirty: true })).toBe("ignore"); // busy wins: force never skips it
+  expect(closeAction({ busy: false, dirty: true })).toBe("confirm");
+  expect(closeAction({ busy: false, dirty: false })).toBe("close");
+});
+
+test("isDirty: a typed draft, text typed into the old question card and an edited old workflow form are unsent work (AC-16b, D24)", () => {
+  const clean = initialState("/p");
+  const sample: Question = { id: "goals", pack: "generic", kind: "text", field: "goals", text: "?" };
+  const asking = (over: Partial<WizardState>): WizardState => ({ ...clean, view: { kind: "question", question: sample }, ...over });
+  expect(isDirty(clean)).toBe(false);
+  // Chip drafts live in state, keyed by field id; blanks do not count.
+  expect(isDirty({ ...clean, drafts: { "about-goals": "Ship" } })).toBe(true);
+  expect(isDirty({ ...clean, drafts: { "about-goals": "  ", "step-2-inputs": "" } })).toBe(false);
+  expect(isDirty({ ...clean, drafts: { "about-goals": "", "about-never": " x " } })).toBe(true);
+  // The old question card: typed text, or a picked choice, on a question view only.
+  expect(isDirty(asking({ answer: "typed" }))).toBe(true);
+  expect(isDirty(asking({ answer: "   " }))).toBe(false);
+  expect(isDirty(asking({ answer: ["sdlc"] }))).toBe(true);
+  expect(isDirty(asking({ answer: [] }))).toBe(false);
+  expect(isDirty({ ...clean, answer: "left over from another view" })).toBe(false);
+  // The old workflow form: edited, or still the empty one the view started with, on a workflow view only.
+  const wf = (form: WorkflowForm): WizardState => ({ ...clean, view: { kind: "workflow", taken: [] }, form });
+  expect(isDirty(wf(emptyWorkflow()))).toBe(false);
+  expect(isDirty(wf({ ...emptyWorkflow(), name: "Ship" }))).toBe(true);
+  expect(isDirty(wf({ ...emptyWorkflow(), steps: ["", "b"] }))).toBe(true);
+  expect(isDirty({ ...clean, form: { ...emptyWorkflow(), name: "left over" } })).toBe(false);
+});
+
+test("isDirty: a typed cron, a changed zone and a typed MCP command are unsent work too (AC-16b, D24)", () => {
+  const clean = initialState("/p");
+  const sched: Question = { id: "wf.w.schedule", pack: "generic", kind: "text", field: "workflow:w:schedule", text: "When?" };
+  const plain: Question = { id: "goals", pack: "generic", kind: "text", field: "goals", text: "?" };
+  const asking = (q: Question, over: Partial<WizardState>): WizardState => ({ ...clean, view: { kind: "question", question: q }, ...over });
+  const zone = machineZone() || ""; // what enterView puts in the field: a default, not an edit
+  // The schedule question keeps its text in cron and zone, not in answer.
+  expect(isDirty(asking(sched, { cron: "0 9 * * 1", zone }))).toBe(true);
+  expect(isDirty(asking(sched, { cron: "   ", zone }))).toBe(false);
+  expect(isDirty(asking(sched, { cron: "", zone }))).toBe(false);
+  expect(isDirty(asking(sched, { cron: "", zone: zone + "/typed" }))).toBe(true);
+  expect(isDirty(asking(sched, { cron: "", zone: "" }))).toBe(zone !== "");
+  // cron and zone count on a schedule question only: another question, or another view, leaves them behind.
+  expect(isDirty(asking(plain, { cron: "0 9 * * 1" }))).toBe(false);
+  expect(isDirty({ ...clean, cron: "0 9 * * 1" })).toBe(false);
+  // The MCP command box on Tools: text typed while a row's command input is open.
+  const tools = (over: Partial<WizardState>): WizardState => ({ ...clean, view: { kind: "tools", discover: D0 }, ...over });
+  expect(isDirty(tools({ mcpOpen: "mcp:github", command: "/usr/local/bin/github-mcp" }))).toBe(true);
+  expect(isDirty(tools({ mcpOpen: "mcp:github", command: "  " }))).toBe(false);
+  expect(isDirty(tools({ mcpOpen: null, command: "left over" }))).toBe(false);
+  expect(isDirty({ ...clean, mcpOpen: "mcp:github", command: "/x" })).toBe(false); // not on the Tools view
+});
+
+test("initialState and enterView: the close bar and the chip drafts start empty and every new view resets them (AC-16b, D4b, D24)", () => {
+  const s = initialState("/p");
+  expect(s.confirmClose).toBe(false);
+  expect(s.drafts).toEqual({});
+  const d: WizardState = { ...dirty(), confirmClose: "folder", drafts: { "about-goals": "half a goal" } };
+  for (const view of [{ kind: "pick" }, { kind: "question", question: Q }, { kind: "workflow", taken: [] }, { kind: "tools", discover: D0 }, { kind: "create" }, { kind: "register" }] as View[]) {
+    const e = enterView(d, view);
+    expect([view.kind, e.confirmClose, e.drafts]).toEqual([view.kind, false, {}]);
+  }
+  expect(d.drafts).toEqual({ "about-goals": "half a goal" }); // the input state is not touched
 });

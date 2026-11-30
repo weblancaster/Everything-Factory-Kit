@@ -5,6 +5,7 @@ import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { IconButton } from "@/components/ds/IconButton";
 import { Spinner } from "@/components/ds/Spinner";
+import { WizardModal } from "@/components/shell/WizardModal";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,15 +13,19 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { fmtWhen, machineZone, onlyNonEmpty, type RoutinePreview } from "@/routines";
 import {
-  addWorkflow, answer, answerToSend, cancelWorkflow, create, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
-  preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, startFromPack, stepOf, withoutWarning, workflowFormError, workflowId,
-  type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
+  addWorkflow, answer, answerToSend, cancelWorkflow, closeAction, createAndRegister, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isDirty, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
+  preview as previewSchedule, register, rememberRoot, resume, reviewView, saveWorkflow, setupError, skipFollowUp, stageOf, startFromPack, withoutWarning, workflowFormError, workflowId,
+  type Discover, type InitResult, type Mode, type Question, type Rec, type Review, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
 import { remediationFor, useStore } from "../NeedsYouActions";
+import { OtherWays } from "./OtherWays";
+import { Stepper } from "./Stepper";
 
-/** Every string of the New factory tab (plan § User journey). The steps render only these. */
+/** Every string of the New factory window (plan § User journey). The steps render only these. */
 export const SETUP_COPY = {
+  modalTitle: "New factory",
   browserOnly: "Setting up in the app needs the EFK desktop app. In a browser, use your AI agent or a terminal.",
+  otherWays: "Set up with your AI agent or in a terminal instead",
   pick: "Pick the folder this factory works in. EFK keeps its own files in a .factory folder inside it.",
   chooseFolder: "Choose folder…",
   chooseAnother: "Choose another folder…",
@@ -54,7 +59,7 @@ export const SETUP_COPY = {
   askAgent: "Ask my agent",
   disclosure: " starts your agent CLI in the background with its permission prompts turned off, like the factory's own workers. It can read and change any file your user account can. EFK keeps only the questions it writes.",
   waiting: "Waiting for your agent CLI",
-  waitingHint: "You can close this panel. The questions are saved in the folder when your agent finishes.",
+  waitingHint: "You can close this window. The questions are saved in the folder when your agent finishes.",
   tryAgain: "Try again",
   continueWithout: "Continue without follow-up questions",
   /** In-app lines for the run's failures, shown instead of the CLI remediation. */
@@ -84,7 +89,32 @@ export const SETUP_COPY = {
   leftToDecide: (n: number) => `${n} left to decide`,
   continue: "Continue",
   noRecs: "No recommendations for this factory.",
-  createTitle: "Create the factory",
+  reviewTitle: "Review and create",
+  reviewLead: "Nothing runs until you approve its config in the factory's Inbox.",
+  reviewAbout: "About",
+  reviewNever: "Never without you",
+  reviewWorkflows: "Workflows",
+  reviewTools: "Tools",
+  neverEmpty: "Only EFK's built-in safeguards (merges, posts, trades).",
+  toolsCount: (added: number, declined: number) => `${added} added · ${declined} declined`,
+  /** The About card's lines: the form's own labels, so the review reads as the form did. */
+  metrics: "How you'll know it works",
+  cadence: "How often it works",
+  harness: "Agent that runs it",
+  merge: "Who merges pull requests",
+  limits: "Limits",
+  githubRepo: "GitHub repo",
+  automatic: "Automatic",
+  none: "none",
+  originDefault: "this checkout's origin",
+  harnessLabels: { "claude-code": "Claude Code", codex: "Codex", hermes: "Hermes", pi: "Pi", antigravity: "Antigravity" } as Record<string, string>,
+  mergeLabels: { AUTO: "EFK merges", REVIEWED: "I approve each", HUMAN: "I merge" } as Record<string, string>,
+  kindQuestion: "What kind of factory is it?",
+  closeDirty: "Close and lose your unsaved changes?",
+  keepEditing: "Keep editing",
+  closeAnyway: "Close",
+  folderDirty: "Choose another folder and lose your unsaved changes?",
+  folderAnyway: "Choose another folder",
   code: "Code",
   codeDesc: "A git repo. Each change ships as a pull request.",
   folder: "Folder",
@@ -113,6 +143,10 @@ function Field({ label, htmlFor, children, className }: { label: string; htmlFor
 const Heading = ({ children }: { children: ReactNode }) => <h3 className="m-0 text-body font-semibold text-ink">{children}</h3>;
 const Note = ({ children }: { children: ReactNode }) => <p className="m-0 text-label text-ink-2">{children}</p>;
 const Actions = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap items-center justify-end gap-2">{children}</div>;
+/** The one sticky bar at the bottom of a stage (D6). Inline row actions keep using `Actions`. */
+function StepFooter({ children, ...marker }: { children: ReactNode; "data-setup-footer"?: "" }) {
+  return <div {...marker} data-setup-actions className="sticky bottom-0 z-10 -mx-8 mt-auto flex items-center justify-end gap-2 border-t border-line bg-card px-8 py-4">{children}</div>;
+}
 const Waiting = ({ children }: { children: ReactNode }) => <p role="status" className="m-0 flex items-center gap-2 text-label text-ink-2"><Spinner size="sm" decorative />{children}</p>;
 
 /**
@@ -127,12 +161,6 @@ export function SetupErrorLine({ error }: { error: ActionError }) {
       {help !== error.message && <p className="m-0">{help}</p>}
     </div>
   );
-}
-
-/** "Step n of 4 · label". */
-export function StepCaption({ view }: { view: View }) {
-  const { n, label } = stepOf(view);
-  return <p data-setup-caption className="m-0 text-caption text-ink-2">{`Step ${n} of 4 · ${label}`}</p>;
 }
 
 /** The picked folder (truncated, monospace) and the way to pick another one. */
@@ -150,8 +178,9 @@ export function FolderStep({ busy, error, onChoose }: Shared & { onChoose?: () =
     <section data-setup-step="pick" className="flex flex-col gap-3">
       <Note>{SETUP_COPY.pick}</Note>
       {error && <SetupErrorLine error={error} />}
-      <Actions><Button variant="primary" loading={busy} onClick={onChoose}>{SETUP_COPY.chooseFolder}</Button></Actions>
       {busy && <Waiting>{SETUP_COPY.checking}</Waiting>}
+      <OtherWays />
+      <StepFooter><Button variant="primary" loading={busy} onClick={onChoose}>{SETUP_COPY.chooseFolder}</Button></StepFooter>
     </section>
   );
 }
@@ -160,7 +189,7 @@ export function RegisteredStep({ name, onOpen }: { name: string; onOpen?: () => 
   return (
     <section data-setup-step="registered" className="flex flex-col gap-3">
       <p className="m-0 text-body text-ink">{SETUP_COPY.registered(name)}</p>
-      <Actions><Button variant="primary" onClick={onOpen}>{SETUP_COPY.openFactory}</Button></Actions>
+      <StepFooter><Button variant="primary" onClick={onOpen}>{SETUP_COPY.openFactory}</Button></StepFooter>
     </section>
   );
 }
@@ -230,10 +259,10 @@ export function QuestionStep(p: QuestionStepProps) {
           </div>
         )}
         {p.error && <SetupErrorLine error={p.error} />}
-        <Actions>
+        <StepFooter>
           <Button disabled={p.busy} onClick={p.onNone}>{SETUP_COPY.startMyself}</Button>
           <Button variant="primary" disabled={!p.preview} loading={p.busy} onClick={p.onNext}>{SETUP_COPY.next}</Button>
-        </Actions>
+        </StepFooter>
       </section>
     );
   }
@@ -266,10 +295,10 @@ export function QuestionStep(p: QuestionStepProps) {
       {input}
       {hint}
       {p.error && <SetupErrorLine error={p.error} />}
-      <Actions>
+      <StepFooter>
         {qn.optional && <Button disabled={p.busy} onClick={p.onSkip}>{SETUP_COPY.skip}</Button>}
         <Button variant="primary" disabled={!ready} loading={p.busy} onClick={p.onNext}>{SETUP_COPY.next}</Button>
-      </Actions>
+      </StepFooter>
     </section>
   );
 }
@@ -323,10 +352,10 @@ export function WorkflowStep({ form, taken, formError, error, busy, onForm, onSa
       {name && <p className="m-0 text-caption text-ink-2">{SETUP_COPY.savedAs(workflowId(name, taken))}</p>}
       {formError && <p role="alert" className="m-0 text-caption text-bad-ink">{formError}</p>}
       {error && <SetupErrorLine error={error} />}
-      <Actions>
+      <StepFooter>
         {taken.length > 0 && <Button disabled={busy} onClick={onCancel}>{SETUP_COPY.cancel}</Button>}
         <Button variant="primary" loading={busy} onClick={onSave}>{SETUP_COPY.saveWorkflow}</Button>
-      </Actions>
+      </StepFooter>
     </section>
   );
 }
@@ -339,11 +368,11 @@ export function FinishStep({ names, busy, error, onAdd, onFinish }: Shared & { n
         {names.map((n, i) => <li key={`${i}-${n}`} className="break-words text-body text-ink">{n}</li>)}
       </ul>
       {error && <SetupErrorLine error={error} />}
-      <Actions>
+      {busy && <Waiting>{SETUP_COPY.finding}</Waiting>}
+      <StepFooter>
         <Button disabled={busy} onClick={onAdd}>{SETUP_COPY.addAnother}</Button>
         <Button variant="primary" loading={busy} onClick={onFinish}>{SETUP_COPY.finishInterview}</Button>
-      </Actions>
-      {busy && <Waiting>{SETUP_COPY.finding}</Waiting>}
+      </StepFooter>
     </section>
   );
 }
@@ -377,7 +406,7 @@ export function FollowUpStep({ workflow, name, running, error, busy, onAsk, onSk
           {failed && <SetupErrorLine error={inApp ? { code: failed.code, message: inApp } : failed} />}
           {/* The detail names the exit code and the run.log; BUSY's names a CLI command, which the in-app line replaces. */}
           {failed && inApp && failed.code !== "INTERVIEW_CLARIFY_BUSY" && <p className="m-0 text-caption text-ink-2 font-mono">{failed.message}</p>}
-          <Actions>
+          <StepFooter>
             {failed ? (
               <>
                 {failed.code !== "INTERVIEW_CLARIFY_BUSY" && <Button disabled={busy} onClick={onSkip}>{SETUP_COPY.continueWithout}</Button>}
@@ -386,7 +415,7 @@ export function FollowUpStep({ workflow, name, running, error, busy, onAsk, onSk
             ) : (
               <Button variant="primary" loading={busy} onClick={onAsk}>{SETUP_COPY.askAgent}</Button>
             )}
-          </Actions>
+          </StepFooter>
         </>
       )}
     </section>
@@ -475,32 +504,97 @@ export function ToolsStep(p: ToolsStepProps) {
         </ul>
       )}
       {p.error && <SetupErrorLine error={p.error} />}
-      <div data-setup-footer className="flex items-center justify-end gap-2">
+      <StepFooter data-setup-footer="">
         {left > 0 && <p className="m-0 mr-auto text-label text-ink-2">{SETUP_COPY.leftToDecide(left)}</p>}
         <Button variant="primary" disabled={left > 0 || p.busy} onClick={p.onContinue}>{SETUP_COPY.continue}</Button>
-      </div>
+      </StepFooter>
     </section>
   );
 }
 
-/** Code (a git repo) or Folder (plain files). Code is offered only when the folder is a git repo. */
-export function CreateStep({ git, mode, busy, error, onMode, onCreate }: Shared & { git: boolean; mode: Mode | null; onMode?: (m: Mode) => void; onCreate?: () => void }) {
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+function ReviewCard({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section data-setup-step="create" className="flex flex-col gap-3">
-      <Heading>{SETUP_COPY.createTitle}</Heading>
-      <ToggleGroup type="single" aria-label="Factory mode" value={mode ?? ""} onValueChange={onlyNonEmpty((v) => onMode?.(v as Mode))}>
-        <ToggleGroupItem value="code" disabled={!git}>{SETUP_COPY.code}</ToggleGroupItem>
-        <ToggleGroupItem value="folder">{SETUP_COPY.folder}</ToggleGroupItem>
-      </ToggleGroup>
-      <p className="m-0 text-label text-ink-2">
-        <span className="font-medium text-ink">{SETUP_COPY.code}</span>{` — ${SETUP_COPY.codeDesc}`}<br />
-        <span className="font-medium text-ink">{SETUP_COPY.folder}</span>{` — ${SETUP_COPY.folderDesc}`}
-      </p>
-      {!git && <Note>{SETUP_COPY.notGit}</Note>}
+    <div className="flex min-w-0 flex-col gap-2 rounded-md border border-line p-4">
+      <h4 className="m-0 text-caption font-semibold uppercase tracking-wide text-ink-2">{title}</h4>
+      {children}
+    </div>
+  );
+}
+const Chips = ({ items }: { items: string[] }) =>
+  items.length === 0 ? <Note>{SETUP_COPY.none}</Note> : (
+    <div className="flex flex-wrap gap-2">{items.map((x, i) => <Badge key={`${i}-${x}`} tone="accent" className="max-w-full">{x}</Badge>)}</div>
+  );
+const ReviewLine = ({ label, children }: { label: string; children: ReactNode }) => (
+  <p className="m-0 text-label text-ink-2"><span className="font-medium text-ink">{`${label}:`}</span> {children}</p>
+);
+
+/** What the interview and the Tools step settled, one card each: About (every value, the defaulted ones too), Never, Workflows, Tools. */
+export function ReviewCards({ review: r, git }: { review: Review; git: boolean }) {
+  return (
+    <div data-review-cards className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <ReviewCard title={SETUP_COPY.reviewAbout}>
+        <Chips items={r.goals} />
+        <ReviewLine label={SETUP_COPY.metrics}>{r.metrics.join(", ") || SETUP_COPY.none}</ReviewLine>
+        <ReviewLine label={SETUP_COPY.cadence}>{cap(r.cadence) || SETUP_COPY.none}</ReviewLine>
+        <ReviewLine label={SETUP_COPY.harness}>{r.harness ? SETUP_COPY.harnessLabels[r.harness] ?? r.harness : SETUP_COPY.automatic}</ReviewLine>
+        <ReviewLine label={SETUP_COPY.limits}>{r.constraints.join(", ") || SETUP_COPY.none}</ReviewLine>
+        {git && <ReviewLine label={SETUP_COPY.githubRepo}>{r.repo || SETUP_COPY.originDefault}</ReviewLine>}
+        {/* An empty answer is efk's default, REVIEWED. */}
+        <ReviewLine label={SETUP_COPY.merge}>{SETUP_COPY.mergeLabels[r.merge || "REVIEWED"] ?? r.merge}</ReviewLine>
+      </ReviewCard>
+      <ReviewCard title={SETUP_COPY.reviewNever}>
+        {r.never.length ? <Chips items={r.never} /> : <Note>{SETUP_COPY.neverEmpty}</Note>}
+      </ReviewCard>
+      <ReviewCard title={SETUP_COPY.reviewWorkflows}>
+        {r.workflows.length === 0 ? (
+          <Note>{SETUP_COPY.none}</Note>
+        ) : (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {r.workflows.map((wf, i) => (
+              <li key={`${i}-${wf.name}`} className="flex flex-col gap-0.5">
+                <p className="m-0 text-body font-medium text-ink">{wf.name}</p>
+                <Note>{wf.chain.join(" → ")}</Note>
+              </li>
+            ))}
+          </ul>
+        )}
+      </ReviewCard>
+      <ReviewCard title={SETUP_COPY.reviewTools}>
+        <Note>{SETUP_COPY.toolsCount(r.added, r.declined)}</Note>
+      </ReviewCard>
+    </div>
+  );
+}
+
+/** Review, then the kind: Code (a git repo) or Folder (plain files). Code is offered only when the folder is a git repo. */
+export function CreateStep({ git, mode, review, busy, error, onMode, onCreate }: Shared & { git: boolean; mode: Mode | null; review?: Review; onMode?: (m: Mode) => void; onCreate?: () => void }) {
+  return (
+    <section data-setup-step="create" className="flex flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <Heading>{SETUP_COPY.reviewTitle}</Heading>
+        <Note>{SETUP_COPY.reviewLead}</Note>
+      </div>
+      {review && <ReviewCards review={review} git={git} />}
+      <div className="flex flex-col gap-2">
+        <p id="setup-kind" className="m-0 text-label font-semibold text-ink">{SETUP_COPY.kindQuestion}</p>
+        <ToggleGroup type="single" aria-labelledby="setup-kind" value={mode ?? ""} onValueChange={onlyNonEmpty((v) => onMode?.(v as Mode))} className="grid grid-cols-2 gap-3">
+          <ToggleGroupItem value="code" disabled={!git} className="h-auto flex-col items-start rounded-md p-4 text-left">
+            <span className="font-semibold">{SETUP_COPY.code}</span>
+            <span className="text-label font-normal">{SETUP_COPY.codeDesc}</span>
+          </ToggleGroupItem>
+          <ToggleGroupItem value="folder" className="h-auto flex-col items-start rounded-md p-4 text-left">
+            <span className="font-semibold">{SETUP_COPY.folder}</span>
+            <span className="text-label font-normal">{SETUP_COPY.folderDesc}</span>
+          </ToggleGroupItem>
+        </ToggleGroup>
+        {!git && <Note>{SETUP_COPY.notGit}</Note>}
+      </div>
       {error && <SetupErrorLine error={error} />}
-      <Actions>
+      <StepFooter>
         <Button variant="primary" disabled={!mode} loading={busy} onClick={onCreate}>{SETUP_COPY.createFactory}</Button>
-      </Actions>
+      </StepFooter>
     </section>
   );
 }
@@ -517,26 +611,61 @@ export function RegisterStep({ created, added, busy, error, onRegister, onCheck 
       )}
       <Note>{SETUP_COPY.registerIntro}</Note>
       {error && <SetupErrorLine error={error} />}
-      <Actions>
+      <StepFooter>
         {added ? (
           <Button variant="primary" loading={busy} onClick={onCheck}>{SETUP_COPY.checkAgain}</Button>
         ) : (
           <Button variant="primary" loading={busy} onClick={onRegister}>{SETUP_COPY.addToEfk}</Button>
         )}
-      </Actions>
+      </StepFooter>
     </section>
+  );
+}
+
+/**
+ * The unsent-work bar (D4b): asked to close the window or to choose another folder with work in the wizard, a warning strip
+ * above the step offers Keep editing or the way out, and the step below it is inert until one is chosen. Focus goes to
+ * Keep editing when the bar opens (the inert step would drop it to the page) and back where it was when Keep editing closes it.
+ */
+export function LeaveGuard({ confirm, onKeep, onLeave, children }: { confirm: false | "close" | "folder"; onKeep?: () => void; onLeave?: () => void; children: ReactNode }) {
+  const folder = confirm === "folder";
+  const bar = useRef<HTMLDivElement>(null);
+  const last = useRef<HTMLElement | null>(null); // where focus was in the step, which goes inert under the bar
+  const shown = useRef(false);
+  useEffect(() => {
+    if (confirm) {
+      shown.current = true;
+      bar.current?.querySelector("button")?.focus(); // Keep editing, the safe choice
+    } else if (shown.current) {
+      shown.current = false;
+      if (last.current?.isConnected) last.current.focus();
+    }
+  }, [confirm]);
+  return (
+    <>
+      {confirm && (
+        <div ref={bar} role="alert" className="flex items-center gap-3 rounded-md border border-warn-ink bg-warn-fill p-3">
+          <p className="m-0 min-w-0 flex-1 text-label text-ink">{folder ? SETUP_COPY.folderDirty : SETUP_COPY.closeDirty}</p>
+          <Button variant="secondary" size="sm" onClick={onKeep}>{SETUP_COPY.keepEditing}</Button>
+          <Button variant="ghost" size="sm" onClick={onLeave}>{folder ? SETUP_COPY.folderAnyway : SETUP_COPY.closeAnyway}</Button>
+        </div>
+      )}
+      {/* The step fills the window's body, so a short step's footer (mt-auto) sits at the bottom, not under its text. */}
+      <div inert={Boolean(confirm)} onFocusCapture={(e) => { last.current = e.target as HTMLElement; }} className="flex flex-1 flex-col [&>section]:flex-1">{children}</div>
+    </>
   );
 }
 
 export type SetupBridge = { call: Call; pick: () => Promise<string | null>; onOpened: (id: string) => void };
 
-/** The live New factory tab: one state object, the helpers of `setup.ts` for every transition, and the steps above as views. */
+/** The live New factory window: one state object, the helpers of `setup.ts` for every transition, and the steps above as views, inside the modal. */
 /** `pack`: Use this pack. The folder pick installs the pack into a fresh folder, and a pack always starts at the picker. */
-export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack?: { id: string; name: string } }) {
+export function SetupWizard({ call, pick, onOpened, pack, onClose }: SetupBridge & { pack?: { id: string; name: string }; onClose: () => void }) {
   const [s, setS] = useState<WizardState>(() => initialState(pack ? null : lastRoot));
   const running = useStore(inflightStore);
   // The state lags a render behind: this ref is what keeps a click and an effect from running two actions at once.
   const working = useRef(false);
+  const latest = useRef(s); latest.current = s; // read the newest state, not a render closure
   const root = s.root ?? "";
   const { view } = s;
 
@@ -581,17 +710,31 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
   }
   async function choose() {
     if (working.current) return;
-    let path: string | null;
     try {
-      path = await pick();
-    } catch (e) {
-      setS((x) => ({ ...x, error: setupError(e) }));
-      return;
+      let path: string | null;
+      try {
+        path = await pick();
+      } catch (e) {
+        setS((x) => ({ ...x, error: setupError(e) }));
+        return;
+      }
+      if (!path) return;
+      if (pack) await enterFolder(async () => ({ root: path, ...(await startFromPack(call, path, pack.id)) }));
+      else await enterFolder(() => load(call, path));
+    } finally {
+      // A cancelled or failed picker never leaves the unsent-work bar, or the inert step under it, behind.
+      setS((x) => ({ ...x, confirmClose: false }));
     }
-    if (!path) return;
-    if (pack) await enterFolder(async () => ({ root: path, ...(await startFromPack(call, path, pack.id)) }));
-    else await enterFolder(() => load(call, path));
   }
+
+  /** The one way out (D4b): close the window or choose another folder. Busy is never skipped; `force` skips only the dirty check. */
+  const requestLeave = (what: "close" | "folder", force = false) => {
+    const x = latest.current;
+    const a = closeAction({ busy: x.busy || working.current, dirty: !force && isDirty(x) });
+    if (a === "close") { if (what === "close") onClose(); else void choose(); }
+    if (a === "confirm") setS((y) => ({ ...y, confirmClose: what }));
+  };
+  const requestClose = (force = false) => requestLeave("close", force);
 
   // Reopening the sheet resumes at the folder picked last, without the picker (StrictMode runs this effect twice).
   const booted = useRef(false);
@@ -723,7 +866,7 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
           onCommand={(v) => setS((x) => ({ ...x, command: v }))}
           onAddServer={(r) => void act(() => decide(call, root, r.id, { add: true, command: s.command.trim() }), r.id)}
           onAddAnyway={(r) => void act(() => decide(call, root, r.id, { add: true, acceptWarnings: true }), r.id)}
-          onContinue={() => enter({ kind: "create" })}
+          onContinue={() => void act(() => reviewView(call, root, view.discover.recommendations))}
         />
       );
       break;
@@ -732,9 +875,10 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
         <CreateStep
           git={s.probe?.git ?? false}
           mode={s.mode}
+          review={view.review}
           {...common}
           onMode={(m) => setS((x) => ({ ...x, mode: m }))}
-          onCreate={() => { if (s.mode) void act(() => create(call, root, s.mode as Mode)); }}
+          onCreate={() => { if (s.mode) void openWith(() => createAndRegister(call, root, s.mode as Mode, s.probe?.interview ?? false, enter)); }}
         />
       );
       break;
@@ -743,11 +887,23 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
       break;
   }
   return (
-    <div data-setup-wizard className="flex flex-col gap-3 break-words">
-      {pack && <p data-setup-pack className="m-0 text-label text-ink-2">{`Starting from: ${pack.name}`}</p>}
-      <StepCaption view={view} />
-      {view.kind !== "pick" && s.root && <RootLine root={s.root} busy={s.busy} onChoose={() => void choose()} />}
-      {step}
-    </div>
+    <WizardModal
+      title={SETUP_COPY.modalTitle}
+      subtitle={view.kind !== "pick" && s.root
+        ? <RootLine root={s.root} busy={s.busy} onChoose={() => requestLeave("folder")} />
+        : pack ? `Starting from: ${pack.name}` : undefined}
+      rail={<Stepper current={stageOf(view)} />}
+      onClose={() => requestClose()}
+    >
+      <div data-setup-wizard className="flex min-h-full flex-col gap-5 break-words">
+        <LeaveGuard
+          confirm={s.confirmClose}
+          onKeep={() => setS((x) => ({ ...x, confirmClose: false }))}
+          onLeave={() => { if (s.confirmClose) requestLeave(s.confirmClose, true); }}
+        >
+          {step}
+        </LeaveGuard>
+      </div>
+    </WizardModal>
   );
 }

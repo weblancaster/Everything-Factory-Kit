@@ -24,16 +24,23 @@ export type View =
   | { kind: "follow-up"; workflow: string | null; name: string }
   | { kind: "finish"; names: string[] }
   | { kind: "tools"; discover: Discover }
-  | { kind: "create" }
+  | { kind: "create"; review?: Review }
   | { kind: "register"; created?: InitResult };
 
-/** Step number (1-4) and label of a view, for "Step n of 4 · label". */
-export function stepOf(v: View): { n: 1 | 2 | 3 | 4; label: "Folder" | "Interview" | "Tools" | "Create" } {
+export const STAGES = ["Folder", "About", "Workflows", "Tools", "Create"] as const;
+export type Stage = (typeof STAGES)[number];
+
+/** Questions about a workflow (gap questions, its agent follow-ups) and the agent's questions about the goals belong to Workflows; every other question to About. */
+export const isWorkflowQuestion = (q: Pick<Question, "id" | "field">) =>
+  q.id.startsWith("wf.") || q.id.startsWith("llm.") || q.field === "workflow" || q.field.startsWith("workflow:");
+
+export function stageOf(v: View): Stage {
   switch (v.kind) {
-    case "pick": case "registered": return { n: 1, label: "Folder" };
-    case "question": case "workflow": case "follow-up": case "finish": return { n: 2, label: "Interview" };
-    case "tools": return { n: 3, label: "Tools" };
-    default: return { n: 4, label: "Create" };
+    case "pick": case "registered": return "Folder";
+    case "question": return isWorkflowQuestion(v.question) ? "Workflows" : "About";
+    case "workflow": case "follow-up": case "finish": return "Workflows";
+    case "tools": return "Tools";
+    default: return "Create";
   }
 }
 
@@ -175,14 +182,16 @@ export async function load(call: Call, picked: string): Promise<Loaded> {
 }
 
 /**
- * A folder whose interview already wrote intent.yaml resumes at Tools, unless efk still has a question open (an interview
- * an older efk started was never asked the code-factory questions; an answer can change after `done`). efk's answer
- * decides. A read of `next` that fails keeps the old route: Tools reports what is wrong.
+ * A folder whose interview already wrote intent.yaml resumes at Tools only when efk says the interview is done and its goals
+ * pass is done. Anything else efk still has open (a question: an interview an older efk started was never asked the
+ * code-factory questions, and an answer can change after `done`; a workflow's follow-up; the goals pass) goes through
+ * `route`, like every other path (AC-18). efk's answer decides. A read of `next` that fails keeps the old route: Tools
+ * reports what is wrong.
  */
 async function pastInterview(call: Call, root: string, interview: boolean): Promise<View> {
   if (interview) {
     const n = (await runSetup(call, root, ARGV.next()).catch(() => null)) as InterviewNext | null;
-    if (n && !n.done) return { kind: "question", question: n.question };
+    if (n && !(n.done && n.step === "done" && n.intent_probed)) return route(call, root, n);
   }
   return tools(call, root);
 }
@@ -269,6 +278,37 @@ export async function decide(call: Call, root: string, id: string, d: Decision):
   return tools(call, root);
 }
 
+export type Review = {
+  goals: string[]; never: string[]; metrics: string[]; constraints: string[]; cadence: string; harness: string; repo: string; merge: string;
+  workflows: { name: string; chain: string[] }[]; added: number; declined: number;
+};
+type ShownIntent = {
+  answers?: Record<string, string>;
+  intent?: { goals?: string[]; never_without_me?: string[]; success_metrics?: string[]; constraints?: string[]; cadence?: string; harnesses?: string[];
+    workflows?: { id: string; name: string; steps?: { do: string; human_decides?: boolean }[] }[] };
+};
+/** Everything the Create review shows (Sol S1, round 3): every About value, including the defaulted ones. */
+export function reviewOf(show: ShownIntent, recs: Rec[]): Review {
+  const i = show.intent ?? {};
+  const a = show.answers ?? {};
+  return {
+    goals: i.goals ?? [],
+    never: i.never_without_me ?? [],
+    metrics: i.success_metrics ?? [],
+    constraints: i.constraints ?? [],
+    cadence: i.cadence ?? "",
+    harness: (i.harnesses ?? [])[0] ?? "",
+    repo: a["sdlc.repo"] ?? "",
+    merge: a["sdlc.merge"] ?? "",
+    workflows: (i.workflows ?? []).map((w) => ({ name: w.name, chain: (w.steps ?? []).map((s) => (s.human_decides ? `You: ${s.do}` : s.do)) })),
+    added: recs.filter((r) => r.decision === "accepted").length,
+    declined: recs.filter((r) => r.decision === "declined").length,
+  };
+}
+export async function reviewView(call: Call, root: string, recs: Rec[]): Promise<View> {
+  return { kind: "create", review: reviewOf((await runSetup(call, root, ARGV.show())) as ShownIntent, recs) };
+}
+
 export const preview = async (call: Call, root: string, cron: string, zone: string) =>
   (await runSetup(call, root, ARGV.preview(cron, zone))) as RoutinePreview;
 
@@ -293,6 +333,20 @@ export async function listedId(
 export async function register(call: Call, root: string, sleep?: (ms: number) => Promise<unknown>): Promise<string> {
   await runSetup(call, root, ARGV.register());
   return listedId(call, root, 3, 1000, sleep);
+}
+
+/** Create factory: `efk init`, then the install. `created` moves the wizard to Register first, so a failed install retries only the install (D5). */
+export async function createAndRegister(call: Call, root: string, mode: Mode, interview: boolean, created: (v: View) => void, sleep?: (ms: number) => Promise<unknown>): Promise<string> {
+  if (interview) await runSetup(call, root, ARGV.done()); // D5a: intent.yaml always matches the interview at Create
+  created(await create(call, root, mode));
+  try {
+    return await register(call, root, sleep);
+  } catch (e) {
+    // The install may have registered the factory and still failed (or lost its reply): look before offering it again.
+    const id = await listedId(call, root, 1, 0, sleep).catch(() => null);
+    if (id) return id;
+    throw e;
+  }
 }
 
 /** One program name or path, no spaces or arguments: the characters of Go's `commandRe` (kitdiscovered.go) and Rust's `Val::Command`, which also refuse a leading dash. */
@@ -325,23 +379,28 @@ export type WizardState = {
   mode: Mode | null;
   /** `daemon install` ran but the registry does not list the folder yet: only Check again is offered. */
   added: boolean;
+  /** The unsent-work bar (D4b), asked for closing the window or for choosing another folder. */
+  confirmClose: false | "close" | "folder";
+  /** Unsent chip text by field id (D24, e.g. `about-goals`), so closing with a half-typed chip asks first. */
+  drafts: Record<string, string>;
 };
 
 export const initialState = (root: string | null): WizardState => ({
   root, probe: null, view: { kind: "pick" }, busy: false, pending: null, error: null,
   form: emptyWorkflow(), formError: null, answer: "", cron: "", zone: "", preview: null, previewError: null,
-  mcpOpen: null, command: "", warnings: {}, mode: null, added: false,
+  mcpOpen: null, command: "", warnings: {}, mode: null, added: false, confirmClose: false, drafts: {},
 });
 
 /**
  * The state after entering a view: everything per-step starts clean so a value typed for one step never
  * shows in the next of the same kind. The audit warnings survive only inside the tools step, where each
- * decision re-enters it. Create offers Folder alone for a folder that is not a git repo.
+ * decision re-enters it. A new view also closes the unsent-work bar and drops the chip drafts. Create preselects the kind (D19): Code for a git folder (a kind the user already picked stays),
+ * Folder otherwise, because a folder that is not a git repo can only be a Folder factory.
  */
 export function enterView(s: WizardState, view: View): WizardState {
   const next: WizardState = {
     ...s, view, error: null, formError: null, answer: "", preview: null, previewError: null, added: false,
-    mcpOpen: null, command: "", warnings: view.kind === "tools" ? s.warnings : {},
+    mcpOpen: null, command: "", warnings: view.kind === "tools" ? s.warnings : {}, confirmClose: false, drafts: {},
   };
   switch (view.kind) {
     case "workflow": return { ...next, form: emptyWorkflow() };
@@ -353,7 +412,7 @@ export function enterView(s: WizardState, view: View): WizardState {
         ...(isScheduleQuestion(q) ? { cron: "", zone: machineZone() || "" } : {}),
       };
     }
-    case "create": return { ...next, mode: s.probe && !s.probe.git ? "folder" : null };
+    case "create": return { ...next, mode: s.probe?.git ? (s.mode ?? "code") : "folder" };
     default: return next;
   }
 }
@@ -380,6 +439,21 @@ export const withoutWarning = (s: WizardState, id: string): WizardState => {
 /** The text `interview answer` gets for the question as the form holds it: `<cron> <zone>` for a schedule. */
 export const answerToSend = (s: Pick<WizardState, "answer" | "cron" | "zone">, q: Question): string =>
   isScheduleQuestion(q) ? [s.cron.trim(), s.zone.trim()].filter(Boolean).join(" ") : answerText(q, s.answer);
+
+export const closeAction = (x: { busy: boolean; dirty: boolean }): "ignore" | "confirm" | "close" => (x.busy ? "ignore" : x.dirty ? "confirm" : "close");
+/**
+ * Unsent work in the wizard (D4b, D24): typed drafts and the old forms' typed text from PR 1 on (Sol B1, round 4). That
+ * includes the schedule question's cron and a zone the field did not start with (it starts at the machine's), and the
+ * command typed into a Tools row's MCP box: none of them is in `answer`.
+ */
+export const isDirty = (s: Pick<WizardState, "view" | "answer" | "form" | "drafts" | "cron" | "zone" | "mcpOpen" | "command">): boolean =>
+  Object.values(s.drafts).some((d) => d.trim() !== "") ||
+  (s.view.kind === "question" && (isScheduleQuestion(s.view.question)
+    ? s.cron.trim() !== "" || s.zone.trim() !== (machineZone() || "")
+    : Array.isArray(s.answer) ? s.answer.length > 0 : s.answer.trim() !== "")) ||
+  (s.view.kind === "workflow" && JSON.stringify(s.form) !== JSON.stringify(emptyWorkflow())) ||
+  (s.view.kind === "tools" && s.mcpOpen !== null && s.command.trim() !== "");
+// PR 2 adds the about case; PR 3c replaces the workflow case with the canvas case (the old form is gone).
 
 /** Where the wizard sends the window once the factory is listed: its Inbox, where the config approval waits. */
 export const openedHash = (id: string) => inboxHash(id);

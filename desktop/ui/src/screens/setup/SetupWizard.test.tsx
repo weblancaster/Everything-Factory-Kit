@@ -1,33 +1,13 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type SetupError, type View } from "@/setup";
-import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, SetupWizard, StepCaption, ToolsStep, WorkflowStep } from "./SetupWizard";
+import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type Review, type SetupError } from "@/setup";
+import { CreateStep, FinishStep, FolderStep, FollowUpStep, LeaveGuard, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, SetupWizard, ToolsStep, WorkflowStep } from "./SetupWizard";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 /** The `<button>` whose visible label is exactly `label` (a loading button also carries the spinner's hidden "Loading"). */
 const button = (out: string, label: string) => [...out.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => text(b).replace(/ Loading $/, "").trim() === label);
 const count = (out: string, needle: string) => out.split(needle).length - 1;
 const q = (over: Partial<Question> = {}): Question => ({ id: "goals", pack: "generic", kind: "text", field: "goals", text: "What is the question?", ...over });
-
-test("StepCaption: Step n of 4 and the step's label for every view kind", () => {
-  const views: [View, string][] = [
-    [{ kind: "pick" }, "Step 1 of 4 · Folder"],
-    [{ kind: "registered", id: "f1", name: "shop" }, "Step 1 of 4 · Folder"],
-    [{ kind: "question", question: q() }, "Step 2 of 4 · Interview"],
-    [{ kind: "workflow", taken: [] }, "Step 2 of 4 · Interview"],
-    [{ kind: "follow-up", workflow: null, name: "your goals" }, "Step 2 of 4 · Interview"],
-    [{ kind: "finish", names: [] }, "Step 2 of 4 · Interview"],
-    [{ kind: "tools", discover: { recommendations: [], undecided: [] } }, "Step 3 of 4 · Tools"],
-    [{ kind: "create" }, "Step 4 of 4 · Create"],
-    [{ kind: "register" }, "Step 4 of 4 · Create"],
-  ];
-  for (const [view, want] of views) {
-    const out = html(<StepCaption view={view} />);
-    expect([view.kind, text(out).trim()]).toEqual([view.kind, want]);
-    expect(out).toContain("data-setup-caption");
-    expect(out).toContain('class="m-0 text-caption text-ink-2"');
-  }
-});
 
 test("RootLine: the folder, truncated and monospace, with Choose another folder… (AC-12 path line)", () => {
   const out = html(<RootLine root="/home/me/a-very/long/path/to/the/factory" />);
@@ -51,6 +31,19 @@ test("FolderStep: the intro and Choose folder…; busy shows Checking the folder
   expect(failed).toContain('role="alert"');
   expect(text(failed)).toContain("SETUP_ROOT_INVALID. m");
   expect(text(failed)).toContain("Pick a folder inside your home.");
+});
+
+test("FolderStep: the agent and terminal paths stay one click away, as a collapsed link above the footer (AC-3, D14)", () => {
+  const out = html(<FolderStep />);
+  expect(count(out, SETUP_COPY.otherWays)).toBe(1);
+  expect(out).toContain('aria-expanded="false"');
+  expect(out.indexOf(SETUP_COPY.otherWays)).toBeLessThan(out.indexOf("data-setup-actions"));
+  expect(text(out)).not.toContain("efk interview start");
+  // The busy line and the error stay above it too, so the footer is last.
+  expect(out.indexOf("Checking the folder")).toBe(-1);
+  const busy = html(<FolderStep busy error={{ code: "SETUP_ROOT_INVALID", message: "m" }} />);
+  expect(busy.indexOf("Checking the folder")).toBeLessThan(busy.indexOf(SETUP_COPY.otherWays));
+  expect(busy.indexOf('role="alert"')).toBeLessThan(busy.indexOf(SETUP_COPY.otherWays));
 });
 
 test("RegisteredStep: the folder is already a factory, with Open factory", () => {
@@ -271,7 +264,7 @@ test("FollowUpStep: idle shows Ask my agent and neither Try again nor Continue w
 test("FollowUpStep: running shows the waiting state and no buttons that start a run (AC-16)", () => {
   const out = html(<FollowUpStep workflow="ship-pr" name="Ship a PR" running />);
   expect(text(out)).toContain("Waiting for your agent CLI");
-  expect(text(out)).toContain("You can close this panel. The questions are saved in the folder when your agent finishes.");
+  expect(text(out)).toContain("You can close this window. The questions are saved in the folder when your agent finishes.");
   expect(button(out, "Ask my agent")).toBeUndefined();
   expect(button(out, "Try again")).toBeUndefined();
   expect(button(out, "Continue without follow-up questions")).toBeUndefined();
@@ -443,26 +436,160 @@ test("ToolsStep: while a decision runs its own Add spins and every other button 
   expect(button(out, "Continue")).toContain('disabled=""');
 });
 
+/** The kind card (a toggle-group item) whose bold title is `title`. */
+const kind = (out: string, title: string) => [...out.matchAll(/<button[^>]*data-slot="toggle-group-item"[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => b.includes(`>${title}</span>`));
+
 test("CreateStep: Code is disabled and explained when the folder is not a git repo (AC-18)", () => {
   const out = html(<CreateStep git={false} mode="folder" />);
   expect(out).toContain('data-setup-step="create"');
-  expect(out).toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"[^>]*>Code<\/button>/);
-  expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"[^>]*>Folder<\/button>/);
+  expect(kind(out, "Code")).toContain('disabled=""');
+  expect(kind(out, "Folder")).not.toContain('disabled=""');
   expect(text(out)).toContain("This folder is not a git repo, so only Folder is available.");
-  expect(text(out)).toContain("Create the factory");
+  expect(text(out)).toContain("Review and create");
   expect(text(out)).toContain("A git repo. Each change ships as a pull request.");
   expect(text(out)).toContain("Plain files, no git. You approve each output.");
 });
 
 test("CreateStep: in a git repo both modes are open and Create factory waits for a pick (AC-18)", () => {
   const none = html(<CreateStep git mode={null} />);
-  expect(none).not.toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"[^>]*>Code<\/button>/);
+  expect(kind(none, "Code")).not.toContain('disabled=""');
   expect(text(none)).not.toContain("only Folder is available");
   expect(button(none, "Create factory")).toContain('disabled=""');
   const picked = html(<CreateStep git mode="code" />);
   expect(button(picked, "Create factory")).not.toContain('disabled=""');
-  expect(picked).toMatch(/data-state="on"[^>]*data-slot="toggle-group-item"[^>]*>Code</);
+  expect(kind(picked, "Code")).toContain('data-state="on"');
+  expect(kind(picked, "Folder")).toContain('data-state="off"');
   expect(button(html(<CreateStep git mode="code" busy />), "Create factory")).toContain('aria-busy="true"');
+});
+
+// ---- D6: one sticky footer per stage; the Actions inside Tools rows stay inline ----
+test("StepFooter: Create has exactly one data-setup-actions, and Tools one sticky footer however many rows it lists (D6)", () => {
+  expect(count(html(<CreateStep git mode="folder" />), "data-setup-actions")).toBe(1);
+  const d: Discover = { recommendations: [KIT, SKILL], undecided: ["gh-cli", "skill:a/b/c"] };
+  const tools = html(<ToolsStep discover={d} />);
+  expect(count(tools, "sticky bottom-0")).toBe(1);
+  expect(count(tools, "data-setup-actions")).toBe(1);
+  // The rows keep their inline Add / No thanks, outside the footer; the footer keeps its marker.
+  expect(button(row(tools, "gh-cli"), "Add")).toBeDefined();
+  expect(row(tools, "gh-cli")).not.toContain("data-setup-actions");
+  expect(row(tools, "skill:a/b/c")).not.toContain("data-setup-actions");
+  expect(tools).toContain("data-setup-footer");
+});
+
+test("StepFooter: every step has exactly one, and it is the last thing in the step (D6)", () => {
+  const sched = q({ id: "wf.x.schedule", optional: true });
+  const steps: [string, string][] = [
+    ["FolderStep", html(<FolderStep busy />)],
+    ["RegisteredStep", html(<RegisteredStep name="n" />)],
+    ["QuestionStep", html(<QuestionStep question={q()} value="x" />)],
+    ["QuestionStep (schedule)", html(<QuestionStep question={sched} value="" />)],
+    ["WorkflowStep", html(<WorkflowStep form={emptyWorkflow()} taken={[]} />)],
+    ["FinishStep", html(<FinishStep names={["a"]} busy />)],
+    ["FollowUpStep", html(<FollowUpStep workflow="x" name="X" />)],
+    ["FollowUpStep (failed)", html(<FollowUpStep workflow="x" name="X" error={{ code: "INTERVIEW_CLARIFY_RUN_FAILED", message: "m" }} />)],
+    ["ToolsStep", html(<ToolsStep discover={{ recommendations: [KIT], undecided: ["gh-cli"] }} />)],
+    ["CreateStep", html(<CreateStep git mode="code" />)],
+    ["RegisterStep", html(<RegisterStep />)],
+  ];
+  for (const [name, out] of steps) {
+    expect([name, count(out, "data-setup-actions")]).toEqual([name, 1]);
+    expect([name, count(out, "sticky bottom-0")]).toEqual([name, 1]);
+    // Nothing (a spinner line, another row of buttons) follows it inside the step.
+    expect([name, out.endsWith("</button></div></section>")]).toEqual([name, true]);
+  }
+  // A step that is running has nothing to press: no footer.
+  expect(html(<FollowUpStep workflow="x" name="X" running />)).not.toContain("data-setup-actions");
+});
+
+// ---- T1.7: Review and create ----
+const REVIEW: Review = {
+  goals: ["Write a weekly digest", "Flag follow-ups"], never: ["Email people"], metrics: ["Time saved per week", "Outputs I approve"], constraints: [], cadence: "weekly", harness: "",
+  repo: "", merge: "REVIEWED", workflows: [{ name: "Weekly digest", chain: ["Collect", "Write", "You: Approve and send"] }], added: 2, declined: 3,
+};
+/** The review card whose caption title is `title`: from its <h4> up to the next card's <h4> (or the end). */
+const card = (out: string, title: string) => {
+  const i = out.indexOf(`>${title}</h4>`);
+  const next = out.indexOf("<h4", i);
+  return out.slice(i, next > 0 ? next : undefined);
+};
+
+test("CreateStep: Review and create, four cards in order with a caption title each; goals and never as chips (AC-5)", () => {
+  const out = html(<CreateStep git mode="code" review={REVIEW} />);
+  expect(text(out)).toContain("Review and create");
+  expect(text(out)).toContain("Nothing runs until you approve its config in the factory's Inbox.");
+  expect([...out.matchAll(/<h4[^>]*>([^<]+)<\/h4>/g)].map((m) => m[1])).toEqual(["About", "Never without you", "Workflows", "Tools"]);
+  for (const title of ["About", "Never without you", "Workflows", "Tools"]) {
+    expect(out.match(new RegExp(`<h4[^>]*class="[^"]*\\btext-caption\\b[^"]*\\buppercase\\b[^"]*\\btracking-wide\\b[^"]*"[^>]*>${title}</h4>`))).not.toBeNull();
+  }
+  // Goals and never are accent chips: two goals and one never.
+  expect(count(out, 'data-tone="accent"')).toBe(3);
+  expect(text(card(out, "About"))).toContain("Write a weekly digest");
+  expect(text(card(out, "Never without you"))).toContain("Email people");
+  // The cards sit in one column below lg and two from lg.
+  expect(out).toMatch(/<div[^>]*data-review-cards[^>]*class="[^"]*\bgrid-cols-1\b[^"]*\blg:grid-cols-2\b/);
+  // PR 1 has no Edit link yet (PR 2 and PR 3 add them).
+  expect(button(out, "Edit")).toBeUndefined();
+});
+
+test("CreateStep: the About card shows every About value, the defaulted ones too (AC-5)", () => {
+  const about = text(card(html(<CreateStep git mode="code" review={REVIEW} />), "About"));
+  expect(about).toContain("How you'll know it works: Time saved per week, Outputs I approve");
+  expect(about).toContain("How often it works: Weekly");
+  expect(about).toContain("Agent that runs it: Automatic");
+  expect(about).toContain("Limits: none");
+  expect(about).toContain("GitHub repo: this checkout's origin");
+  expect(about).toContain("Who merges pull requests: I approve each");
+  // Set values show as set: the option labels, the limits and the repo.
+  const set = text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, harness: "claude-code", constraints: ["No weekends", "Under $20"], repo: "o/r", merge: "AUTO", cadence: "on request" }} />), "About"));
+  expect(set).toContain("Agent that runs it: Claude Code");
+  expect(set).toContain("Limits: No weekends, Under $20");
+  expect(set).toContain("GitHub repo: o/r");
+  expect(set).toContain("Who merges pull requests: EFK merges");
+  expect(set).toContain("How often it works: On request");
+  expect(text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, merge: "HUMAN" }} />), "About"))).toContain("Who merges pull requests: I merge");
+  // An empty merge answer is efk's default, REVIEWED; a value this app does not know is shown as stored.
+  expect(text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, merge: "" }} />), "About"))).toContain("Who merges pull requests: I approve each");
+  expect(text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, merge: "SOMETHING", harness: "newcli" }} />), "About"))).toContain("Who merges pull requests: SOMETHING");
+});
+
+test("CreateStep: the GitHub repo line shows for a git folder only (AC-5, D10)", () => {
+  expect(text(html(<CreateStep git mode="code" review={REVIEW} />))).toContain("GitHub repo");
+  const folder = html(<CreateStep git={false} mode="folder" review={REVIEW} />);
+  expect(text(folder)).not.toContain("GitHub repo");
+  expect(text(folder)).toContain("Who merges pull requests");
+});
+
+test("CreateStep: an empty never list says only EFK's safeguards apply; workflows read name then chain; Tools shows the counts (AC-5)", () => {
+  const out = html(<CreateStep git mode="code" review={{ ...REVIEW, never: [] }} />);
+  expect(text(card(out, "Never without you"))).toContain("Only EFK's built-in safeguards (merges, posts, trades).");
+  expect(count(out, 'data-tone="accent"')).toBe(2);
+  const wf = text(card(out, "Workflows"));
+  expect(wf).toContain("Weekly digest");
+  expect(wf).toContain("Collect → Write → You: Approve and send");
+  expect(text(card(out, "Tools"))).toContain("2 added · 3 declined");
+  expect(text(card(html(<CreateStep git mode="code" review={{ ...REVIEW, workflows: [], added: 0, declined: 0 }} />), "Workflows"))).toContain("none");
+});
+
+test("CreateStep: without a review (a folder set up by hand) it is the kind choice and Create factory alone (AC-5)", () => {
+  const out = html(<CreateStep git mode="folder" />);
+  expect(out).not.toContain("<h4");
+  expect(out).not.toContain("data-review-cards");
+  expect(text(out)).toContain("What kind of factory is it?");
+});
+
+test("CreateStep: the kind is two cards with a bold title and a description; Code is off outside a git repo (D19)", () => {
+  const out = html(<CreateStep git mode="folder" review={REVIEW} />);
+  const items = [...out.matchAll(/<button[^>]*data-slot="toggle-group-item"[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]);
+  expect(items).toHaveLength(2);
+  expect(text(items[0])).toBe(" Code A git repo. Each change ships as a pull request. ");
+  expect(text(items[1])).toBe(" Folder Plain files, no git. You approve each output. ");
+  expect(items[0]).toMatch(/class="[^"]*\bh-auto\b[^"]*\bflex-col\b[^"]*\bitems-start\b[^"]*\brounded-md\b[^"]*\bp-4\b[^"]*\btext-left\b/);
+  expect(out).toMatch(/<div[^>]*role="radiogroup"[^>]*class="[^"]*\bgrid\b[^"]*\bgrid-cols-2\b[^"]*\bgap-3\b/);
+  // Folder is the pressed one; Code is off for a folder that is not a git repo.
+  expect(items[1]).toContain('data-state="on"');
+  expect(items[0]).toContain('data-state="off"');
+  expect(html(<CreateStep git={false} mode="folder" />)).toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"[^>]*>[\s\S]*?Code/);
+  expect(html(<CreateStep git mode="code" />)).not.toMatch(/<button[^>]*disabled=""[^>]*data-slot="toggle-group-item"/);
 });
 
 test("RegisterStep: what init created, the roles' harnesses, and Add to EFK and open (AC-19)", () => {
@@ -584,14 +711,67 @@ test("CreateStep: any other state keeps Create factory as the only, primary acti
   }
 });
 
-const bridge = { call: async () => ({}), pick: async () => null, onOpened: () => undefined };
+const bridge = { call: async () => ({}), pick: async () => null, onOpened: () => undefined, onClose: () => undefined };
 
-test("SetupWizard with a pack: Starting from: <name> on the pick view, above the step caption (AC-15)", () => {
+test("SetupWizard with a pack: Starting from: <name> in the modal's header on the pick view (AC-15)", () => {
   const out = html(<SetupWizard {...bridge} pack={{ id: "weekly-newsletter", name: "Weekly newsletter" }} />);
-  expect(text(out)).toContain("Starting from: Weekly newsletter");
-  expect(out.indexOf("Starting from:")).toBeLessThan(out.indexOf("data-setup-caption"));
-  expect(text(out)).toContain("Step 1 of 4 · Folder");
+  expect(text(out.match(/<header[\s\S]*?<\/header>/)![0])).toContain("Starting from: Weekly newsletter");
+  expect(out).not.toContain("data-setup-pack");
   expect(text(out)).toContain(SETUP_COPY.chooseFolder);
+});
+
+test("SetupWizard is the modal: dialog, stage rail with the Folder stage current, the step in the body (AC-1)", () => {
+  const out = html(<SetupWizard {...bridge} />);
+  expect(out).toMatch(/^<dialog[^>]*data-wizard-modal=""/);
+  expect(text(out.match(/<header[\s\S]*?<\/header>/)![0])).toContain(SETUP_COPY.modalTitle);
+  expect([...out.matchAll(/data-stage="([A-Za-z]+)" data-state="([a-z]+)"/g)].map((m) => m[2])).toEqual(["current", "upcoming", "upcoming", "upcoming", "upcoming"]);
+  expect(out).toMatch(/<nav[^>]*aria-label="Setup steps"[\s\S]*data-stage="Folder"/);
+  expect(out.indexOf("data-wizard-body")).toBeLessThan(out.indexOf('data-setup-step="pick"'));
+  // No bar and no inert step until there is unsent work to lose.
+  expect(out).not.toContain("inert");
+  expect(text(out)).not.toContain(SETUP_COPY.closeDirty);
+});
+
+// ---- D4b: the unsent-work bar ----
+test("LeaveGuard: no bar and a live step until a close or folder switch needs asking", () => {
+  const out = html(<LeaveGuard confirm={false}><p data-step="s">step</p></LeaveGuard>);
+  expect(out).not.toContain("inert");
+  expect(out).not.toContain("role=\"alert\"");
+  expect(out).toMatch(/^<div class="[^"]*">\s*<p data-step="s">step<\/p><\/div>$/);
+});
+
+test("LeaveGuard: asked to close, it shows the warning bar with Keep editing and Close, and the step below is inert (AC-16b, D4b)", () => {
+  const out = html(<LeaveGuard confirm="close"><p data-step="s">step</p></LeaveGuard>);
+  expect(text(out)).toContain("Close and lose your unsaved changes?");
+  expect(button(out, "Keep editing")).toContain('data-variant="secondary"');
+  expect(button(out, "Close")).toContain('data-variant="ghost"');
+  expect(button(out, "Choose another folder")).toBeUndefined();
+  // The bar is a warning strip (rounded-md border border-warn-ink bg-warn-fill p-3 flex items-center gap-3) above the step.
+  const bar = out.match(/^<div[^>]*role="alert"[^>]*>/)![0];
+  for (const cls of ["rounded-md", "border", "border-warn-ink", "bg-warn-fill", "p-3", "flex", "items-center", "gap-3"]) expect(bar).toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`));
+  expect(out.indexOf('role="alert"')).toBeLessThan(out.indexOf("data-step"));
+  // The step sits in an inert wrapper; the bar itself is not inert.
+  expect(out).toMatch(/<div inert="" class="[^"]*">\s*<p data-step="s">step<\/p><\/div>$/);
+  expect(out.slice(0, out.indexOf("<div inert"))).not.toContain("inert");
+});
+
+test("LeaveGuard: asked to choose another folder, the copy and the button name that (AC-16b, D4b)", () => {
+  const out = html(<LeaveGuard confirm="folder"><p data-step="s">step</p></LeaveGuard>);
+  expect(text(out)).toContain("Choose another folder and lose your unsaved changes?");
+  expect(text(out)).not.toContain("Close and lose");
+  expect(button(out, "Choose another folder")).toContain('data-variant="ghost"');
+  expect(button(out, "Keep editing")).toContain('data-variant="secondary"');
+  expect(button(out, "Close")).toBeUndefined();
+  expect(out).toContain('<div inert="" class="');
+});
+
+test("LeaveGuard: the step fills the body, so a short step's footer sits at the bottom of the window and not under its text (D6)", () => {
+  // The wrapper grows and is a column, and its step (a <section>) grows: the footer's mt-auto then has room to push.
+  for (const confirm of [false, "close"] as const) {
+    const wrap = html(<LeaveGuard confirm={confirm}><section>s</section></LeaveGuard>).match(/<div(?: inert="")? class="([^"]*)">/)![1].split(" ");
+    expect(wrap).toEqual(expect.arrayContaining(["flex", "flex-1", "flex-col"]));
+    expect(wrap.some((c) => c.startsWith("[&amp;&gt;section]:flex-1"))).toBe(true);
+  }
 });
 
 test("SetupWizard without a pack has no Starting from line", () => {
