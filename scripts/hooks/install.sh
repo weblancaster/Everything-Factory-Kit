@@ -2,7 +2,7 @@
 # Install thin post-merge and post-rewrite wrappers that exec scripts/hooks/post-merge.sh.
 # Refuses to overwrite an existing hook unless it was written by this script
 # (marker "efk-hook-wrapper") or by the legacy inline hook (marker "[efk hook]").
-# Anything else requires --force.
+# Anything else requires --force. Afterwards a human must run `efk git pin` (the daemon runs only a pinned post-merge hook).
 set -eu
 force=0
 [ "${1:-}" = "--force" ] && force=1
@@ -25,3 +25,4 @@ HOOK
 	mv "$f.tmp" "$f"
 	echo "installed $f"
 done
+echo "next: run 'efk git pin' as a human to pin the post-merge hook and the git config; the daemon skips an unpinned hook" >&2

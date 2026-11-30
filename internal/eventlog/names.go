@@ -15,7 +15,7 @@ var Names = []string{
 	"schedule_fired", "routine_added", "routine_edited", "routine_approved", "routine_paused", "routine_resumed",
 	"loop_started", "loop_stopped", "killswitch_engaged", "killswitch_released",
 	"conflict_rejected", "imported_v2",
-	"config_applied", "config_reloaded", "config_reload_failed",
+	"config_applied", "config_reloaded", "config_reload_failed", "git_pinned",
 	"harness_throttled",
 }
 

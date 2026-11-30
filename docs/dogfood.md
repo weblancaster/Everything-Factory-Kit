@@ -18,7 +18,20 @@ EFK's own factory runs from the main checkout with the Go binary (`efk`), state 
 
 ## Keeping the desktop app and the daemons' efk current
 
-Install the hook once from the main checkout: `sh scripts/hooks/install.sh`.
+Install the hook once from the main checkout: `sh scripts/hooks/install.sh`, then pin it as a human:
+`efk git pin` previews the sha256 of `<git-common-dir>/hooks/post-merge` and of the security-relevant
+git config (every local, worktree and global record except local `branch.*`) with a token, and
+`efk git pin --confirm <token>` records them. The daemon runs the hook only when its sha256 equals the
+pinned one, and it never reads `core.hooksPath`; an unpinned or edited hook is logged as
+`checkout_hook` with `reason: "HOOK_CHANGED"` and skipped (the fast-forward stands). The pinned
+wrapper execs the tracked `scripts/hooks/post-merge.sh`, so pulling a change to that script needs no re-pin;
+re-running `scripts/hooks/install.sh` (it rewrites the wrapper) or editing a hook or the git config by
+hand (including `gh auth setup-git`) does, and until you re-pin, `fetch`, `ls-remote`, `push`, `pull`,
+`clone`, `remote` and the `gh.pr_create` push fail with `GIT_CONFIG_CHANGED`.
+
+**One-time migration after upgrading.** A factory created before `efk git pin` has no pin: nothing is
+blocked, `efk diagnostics` warns (`git_pin`), and the post-merge hook does not run after a checkout
+sync. Run `efk git pin`, check what it printed, then `efk git pin --confirm <token>`.
 
 What updates main in the checkout: the factory daemon fast-forwards it after each EFK merge
 (`sdlc.sync_checkout`, on by default) and then runs this hook (`checkout_synced` and `checkout_hook` in

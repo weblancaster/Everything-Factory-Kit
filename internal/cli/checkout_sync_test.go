@@ -284,7 +284,8 @@ func (e *ckEnv) skipped(reason, detail, branch string, released ...string) map[s
 	return ckWant("checkout_sync_skipped", kv...)
 }
 
-func (e *ckEnv) installHook(t *testing.T, body string) string {
+// writeHook writes the post-merge hook into the checkout's .git/hooks without pinning it.
+func (e *ckEnv) writeHook(t *testing.T, body string) string {
 	t.Helper()
 	p := filepath.Join(e.root, ".git", "hooks", "post-merge")
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
@@ -292,6 +293,29 @@ func (e *ckEnv) installHook(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// installHook writes the post-merge hook and pins it (and the current git config) as a human's
+// `efk git pin` would.
+func (e *ckEnv) installHook(t *testing.T, body string) string {
+	t.Helper()
+	p := e.writeHook(t, body)
+	e.pin(t)
+	return p
+}
+
+// pin emits git_pinned for the checkout's current git config and post-merge hook.
+func (e *ckEnv) pin(t *testing.T) {
+	t.Helper()
+	cfg, err := gitConfigDigest(context.Background(), "", "-C", e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, err := hookDigest(filepath.Join(e.root, ".git", "hooks", "post-merge"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emitT(t, em("git_pinned", eventlog.GitPinData{ConfigSHA256: cfg, PostMergeSHA256: hook}))
 }
 
 func readFile(t *testing.T, p string) string {
@@ -672,6 +696,7 @@ func TestCheckoutSyncGuards(t *testing.T) {
 		}},
 		{"fetch_failed", "fetch_failed", "main", "fetch origin main: …", func(t *testing.T, e *ckEnv) {
 			gitIn(t, ".", "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing"))
+			e.pin(t) // a human re-pinned: the config is not what fails here
 		}},
 	}
 	for _, c := range cases {
@@ -798,26 +823,61 @@ func TestCheckoutSyncNonExecutableHookDoesNotRun(t *testing.T) {
 	}
 }
 
-func TestCheckoutSyncRespectsHooksPath(t *testing.T) {
+// core.hooksPath is never honored: the pinned <git-common-dir>/hooks/post-merge runs, the hook a
+// worker pointed core.hooksPath at does not.
+func TestCheckoutSyncIgnoresHooksPath(t *testing.T) {
 	e := ckSetup(t)
 	old := e.co(t)
 	dir := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "marker")
 	other := filepath.Join(t.TempDir(), "gitdir-hook-ran")
-	e.installHook(t, "#!/bin/sh\necho ran > '"+other+"'\n")
-	hook := filepath.Join(dir, "post-merge")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho ran > '"+marker+"'\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "post-merge"), []byte("#!/bin/sh\necho ran > '"+marker+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, ".", "config", "core.hooksPath", dir)
+	hook := e.installHook(t, "#!/bin/sh\necho ran > '"+other+"'\n")
 	e.terminalRelease(t, "c.a")
 	e.tick(t)
 	e.wantCk(t, e.synced(t, old, e.adv["c.a"], "c.a"), ckWant("checkout_hook", "hook", hook, "exit_code", 0, "output", ""))
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatal("the core.hooksPath hook did not run")
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("the pinned .git/hooks hook did not run")
 	}
-	if _, err := os.Stat(other); err == nil {
-		t.Fatal("the .git/hooks hook ran")
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the core.hooksPath hook ran")
+	}
+}
+
+// A hook nobody pinned never runs (HOOK_CHANGED); the fast-forward stands.
+func TestCheckoutSyncUnpinnedHookRefused(t *testing.T) {
+	e := ckSetup(t)
+	old := e.co(t)
+	marker := filepath.Join(t.TempDir(), "marker")
+	hook := e.writeHook(t, "#!/bin/sh\necho ran > '"+marker+"'\n")
+	e.terminalRelease(t, "c.a")
+	e.tick(t)
+	e.wantCk(t, e.synced(t, old, e.adv["c.a"], "c.a"),
+		ckWant("checkout_hook", "hook", hook, "reason", "HOOK_CHANGED", "detail", "post-merge hook is not pinned; review it, then run `efk git pin`", "output", ""))
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("an unpinned hook ran")
+	}
+	if e.co(t) != e.adv["c.a"] {
+		t.Fatal("fast-forward did not stand")
+	}
+}
+
+// A hook edited after the pin never runs.
+func TestCheckoutSyncModifiedHookRefused(t *testing.T) {
+	e := ckSetup(t)
+	old := e.co(t)
+	marker := filepath.Join(t.TempDir(), "marker")
+	e.installHook(t, "#!/bin/sh\nexit 0\n")
+	hook := e.writeHook(t, "#!/bin/sh\necho ran > '"+marker+"'\n")
+	e.terminalRelease(t, "c.a")
+	e.tick(t)
+	e.wantCk(t, e.synced(t, old, e.adv["c.a"], "c.a"),
+		ckWant("checkout_hook", "hook", hook, "reason", "HOOK_CHANGED", "detail", "post-merge hook is not the pinned one; review it, then run `efk git pin`", "output", ""))
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a modified hook ran")
 	}
 }
 

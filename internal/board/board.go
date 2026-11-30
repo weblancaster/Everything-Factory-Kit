@@ -245,9 +245,13 @@ type Board struct {
 	// KillswitchSeq is the seq of the last killswitch_engaged; approval tokens bind to it.
 	KillswitchSeq uint64 `json:"killswitch_seq,omitempty"`
 	// ConfigSHA256 is the blob of the last config_applied safety baseline ("" = never applied).
-	ConfigSHA256 string                `json:"config_sha256,omitempty"`
-	Kit          map[string]*KitItem   `json:"kit"`
-	Candidates   map[string]*Candidate `json:"candidates"`
+	ConfigSHA256 string `json:"config_sha256,omitempty"`
+	// GitConfigSHA256 and PostMergeHookSHA256 are the last human-approved git_pinned digests of the
+	// security-relevant git config and the post-merge hook ("" = never pinned / no hook).
+	GitConfigSHA256     string                `json:"git_config_sha256,omitempty"`
+	PostMergeHookSHA256 string                `json:"post_merge_hook_sha256,omitempty"`
+	Kit                 map[string]*KitItem   `json:"kit"`
+	Candidates          map[string]*Candidate `json:"candidates"`
 	// Routines is omitted when the factory has none.
 	Routines map[string]*Routine `json:"routines,omitempty"`
 	OpIDs    map[string]uint64   `json:"op_ids"`

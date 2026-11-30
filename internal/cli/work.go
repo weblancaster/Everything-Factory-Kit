@@ -264,6 +264,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 		if err != nil {
 			return err
 		}
+		installGitPin(b)
 		t := b.Tasks[id]
 		if t == nil {
 			return efkerr.New("TASK_NOT_FOUND", "no task "+id)

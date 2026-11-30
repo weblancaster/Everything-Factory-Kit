@@ -120,6 +120,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		runID := newRunID()
 		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
 		s := e.store()
+		pinGit(ctx, s)
 		// Probe the harness CLI version BEFORE Mutate: the board lock is never held across the
 		// up-to-5s exec. Skipped when nothing is queued so an idle daemon poll execs nothing.
 		var harnessVersion string

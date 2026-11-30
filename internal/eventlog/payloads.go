@@ -232,6 +232,14 @@ type ConfigData struct {
 	Approval
 }
 
+// GitPinData is the payload of git_pinned: the sha256 of the security-relevant git config and of
+// the post-merge hook (\"\" = no hook) a human approved with `efk git pin`.
+type GitPinData struct {
+	ConfigSHA256    string `json:"config_sha256"`
+	PostMergeSHA256 string `json:"post_merge_sha256,omitempty"`
+	Approval
+}
+
 // IntentData is the payload of intent_recorded / factory_compiled: the blob holding the intent
 // (or compiled draft) and the packs it names.
 type IntentData struct {

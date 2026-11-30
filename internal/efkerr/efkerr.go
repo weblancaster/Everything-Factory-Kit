@@ -133,6 +133,8 @@ var remediations = map[string]string{
 	"MCP_TOOL_ERROR":                 "The tool reported an error; read its message and fix the arguments or account state.",
 	"GH_AUTH_MISSING":                "Run `gh auth login` as the user EFK runs as (the daemon uses the same login); EFK never takes GitHub tokens.",
 	"HEAD_MOVED":                     "The PR or workspace head changed after verification (or the tree was dirty): commit everything, requeue the task so the new head is verified, then release again.",
+	"HOOK_CHANGED":                   "The post-merge hook is not the one pinned (or none is pinned): review .git/hooks/post-merge, then run `efk git pin` and approve it as a human. The fast-forward already happened; only the hook was skipped.",
+	"GIT_CONFIG_CHANGED":             "The repo's local or global git config changed since it was pinned (or cannot be read): review `git config --list --show-scope`, then run `efk git pin` and approve it as a human. A legitimate edit (for example `gh auth setup-git`) needs a re-pin too.",
 	"RESULT_NO_PR":                   "The worker must push its branch, open the PR and record pr {repo, number, head_sha} in result.json; requeue the task.",
 	"IMPORT_SOURCE_INVALID":          "Point --from at a v2 .factory dir whose events.jsonl parses with strictly increasing seq (run the v2 `efk doctor` first).",
 	"IMPORT_TARGET_NOT_EMPTY":        "Pass --to a new or empty dir; import-v2 never writes into an existing factory (re-running the same import is a no-op).",
