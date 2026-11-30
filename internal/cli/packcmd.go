@@ -17,7 +17,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/market"
 )
 
-const packUsage = "efk pack list | show <id> | install <id> | export [--id ID] [--name N] [--summary S] | validate (<file> | --stdin) | publish (<file> | --stdin)  [--dir D]"
+const packUsage = "efk pack list | show <id> | install <id> | export [--id ID] [--name N] [--summary S] | validate (<file> | --stdin) | publish (<file> | --stdin) [--contact KIND:VALUE]  [--dir D]"
 
 // packSrc reads the public registry; tests swap it.
 var packSrc discover.Source = discover.HTTPSource{}
@@ -42,6 +42,7 @@ func Pack(args []string, out, errw io.Writer) error {
 	name := fs.String("name", "", "export: pack name")
 	summary := fs.String("summary", "", "export: one-line summary")
 	fromStdin := fs.Bool("stdin", false, "validate, publish: read the pack from stdin")
+	contact := fs.String("contact", "", "publish: how people reach you, public: github:<login> | x:<handle> | website:<https://address> | email:<address>")
 	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 {
 		return usage
 	}
@@ -78,7 +79,7 @@ func Pack(args []string, out, errw io.Writer) error {
 		if sub == "validate" {
 			return writeJSON(out, map[string]any{"valid": true, "id": p.ID, "workflows": len(p.Workflows)})
 		}
-		return packPublish(ctx, p, out)
+		return packPublish(ctx, p, *contact, out)
 	}
 	return usage
 }
