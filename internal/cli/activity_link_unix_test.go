@@ -250,7 +250,7 @@ func TestCaptureHermesActivityLeavesNoTempFileWhenTheRenameFails(t *testing.T) {
 // with EFK_REQUIRE_MASK_TESTS=1).
 func TestCaptureHermesActivityExportReadsNoCredentialUnderTheMask(t *testing.T) {
 	fx := masktest.New(t, worker.MaskedEnv())
-	prefix := masktest.PrefixOrSkip(t, worker.MaskPrefix)
+	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return worker.MaskPrefix(worker.MaskOpts{}) })
 	probe := func(prefix []string) map[string]string {
 		t.Helper()
 		out := filepath.Join(t.TempDir(), "probe.out")

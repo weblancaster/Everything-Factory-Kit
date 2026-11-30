@@ -27,7 +27,7 @@ func TestMaskSmoke(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	prefix, err := MaskPrefix()
+	prefix, err := MaskPrefix(MaskOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}

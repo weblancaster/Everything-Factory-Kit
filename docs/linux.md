@@ -177,11 +177,11 @@ sandbox:
 ```sh
 efk pending                         # the config item and its token
 efk apply --confirm <token>         # typed by the human
-efk diagnostics                     # row sandbox: ok "masking <n> locations"
+efk diagnostics                     # row sandbox: ok "masking <n> locations" (credential locations; the read-only control-plane binds are not counted)
 ```
 
 For each claim, verify and improve run EFK resolves `bwrap` on its PATH, builds the arguments from
-its own `HOME`, uid, `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` (`internal/worker/mask.go`), and runs
+its own `HOME`, uid, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` and a `worker.MaskOpts` (`GitCommonDir` from `git rev-parse --git-common-dir` for code factories) (`internal/worker/mask.go`), and runs
 the result once with `true`. Anything that fails stops the run before it changes state:
 `efk next` claims nothing, `efk verify` runs no gate, `efk improve run` creates no shadow worktree,
 all with `SANDBOX_UNAVAILABLE`. The processes then run as
@@ -195,7 +195,13 @@ process's `/proc/<pid>/root` (an unmasked view of the files) or `/proc/<pid>/env
 | `~/.git-credentials`, `~/.config/git/credentials`, `~/.netrc` | `/dev/null` bound read-only over each existing file |
 | `SSH_AUTH_SOCK`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GIT_ASKPASS`, `SSH_ASKPASS` | unset |
 
-Missing paths are skipped, never created. Everything else of the host stays as it is: the rest of
+| `<git-common-dir>/hooks`, `<git-common-dir>/config` and `config.worktree`, `~/.gitconfig`, `~/.config/git/config`, `$XDG_CONFIG_HOME/git/config`, `~/.efk`, the serve directory (`EFK_SERVE_DIR`), `~/.local/bin/efk`, the symlink-resolved running binary (`os.Executable()`), the registry directory (`filepath.Dir(registry.Path())`, honoring `EFK_FACTORIES` / `EFK_USER_CONFIG`; default `~/.config/efk`), `~/.config/systemd/user`, `$XDG_CONFIG_HOME/systemd/user` | `--ro-bind <path> <path>` over each existing path, after `--bind / /` (EFK's control plane; `objects/`, `refs/`, `worktrees/<task>/` and `logs/` stay writable so commits succeed) |
+
+Missing paths are skipped, never created: bwrap cannot protect a path that does not exist inside a
+`--bind / /` root, so a worker that creates a missing global git config or `config.worktree` is
+caught by the git config pin (`GIT_CONFIG_CHANGED`), not blocked
+([SECURITY.md](../SECURITY.md#credential-masking-sandboxmask_credentials-linux)). A folder
+factory has no `<git-common-dir>`, so it binds no git hooks or config. Everything else of the host stays as it is: the rest of
 your home (harness logins included), `/tmp`, the repository and the network.
 
 Side effects inside workers and gates:

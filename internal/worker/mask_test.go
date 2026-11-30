@@ -60,7 +60,7 @@ func TestMaskArgs(t *testing.T) {
 		{"nothing exists", map[string]string{"GH_CONFIG_DIR": "/g"}, map[string]bool{}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := maskArgs("/h", 1000, envOf(c.env), fakeFS(c.fs))
+			got := maskArgs("/h", 1000, envOf(c.env), fakeFS(c.fs), ControlPaths{})
 			want := append(append(append([]string(nil), maskBase...), c.want...), unsetArgs()...)
 			if !slices.Equal(got, want) {
 				t.Fatalf("got  %q\nwant %q", got, want)
@@ -68,14 +68,14 @@ func TestMaskArgs(t *testing.T) {
 		})
 	}
 	// No home: only the runtime dir is considered (MaskPrefix refuses an empty HOME before this).
-	got := maskArgs("", 42, envOf(nil), func(string) (bool, bool) { return true, true })
+	got := maskArgs("", 42, envOf(nil), func(string) (bool, bool) { return true, true }, ControlPaths{})
 	if want := append(append(append([]string(nil), maskBase...), "--tmpfs", "/run/user/42"), unsetArgs()...); !slices.Equal(got, want) {
 		t.Fatalf("no home: %q", got)
 	}
 }
 
 func TestLocationsAndMaskedEnv(t *testing.T) {
-	l := Locations("/h", 7, envOf(map[string]string{"GH_CONFIG_DIR": "/g", "XDG_CONFIG_HOME": "/x"}))
+	l := Locations("/h", 7, envOf(map[string]string{"GH_CONFIG_DIR": "/g", "XDG_CONFIG_HOME": "/x"}), ControlPaths{})
 	if !slices.Equal(l.Dirs, []string{"/h/.ssh", "/h/.config/gh", "/g", "/x/gh", "/h/.cache/git/credential", "/h/.git-credential-cache"}) ||
 		l.Runtime != "/run/user/7" || !slices.Equal(l.Files, []string{"/h/.git-credentials", "/h/.config/git/credentials", "/h/.netrc"}) {
 		t.Fatalf("%+v", l)
@@ -83,7 +83,7 @@ func TestLocationsAndMaskedEnv(t *testing.T) {
 	if len(l.All()) != 10 {
 		t.Fatalf("all %q", l.All())
 	}
-	if l := Locations("/h", 7, envOf(map[string]string{"GH_CONFIG_DIR": "/run/user/7"})); len(l.All()) != 8 {
+	if l := Locations("/h", 7, envOf(map[string]string{"GH_CONFIG_DIR": "/run/user/7"}), ControlPaths{}); len(l.All()) != 8 {
 		t.Fatalf("runtime listed twice: %q", l.All())
 	}
 	env := MaskedEnv()
@@ -115,7 +115,7 @@ func TestMaskPrefixBuildsFromCurrentStateEachCall(t *testing.T) {
 	stubMask(t, "linux",
 		func(name string) (string, error) { looks++; return "/opt/bin/" + name, nil },
 		func(argv []string) error { probed = append(probed, argv); return nil })
-	p1, err := MaskPrefix()
+	p1, err := MaskPrefix(MaskOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestMaskPrefixBuildsFromCurrentStateEachCall(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".netrc"), []byte("machine x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p2, err := MaskPrefix()
+	p2, err := MaskPrefix(MaskOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestMaskPrefixBuildsFromCurrentStateEachCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("GH_CONFIG_DIR", "ghcfg")
-	p3, err := MaskPrefix()
+	p3, err := MaskPrefix(MaskOpts{})
 	if err != nil || !strings.Contains(strings.Join(p3, " "), "--tmpfs "+filepath.Join(home, "ghcfg")) {
 		t.Fatalf("%v %q", err, p3)
 	}
@@ -171,7 +171,7 @@ func TestMaskPrefixFailsClosed(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("HOME", c.home)
 			stubMask(t, c.os, c.look, c.probe)
-			p, err := MaskPrefix()
+			p, err := MaskPrefix(MaskOpts{})
 			var ee *efkerr.Error
 			if p != nil || !errors.As(err, &ee) || ee.Code != "SANDBOX_UNAVAILABLE" || !strings.Contains(ee.Message, c.want) || ee.Remediation == "" {
 				t.Fatalf("%q %v", p, err)
@@ -192,4 +192,153 @@ func TestProbeMaskReportsOutputTail(t *testing.T) {
 	if s := tailText(strings.Repeat("x", 500)+"\nend of it\n", 20); !strings.HasPrefix(s, "…") || !strings.HasSuffix(s, "end of it") || strings.Contains(s, "\n") {
 		t.Fatalf("%q", s)
 	}
+}
+
+func fullControlPaths() ControlPaths {
+	return ControlPaths{GitCommonDir: "/r/.git", ServeDir: "/s", RegistryDir: "/reg", Executable: "/opt/efk"}
+}
+
+// roBinds extracts the (--ro-bind p p) pairs from args, in order; /dev/null masks are not control plane.
+func roBinds(args []string) []string {
+	var out []string
+	for i := 0; i+2 < len(args); i++ {
+		if args[i] == "--ro-bind" && args[i+1] != "/dev/null" {
+			if args[i+1] != args[i+2] {
+				out = append(out, "MISMATCH:"+args[i+1]+"!="+args[i+2])
+			}
+			out = append(out, args[i+1])
+		}
+	}
+	return out
+}
+
+func TestMaskArgsControlPlaneReadOnlyBinds(t *testing.T) {
+	all := map[string]bool{}
+	for _, p := range []string{"/r/.git/hooks", "/r/.git/config", "/r/.git/config.worktree", "/h/.gitconfig", "/h/.config/git/config",
+		"/x/git/config", "/h/.efk", "/s", "/h/.local/bin/efk", "/opt/efk", "/reg", "/h/.config/systemd/user", "/x/systemd/user"} {
+		all[p] = p == "/r/.git/hooks" || p == "/h/.efk" || p == "/s" || p == "/reg" || p == "/h/.config/systemd/user" || p == "/x/systemd/user"
+	}
+	got := maskArgs("/h", 1000, envOf(map[string]string{"XDG_CONFIG_HOME": "/x"}), fakeFS(all), fullControlPaths())
+	wantRO := []string{"/r/.git/hooks", "/r/.git/config", "/r/.git/config.worktree", "/h/.gitconfig", "/h/.config/git/config",
+		"/x/git/config", "/h/.efk", "/s", "/h/.local/bin/efk", "/opt/efk", "/reg", "/h/.config/systemd/user", "/x/systemd/user"}
+	if g := roBinds(got); !slices.Equal(g, wantRO) {
+		t.Fatalf("ro-binds\ngot  %q\nwant %q", g, wantRO)
+	}
+	// Exact args: the binds follow `--bind / /` and every credential mask, and precede the unsets.
+	ix := func(a ...string) int {
+		for i := 0; i+len(a) <= len(got); i++ {
+			if slices.Equal(got[i:i+len(a)], a) {
+				return i
+			}
+		}
+		return -1
+	}
+	root, first, unset := ix("--bind", "/", "/"), ix("--ro-bind", "/r/.git/hooks", "/r/.git/hooks"), ix("--unsetenv", "SSH_AUTH_SOCK")
+	if root < 0 || first < root || unset < first {
+		t.Fatalf("order: --bind / / at %d, first ro-bind at %d, unsetenv at %d: %q", root, first, unset, got)
+	}
+}
+
+func TestMaskArgsControlPlaneExactArgs(t *testing.T) {
+	fs := map[string]bool{"/r/.git/hooks": true, "/r/.git/config": false, "/h/.efk": true}
+	got := maskArgs("/h", 1000, envOf(nil), fakeFS(fs), ControlPaths{GitCommonDir: "/r/.git"})
+	want := append(append(append([]string(nil), maskBase...),
+		"--ro-bind", "/r/.git/hooks", "/r/.git/hooks", "--ro-bind", "/r/.git/config", "/r/.git/config", "--ro-bind", "/h/.efk", "/h/.efk"), unsetArgs()...)
+	if !slices.Equal(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestMaskArgsControlPlaneSkipsAbsentAndUnset(t *testing.T) {
+	// Nothing exists: nothing is bound (bwrap cannot protect an absent path; EFK never creates one).
+	if got := maskArgs("/h", 1, envOf(map[string]string{"XDG_CONFIG_HOME": "/x"}), fakeFS(nil), fullControlPaths()); !slices.Equal(got, append(append([]string(nil), maskBase...), unsetArgs()...)) {
+		t.Fatalf("absent paths: %q", got)
+	}
+	// A folder factory (no GitCommonDir) binds no git hooks/config; a relative dir is never bound.
+	l := Locations("/h", 1, envOf(nil), ControlPaths{ServeDir: "rel", RegistryDir: "/reg"})
+	if want := []string{"/h/.gitconfig", "/h/.config/git/config", "/h/.efk", "/h/.local/bin/efk", "/reg", "/h/.config/systemd/user"}; !slices.Equal(l.ReadOnly, want) {
+		t.Fatalf("read-only %q want %q", l.ReadOnly, want)
+	}
+	if l := Locations("/h", 1, envOf(nil), ControlPaths{GitCommonDir: "/r/.git"}); slices.Contains(l.All(), "/r/.git/hooks") {
+		t.Fatalf("control plane leaked into credential locations: %q", l.All())
+	}
+	// Duplicates (a registry dir equal to ~/.efk) are bound once.
+	if l := Locations("/h", 1, envOf(nil), ControlPaths{ServeDir: "/h/.efk", RegistryDir: "/h/.efk"}); len(l.ReadOnly) != 5 {
+		t.Fatalf("duplicates: %q", l.ReadOnly)
+	}
+}
+
+func TestMaskArgsLocalBinAndExecutable(t *testing.T) {
+	// ~/.local/bin/efk and the resolved running binary are bound when present, omitted when absent.
+	fs := map[string]bool{"/h/.local/bin/efk": false, "/opt/real/efk": false}
+	got := roBinds(maskArgs("/h", 1, envOf(nil), fakeFS(fs), ControlPaths{Executable: "/opt/real/efk"}))
+	if want := []string{"/h/.local/bin/efk", "/opt/real/efk"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	got = roBinds(maskArgs("/h", 1, envOf(nil), fakeFS(map[string]bool{"/opt/real/efk": false}), ControlPaths{Executable: "/opt/real/efk"}))
+	if want := []string{"/opt/real/efk"}; !slices.Equal(got, want) {
+		t.Fatalf("~/.local/bin/efk absent: got %q want %q", got, want)
+	}
+	got = roBinds(maskArgs("/h", 1, envOf(nil), fakeFS(map[string]bool{"/h/.local/bin/efk": false}), ControlPaths{Executable: "/opt/real/efk"}))
+	if want := []string{"/h/.local/bin/efk"}; !slices.Equal(got, want) {
+		t.Fatalf("executable absent: got %q want %q", got, want)
+	}
+}
+
+func TestCurrentControlPathsHonorsEnvAndResolvesExecutable(t *testing.T) {
+	t.Setenv("HOME", "/h")
+	t.Setenv("EFK_SERVE_DIR", "/custom/serve")
+	t.Setenv("EFK_FACTORIES", "/custom/reg/factories.json")
+	cp := CurrentControlPaths(MaskOpts{GitCommonDir: "/r/.git"})
+	if cp.GitCommonDir != "/r/.git" || cp.ServeDir != "/custom/serve" || cp.RegistryDir != "/custom/reg" {
+		t.Fatalf("%+v", cp)
+	}
+	exe, _ := os.Executable()
+	if want, _ := filepath.EvalSymlinks(exe); cp.Executable != want {
+		t.Fatalf("executable %q want %q", cp.Executable, want)
+	}
+	// EFK_USER_CONFIG moves the registry next to it; defaults are ~/.efk/serve and ~/.config/efk.
+	t.Setenv("EFK_FACTORIES", "")
+	t.Setenv("EFK_SERVE_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("EFK_USER_CONFIG", "/uc/config.yaml")
+	if cp := CurrentControlPaths(MaskOpts{}); cp.RegistryDir != "/uc" || cp.ServeDir != "/h/.efk/serve" || cp.GitCommonDir != "" {
+		t.Fatalf("%+v", cp)
+	}
+	t.Setenv("EFK_USER_CONFIG", "")
+	if cp := CurrentControlPaths(MaskOpts{}); cp.RegistryDir != "/h/.config/efk" {
+		t.Fatalf("%+v", cp)
+	}
+}
+
+// SECURITY.md links docs/reference.md#known-limit-the-approval-gate-is-not-adversary-proof: the
+// heading that anchor names must exist.
+func TestSecurityAnchorResolvesInReference(t *testing.T) {
+	sec, err := os.ReadFile("../../SECURITY.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = "known-limit-the-approval-gate-is-not-adversary-proof"
+	if !strings.Contains(string(sec), "docs/reference.md#"+anchor) {
+		t.Fatalf("SECURITY.md no longer links docs/reference.md#%s", anchor)
+	}
+	ref, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(string(ref), "\n") {
+		if strings.HasPrefix(l, "## ") {
+			h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(l, "## ")))
+			h = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+				if r == '-' || r == ' ' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+					return r
+				}
+				return -1
+			}, h)), "-")
+			if h == anchor {
+				return
+			}
+		}
+	}
+	t.Fatalf("docs/reference.md has no heading that slugs to #%s", anchor)
 }

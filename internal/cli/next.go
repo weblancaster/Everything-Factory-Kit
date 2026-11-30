@@ -92,18 +92,18 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			}
 		}
 		// sandbox.mask_credentials: no claim unless the worker can run masked (SANDBOX_UNAVAILABLE).
-		var prefix []string
-		if eff.MaskCredentials() {
-			if prefix, err = worker.MaskPrefix(); err != nil {
-				return err
-			}
-		}
 		if *wsFlag == "" {
 			*wsFlag = "."
 		}
 		root, err := filepath.Abs(*wsFlag)
 		if err != nil {
 			return err
+		}
+		var prefix []string
+		if eff.MaskCredentials() {
+			if prefix, err = worker.MaskPrefix(maskOptsFor(ctx, applied.Folder(), root)); err != nil {
+				return err
+			}
 		}
 		dir, _ := filepath.Abs(e.dir)
 		// A folder factory's PRODUCE task runs only in its own run folder (the daemon makes it).

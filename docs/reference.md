@@ -98,6 +98,24 @@ The requirement is the one recorded at proposal OR the current policy; a recorde
 An execution with no recorded yes is a policy execution: its attempting `effect_approved` records `approved_via: "policy"` and `basis` (`tier`: neither the tier nor the floor asks for a yes; `task_grant`: the task's grant waived a REVIEWED floor). `efk approvals --self` does not list them. Events the daemon writes keep `actor.kind: "human"` (it runs as you) and carry `actor.session: "daemon:<pid>"`; your own CLI events carry no session.
 
 
+## Known limit: the approval gate is not adversary-proof
+
+EFK's approvals (`efk approve`, `efk apply`, `efk release`, `efk git pin`) are typed by the human and
+bound to a confirmation token. They stop accidental self-approval and an agent that follows the
+rules. They do not stop an adversary that runs as your OS user: EFK, its workers and its gates all
+run as the same user, so a hostile worker can read and write what you can read and write, including
+`.factory/`, the repository's `.git/hooks` and `.git/config`, `~/.gitconfig`, `~/.efk`, the installed
+`efk` binary and the systemd user units.
+
+| Setup | What stands between a hostile worker and the control plane |
+| :-- | :-- |
+| `sandbox.mask_credentials: false` (default) | Nothing at the OS level. EFK neutralizes hooks and fsmonitor in its own git commands and, once a human has run `efk git pin`, refuses network git (`GIT_CONFIG_CHANGED`) and the post-merge hook (`HOOK_CHANGED`) when the pinned config or hook changed. That is defence in depth: a change a worker makes is detected, not prevented. |
+| `sandbox.mask_credentials: true` (Linux) | bubblewrap binds the control plane read-only inside the worker, gate and shadow-run process: `<git-common-dir>/hooks`, `<git-common-dir>/config` (and `config.worktree`), `~/.gitconfig` and the XDG git config, `~/.efk` and the serve directory, `~/.local/bin/efk` and the running `efk` binary, the factory registry directory and the systemd user units. These binds are the enforcement boundary; the list is in [SECURITY.md](../SECURITY.md#credential-masking-sandboxmask_credentials-linux). A path that does not exist is not bound, so creating a missing global or worktree git config is caught by the config pin, not prevented. |
+
+Everything a worker can still reach under masking (the rest of your home, the network, `.factory/`
+until it is made read-only) stays outside this promise. To approve nothing on your behalf and
+resist a hostile worker, run workers under a separate OS user or a container.
+
 ## Worker environment
 
 A worker gets exactly the names in `roles.<id>.env_allow` that are set in EFK's environment, plus

@@ -129,7 +129,7 @@ func diagAuthProbes(dir string, reg *effect.Registry, rp replayResult, logOK boo
 	}
 	var prefix []string
 	if eff.MaskCredentials() {
-		if prefix, err = diagMaskPrefix(); err != nil {
+		if prefix, err = diagMaskPrefix(maskOptsFor(context.Background(), eff.Folder(), ".")); err != nil {
 			return skipAll("sandbox.mask_credentials is on but masking cannot run: "+worker.Redact(firstLine(err.Error())), efkerr.New("SANDBOX_UNAVAILABLE", "").Remediation)
 		}
 	}

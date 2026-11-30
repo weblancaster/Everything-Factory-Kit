@@ -327,7 +327,7 @@ func TestRoutinePrecheckMaskContract(t *testing.T) {
 	t.Run("on", func(t *testing.T) {
 		p := precheckSetup(t, "check-it")
 		p.applied.Sandbox.MaskCredentials = &on
-		routineMaskPrefix = func() ([]string, error) { return []string{"MASK", "--"}, nil }
+		routineMaskPrefix = func(worker.MaskOpts) ([]string, error) { return []string{"MASK", "--"}, nil }
 		got := seam(t, exitWith(0))
 		p.tick(t)
 		if len(*got) != 1 || !slices.Equal((*got)[0].Prefix, []string{"MASK", "--"}) {
@@ -337,7 +337,7 @@ func TestRoutinePrecheckMaskContract(t *testing.T) {
 	t.Run("off", func(t *testing.T) {
 		p := precheckSetup(t, "check-it")
 		asked := 0
-		routineMaskPrefix = func() ([]string, error) { asked++; return []string{"MASK"}, nil }
+		routineMaskPrefix = func(worker.MaskOpts) ([]string, error) { asked++; return []string{"MASK"}, nil }
 		got := seam(t, exitWith(0))
 		p.tick(t)
 		if len(*got) != 1 || (*got)[0].Prefix != nil || asked != 0 {
@@ -347,7 +347,7 @@ func TestRoutinePrecheckMaskContract(t *testing.T) {
 	t.Run("required but unavailable", func(t *testing.T) {
 		p := precheckSetup(t, "check-it")
 		p.applied.Sandbox.MaskCredentials = &on
-		routineMaskPrefix = func() ([]string, error) {
+		routineMaskPrefix = func(worker.MaskOpts) ([]string, error) {
 			return nil, efkerr.New("SANDBOX_UNAVAILABLE", "bwrap cannot run")
 		}
 		got := seam(t, exitWith(0))

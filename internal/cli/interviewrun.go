@@ -188,5 +188,5 @@ func (f ivFiles) maskPrefix() ([]string, error) {
 	if !applied.MaskCredentials() {
 		return nil, nil
 	}
-	return worker.MaskPrefix()
+	return worker.MaskPrefix(maskOptsFor(ctx, applied.Folder(), filepath.Dir(f.dir)))
 }

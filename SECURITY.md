@@ -50,7 +50,8 @@ cannot fetch private dependencies over SSH.
 - credential helpers with custom stores (`store --file`, Git Credential Manager, `pass`);
   `efk diagnostics` warns about a global one;
 - network access;
-- Git hooks and config a worker writes into the repository's `.git` (shared by every worktree):
+- Git hooks and config a worker writes into the repository's `.git` (shared by every worktree),
+  unmasked or at a path that does not exist (see "Control plane read-only" below):
   EFK's own git commands neutralize hooks and fsmonitor, and once a human has run `efk git pin` they
   refuse (`GIT_CONFIG_CHANGED`) to run `fetch`, `ls-remote`, `push`, `pull`, `clone` or `remote`, or the
   `gh.pr_create` push, while the local, worktree or global git config differs from the pinned one, and
@@ -65,6 +66,26 @@ cannot fetch private dependencies over SSH.
   does not cover it ([docs/ci.md](docs/ci.md#security)). Choose one remedy: run the runner as a
   separate OS user without access to your SSH keys or `gh` login, or remove the `pull_request`
   fallback.
+
+**Control plane read-only.** Under the mask, EFK's control plane is bound read-only
+(`--ro-bind <path> <path>`, after `--bind / /`) wherever it exists: `<git-common-dir>/hooks`,
+`<git-common-dir>/config` and `<git-common-dir>/config.worktree`, `~/.gitconfig`,
+`~/.config/git/config` and `$XDG_CONFIG_HOME/git/config`, `~/.efk` and the serve directory
+(`EFK_SERVE_DIR`: `clients.json`, certificates, `~/.efk/bin/efk`), `~/.local/bin/efk` (the
+`efk install-self` default) and the symlink-resolved running binary, the directory of the factory
+registry (`EFK_FACTORIES`, `EFK_USER_CONFIG`; default `~/.config/efk`), and `~/.config/systemd/user`
+and `$XDG_CONFIG_HOME/systemd/user`. A worker cannot rewrite a hook, a git config, EFK's executable
+or a systemd unit through these paths. `objects/`, `refs/`, `worktrees/<task>/` and `logs/` of the
+git directory stay writable, so commits succeed. Folder factories have no git directory and bind
+no git hooks or config.
+
+**A path that does not exist is skipped.** bwrap cannot protect a path that is absent from a
+`--bind / /` root, and EFK must not create files in your home. A worker that creates a missing
+`~/.gitconfig`, `~/.config/git/config` or `config.worktree` is therefore not stopped by the mount;
+the config pin catches it instead: its digest covers the `global` scope, and kernel network git
+refuses (`GIT_CONFIG_CHANGED`) while the config differs from the pinned one. This is a detection
+after a pin, not a read-only boundary, and a factory that was never pinned is not checked. The same
+holds for `~/.local/bin/efk` or a registry directory that does not exist yet.
 
 Run untrusted harnesses under a separate OS user or a container if you need more than this.
 

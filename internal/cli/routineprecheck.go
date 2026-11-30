@@ -47,7 +47,7 @@ func (d *daemon) runPrecheck(ctx context.Context, applied *config.Config, f rout
 	var prefix []string
 	if applied.MaskCredentials() {
 		var err error
-		if prefix, err = routineMaskPrefix(); err != nil {
+		if prefix, err = routineMaskPrefix(maskOptsFor(ctx, applied.Folder(), ".")); err != nil {
 			return precheckFailed, "credential masking is required and unavailable, so the precheck did not run: " + err.Error()
 		}
 	}

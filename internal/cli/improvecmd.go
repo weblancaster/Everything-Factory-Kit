@@ -296,7 +296,7 @@ func (e *cfgEnv) shadow(ctx context.Context, eff *config.Config, b board.Board, 
 	// runs (SANDBOX_UNAVAILABLE) and no shadow worktree is created.
 	var prefix []string
 	if eff.MaskCredentials() {
-		if prefix, err = worker.MaskPrefix(); err != nil {
+		if prefix, err = worker.MaskPrefix(maskOptsFor(context.Background(), false, repo)); err != nil {
 			return err
 		}
 	}
