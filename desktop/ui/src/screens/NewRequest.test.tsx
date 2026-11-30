@@ -7,12 +7,15 @@ import { readDraft, writeDraft } from "@/draft";
 import { previewPlannerLive } from "./plan/plan.fixtures";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
-const view = (p: Partial<NewRequestViewProps>) => html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" {...p} />);
+const view = (p: Partial<NewRequestViewProps>) => html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" portal={false} {...p} />);
 const sendBtn = (out: string) => out.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?(Send request|Try again)[\s\S]*?<\/button>/)?.[0] ?? "";
 
-test("sheet: right-edge slide-over with every field present when empty; Send disabled", () => {
+test("modal: centered dialog with every field present when empty; Send disabled", () => {
   const out = view({});
-  expect(out).toContain("data-slideover");
+  expect(out).toContain("data-new-request-modal");
+  expect(out).toContain('role="dialog"');
+  expect(out).toContain('data-slot="dialog-content"');
+  expect(out).not.toContain("data-slideover");
   expect(out).toContain('id="new-request-title"');
   expect(out).toContain("data-composer");
   expect(text(out)).toContain("New request Describe what you want built. The planner turns it into a plan.");
@@ -206,4 +209,13 @@ test("after Send, the planner's own progress shows under the note", () => {
   expect(t).toContain("Drafting the plan 4m 20s");
   expect(t).toContain("Check the draft");
   expect(text(view({ phase: { kind: "success", planId: "x" } }))).not.toContain("Drafting the plan");
+});
+
+test("modal: sending disables the Close button", () => {
+  const out = view({ phase: { kind: "sending" } });
+  expect(out).toMatch(/<button[^>]*aria-label="Close"[^>]*disabled=""/);
+});
+
+test("modal: without portal prop the markup is empty (production uses the portal)", () => {
+  expect(html(<NewRequestView factoryId="f1" text="" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" />)).toBe("");
 });
