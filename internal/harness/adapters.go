@@ -116,7 +116,7 @@ func (pi) Build(i Invocation) (Spawn, error) {
 		// and committable. Refused until pi has a config-path flag.
 		return Spawn{}, efkerr.New("HARNESS_MCP_UNSUPPORTED", "pi reads MCP config only from the workspace; refused")
 	}
-	return Spawn{Argv: a}, nil
+	return Spawn{Argv: a, NDJSON: true}, nil
 }
 
 // hermes: `hermes -z <prompt>` (adapters/hermes.yaml); -m and --reasoning apply to -z.
@@ -179,5 +179,6 @@ func (antigravity) Build(i Invocation) (Spawn, error) {
 	a := []string{"agy", "-p", prompt(i), "--dangerously-skip-permissions"}
 	a = opt(a, "--model", AntigravityModel(i.Model))
 	a = opt(a, "--effort", i.Effort)
-	return Spawn{Argv: a}, nil
+	a = append(a, "--output-format", "stream-json")
+	return Spawn{Argv: a, NDJSON: true}, nil
 }

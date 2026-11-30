@@ -1,0 +1,4 @@
+{"type":"init","session_id":"a1"}
+{"type":"step_update","text_delta":"hel","usage":{"input_tokens":100,"output_tokens":10,"thinking_tokens":5,"cache_read_tokens":50,"total_tokens":165}}
+{"type":"step_update","text_delta":"lo","usage":{"input_tokens":200,"output_tokens":20,"thinking_tokens":7,"cache_read_tokens":60,"total_tokens":287}}
+{"type":"result","result":{"response":"hello","usage":{"input_tokens":300,"output_tokens":30,"thinking_tokens":12,"cache_read_tokens":110,"total_tokens":452}}}

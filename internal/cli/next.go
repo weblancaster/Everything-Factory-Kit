@@ -415,6 +415,14 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 			}
 		}
 		spec.Argv = resolve(sp.Argv, env)
+		if sp.NDJSON {
+			sf, err := os.OpenFile(filepath.Join(runDir, "stream.ndjson"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				return worker.Result{}, err
+			}
+			defer func() { _ = sf.Close() }()
+			spec.NDJSON, spec.Stream = true, sf
+		}
 	} else {
 		spec.Shell = worker.Interpolate(r.Command, worker.Vars{CapsulePath: capsulePath, RunDir: runDir, ArtifactsDir: artDir, Root: root, Model: r.Model})
 	}

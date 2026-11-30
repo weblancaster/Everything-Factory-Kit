@@ -33,6 +33,10 @@ type MCPServer struct {
 type Spawn struct {
 	Argv  []string
 	Files map[string][]byte // absolute path → content
+	// NDJSON marks a harness whose stdout is NDJSON events (verified: agy --output-format
+	// stream-json, pi --mode json). The worker redacts them leaf by leaf and efk reads usage from
+	// the stream; claude, codex and hermes stay in text mode.
+	NDJSON bool
 }
 
 // Adapter builds argv for one harness.

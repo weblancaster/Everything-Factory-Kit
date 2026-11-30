@@ -4,8 +4,11 @@
 package usage
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 )
 
@@ -106,4 +109,143 @@ func Pick(harnessFile []byte, resultUsage json.RawMessage) Record {
 		return r
 	}
 	return Record{Source: SourceNone}
+}
+
+// ParseStreamUsage reads the usage of a run from the NDJSON stdout of a verified streaming harness
+// (the redacted stream.ndjson, one event per LF-terminated line). Only counts and the model id are
+// kept; the self-reported cost is ignored. A stream with no usable usage is an error, never a guess.
+//
+//   - antigravity: the last `result` event's result.usage only (input_tokens, output_tokens plus
+//     thinking_tokens, cache_read_tokens). step_update usage is per step and is ignored.
+//   - pi: the sum of message.usage over every message_end whose message.role is "assistant"
+//     (input, output, cacheRead, cacheWrite); the model is the last assistant message's. Usage of
+//     message_update (cumulative snapshots), turn_end and agent_end (repeated messages), nested
+//     tool results, reasoning, totalTokens and cost is ignored.
+func ParseStreamUsage(harnessID string, r io.Reader) (Record, error) {
+	switch harnessID {
+	case "antigravity":
+		return parseAgyStream(r)
+	case "pi":
+		return parsePiStream(r)
+	}
+	return Record{}, fmt.Errorf("usage: no stream usage for harness %q", harnessID)
+}
+
+// eachLine calls f with every non-blank LF-terminated line of r (a CR is not a separator).
+func eachLine(r io.Reader, f func([]byte) error) error {
+	br := bufio.NewReaderSize(r, 64*1024)
+	for {
+		b, err := br.ReadBytes('\n')
+		if t := bytes.TrimSpace(b); len(t) > 0 {
+			if ferr := f(t); ferr != nil {
+				return ferr
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+func parseAgyStream(r io.Reader) (Record, error) {
+	var last *Record
+	err := eachLine(r, func(line []byte) error {
+		var ev struct {
+			Type   string          `json:"type"`
+			Model  string          `json:"model"`
+			Usage  json.RawMessage `json:"usage"`
+			Result json.RawMessage `json:"result"`
+		}
+		if json.Unmarshal(line, &ev) != nil || ev.Type != "result" {
+			return nil
+		}
+		usage, model := ev.Usage, ev.Model
+		var res struct {
+			Model string          `json:"model"`
+			Usage json.RawMessage `json:"usage"`
+		}
+		if len(ev.Result) > 0 && json.Unmarshal(ev.Result, &res) == nil && len(res.Usage) > 0 {
+			usage = res.Usage
+			if res.Model != "" {
+				model = res.Model
+			}
+		}
+		if len(usage) == 0 || string(usage) == "null" {
+			return nil
+		}
+		var u struct {
+			Input      int64 `json:"input_tokens"`
+			Output     int64 `json:"output_tokens"`
+			Thinking   int64 `json:"thinking_tokens"`
+			CacheRead  int64 `json:"cache_read_tokens"`
+			CacheWrite int64 `json:"cache_write_tokens"`
+		}
+		if err := json.Unmarshal(usage, &u); err != nil {
+			return fmt.Errorf("usage: agy result usage: %w", err)
+		}
+		rec, err := Record{Model: model, InputTokens: u.Input, OutputTokens: u.Output + u.Thinking,
+			CacheReadTokens: u.CacheRead, CacheWriteTokens: u.CacheWrite, Source: SourceHarness}.validate()
+		if err != nil {
+			return err
+		}
+		last = &rec
+		return nil
+	})
+	if err != nil {
+		return Record{}, err
+	}
+	if last == nil {
+		return Record{}, fmt.Errorf("usage: agy stream has no result usage")
+	}
+	return *last, nil
+}
+
+func parsePiStream(r io.Reader) (Record, error) {
+	var sum Record
+	n := 0
+	err := eachLine(r, func(line []byte) error {
+		var ev struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role  string          `json:"role"`
+				Model string          `json:"model"`
+				Usage json.RawMessage `json:"usage"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &ev) != nil || ev.Type != "message_end" || ev.Message.Role != "assistant" {
+			return nil
+		}
+		if len(ev.Message.Usage) == 0 || string(ev.Message.Usage) == "null" {
+			return nil
+		}
+		var u struct {
+			Input      int64 `json:"input"`
+			Output     int64 `json:"output"`
+			CacheRead  int64 `json:"cacheRead"`
+			CacheWrite int64 `json:"cacheWrite"`
+		}
+		if err := json.Unmarshal(ev.Message.Usage, &u); err != nil {
+			return fmt.Errorf("usage: pi message usage: %w", err)
+		}
+		sum.InputTokens += u.Input
+		sum.OutputTokens += u.Output
+		sum.CacheReadTokens += u.CacheRead
+		sum.CacheWriteTokens += u.CacheWrite
+		if ev.Message.Model != "" {
+			sum.Model = ev.Message.Model
+		}
+		n++
+		return nil
+	})
+	if err != nil {
+		return Record{}, err
+	}
+	if n == 0 {
+		return Record{}, fmt.Errorf("usage: pi stream has no assistant message usage")
+	}
+	sum.Source = SourceHarness
+	return sum.validate()
 }

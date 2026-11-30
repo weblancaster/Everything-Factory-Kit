@@ -22,7 +22,8 @@ var (
 		regexp.MustCompile(`-----BEGIN.*`),
 		regexp.MustCompile(`\bxox[bp]-[A-Za-z0-9-]{10,}`),
 	}
-	secretKV = regexp.MustCompile(`(?i)\b(key|token|secret|password)(\s*[=:]\s*)["']?[A-Za-z0-9+/=_-]{32,}["']?`)
+	// secretKV also reads a JSON-escaped value (TOKEN: \"<value>\") and a JSON field ("password":"<value>").
+	secretKV = regexp.MustCompile(`(?i)\b(api[_-]?key|key|token|secret|password|passwd)(\\?["']?\s*[=:]\s*)(?:\\?["'])?[A-Za-z0-9+/=_-]{32,}(?:\\?["'])?`)
 )
 
 // Redact replaces known secret shapes in s with [REDACTED].
