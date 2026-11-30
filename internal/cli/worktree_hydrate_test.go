@@ -19,6 +19,7 @@ import (
 func hydrateSetup(t *testing.T, worktreeYAML string, files map[string]string) *[]string {
 	t.Helper()
 	daemonSetup(t, "AUTO")
+	Register("unblock", TaskVerb("unblock"))
 	if worktreeYAML != "" {
 		cfg, _ := os.ReadFile(".factory/efk.yaml")
 		if err := os.WriteFile(".factory/efk.yaml", append(cfg, []byte(worktreeYAML)...), 0o644); err != nil {
