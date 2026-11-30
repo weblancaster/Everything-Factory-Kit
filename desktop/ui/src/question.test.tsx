@@ -5,6 +5,8 @@ import { KIND_META, decisionKind, decisions, rowActionsFor } from "./inbox";
 import { InboxView } from "./screens/Inbox";
 import { FULL } from "./screens/overview.fixtures";
 import type { Overview, OverviewItem } from "./overview";
+import { DecisionPageView, type DecisionActions } from "./screens/DecisionPane";
+import { taskLiveOf } from "./screens/task/useTaskLive";
 
 const q = (extra: Partial<OverviewItem> = {}): OverviewItem => ({
   id: "p.a", kind: "task", title: "p.a", status: "blocked_human", since: null, plan_id: "p",
@@ -49,4 +51,16 @@ test("AC-15: the runner sends the answer as stdin, never argv", async () => {
   const r = createRunner(call, "f", () => {});
   expect(await r.run(replyArgv("p.a"), "Use 4747.")).toBe(true);
   expect(calls).toEqual([["run_action", { id: "f", argv: ["reply", "p.a", "--stdin"], stdin: "Use 4747." }]]);
+});
+
+const acts: DecisionActions = { busy: false };
+test("AC-14: the decision pane shows the question, Reply and Cancel", () => {
+  const out = html(<DecisionPageView item={q()} details={{ kind: "task", live: taskLiveOf({ status: "loading" }) }} actions={{ ...acts, onPrimary: () => {}, onSecondary: () => {} }} top={null} />);
+  const t = text(out);
+  expect(t).toContain("The worker asks");
+  expect(t).toContain("Postgres or SQLite?");
+  expect(t).toContain("The worker stopped to ask you. Reply runs the task again with your answer (efk reply); Cancel ends it.");
+  expect(out.match(/<button[^>]*data-primary-action[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain("Reply");
+  expect(out).toContain(">Cancel<");
+  expect(t).not.toContain("Unblock");
 });

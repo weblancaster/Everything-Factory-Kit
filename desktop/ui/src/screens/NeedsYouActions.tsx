@@ -5,7 +5,7 @@ import { Spinner } from "@/components/ds/Spinner";
 import { Button as UiButton } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  MAX_REASON, actionKind, canApprove, canApproveDecision, cancelArgv, createApproval, createReleaseFlow, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, releaseTaskIdOf, reviseArgv, unblockArgv,
+  MAX_ANSWER, MAX_REASON, actionKind, answerError, canApprove, canApproveDecision, cancelArgv, createApproval, createReleaseFlow, createRunner, improveCommand, noteError, normalizeError, planIdOf, rejectArgv, releaseTaskIdOf, replyArgv, reviseArgv, unblockArgv,
   type ActionError, type Binding, type Call, type ConfigChange, type ItemRef, type PlanFinding, type PlanReview, type PlanShow, type RoutineDetail, type RunState,
 } from "@/actions";
 
@@ -291,6 +291,31 @@ export function ReviseDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: It
   );
 }
 
+/** Reply: the human's answer to a worker's question (`reply <task> --stdin`). The task runs again with it. */
+export function ReplyDialog({ ctx, item, onClose }: { ctx: ActionsCtx; item: ItemRef & { question?: string }; onClose: () => void }) {
+  const [answer, setAnswer] = useState("");
+  const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
+  const s = useStore(r.store);
+  useEffect(() => { if (s.status === "success") onClose(); }, [s.status, onClose]);
+  const invalid = answerError(answer);
+  return (
+    <Modal title={`Answer ${item.id}`} onClose={onClose}>
+      <p className="m-0 text-body text-ink-2">The worker stopped to ask you. Your answer queues the task for its next run.</p>
+      {item.question && <blockquote className="m-0 whitespace-pre-wrap break-words border-l-2 border-line pl-3 text-body text-ink">{item.question}</blockquote>}
+      <label className="flex flex-col gap-1 text-label text-ink">
+        Your answer
+        <Textarea data-default-focus value={answer} maxLength={MAX_ANSWER} rows={5} onChange={(e) => setAnswer(e.target.value)} />
+      </label>
+      {answer !== "" && invalid && <p role="alert" className="m-0 text-caption text-bad-ink">{invalid}</p>}
+      {s.status === "error" && <ErrorLine error={s.error as ActionError} />}
+      <div className="flex justify-end gap-2">
+        <Button size="sm" onClick={onClose}>Not now</Button>
+        <Button size="sm" variant="primary" disabled={invalid !== null} loading={s.status === "pending"} onClick={() => void r.run(replyArgv(item.id), answer.trim())}>Send answer</Button>
+      </div>
+    </Modal>
+  );
+}
+
 /** A one-click action (reject, unblock) with pending / error states. */
 export function QuickAction({ ctx, label, argv, variant }: { ctx: ActionsCtx; label: string; argv: string[]; variant?: ButtonVariant }) {
   const r = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
@@ -335,12 +360,12 @@ export function ReleaseTask({ ctx, taskId }: { ctx: ActionsCtx; taskId: string }
 
 /** Actions for one Needs you row, by kind. Improve rows are read-only and show the CLI command. */
 /** True when `ItemActions` renders at least one control (so callers can skip an empty footer). */
-export function hasItemActions(item: ItemRef & { status?: string }): boolean {
+export function hasItemActions(item: ItemRef & { status?: string; question?: string }): boolean {
   const kind = actionKind(item);
   return kind !== null && !(kind === "plan-stuck" && !item.task_id);
 }
 
-export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { status?: string } }) {
+export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { status?: string; question?: string } }) {
   const [open, setOpen] = useState(false);
   const kind = actionKind(item);
   if (!hasItemActions(item) || kind === null) return null;
@@ -355,6 +380,7 @@ export function ItemActions({ ctx, item }: { ctx: ActionsCtx; item: ItemRef & { 
     );
   }
   if (kind === "release") return <ReleaseTask ctx={ctx} taskId={releaseTaskIdOf(item.id)} />;
+  if (kind === "question") return (<><Button size="sm" variant="primary" onClick={() => setOpen(true)}>Reply</Button>{open && <ReplyDialog ctx={ctx} item={item} onClose={() => setOpen(false)} />}</>);
   if (kind === "task") return <QuickAction ctx={ctx} label="Unblock" argv={unblockArgv(item)} />;
   if (kind === "plan-stuck") return <QuickAction ctx={ctx} label="Retry" argv={unblockArgv(item)} />;
   const label = kind === "config" ? "Apply" : kind === "killswitch" ? "Turn off" : "Approve";
