@@ -3,6 +3,9 @@
 # dpkg-deb, dpkg-query, sudo, pgrep, setsid, systemd-run) and temp install dirs. The uname stub prints Darwin unless
 # STUB_UNAME says otherwise, so the first cases take the macOS path; `linux: ` cases run as Linux.
 set -u
+# Git exports GIT_DIR and GIT_INDEX_FILE to hooks (linked worktrees); drop them so every git below acts on
+# the temp repos, never on the repository that started this script (scripts/gitenv_test.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
 here=$(cd "$(dirname "$0")" && pwd)
 hook=$here/post-merge.sh
 fails=0
