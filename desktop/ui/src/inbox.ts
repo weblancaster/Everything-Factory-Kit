@@ -7,10 +7,11 @@ import type { ShellControls } from "@/components/shell/AppShell";
 import type { Overview, OverviewActivity, OverviewEvidence, OverviewItem, StageId } from "@/overview";
 import { ago } from "@/time";
 
-export type DecisionKind = "task" | "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "improve" | "release";
+export type DecisionKind = "task" | "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "improve" | "release" | "question";
 
 export const KIND_META: Record<DecisionKind, { label: string; tone: BadgeTone }> = {
   task: { label: "Blocked", tone: "bad" },
+  question: { label: "Question", tone: "human" },
   plan: { label: "Approve plan", tone: "human" },
   "plan-blocked": { label: "Plan blocked", tone: "warn" },
   "plan-stuck": { label: "Review stuck", tone: "bad" },
@@ -233,12 +234,13 @@ export const planChipFor = (row: { kind: string; plan_id?: string }): string | n
 /** Chip text: the plan's `# Title` from `overview.plans`, else its id. */
 export const planLabel = (ov: Pick<Overview, "plans">, id: string): string => ov.plans?.[id]?.title || id;
 
-export type RowAction = { act: "unblock" | "cancel" | "killswitch" | "release" | "approve" | "reject" | "revise" | "copy" | "details"; label: string; variant: ButtonVariant };
+export type RowAction = { act: "unblock" | "reply" | "cancel" | "killswitch" | "release" | "approve" | "reject" | "revise" | "copy" | "details"; label: string; variant: ButtonVariant };
 const DETAILS: RowAction = { act: "details", label: "Details", variant: "ghost" };
 /** Row buttons: verb-only labels (the row names the object; screen readers get it from an sr-only suffix). Quick actions run inline or open a centered confirm / approval modal; Details opens the page. */
 export function rowActionsFor(kind: string): RowAction[] {
   switch (kind) {
     case "task": return [{ act: "unblock", label: "Unblock", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }, DETAILS];
+    case "question": return [{ act: "reply", label: "Reply", variant: "secondary" }, { act: "cancel", label: "Cancel", variant: "destructive-outline" }, DETAILS];
     case "release": return [{ act: "release", label: "Release", variant: "secondary" }, DETAILS];
     case "plan": return [{ act: "approve", label: "Approve", variant: "secondary" }, { act: "reject", label: "Reject", variant: "destructive-outline" }, DETAILS];
     case "plan-blocked": return [{ act: "revise", label: "Revise", variant: "secondary" }, { act: "reject", label: "Reject", variant: "destructive-outline" }, DETAILS];

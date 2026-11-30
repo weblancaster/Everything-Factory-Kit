@@ -58,13 +58,14 @@ export type TaskPlan = {
 export const MAX_REASON = 500;
 
 /** Item kinds the Needs you list can carry; only these have actions. */
-export type ActionKind = "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "task" | "release";
+export type ActionKind = "plan" | "plan-blocked" | "plan-stuck" | "effect" | "config" | "killswitch" | "task" | "release" | "question";
 export type RoutineKind = "routine-approve" | "routine-resume";
-export type ItemRef = { id: string; kind: string; title: string; task_id?: string };
+export type ItemRef = { id: string; kind: string; title: string; task_id?: string; error_code?: string };
 
 export function actionKind(it: ItemRef): ActionKind | "improve" | null {
   switch (it.kind) {
-    case "plan": case "plan-blocked": case "plan-stuck": case "effect": case "config": case "killswitch": case "task": case "release": return it.kind;
+    case "plan": case "plan-blocked": case "plan-stuck": case "effect": case "config": case "killswitch": case "release": return it.kind;
+    case "task": return it.error_code === "WORKER_QUESTION" ? "question" : "task";
     case "improve": return "improve";
     default: return null;
   }
@@ -113,6 +114,14 @@ export const isRevisionTask = (id: string) => /^revise-.+-r\d+(-\d+)?\.plan$/.te
 export const rejectArgv = (it: ItemRef): string[] => ["plan", "reject", planId(it.id)];
 /** A plan-stuck decision unblocks its review task (`task_id`), never an id built from the plan id. */
 export const unblockArgv = (it: ItemRef): string[] => ["unblock", it.task_id ?? it.id];
+/** `reply <task> --stdin`: the human's answer to a worker's question goes on stdin, never argv. */
+export const MAX_ANSWER = 4000;
+export const replyArgv = (taskId: string): string[] => ["reply", taskId, "--stdin"];
+/** The answer box: trimmed, 1..4000 UTF-8 bytes (Go's REPLY_INVALID bound counts bytes, not characters). */
+export const answerError = (a: string): string | null => {
+  const t = a.trim();
+  return t === "" ? "Enter an answer." : new TextEncoder().encode(t).length > MAX_ANSWER ? `Keep it under ${MAX_ANSWER} bytes.` : null;
+};
 export const improveCommand = (it: ItemRef, token = "<token>") => `efk improve promote ${strip(it.id, "improve:")} --confirm ${token}`;
 
 /** Cancel (plain confirm, no code): carries the status the dialog showed. */
@@ -294,12 +303,12 @@ export function createStore<S>(initial: S) {
 export function createRunner(call: Call, factory: string, onSuccess: () => Promise<unknown> | void) {
   const store = createStore<RunState>({ status: "idle" });
   let inflight = false;
-  async function run(argv: string[]): Promise<boolean> {
+  async function run(argv: string[], stdin?: string): Promise<boolean> {
     if (inflight) return false;
     inflight = true;
     store.set({ status: "pending" });
     try {
-      await runAction(call, factory, argv);
+      await runAction(call, factory, argv, stdin);
     } catch (err) {
       store.set({ status: "error", error: normalizeError(err) });
       inflight = false;
