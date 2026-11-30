@@ -202,7 +202,9 @@
 /* shadcn animate-in/out (components/ui): drift guard T5 requires these off under reduced motion. */
 @media (prefers-reduced-motion: reduce) {
   [data-slot="popover-content"],
-  [data-slot="tabs-content"] {
+  [data-slot="tabs-content"],
+  [data-slot="dialog-content"],
+  [data-slot="dialog-overlay"] {
     animation: none;
   }
 }
