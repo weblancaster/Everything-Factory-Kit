@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { WizardModal } from "./WizardModal";
+import { reopenIfClosed, WizardModal } from "./WizardModal";
 
 test("WizardModal: a centred native dialog with a header, a rail and a scrolling body (AC-1)", () => {
   const out = html(<WizardModal title="New factory" subtitle="· shop" rail={<p>rail</p>} onClose={() => undefined}><p>body</p></WizardModal>);
@@ -20,4 +20,24 @@ test("WizardModal: the subtitle sits in a div, so it can hold a block such as th
   expect(out).not.toContain("<p class=\"min-w-0");
   // No subtitle: a spacer keeps Close at the right.
   expect(html(<WizardModal title="New factory" onClose={() => undefined}><p>body</p></WizardModal>)).toContain('<span class="flex-1"></span>');
+});
+
+test("reopenIfClosed: a dialog the browser closed on its own (a second Escape with no click between) is reopened modal and the caller asked again (AC-16b, D4b)", () => {
+  const calls: string[] = [];
+  const dialog = { isConnected: true, open: false, showModal() { calls.push("showModal"); this.open = true; } };
+  expect(reopenIfClosed(dialog, false)).toBe(true);
+  expect(calls).toEqual(["showModal"]);
+  expect(dialog.open).toBe(true);
+  // Already open (a StrictMode effect re-run closed and reopened it before the close event arrived): nothing to do.
+  expect(reopenIfClosed(dialog, false)).toBe(false);
+  expect(calls).toEqual(["showModal"]);
+});
+
+test("reopenIfClosed: leaves it closed when the wizard itself is leaving, when it is detached, or when there is no dialog", () => {
+  const calls: string[] = [];
+  const closed = (isConnected: boolean) => ({ isConnected, open: false, showModal() { calls.push("showModal"); } });
+  expect(reopenIfClosed(closed(true), true)).toBe(false); // restoreFocus closes the dialog on unmount
+  expect(reopenIfClosed(closed(false), false)).toBe(false); // showModal throws on a detached dialog
+  expect(reopenIfClosed(null, false)).toBe(false);
+  expect(calls).toEqual([]);
 });

@@ -4,6 +4,16 @@ import { IconButton } from "@/components/ds/IconButton";
 import { restoreFocus } from "./SlideOver";
 
 /**
+ * The browser closed the dialog by itself: Chromium makes a second Escape with no click in between close it, without a
+ * cancelable `cancel` event. Reopen it modal and say so, so the caller is asked again: it only ever closes through onClose.
+ */
+export function reopenIfClosed(dialog: { isConnected: boolean; open: boolean; showModal(): void } | null, leaving: boolean): boolean {
+  if (leaving || !dialog || !dialog.isConnected || dialog.open) return false;
+  dialog.showModal();
+  return true;
+}
+
+/**
  * The New factory modal: a native modal <dialog> (inert page, focus trap, Escape), centred with a 24 px
  * gutter and at most max-w-6xl wide, a header, an optional stage rail on the left and a scrolling body.
  * Focus goes to [data-default-focus] or Close, and returns to the opener on unmount (as SlideOver does).
@@ -19,12 +29,14 @@ export function WizardModal({ title, subtitle, rail, onClose, children, labelId 
   const ref = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const leaving = useRef(false);
   const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
   useEffect(() => {
     const d = ref.current;
+    leaving.current = false;
     if (d && !d.open) d.showModal();
     (d?.querySelector<HTMLElement>("[data-default-focus]") ?? d?.querySelector<HTMLElement>('header button[aria-label="Close"]'))?.focus();
-    return () => restoreFocus(d, opener);
+    return () => { leaving.current = true; restoreFocus(d, opener); };
   }, [opener]);
   // Escape goes through onClose; the caller ignores it while busy and confirms when dirty (D4b). The backdrop never closes.
   return (
@@ -33,6 +45,7 @@ export function WizardModal({ title, subtitle, rail, onClose, children, labelId 
       data-wizard-modal=""
       aria-labelledby={labelId}
       onCancel={(e) => { e.preventDefault(); close.current(); }}
+      onClose={() => { if (reopenIfClosed(ref.current, leaving.current)) close.current(); }}
       className="fixed inset-6 m-auto flex h-auto max-h-none w-auto max-w-6xl flex-col overflow-hidden rounded-md border border-line bg-card p-0 text-ink shadow-2 backdrop:bg-ink/40"
     >
       <header className="flex items-center gap-3 border-b border-line px-6 py-4">
