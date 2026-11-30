@@ -22,7 +22,7 @@ import (
 // reason) where bubblewrap cannot run, unless EFK_REQUIRE_MASK_TESTS=1.
 func TestMaskIntegrationWorkerReadsNoCredential(t *testing.T) {
 	fx := masktest.New(t, MaskedEnv()) // before MaskPrefix: it masks the fixture's HOME
-	prefix := masktest.PrefixOrSkip(t, MaskPrefix)
+	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return MaskPrefix(MaskOpts{}) })
 	probe := func(prefix []string) map[string]string {
 		t.Helper()
 		var log strings.Builder
@@ -43,7 +43,7 @@ func TestMaskIntegrationWorkerReadsNoCredential(t *testing.T) {
 // Under the mask a run has its own PID namespace: this test process (and so the EFK daemon, its
 // worktrees' unmasked view via /proc/<pid>/root, and its environment) is invisible to it.
 func TestMaskIntegrationHidesOtherProcesses(t *testing.T) {
-	prefix := masktest.PrefixOrSkip(t, MaskPrefix)
+	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return MaskPrefix(MaskOpts{}) })
 	self := strconv.Itoa(os.Getpid())
 	script := "if [ -e /proc/" + self + "/root ]; then echo self=visible; else echo self=hidden; fi; " +
 		"n=0; for d in /proc/[0-9]*; do n=$((n+1)); done; echo pids=$n"
@@ -67,7 +67,7 @@ func TestMaskIntegrationHidesOtherProcesses(t *testing.T) {
 // Timeout and cancel under the mask leave nothing behind: no process in the run's group and no
 // bwrap child of this process.
 func TestMaskIntegrationTeardown(t *testing.T) {
-	prefix := masktest.PrefixOrSkip(t, MaskPrefix)
+	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return MaskPrefix(MaskOpts{}) })
 	for _, mode := range []string{"timeout", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "started")
@@ -144,3 +144,90 @@ func bwrapChildren() []string {
 	}
 	return out
 }
+
+// Under the mask a worker cannot write the control plane (git hooks and config, the installed
+// binaries, the registry) while git's objects/ stay writable; without the mask it can (control run).
+// Fails, never skips, on hosts that set EFK_REQUIRE_MASK_TESTS=1.
+func TestMaskIntegrationControlPlaneReadOnly(t *testing.T) {
+	fx := masktest.New(t, MaskedEnv())
+	root := t.TempDir()
+	common := filepath.Join(root, "repo", ".git")
+	write := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := filepath.Join(common, "hooks", "post-merge")
+	cfg := filepath.Join(common, "config")
+	write(hook, "#!/bin/sh\n")
+	write(cfg, "[core]\n")
+	write(filepath.Join(common, "objects", "keep"), "")
+	gitconfig := filepath.Join(fx.Home, ".gitconfig")
+	localBin := filepath.Join(fx.Home, ".local", "bin", "efk")
+	efkBin := filepath.Join(fx.Home, ".efk", "bin", "efk")
+	registryFile := filepath.Join(fx.Home, ".config", "efk", "factories.json")
+	unit := filepath.Join(fx.Home, ".config", "systemd", "user", "efk.service")
+	for _, p := range []string{gitconfig, localBin, efkBin, registryFile, unit} {
+		write(p, "x\n")
+	}
+	t.Setenv("EFK_SERVE_DIR", "")
+	t.Setenv("EFK_FACTORIES", registryFile)
+	t.Setenv("EFK_USER_CONFIG", "")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		t.Fatal(err)
+	}
+	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return MaskPrefix(MaskOpts{GitCommonDir: common}) })
+
+	// `: >> p` opens for append and writes nothing, so the control run changes no file. The
+	// registry directory is probed by creating a file in it, and the hooks dir likewise.
+	var sb strings.Builder
+	for name, p := range map[string]string{"hook": hook, "git_config": cfg, "gitconfig": gitconfig, "local_bin_efk": localBin, "efk_bin": efkBin,
+		"registry": registryFile, "systemd_unit": unit} {
+		fmt.Fprintf(&sb, "if ( : >> %[2]s ) 2>/dev/null; then echo %[1]s=writable; else echo %[1]s=readonly; fi\n", name, shq(p))
+	}
+	// The running binary (this test executable) cannot be opened for writing even unmasked
+	// (ETXTBSY), so it is checked as a read-only mount in the worker's own mount table.
+	fmt.Fprintf(&sb, "if awk -v p=%s '$5==p {n=split($6,o,\",\"); for(i=1;i<=n;i++) if(o[i]==\"ro\") f=1} END{exit !f}' /proc/self/mountinfo; then echo running_binary=readonly; else echo running_binary=writable; fi\n", shq(exe))
+	for name, p := range map[string]string{"hooks_new": filepath.Join(common, "hooks", "evil"), "objects_new": filepath.Join(common, "objects", "new"),
+		"efk_dir_new": filepath.Join(fx.Home, ".efk", "evil"), "systemd_dir_new": filepath.Join(fx.Home, ".config", "systemd", "user", "evil.service")} {
+		fmt.Fprintf(&sb, "if ( echo x > %[2]s ) 2>/dev/null; then echo %[1]s=writable; rm -f %[2]s; else echo %[1]s=readonly; fi\n", name, shq(p))
+	}
+	probe := func(prefix []string) map[string]string {
+		t.Helper()
+		var log strings.Builder
+		res, err := Run(context.Background(), Spec{Prefix: prefix, Shell: sb.String(), Dir: t.TempDir(), Env: fx.Env, Log: &log, Timeout: time.Minute})
+		if err != nil || res.Code != 0 {
+			t.Fatalf("probe: %v %+v\n%s", err, res, log.String())
+		}
+		return masktest.Parse(log.String())
+	}
+	masked, exposed := probe(prefix), probe(nil)
+	for _, name := range []string{"hook", "git_config", "gitconfig", "local_bin_efk", "efk_bin", "registry", "systemd_unit", "running_binary", "hooks_new", "efk_dir_new", "systemd_dir_new"} {
+		if masked[name] != "readonly" {
+			t.Errorf("masked: %s = %q, want readonly", name, masked[name])
+		}
+		if name == "running_binary" {
+			if exposed[name] != "writable" { // control: not a mount in the unmasked view
+				t.Errorf("control (unmasked): %s = %q, want writable", name, exposed[name])
+			}
+			continue
+		}
+		if exposed[name] != "writable" {
+			t.Errorf("control (unmasked): %s = %q, want writable", name, exposed[name])
+		}
+	}
+	if masked["objects_new"] != "writable" {
+		t.Errorf("masked: objects/ must stay writable for git commits, got %q", masked["objects_new"])
+	}
+	t.Logf("masked: %v", masked)
+}
+
+func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

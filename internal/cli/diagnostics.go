@@ -614,14 +614,14 @@ const diagMaskOnFix = "set sandbox.mask_credentials: true (Linux) and run efk ap
 func diagSandbox(eff *config.Config) DiagCheck {
 	c := DiagCheck{ID: "sandbox"}
 	if eff.MaskCredentials() {
-		prefix, err := diagMaskPrefix()
+		prefix, err := diagMaskPrefix(maskOptsFor(context.Background(), eff.Folder(), "."))
 		if err != nil {
 			c.Status, c.Detail, c.Fix = diagFail, "sandbox.mask_credentials is on but masking cannot run: "+worker.Redact(firstLine(err.Error())), efkerr.New("SANDBOX_UNAVAILABLE", "").Remediation
 			return c
 		}
 		n := 0
-		for _, a := range prefix {
-			if a == "--tmpfs" || a == "--ro-bind" {
+		for i, a := range prefix { // credential locations only: tmpfs dirs and /dev/null files, not the read-only control-plane binds
+			if a == "--tmpfs" || (a == "--ro-bind" && i+1 < len(prefix) && prefix[i+1] == "/dev/null") {
 				n++
 			}
 		}

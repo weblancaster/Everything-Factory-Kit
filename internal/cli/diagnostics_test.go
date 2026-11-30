@@ -13,6 +13,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
 var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "daemon_efk", "killswitch", "claims", "harnesses", "gh", "disk", "env", "sandbox", "base_branch", "git_pin"}
@@ -40,7 +41,7 @@ func diagFactory(t *testing.T) {
 	rt := t.TempDir()
 	diagRuntimeDir = func() string { return rt }
 	diagGitConfig = func(...string) string { return "" }
-	diagMaskPrefix = func() ([]string, error) { return nil, errors.New("diagMaskPrefix not stubbed") }
+	diagMaskPrefix = func(worker.MaskOpts) ([]string, error) { return nil, errors.New("diagMaskPrefix not stubbed") }
 	diagGHAPI = func(path string) ([]byte, string, error) {
 		t.Errorf("unexpected gh api %s", path)
 		return nil, "", errors.New("not stubbed")

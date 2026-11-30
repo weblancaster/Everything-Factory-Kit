@@ -39,7 +39,7 @@ func TestRunPrefixWrapsEveryCommand(t *testing.T) {
 // with EFK_REQUIRE_MASK_TESTS=1).
 func TestMaskIntegrationGateReadsNoCredential(t *testing.T) {
 	fx := masktest.New(t, worker.MaskedEnv())
-	prefix := masktest.PrefixOrSkip(t, worker.MaskPrefix)
+	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return worker.MaskPrefix(worker.MaskOpts{}) })
 	probe := func(prefix []string) map[string]string {
 		t.Helper()
 		d := t.TempDir()
@@ -60,7 +60,7 @@ func TestMaskIntegrationGateReadsNoCredential(t *testing.T) {
 // AC-W1-7: the credential mask passes the task identity through unchanged (bwrap only unsets
 // worker.MaskedEnv). Skips unless masking can run here (fails with EFK_REQUIRE_MASK_TESTS=1).
 func TestMaskIntegrationGateKeepsIdentity(t *testing.T) {
-	prefix := masktest.PrefixOrSkip(t, worker.MaskPrefix)
+	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return worker.MaskPrefix(worker.MaskOpts{}) })
 	d := t.TempDir()
 	var log bytes.Buffer
 	r, err := Run(context.Background(), Spec{Commands: map[string]string{"id": `echo "$EFK_TASK_ID|$EFK_WORKSPACE|$EFK_ROOT"`}, Prefix: prefix, Dir: d,

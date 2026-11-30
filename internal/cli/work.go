@@ -278,7 +278,11 @@ func Verify(reg *effect.Registry) VerbFunc {
 		// sandbox.mask_credentials: no gate runs (and no verdict) unless gates can run masked.
 		var prefix []string
 		if eff.MaskCredentials() {
-			if prefix, err = worker.MaskPrefix(); err != nil {
+			mws := t.Workspace
+			if mws == "" {
+				mws, _ = filepath.Abs(".")
+			}
+			if prefix, err = worker.MaskPrefix(maskOptsFor(ctx, applied.Folder(), mws)); err != nil {
 				return err
 			}
 		}

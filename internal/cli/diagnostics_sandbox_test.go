@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
 // testdata is resolved at init: the diagnostics tests chdir into a temp factory.
@@ -43,7 +44,7 @@ func diagRow(t *testing.T, id string) (DiagCheck, string) {
 func TestDiagnosticsSandboxMaskingOn(t *testing.T) {
 	diagFactory(t)
 	diagApplyCfg(t, maskOn)
-	diagMaskPrefix = func() ([]string, error) {
+	diagMaskPrefix = func(worker.MaskOpts) ([]string, error) {
 		return []string{"/usr/bin/bwrap", "--die-with-parent", "--unshare-pid", "--bind", "/", "/", "--tmpfs", "/h/.ssh", "--tmpfs", "/run/user/1000",
 			"--ro-bind", "/dev/null", "/h/.netrc", "--unsetenv", "SSH_AUTH_SOCK", "--"}, nil
 	}
@@ -83,7 +84,7 @@ func TestDiagnosticsSandboxMaskingOn(t *testing.T) {
 		}
 	}
 	diagGitConfig = func(...string) string { return "" }
-	diagMaskPrefix = func() ([]string, error) {
+	diagMaskPrefix = func(worker.MaskOpts) ([]string, error) {
 		return nil, efkerr.New("SANDBOX_UNAVAILABLE", "the bwrap probe failed: exit status 1: bwrap: setting up uid map: Permission denied")
 	}
 	c, r, _ := diag(t)

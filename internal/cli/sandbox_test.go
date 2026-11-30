@@ -290,7 +290,7 @@ func TestSandboxImproveRunsShadowMasked(t *testing.T) {
 // the reason) elsewhere, unless EFK_REQUIRE_MASK_TESTS=1.
 func TestMaskIntegrationNextAndVerify(t *testing.T) {
 	fx := masktest.New(t, worker.MaskedEnv())
-	masktest.PrefixOrSkip(t, worker.MaskPrefix)
+	masktest.PrefixOrSkip(t, func() ([]string, error) { return worker.MaskPrefix(worker.MaskOpts{}) })
 	dir := t.TempDir()
 	probe := filepath.Join(dir, "probe.sh")
 	if err := os.WriteFile(probe, []byte(fx.Script()), 0o644); err != nil {
