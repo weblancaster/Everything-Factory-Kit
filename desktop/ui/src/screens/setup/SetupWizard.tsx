@@ -624,21 +624,34 @@ export function RegisterStep({ created, added, busy, error, onRegister, onCheck 
 
 /**
  * The unsent-work bar (D4b): asked to close the window or to choose another folder with work in the wizard, a warning strip
- * above the step offers Keep editing or the way out, and the step below it is inert until one is chosen.
+ * above the step offers Keep editing or the way out, and the step below it is inert until one is chosen. Focus goes to
+ * Keep editing when the bar opens (the inert step would drop it to the page) and back where it was when Keep editing closes it.
  */
 export function LeaveGuard({ confirm, onKeep, onLeave, children }: { confirm: false | "close" | "folder"; onKeep?: () => void; onLeave?: () => void; children: ReactNode }) {
   const folder = confirm === "folder";
+  const bar = useRef<HTMLDivElement>(null);
+  const last = useRef<HTMLElement | null>(null); // where focus was in the step, which goes inert under the bar
+  const shown = useRef(false);
+  useEffect(() => {
+    if (confirm) {
+      shown.current = true;
+      bar.current?.querySelector("button")?.focus(); // Keep editing, the safe choice
+    } else if (shown.current) {
+      shown.current = false;
+      if (last.current?.isConnected) last.current.focus();
+    }
+  }, [confirm]);
   return (
     <>
       {confirm && (
-        <div role="alert" className="flex items-center gap-3 rounded-md border border-warn-ink bg-warn-fill p-3">
+        <div ref={bar} role="alert" className="flex items-center gap-3 rounded-md border border-warn-ink bg-warn-fill p-3">
           <p className="m-0 min-w-0 flex-1 text-label text-ink">{folder ? SETUP_COPY.folderDirty : SETUP_COPY.closeDirty}</p>
           <Button variant="secondary" size="sm" onClick={onKeep}>{SETUP_COPY.keepEditing}</Button>
           <Button variant="ghost" size="sm" onClick={onLeave}>{folder ? SETUP_COPY.folderAnyway : SETUP_COPY.closeAnyway}</Button>
         </div>
       )}
       {/* The step fills the window's body, so a short step's footer (mt-auto) sits at the bottom, not under its text. */}
-      <div inert={Boolean(confirm)} className="flex flex-1 flex-col [&>section]:flex-1">{children}</div>
+      <div inert={Boolean(confirm)} onFocusCapture={(e) => { last.current = e.target as HTMLElement; }} className="flex flex-1 flex-col [&>section]:flex-1">{children}</div>
     </>
   );
 }
