@@ -15,6 +15,13 @@ make lint test build docs-check
 make e2e
 ```
 
+No git command that a Go test starts inherits the git variables that name a repository (`GIT_DIR`,
+`GIT_INDEX_FILE`, ...). Git exports some of them to hooks, and a test run that had one would commit,
+add remotes and add worktrees in that repository instead of in the test's own temp repo.
+`internal/cli` and `internal/packs/sdlc` drop them in `TestMain` (see
+`internal/cli/gitenv_test.go`); `internal/discover` builds the environment of each git it starts
+without them (`gitIn` in `domains_test.go`). A package whose tests start git does the same.
+
 ## Local git hooks
 
 `scripts/hooks/install.sh` installs thin `post-merge` and `post-rewrite` wrappers into
