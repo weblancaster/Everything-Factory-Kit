@@ -44,6 +44,10 @@ type Result struct {
 	Risks     []string `json:"risks,omitempty"`
 	// Effects is accepted (and hashed with the rest) but not acted on until a later milestone.
 	Effects json.RawMessage `json:"effects,omitempty"`
+	// Question, when set, stops the task for the human instead of verifying it: submit records
+	// blocked_human with board.QuestionCode, and `efk reply` answers it (at most
+	// worker.MaxQuestionBytes after sanitizing; untrusted worker text).
+	Question string `json:"question,omitempty"`
 }
 
 // PRRef names an already-open pull request (e.g. opened by a human); otherwise use Branch.
@@ -101,6 +105,9 @@ func submitAs(dir, tok string, out io.Writer) error {
 		if verr != nil && (t.Stage == "PLAN_REVIEW" || t.Role == "plan_reviewer") {
 			raw, r, verr = readReviewerResult(resPath, filepath.Clean(dir), t.RunID, verr)
 		}
+		if verr == nil && r.Question != "" && (t.Stage == "PLAN_REVIEW" || t.Role == "plan_reviewer") {
+			verr = efkerr.New("RESULT_INVALID", resPath+": a plan review cannot ask a question; put open points in review.json findings")
+		}
 		if verr != nil {
 			failure = verr
 			_, err := tx.Emit("result_invalid", eventlog.RunData{TaskRef: ref, ErrorCode: "RESULT_INVALID"})
@@ -109,6 +116,12 @@ func submitAs(dir, tok string, out io.Writer) error {
 		// The exact bytes are kept as a blob: release reads the result by this hash, never the file.
 		h, err := (eventlog.Blobs{Dir: filepath.Join(filepath.Clean(dir), "blobs", "sha256")}).Put(raw)
 		if err != nil {
+			return err
+		}
+		if r.Question != "" { // the worker stops for the human: no gates, no PR, until `efk reply`
+			// artifacts_sha256 names the asking run's result, so the next run is told its summary.
+			res = map[string]any{"task_id": t.TaskID, "run_id": t.RunID, "status": board.StatusBlockedHuman, "question": r.Question}
+			_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: ref, ErrorCode: board.QuestionCode, Message: r.Question, ArtifactsSHA256: h})
 			return err
 		}
 		res = map[string]any{"task_id": t.TaskID, "run_id": t.RunID, "artifacts_sha256": h, "summary": r.Summary}
@@ -138,6 +151,13 @@ func readResult(p string) ([]byte, Result, error) {
 	}
 	if strings.TrimSpace(r.Summary) == "" {
 		return nil, r, efkerr.New("RESULT_INVALID", p+": summary is required")
+	}
+	r.Question = strings.TrimSpace(worker.SanitizeOutput(r.Question, 0, 0))
+	if r.Question == "" && hasKey(b, "question") {
+		return nil, r, efkerr.New("RESULT_INVALID", p+": question is blank; ask one question or leave the key out")
+	}
+	if len(r.Question) > worker.MaxQuestionBytes {
+		return nil, r, efkerr.New("RESULT_INVALID", fmt.Sprintf("%s: question is %d bytes; ask one question of at most %d bytes", p, len(r.Question), worker.MaxQuestionBytes))
 	}
 	c, _ := json.Marshal(r)
 	return c, r, nil
@@ -179,6 +199,16 @@ func readReviewerResult(p, dir, runID string, strictErr error) ([]byte, Result, 
 		}
 	}
 	return nil, Result{}, strictErr
+}
+
+// hasKey reports whether the JSON object b has the top-level key k.
+func hasKey(b []byte, k string) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil {
+		return false
+	}
+	_, ok := m[k]
+	return ok
 }
 
 // SubmittedResult returns the result recorded at submit (the blob named by artifacts_sha256).

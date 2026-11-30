@@ -191,6 +191,11 @@ var prParkCodes = []string{"PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERG
 // before it, so every older log replays unchanged.
 const OutputRejected = "OUTPUT_REJECTED"
 
+// QuestionCode is the error code of the blocked_human event a worker's result.json "question"
+// records. The task waits for the human's `efk reply`; the next run is told the exchange. No efk
+// wrote it before, so every older log replays unchanged.
+const QuestionCode = "WORKER_QUESTION"
+
 // OutputKind is the effect kind that records a human's approval of a folder factory's held output
 // (`efk approve output:<task>`); no pack registers it. Whatever the proposal says, the reducer
 // holds it to a human: only a human proposes it, for a task at verified_pass, needing a human yes;
