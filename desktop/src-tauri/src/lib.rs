@@ -289,6 +289,8 @@ const ACTIONS: &[ActionSpec] = &[
     ActionSpec { words: &["killswitch", "off"], ids: 0, flags: &[("--confirm", Val::Id, true)], approval: true, id_vals: &[], id_prefix: None, stdin: false },
     ActionSpec { words: &["killswitch", "on"], ids: 0, flags: &[("--reason", Val::Reason, true)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     ActionSpec { words: &["unblock"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
+    // A worker's question: the human's answer arrives as stdin (`reply <task> --stdin`); never an approval.
+    ActionSpec { words: &["reply"], ids: 1, flags: &[("--stdin", Val::Bool, true)], approval: false, id_vals: &[], id_prefix: None, stdin: true },
     ActionSpec { words: &["requeue"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     ActionSpec { words: &["cancel"], ids: 1, flags: &[("--expect-status", Val::Status, false)], approval: false, id_vals: &[], id_prefix: None, stdin: false },
     ActionSpec { words: &["release"], ids: 1, flags: &[], approval: false, id_vals: &[], id_prefix: None, stdin: false },
@@ -2168,7 +2170,7 @@ mod tests {
         // `config set` needs --expect-sha and `--` pairs (see config_editor_actions_*).
         assert!(act(&["config", "set"]).is_err());
         // The full action surface, pinned: adding a verb must update this count deliberately.
-        assert_eq!(ACTIONS.len(), 38);
+        assert_eq!(ACTIONS.len(), 39);
         assert!(ACTIONS.iter().filter(|a| a.words[0] == "config" && a.words.get(1) == Some(&"set")).all(|a| !a.approval));
     }
 
@@ -2462,6 +2464,18 @@ mod tests {
         assert!(act(&["routine", "show", "-x"]).is_err());
         assert!(act(&["routine", "delete", "n"]).is_err());
         assert!(act(&["routine"]).is_err());
+    }
+
+    #[test]
+    fn reply_takes_the_answer_on_stdin_only() {
+        let dir = "/tmp/r/.factory";
+        let a = act_in(&["reply", "p.a", "--stdin"], Some("Use 4747.")).expect("reply");
+        assert_eq!(a.argv, ["/bin/efk", "reply", "p.a", "--stdin", "--dir", dir]);
+        assert_eq!(a.stdin.as_deref(), Some("Use 4747."));
+        for bad in [&["reply", "p.a", "Use 4747."][..], &["reply", "p.a"], &["reply", "--stdin"], &["reply", "p.a", "--stdin", "--dir", "/tmp"]] {
+            assert!(act_in(bad, Some("x")).is_err(), "{bad:?}");
+        }
+        assert!(act_in(&["reply", "p.a", "--stdin"], None).is_err(), "stdin is required");
     }
 
     #[test]
