@@ -204,3 +204,108 @@ func TestClaimedTaskCount(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func writeLimits(t *testing.T, root, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, ".factory", "efk.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func installedUnit(t *testing.T, root string) string {
+	t.Helper()
+	sp, err := serviceFor(filepath.Join(root, ".factory"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(sp.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestDaemonInstallRendersLimits(t *testing.T) {
+	fakeServices(t, "linux")
+	root := newRepo(t, t.TempDir(), "api")
+	if c, _, e := run(t, nil, "daemon", "install", "--dir", filepath.Join(root, ".factory")); c != 0 {
+		t.Fatal(e)
+	}
+	if u := installedUnit(t, root); strings.Contains(u, "MemoryMax=") || strings.Contains(u, "TasksMax=") {
+		t.Fatalf("unset limits rendered:\n%s", u)
+	}
+	writeLimits(t, root, "limits: {daemon_memory_max: 2G, daemon_tasks_max: 512}\n")
+	if c, _, e := run(t, nil, "daemon", "install", "--dir", filepath.Join(root, ".factory")); c != 0 {
+		t.Fatal(e)
+	}
+	u := installedUnit(t, root)
+	if !strings.Contains(u, "\nMemoryMax=2147483648\n") || !strings.Contains(u, "\nTasksMax=512\n") ||
+		strings.Index(u, "TasksMax=") > strings.Index(u, "[Install]") {
+		t.Fatalf("unit:\n%s", u)
+	}
+	writeLimits(t, root, "limits: {daemon_tasks_max: 64}\n")
+	if c, _, e := run(t, nil, "daemon", "install", "--dir", filepath.Join(root, ".factory")); c != 0 {
+		t.Fatal(e)
+	}
+	if u := installedUnit(t, root); strings.Contains(u, "MemoryMax=") || !strings.Contains(u, "\nTasksMax=64\n") {
+		t.Fatalf("unit:\n%s", u)
+	}
+}
+
+func TestDaemonInstallRefusesInvalidLimitsStatusTolerates(t *testing.T) {
+	fakeServices(t, "linux")
+	root := newRepo(t, t.TempDir(), "api")
+	dir := filepath.Join(root, ".factory")
+	writeLimits(t, root, "limits: {daemon_memory_max: 128M}\n")
+	c, _, e := run(t, nil, "daemon", "install", "--dir", dir)
+	if c == 0 || !strings.Contains(e, "CONFIG_INVALID") {
+		t.Fatalf("install code %d: %s", c, e)
+	}
+	if c, out, e := run(t, nil, "daemon", "status", "--dir", dir); c != 0 {
+		t.Fatalf("status: %s %s", out, e)
+	}
+	if c, _, e := run(t, nil, "daemon", "uninstall", "--dir", dir); c != 0 {
+		t.Fatal(e)
+	}
+}
+
+func TestDaemonLaunchdPlistIgnoresLimits(t *testing.T) {
+	fakeServices(t, "darwin")
+	root := newRepo(t, t.TempDir(), "api")
+	writeLimits(t, root, "limits: {daemon_memory_max: 2G, daemon_tasks_max: 512}\n")
+	if c, _, e := run(t, nil, "daemon", "install", "--dir", filepath.Join(root, ".factory")); c != 0 {
+		t.Fatal(e)
+	}
+	if u := installedUnit(t, root); strings.Contains(u, "MemoryMax") || strings.Contains(u, "TasksMax") {
+		t.Fatalf("plist:\n%s", u)
+	}
+}
+
+func TestRestartDaemonPreservesLimits(t *testing.T) {
+	fakeServices(t, "linux")
+	root := newRepo(t, t.TempDir(), "api")
+	writeLimits(t, root, "limits: {daemon_memory_max: 1G, daemon_tasks_max: 100}\n")
+	if c, _, e := run(t, nil, "daemon", "install", "--dir", filepath.Join(root, ".factory")); c != 0 {
+		t.Fatal(e)
+	}
+	bin := filepath.Join(t.TempDir(), "efk")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := restartDaemon(registry.Entry{ID: registry.IDFor(root), Root: root}, bin)
+	if err != nil || out != "restarted" {
+		t.Fatalf("restart: %q %v", out, err)
+	}
+	u := installedUnit(t, root)
+	if !strings.Contains(u, "\nMemoryMax=1073741824\n") || !strings.Contains(u, "\nTasksMax=100\n") || !strings.Contains(u, bin) {
+		t.Fatalf("unit after restart:\n%s", u)
+	}
+	// A limit changed in efk.yaml is picked up by the restart.
+	writeLimits(t, root, "limits: {daemon_memory_max: 512M}\n")
+	if out, err := restartDaemon(registry.Entry{ID: registry.IDFor(root), Root: root}, bin); err != nil || out != "restarted" {
+		t.Fatalf("restart: %q %v", out, err)
+	}
+	if u := installedUnit(t, root); !strings.Contains(u, "\nMemoryMax=536870912\n") || strings.Contains(u, "TasksMax=") {
+		t.Fatalf("unit:\n%s", u)
+	}
+}
