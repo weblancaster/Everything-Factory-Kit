@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -472,11 +475,53 @@ func prCreateExec(ctx context.Context, _ string, raw json.RawMessage, _ effect.E
 	return json.Marshal(map[string]any{"url": url, "number": n})
 }
 
+// gitNeutralize turns off hooks and the fsmonitor command for a kernel git process: the workspace
+// is worker-writable, so a hook or fsmonitor it planted must not run as the kernel's user.
+// core.sshCommand is left alone: legitimate global SSH setups use it.
+var gitNeutralize = []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}
+
+var remoteRepoRE = regexp.MustCompile(`^(?:https://(?:[^/@]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+
+// pushTarget validates the raw remote.origin.url and returns the literal URL to push to: a GitHub
+// HTTPS/SSH URL whose owner/repo equals repo, or an absolute local path / file:// URL.
+func pushTarget(raw, repo string) (string, error) {
+	u := strings.TrimSpace(raw)
+	bad := func(why string) (string, error) {
+		return "", fmt.Errorf("refusing to push: remote.origin.url %q %s", u, why)
+	}
+	switch {
+	case u == "":
+		return bad("is empty")
+	case strings.HasPrefix(u, "-"):
+		return bad("starts with '-'")
+	case strings.HasPrefix(u, "file://"):
+		if len(u) == len("file://") {
+			return bad("has no path")
+		}
+		return u, nil
+	}
+	if m := remoteRepoRE.FindStringSubmatch(u); m != nil {
+		if strings.EqualFold(m[1]+"/"+m[2], repo) {
+			return u, nil
+		}
+		return bad("is not " + repo)
+	}
+	if strings.Contains(u, "://") || strings.Contains(u, "@") {
+		return bad("is not a GitHub URL for " + repo + " or a local path")
+	}
+	if !filepath.IsAbs(u) {
+		return bad("is not an absolute path")
+	}
+	return u, nil
+}
+
 // push sends the worker's branch from its workspace with the ambient git credentials, after
-// checking the branch is at the bound (verified) commit.
+// checking the branch is at the bound (verified) commit. It pushes to the literal remote.origin.url
+// (not the name `origin`), so a worker-planted remote.origin.pushurl is ignored.
 func push(ctx context.Context, p PRCreateParams) error {
 	git := func(args ...string) (string, error) {
-		c := exec.CommandContext(ctx, "git", append([]string{"-C", p.Workspace}, args...)...)
+		full := append(slices.Clone(gitNeutralize), "-C", p.Workspace)
+		c := exec.CommandContext(ctx, "git", append(full, args...)...)
 		c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 		b, err := c.CombinedOutput()
 		return strings.TrimSpace(string(b)), err
@@ -487,8 +532,25 @@ func push(ctx context.Context, p PRCreateParams) error {
 			return efkerr.New("HEAD_MOVED", fmt.Sprintf("branch %s is at %q, bound %s", p.Head, got, p.HeadSHA))
 		}
 	}
-	if out, err := git("push", "origin", "refs/heads/"+p.Head+":refs/heads/"+p.Head); err != nil {
+	raw, err := git("config", "--get", "remote.origin.url")
+	if err != nil {
+		return fmt.Errorf("git config remote.origin.url: %v: %s", err, raw)
+	}
+	url, err := pushTarget(raw, p.Repo)
+	if err != nil {
+		return err
+	}
+	if out, err := git("push", "--", url, "refs/heads/"+p.Head+":refs/heads/"+p.Head); err != nil {
 		return fmt.Errorf("git push %s: %v: %s", p.Head, err, out)
+	}
+	// Pushing to a URL, unlike `git push origin`, leaves refs/remotes/origin/<head> alone; record the
+	// push there so tooling that asks "is this branch on a remote?" (teardown's unpushed count) agrees.
+	sha, err := git("rev-parse", "--verify", "refs/heads/"+p.Head)
+	if err == nil {
+		_, err = git("update-ref", "refs/remotes/origin/"+p.Head, sha)
+	}
+	if err != nil {
+		return fmt.Errorf("git update-ref refs/remotes/origin/%s: %v", p.Head, err)
 	}
 	return nil
 }
