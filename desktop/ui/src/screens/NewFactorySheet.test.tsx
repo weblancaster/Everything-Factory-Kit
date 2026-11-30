@@ -80,7 +80,6 @@ test("the tab row carries no badge and the subtitle names all three ways (AC-12)
 test("app tab with a bridge mounts the wizard at step 1 and not the browser-only line (AC-12, AC-20)", () => {
   const out = html(<NewFactorySheet onClose={() => undefined} setup={{ call: async () => ({}), pick: async () => null, onOpened: () => undefined }} />);
   expect(out).toContain('data-setup-step="pick"');
-  expect(text(out)).toContain("Step 1 of 4 · Folder");
   expect(text(out)).not.toContain(SETUP_COPY.browserOnly);
   expect([...out.matchAll(/<button[^>]*role="tab"[\s\S]*?<\/button>/g)][0][0]).toContain('aria-selected="true"');
 });

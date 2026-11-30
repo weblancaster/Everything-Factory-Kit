@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { fmtWhen, machineZone, onlyNonEmpty, type RoutinePreview } from "@/routines";
 import {
   addWorkflow, answer, answerToSend, cancelWorkflow, create, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
-  preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, startFromPack, stepOf, withoutWarning, workflowFormError, workflowId,
+  preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, startFromPack, withoutWarning, workflowFormError, workflowId,
   type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
 import { remediationFor, useStore } from "../NeedsYouActions";
@@ -127,12 +127,6 @@ export function SetupErrorLine({ error }: { error: ActionError }) {
       {help !== error.message && <p className="m-0">{help}</p>}
     </div>
   );
-}
-
-/** "Step n of 4 · label". */
-export function StepCaption({ view }: { view: View }) {
-  const { n, label } = stepOf(view);
-  return <p data-setup-caption className="m-0 text-caption text-ink-2">{`Step ${n} of 4 · ${label}`}</p>;
 }
 
 /** The picked folder (truncated, monospace) and the way to pick another one. */
@@ -745,7 +739,6 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
   return (
     <div data-setup-wizard className="flex flex-col gap-3 break-words">
       {pack && <p data-setup-pack className="m-0 text-label text-ink-2">{`Starting from: ${pack.name}`}</p>}
-      <StepCaption view={view} />
       {view.kind !== "pick" && s.root && <RootLine root={s.root} busy={s.busy} onChoose={() => void choose()} />}
       {step}
     </div>

@@ -1,33 +1,13 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
-import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type SetupError, type View } from "@/setup";
-import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, SetupWizard, StepCaption, ToolsStep, WorkflowStep } from "./SetupWizard";
+import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type SetupError } from "@/setup";
+import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, SetupWizard, ToolsStep, WorkflowStep } from "./SetupWizard";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 /** The `<button>` whose visible label is exactly `label` (a loading button also carries the spinner's hidden "Loading"). */
 const button = (out: string, label: string) => [...out.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => text(b).replace(/ Loading $/, "").trim() === label);
 const count = (out: string, needle: string) => out.split(needle).length - 1;
 const q = (over: Partial<Question> = {}): Question => ({ id: "goals", pack: "generic", kind: "text", field: "goals", text: "What is the question?", ...over });
-
-test("StepCaption: Step n of 4 and the step's label for every view kind", () => {
-  const views: [View, string][] = [
-    [{ kind: "pick" }, "Step 1 of 4 · Folder"],
-    [{ kind: "registered", id: "f1", name: "shop" }, "Step 1 of 4 · Folder"],
-    [{ kind: "question", question: q() }, "Step 2 of 4 · Interview"],
-    [{ kind: "workflow", taken: [] }, "Step 2 of 4 · Interview"],
-    [{ kind: "follow-up", workflow: null, name: "your goals" }, "Step 2 of 4 · Interview"],
-    [{ kind: "finish", names: [] }, "Step 2 of 4 · Interview"],
-    [{ kind: "tools", discover: { recommendations: [], undecided: [] } }, "Step 3 of 4 · Tools"],
-    [{ kind: "create" }, "Step 4 of 4 · Create"],
-    [{ kind: "register" }, "Step 4 of 4 · Create"],
-  ];
-  for (const [view, want] of views) {
-    const out = html(<StepCaption view={view} />);
-    expect([view.kind, text(out).trim()]).toEqual([view.kind, want]);
-    expect(out).toContain("data-setup-caption");
-    expect(out).toContain('class="m-0 text-caption text-ink-2"');
-  }
-});
 
 test("RootLine: the folder, truncated and monospace, with Choose another folder… (AC-12 path line)", () => {
   const out = html(<RootLine root="/home/me/a-very/long/path/to/the/factory" />);
@@ -586,11 +566,9 @@ test("CreateStep: any other state keeps Create factory as the only, primary acti
 
 const bridge = { call: async () => ({}), pick: async () => null, onOpened: () => undefined };
 
-test("SetupWizard with a pack: Starting from: <name> on the pick view, above the step caption (AC-15)", () => {
+test("SetupWizard with a pack: Starting from: <name> on the pick view (AC-15)", () => {
   const out = html(<SetupWizard {...bridge} pack={{ id: "weekly-newsletter", name: "Weekly newsletter" }} />);
   expect(text(out)).toContain("Starting from: Weekly newsletter");
-  expect(out.indexOf("Starting from:")).toBeLessThan(out.indexOf("data-setup-caption"));
-  expect(text(out)).toContain("Step 1 of 4 · Folder");
   expect(text(out)).toContain(SETUP_COPY.chooseFolder);
 });
 

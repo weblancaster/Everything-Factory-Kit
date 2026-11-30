@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Call } from "./actions";
 import {
-  ARGV, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
-  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
-  type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type SetupProbe, type View, type WizardState, type WorkflowForm,
+  ARGV, STAGES, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
+  keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, stageOf, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
+  type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type SetupProbe, type Stage, type View, type WizardState, type WorkflowForm,
 } from "./setup";
 
 const ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -410,7 +410,7 @@ test("create: init's PACK_NOT_AVAILABLE rejects with efk's own error and leaves 
   expect(setupError(err)).toEqual(refused);
   expect(f.calls).toEqual([act(["init", "--mode", "code"], undefined, "/c9")]);
 
-  f = fake({ probe: [probe({ root: "/c9", intent: true, interview: true })], "interview next": [{ done: true, step: "done" }], discover: [D0] });
+  f = fake({ probe: [probe({ root: "/c9", intent: true, interview: true })], "interview next": [{ done: true, step: "done", intent_probed: true }], discover: [D0] });
   expect((await resume(f.call, "/c9")).view).toEqual({ kind: "tools", discover: D0 });
   expect(f.calls).toEqual([probeAt("/c9"), nextAt("/c9"), act(["discover"], undefined, "/c9")]);
 });
@@ -697,6 +697,36 @@ test("resume: no interview state means nothing to ask, so Tools as before; a fai
   expect(f.calls).toEqual([probeAt("/c3"), nextAt("/c3"), act(["discover"], undefined, "/c3")]);
 });
 
+// AC-18: a folder whose interview wrote intent.yaml resumes through route(), like every other path: a workflow follow-up
+// or the goals pass that efk still has pending is not skipped, and only a finished, probed interview goes to Tools.
+test("resume: intent.yaml exists and efk has a follow-up pending (a workflow's, or the goals pass): resume there, not at Tools (AC-18)", async () => {
+  const shown = { intent: { workflows: [{ id: "ship-pr", name: "Ship a PR" }] } };
+  const show = act(["interview", "show"], undefined, "/c4");
+  const at = (next: InterviewNext) => fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [next], "interview show": [shown] });
+
+  let f = at({ done: true, step: "clarify", workflow: "ship-pr" });
+  expect((await resume(f.call, "/c4")).view).toEqual({ kind: "follow-up", workflow: "ship-pr", name: "Ship a PR" });
+  expect(f.calls).toEqual([probeAt("/c4"), nextAt("/c4"), show]); // no discover
+
+  f = at({ done: true, step: "done", intent_probed: false });
+  expect((await resume(f.call, "/c4")).view).toEqual({ kind: "follow-up", workflow: null, name: "your goals" });
+  expect(f.calls).toEqual([probeAt("/c4"), nextAt("/c4"), show]);
+
+  // No workflow saved yet: the form, with nothing taken.
+  f = fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [{ done: true, step: "workflow" }], "interview show": [{}] });
+  expect((await resume(f.call, "/c4")).view).toEqual({ kind: "workflow", taken: [] });
+  expect(f.calls).toEqual([probeAt("/c4"), nextAt("/c4"), show]);
+
+  // An interview that is done and probed is the only one that goes on to Tools.
+  f = fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [{ done: true, step: "done", intent_probed: true }], discover: [D0] });
+  expect((await resume(f.call, "/c4")).view).toEqual({ kind: "tools", discover: D0 });
+  expect(f.calls).toEqual([probeAt("/c4"), nextAt("/c4"), act(["discover"], undefined, "/c4")]);
+
+  // An efk older than the app has no `step`: route says so, as it does on every other path.
+  f = fake({ probe: [probe({ root: "/c4", intent: true, interview: true })], "interview next": [{ done: true }] });
+  await expect(resume(f.call, "/c4")).rejects.toMatchObject({ code: "EFK_TOO_OLD" });
+});
+
 // ---- Use this pack: start a folder's interview from a shared pack ----
 test("ARGV.packInstall is the allowlisted pack install argv (AC-15)", () => {
   expect(ARGV.packInstall("weekly-newsletter")).toEqual(["pack", "install", "weekly-newsletter"]);
@@ -730,4 +760,25 @@ test("startFromPack: efk's own refusal of the install is passed on, with no next
   const f = fake({ probe: [probe()], "pack install": [refused] });
   expect(await startFromPack(f.call, "/p", "weekly-newsletter").catch((x: unknown) => x)).toBe(refused);
   expect(f.calls).toEqual([PROBE, act(["pack", "install", "weekly-newsletter"])]);
+});
+
+test("stageOf: every view lands in its stage (AC-2)", () => {
+  const q = (id: string, field = "goals", pack = "generic") => ({ id, field, pack, kind: "text" as const, text: "?" });
+  const cases: [View, Stage][] = [
+    [{ kind: "pick" }, "Folder"],
+    [{ kind: "registered", id: "f", name: "n" }, "Folder"],
+    [{ kind: "question", question: q("goals") }, "About"],
+    [{ kind: "question", question: q("amb.metrics", "success_metrics") }, "About"],
+    [{ kind: "question", question: q("wf.w.1.inputs", "workflow", "workflow") }, "Workflows"],
+    [{ kind: "question", question: q("wf.w.ask.1", "workflow:w") }, "Workflows"],
+    [{ kind: "question", question: q("llm.1", "clarifications") }, "Workflows"],
+    [{ kind: "workflow", taken: [] }, "Workflows"],
+    [{ kind: "follow-up", workflow: null, name: "your goals" }, "Workflows"],
+    [{ kind: "finish", names: [] }, "Workflows"],
+    [{ kind: "tools", discover: { recommendations: [], undecided: [] } }, "Tools"],
+    [{ kind: "create" }, "Create"],
+    [{ kind: "register" }, "Create"],
+  ];
+  for (const [v, want] of cases) expect([v.kind, stageOf(v)]).toEqual([v.kind, want]);
+  expect(STAGES).toEqual(["Folder", "About", "Workflows", "Tools", "Create"]);
 });

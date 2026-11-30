@@ -27,13 +27,20 @@ export type View =
   | { kind: "create" }
   | { kind: "register"; created?: InitResult };
 
-/** Step number (1-4) and label of a view, for "Step n of 4 · label". */
-export function stepOf(v: View): { n: 1 | 2 | 3 | 4; label: "Folder" | "Interview" | "Tools" | "Create" } {
+export const STAGES = ["Folder", "About", "Workflows", "Tools", "Create"] as const;
+export type Stage = (typeof STAGES)[number];
+
+/** Questions about a workflow (gap questions, its agent follow-ups) and the agent's questions about the goals belong to Workflows; every other question to About. */
+export const isWorkflowQuestion = (q: Pick<Question, "id" | "field">) =>
+  q.id.startsWith("wf.") || q.id.startsWith("llm.") || q.field === "workflow" || q.field.startsWith("workflow:");
+
+export function stageOf(v: View): Stage {
   switch (v.kind) {
-    case "pick": case "registered": return { n: 1, label: "Folder" };
-    case "question": case "workflow": case "follow-up": case "finish": return { n: 2, label: "Interview" };
-    case "tools": return { n: 3, label: "Tools" };
-    default: return { n: 4, label: "Create" };
+    case "pick": case "registered": return "Folder";
+    case "question": return isWorkflowQuestion(v.question) ? "Workflows" : "About";
+    case "workflow": case "follow-up": case "finish": return "Workflows";
+    case "tools": return "Tools";
+    default: return "Create";
   }
 }
 
@@ -175,14 +182,16 @@ export async function load(call: Call, picked: string): Promise<Loaded> {
 }
 
 /**
- * A folder whose interview already wrote intent.yaml resumes at Tools, unless efk still has a question open (an interview
- * an older efk started was never asked the code-factory questions; an answer can change after `done`). efk's answer
- * decides. A read of `next` that fails keeps the old route: Tools reports what is wrong.
+ * A folder whose interview already wrote intent.yaml resumes at Tools only when efk says the interview is done and its goals
+ * pass is done. Anything else efk still has open (a question: an interview an older efk started was never asked the
+ * code-factory questions, and an answer can change after `done`; a workflow's follow-up; the goals pass) goes through
+ * `route`, like every other path (AC-18). efk's answer decides. A read of `next` that fails keeps the old route: Tools
+ * reports what is wrong.
  */
 async function pastInterview(call: Call, root: string, interview: boolean): Promise<View> {
   if (interview) {
     const n = (await runSetup(call, root, ARGV.next()).catch(() => null)) as InterviewNext | null;
-    if (n && !n.done) return { kind: "question", question: n.question };
+    if (n && !(n.done && n.step === "done" && n.intent_probed)) return route(call, root, n);
   }
   return tools(call, root);
 }
