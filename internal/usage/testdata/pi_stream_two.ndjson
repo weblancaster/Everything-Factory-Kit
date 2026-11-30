@@ -1,0 +1,7 @@
+{"type":"session","version":3,"id":"s2"}
+{"type":"agent_start"}
+{"type":"message_end","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"toolCall","name":"bash"}],"usage":{"input":10,"output":20,"cacheRead":100,"cacheWrite":200,"totalTokens":330}}}
+{"type":"message_end","message":{"role":"toolResult","toolName":"bash","usage":{"input":999,"output":999}}}
+{"type":"message_end","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"done"}],"usage":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"totalTokens":10}}}
+{"type":"turn_end","message":{"role":"assistant","usage":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4}}}
+{"type":"agent_end","willRetry":false}

@@ -6,5 +6,7 @@
   "--model",
   "gemini-3-pro",
   "--effort",
-  "high"
+  "high",
+  "--output-format",
+  "stream-json"
 ]

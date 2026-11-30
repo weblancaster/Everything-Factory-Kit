@@ -21,6 +21,12 @@ type Spec struct {
 	Timeout time.Duration
 	Grace   time.Duration // SIGTERM→SIGKILL; default 5s
 	OnStart func(pgid int)
+	// NDJSON marks a harness whose stdout is NDJSON events. Stdout and stderr then use separate
+	// pipes (interleaved writes of a long JSON line could corrupt it): stderr goes through the text
+	// pump into Log, stdout through the NDJSON processor, which writes redacted completed events
+	// as valid JSON lines to Stream and readable text to Log.
+	NDJSON bool
+	Stream io.Writer // nil = discard; only used with NDJSON
 }
 
 type Result struct {
@@ -64,19 +70,46 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		return Result{}, err
 	}
 	cmd.Stdout, cmd.Stderr = outW, outW
+	var errR, errW *os.File
+	if s.NDJSON {
+		if errR, errW, err = os.Pipe(); err != nil {
+			_ = outR.Close()
+			_ = outW.Close()
+			return Result{}, err
+		}
+		cmd.Stderr = errW
+	}
 	if err := cmd.Start(); err != nil {
 		_ = outR.Close()
 		_ = outW.Close()
+		if s.NDJSON {
+			_ = errR.Close()
+			_ = errW.Close()
+		}
 		return Result{Code: 127}, nil
 	}
 	_ = outW.Close()
+	if s.NDJSON {
+		_ = errW.Close()
+	}
 	pgid := cmd.Process.Pid
 	if s.OnStart != nil {
 		s.OnStart(pgid)
 	}
 	var wg sync.WaitGroup
+	lw := &lockedWriter{w: s.Log}
 	wg.Add(1)
-	go pump(outR, &lockedWriter{w: s.Log}, wg.Done)
+	if s.NDJSON {
+		stream := s.Stream
+		if stream == nil {
+			stream = io.Discard
+		}
+		go ndjsonPump(outR, lw, stream, wg.Done)
+		wg.Add(1)
+		go pump(errR, lw, wg.Done)
+	} else {
+		go pump(outR, lw, wg.Done)
+	}
 
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
@@ -118,9 +151,15 @@ loop:
 	case <-drained:
 	case <-time.After(2 * time.Second):
 		_ = outR.Close()
+		if errR != nil {
+			_ = errR.Close()
+		}
 		<-drained
 	}
 	_ = outR.Close()
+	if errR != nil {
+		_ = errR.Close()
+	}
 	var ee *exec.ExitError
 	switch {
 	case werr == nil:
