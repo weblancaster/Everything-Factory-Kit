@@ -34,6 +34,7 @@ type taskRun struct {
 	GateCodes        map[string]int `json:"gate_codes,omitempty"`
 	GateLogTruncated bool           `json:"gate_log_truncated,omitempty"`
 	verdict          string
+	FeedbackSHA256   string `json:"feedback_sha256,omitempty"`
 	// throttled: the run ended on a harness_throttled (a rate limit, not a failure of the task).
 	throttled bool
 	// Usage fields are copied from the run's run_usage event; all absent without one.
@@ -163,6 +164,7 @@ func readTask(ctx context.Context, s store.Store, id string) (*taskRead, error) 
 				run := &r.runs[i]
 				run.verdict, run.ErrorCode, run.Message = ev.Type, d.ErrorCode, d.Message
 				run.GateLogSHA256, run.GateCodes, run.GateLogTruncated = d.GateLogSHA256, d.GateCodes, d.GateLogTruncated
+				run.FeedbackSHA256 = d.FeedbackSHA256
 			}
 		}
 		return nil

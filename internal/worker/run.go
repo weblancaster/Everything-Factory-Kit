@@ -21,12 +21,22 @@ type Spec struct {
 	Timeout time.Duration
 	Grace   time.Duration // SIGTERM→SIGKILL; default 5s
 	OnStart func(pgid int)
+	// NDJSON marks a harness whose stdout is NDJSON events. Stdout and stderr then use separate
+	// pipes (interleaved writes of a long JSON line could corrupt it): stderr goes through the text
+	// pump into Log, stdout through the NDJSON processor, which writes redacted completed events
+	// as valid JSON lines to Stream and readable text to Log.
+	NDJSON bool
+	Stream io.Writer // nil = discard; only used with NDJSON
+	// StallTimeout kills the worker when neither stdout nor stderr delivers a byte for this long
+	// (0 = off). Every read resets the idle timer; the wall-clock Timeout still applies.
+	StallTimeout time.Duration
 }
 
 type Result struct {
 	Code     int
 	TimedOut bool
 	Stopped  bool
+	Stalled  bool // killed by StallTimeout (TimedOut is false)
 }
 
 // Run starts the worker in its own process group with stdin=/dev/null, streams stdout+stderr
@@ -64,19 +74,63 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		return Result{}, err
 	}
 	cmd.Stdout, cmd.Stderr = outW, outW
+	var errR, errW *os.File
+	if s.NDJSON {
+		if errR, errW, err = os.Pipe(); err != nil {
+			_ = outR.Close()
+			_ = outW.Close()
+			return Result{}, err
+		}
+		cmd.Stderr = errW
+	}
 	if err := cmd.Start(); err != nil {
 		_ = outR.Close()
 		_ = outW.Close()
+		if s.NDJSON {
+			_ = errR.Close()
+			_ = errW.Close()
+		}
 		return Result{Code: 127}, nil
 	}
 	_ = outW.Close()
+	if s.NDJSON {
+		_ = errW.Close()
+	}
 	pgid := cmd.Process.Pid
 	if s.OnStart != nil {
 		s.OnStart(pgid)
 	}
+	// Every byte read from either pipe is activity: it resets the stall timer (never blocks).
+	activity := make(chan struct{}, 1)
+	var outRd, errRd io.Reader = outR, nil
+	if s.StallTimeout > 0 {
+		touch := func() {
+			select {
+			case activity <- struct{}{}:
+			default:
+			}
+		}
+		outRd = &activityReader{r: outR, touch: touch}
+		if s.NDJSON {
+			errRd = &activityReader{r: errR, touch: touch}
+		}
+	} else if s.NDJSON {
+		errRd = errR
+	}
 	var wg sync.WaitGroup
+	lw := &lockedWriter{w: s.Log}
 	wg.Add(1)
-	go pump(outR, &lockedWriter{w: s.Log}, wg.Done)
+	if s.NDJSON {
+		stream := s.Stream
+		if stream == nil {
+			stream = io.Discard
+		}
+		go ndjsonPump(outRd, lw, stream, wg.Done)
+		wg.Add(1)
+		go pump(errRd, lw, wg.Done)
+	} else {
+		go pump(outRd, lw, wg.Done)
+	}
 
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
@@ -84,6 +138,13 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	timer := time.NewTimer(s.Timeout)
 	defer timer.Stop()
 	var hard <-chan time.Time
+	var stallC <-chan time.Time
+	var stall *time.Timer
+	if s.StallTimeout > 0 {
+		stall = time.NewTimer(s.StallTimeout)
+		defer stall.Stop()
+		stallC = stall.C
+	}
 	terminate := func() {
 		if hard == nil {
 			killGroup(pgid, false)
@@ -96,11 +157,29 @@ loop:
 		select {
 		case werr = <-waited:
 			break loop
+		case <-activity:
+			if stallC != nil {
+				if !stall.Stop() {
+					select {
+					case <-stall.C:
+					default:
+					}
+				}
+				stall.Reset(s.StallTimeout)
+			}
+		case <-stallC:
+			stallC = nil
+			if !res.TimedOut && !res.Stopped {
+				res.Stalled = true
+			}
+			terminate()
 		case <-timer.C:
-			res.TimedOut = true
+			if !res.Stalled {
+				res.TimedOut = true
+			}
 			terminate()
 		case <-ctx.Done():
-			if !res.TimedOut {
+			if !res.TimedOut && !res.Stalled {
 				res.Stopped = true
 			}
 			terminate()
@@ -118,9 +197,15 @@ loop:
 	case <-drained:
 	case <-time.After(2 * time.Second):
 		_ = outR.Close()
+		if errR != nil {
+			_ = errR.Close()
+		}
 		<-drained
 	}
 	_ = outR.Close()
+	if errR != nil {
+		_ = errR.Close()
+	}
 	var ee *exec.ExitError
 	switch {
 	case werr == nil:
@@ -133,4 +218,18 @@ loop:
 		return res, werr
 	}
 	return res, nil
+}
+
+// activityReader calls touch whenever a read returns bytes.
+type activityReader struct {
+	r     io.Reader
+	touch func()
+}
+
+func (a *activityReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		a.touch()
+	}
+	return n, err
 }

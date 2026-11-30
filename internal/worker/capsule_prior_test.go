@@ -194,3 +194,23 @@ func TestPriorFeedbackSanitizedAndBounded(t *testing.T) {
 		t.Fatalf("len %d", len(big))
 	}
 }
+
+// PR review comments render in their own nonce-framed block, labeled untrusted.
+func TestCapsulePRReviewComments(t *testing.T) {
+	c := priorCapsule()
+	c.Prior = &PriorAttempt{Attempt: 1, RunID: "r1", PRComments: "a.go:3 (@bob): nil check", Nonce: "0123456789ab"}
+	b, err := c.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{"## Previous attempt", "untrusted external data",
+		"<efk-data source=\"pr-review-comments\" nonce=\"0123456789ab\">\na.go:3 (@bob): nil check\n</efk-data nonce=\"0123456789ab\">"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "gate-output") {
+		t.Fatalf("gate block without a gate failure:\n%s", s)
+	}
+}

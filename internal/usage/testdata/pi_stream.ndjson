@@ -1,0 +1,7 @@
+{"type":"session","version":3,"id":"s1","timestamp":"2026-11-30T00:00:00Z","cwd":"/w"}
+{"type":"agent_start"}
+{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"go"}]}}
+{"type":"message_update","message":{"role":"assistant","content":[]},"assistantMessageEvent":{"type":"text_delta","delta":"ok"},"usage":{"input":4,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":5}}
+{"type":"message_end","message":{"role":"assistant","model":"claude-sonnet-4-5","provider":"anthropic","content":[{"type":"text","text":"ok"}],"usage":{"input":4,"output":54,"cacheRead":1190,"cacheWrite":3951,"totalTokens":5199,"cost":{"total":0.5}}}}
+{"type":"turn_end","message":{"role":"assistant","model":"claude-sonnet-4-5","usage":{"input":4,"output":54,"cacheRead":1190,"cacheWrite":3951,"totalTokens":5199}},"toolResults":[]}
+{"type":"agent_end","willRetry":false,"messages":[{"role":"assistant","model":"claude-sonnet-4-5","usage":{"input":4,"output":54,"cacheRead":1190,"cacheWrite":3951,"totalTokens":5199}}]}

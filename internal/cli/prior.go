@@ -75,7 +75,14 @@ func (e *cfgEnv) priorAttempt(ctx context.Context, t *board.Task, runID string) 
 	if p.ErrorCode == "OUTPUT_REJECTED" && p.Message != "" {
 		pa.Feedback = worker.SanitizeOutput(p.Message, priorLines, priorBytes)
 	}
-	if !pa.Gate && pa.Log == "" && pa.Feedback == "" {
+	if p.ErrorCode == board.PRChangesRequested && p.FeedbackSHA256 != "" {
+		if body, err := e.blobs().Get(p.FeedbackSHA256); err != nil {
+			pa.PRComments = "(review comments unavailable: " + err.Error() + ")"
+		} else {
+			pa.PRComments = worker.SanitizeOutput(string(body), priorLines, priorBytes)
+		}
+	}
+	if !pa.Gate && pa.Log == "" && pa.Feedback == "" && pa.PRComments == "" {
 		return nil
 	}
 	return pa

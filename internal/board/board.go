@@ -87,10 +87,13 @@ type Task struct {
 	// VerifiedSHA is the commit the gates passed on (verified_pass); release merges exactly this.
 	VerifiedSHA string `json:"verified_sha,omitempty"`
 	LastError   string `json:"last_error,omitempty"`
+	// ConsumedReviewID is the highest PR change-request review id handed to a retry capsule
+	// (PR_CHANGES_REQUESTED); release parks instead of re-handing the same one.
+	ConsumedReviewID int64 `json:"consumed_review_id,omitempty"`
 	// LastMessage is the human-readable detail of the last error_code (e.g. which PR conflicts).
 	LastMessage string `json:"last_message,omitempty"`
-	// NoResultCount counts NO_RESULT requeues/blocks since the task was last queued or unblocked;
-	// settle retries a NO_RESULT automatically only while it is 0.
+	// NoResultCount counts NO_RESULT and WORKER_STALLED requeues/blocks since the task was last queued or unblocked;
+	// settle retries a NO_RESULT (or WORKER_STALLED) automatically only while it is 0.
 	NoResultCount int `json:"no_result_count,omitempty"`
 	// WorkerTokenSHA256 identifies the current run's worker credential (set on claimed).
 	WorkerTokenSHA256 string `json:"worker_token_sha256,omitempty"`
