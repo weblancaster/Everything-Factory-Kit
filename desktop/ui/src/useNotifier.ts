@@ -6,19 +6,22 @@ import { factoriesQueryOptions, isUsable, listOverviewOptions, type FactoryRow }
 import { FailureStreak } from "./overview";
 import { inTauri } from "./runtime";
 import { useNotifyEnabled } from "./notifySetting";
-import { buildSnapshot, notifierFor, pushIfEnabled, type Notifier, type NotifyDeps } from "./notifier";
+import { buildSnapshot, notifierFor, pushIfEnabled, tracksNotificationClicks, type Notifier, type NotifyDeps } from "./notifier";
 import { createAttention, playChime, selectedFactory, type Attention, type AttentionDeps } from "./attention";
 import { readLastFactory } from "./routes";
 
-function tauriDeps(): NotifyDeps {
+/** Notification deps for the Tauri shell; no click listener on macOS (see tracksNotificationClicks). */
+export function tauriDeps(userAgent: string): NotifyDeps {
   return {
     isPermissionGranted,
     requestPermission,
     send: (n) => sendNotification(n),
-    onAction: async (handler) => {
-      const l = await onAction(handler);
-      return () => void l.unregister();
-    },
+    onAction: tracksNotificationClicks(userAgent)
+      ? async (handler) => {
+          const l = await onAction(handler);
+          return () => void l.unregister();
+        }
+      : undefined,
     focusWindow: async () => {
       const w = getCurrentWindow();
       await w.show();
@@ -50,7 +53,7 @@ export function useNotifier(): void {
   const [enabled] = useNotifyEnabled();
   const notifier = useRef<Notifier | null>(null);
   const streaks = useRef(new Map<string, FailureStreak>());
-  if (tauri && !notifier.current) notifier.current = notifierFor(tauri, tauriDeps);
+  if (tauri && !notifier.current) notifier.current = notifierFor(tauri, () => tauriDeps(navigator.userAgent));
   const attention = useRef<Attention | null>(null);
   const rows = useRef<FactoryRow[]>([]);
   if (tauri && !attention.current) attention.current = createAttention(attentionDeps(() => rows.current));
