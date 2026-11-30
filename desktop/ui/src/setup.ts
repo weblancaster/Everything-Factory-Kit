@@ -304,6 +304,20 @@ export async function register(call: Call, root: string, sleep?: (ms: number) =>
   return listedId(call, root, 3, 1000, sleep);
 }
 
+/** Create factory: `efk init`, then the install. `created` moves the wizard to Register first, so a failed install retries only the install (D5). */
+export async function createAndRegister(call: Call, root: string, mode: Mode, interview: boolean, created: (v: View) => void, sleep?: (ms: number) => Promise<unknown>): Promise<string> {
+  if (interview) await runSetup(call, root, ARGV.done()); // D5a: intent.yaml always matches the interview at Create
+  created(await create(call, root, mode));
+  try {
+    return await register(call, root, sleep);
+  } catch (e) {
+    // The install may have registered the factory and still failed (or lost its reply): look before offering it again.
+    const id = await listedId(call, root, 1, 0, sleep).catch(() => null);
+    if (id) return id;
+    throw e;
+  }
+}
+
 /** One program name or path, no spaces or arguments: the characters of Go's `commandRe` (kitdiscovered.go) and Rust's `Val::Command`, which also refuse a leading dash. */
 export const isMcpCommand = (v: string) => /^[A-Za-z0-9_./@+][A-Za-z0-9_./@+-]*$/.test(v) && v.length <= 4096;
 

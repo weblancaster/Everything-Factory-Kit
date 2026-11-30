@@ -12,7 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { fmtWhen, machineZone, onlyNonEmpty, type RoutinePreview } from "@/routines";
 import {
-  addWorkflow, answer, answerToSend, cancelWorkflow, create, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
+  addWorkflow, answer, answerToSend, cancelWorkflow, createAndRegister, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
   preview as previewSchedule, register, rememberRoot, resume, saveWorkflow, setupError, skipFollowUp, startFromPack, withoutWarning, workflowFormError, workflowId,
   type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
@@ -736,7 +736,7 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
           mode={s.mode}
           {...common}
           onMode={(m) => setS((x) => ({ ...x, mode: m }))}
-          onCreate={() => { if (s.mode) void act(() => create(call, root, s.mode as Mode)); }}
+          onCreate={() => { if (s.mode) void openWith(() => createAndRegister(call, root, s.mode as Mode, s.probe?.interview ?? false, enter)); }}
         />
       );
       break;

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Call } from "./actions";
 import {
-  ARGV, STAGES, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
+  ARGV, STAGES, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, createAndRegister, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
   keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, route, saveWorkflow, setupError, skipFollowUp, stageOf, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
   type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type SetupProbe, type Stage, type View, type WizardState, type WorkflowForm,
 } from "./setup";
@@ -781,4 +781,84 @@ test("stageOf: every view lands in its stage (AC-2)", () => {
   ];
   for (const [v, want] of cases) expect([v.kind, stageOf(v)]).toEqual([v.kind, want]);
   expect(STAGES).toEqual(["Folder", "About", "Workflows", "Tools", "Create"]);
+});
+
+test("createAndRegister: init, then daemon install; a failed install leaves Register and never re-runs init (AC-4)", async () => {
+  const calls: string[][] = [];
+  let installs = 0;
+  const call = (async (cmd: string, args: { argv?: string[] }) => {
+    if (cmd === "setup_action") {
+      calls.push(args.argv!);
+      if (args.argv![0] === "init") return { config: ".factory/efk.yaml", mode: "folder", harnesses: ["claude-code"] };
+      if (args.argv![0] === "daemon" && ++installs === 1) throw { code: "COMMAND_FAILED", message: "boom" };
+      return {};
+    }
+    if (cmd === "setup_probe") return { root: "/r", name: "r", git: false, interview: true, intent: true, config: true, registered_id: installs > 1 ? "efk-1" : null };
+    throw new Error(cmd);
+  }) as unknown as Call;
+  const seen: View[] = [];
+  await expect(createAndRegister(call, "/r", "folder", false, (v) => seen.push(v), async () => undefined)).rejects.toMatchObject({ code: "COMMAND_FAILED" });
+  expect(seen.map((v) => v.kind)).toEqual(["register"]);
+  expect(await register(call, "/r", async () => undefined)).toBe("efk-1");
+  expect(calls).toEqual([["init", "--mode", "folder"], ["daemon", "install"], ["daemon", "install"]]);
+});
+
+// A fake bridge for the Create flow: records every setup_action argv, answers init, and takes the rest from `over`.
+function createFake(over: { done?: unknown; install?: unknown; listed?: string | null } = {}) {
+  const calls: string[][] = [];
+  const call = (async (cmd: string, args: { argv?: string[] }) => {
+    if (cmd === "setup_action") {
+      const argv = args.argv!;
+      calls.push(argv);
+      if (argv[0] === "init") return { config: ".factory/efk.yaml", mode: "folder", harnesses: ["claude-code"] };
+      if (argv[0] === "interview" && over.done) throw over.done;
+      if (argv[0] === "daemon" && over.install) throw over.install;
+      return {};
+    }
+    if (cmd === "setup_probe") return { root: "/r", name: "r", git: false, interview: true, intent: true, config: true, registered_id: over.listed === undefined ? "efk-1" : over.listed };
+    throw new Error(cmd);
+  }) as unknown as Call;
+  return { call, calls };
+}
+
+test("createAndRegister: a folder with an interview runs `interview done` right before init, so intent.yaml is never stale (AC-18, D5a)", async () => {
+  const f = createFake();
+  const seen: View[] = [];
+  expect(await createAndRegister(f.call, "/r", "folder", true, (v) => seen.push(v), async () => undefined)).toBe("efk-1");
+  expect(f.calls).toEqual([["interview", "done"], ["init", "--mode", "folder"], ["daemon", "install"]]);
+  // Register shows what init printed.
+  expect(seen).toEqual([{ kind: "register", created: { config: ".factory/efk.yaml", mode: "folder", harnesses: ["claude-code"] } }]);
+  // A folder with no interview state (set up by hand) has no done to run.
+  const g = createFake();
+  await createAndRegister(g.call, "/r", "code", false, () => undefined, async () => undefined);
+  expect(g.calls).toEqual([["init", "--mode", "code"], ["daemon", "install"]]);
+});
+
+test("createAndRegister: a failed `interview done` or init stops there: no Register view, no install (D5, D5a)", async () => {
+  const refused = { code: "INTERVIEW_INCOMPLETE", message: "unanswered: sdlc.repo" };
+  let seen: View[] = [];
+  let f = createFake({ done: refused });
+  await expect(createAndRegister(f.call, "/r", "folder", true, (v) => seen.push(v), async () => undefined)).rejects.toEqual(refused);
+  expect(f.calls).toEqual([["interview", "done"]]);
+  expect(seen).toEqual([]);
+
+  seen = [];
+  const bad = { code: "FACTORY_EXISTS", message: "efk.yaml exists" };
+  const calls: string[][] = [];
+  const call = (async (cmd: string, args: { argv?: string[] }) => { calls.push(args.argv!); if (args.argv![0] === "init") throw bad; return {}; }) as unknown as Call;
+  await expect(createAndRegister(call, "/r", "folder", false, (v) => seen.push(v), async () => undefined)).rejects.toEqual(bad);
+  expect(calls).toEqual([["init", "--mode", "folder"]]);
+  expect(seen).toEqual([]);
+});
+
+test("createAndRegister: an install that failed after the folder got registered opens it, with no second install (D5b)", async () => {
+  const f = createFake({ install: { code: "COMMAND_FAILED", message: "lost the reply" }, listed: "efk-9" });
+  const seen: View[] = [];
+  expect(await createAndRegister(f.call, "/r", "code", false, (v) => seen.push(v), async () => undefined)).toBe("efk-9");
+  expect(f.calls).toEqual([["init", "--mode", "code"], ["daemon", "install"]]);
+  expect(seen.map((v) => v.kind)).toEqual(["register"]);
+  // Not listed either: the install's own error is what the user sees.
+  const g = createFake({ install: { code: "COMMAND_FAILED", message: "boom" }, listed: null });
+  await expect(createAndRegister(g.call, "/r", "code", false, () => undefined, async () => undefined)).rejects.toMatchObject({ code: "COMMAND_FAILED", message: "boom" });
+  expect(g.calls.filter((a) => a[0] === "daemon")).toHaveLength(1);
 });
