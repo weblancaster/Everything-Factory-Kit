@@ -356,10 +356,16 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	if folder == nil {
 		branch = branchFor(r, root)
 	}
+	var history, historyNonce string
+	if r.Stage == "PLAN" && len(efkDir) == 0 { // planners only; shadow runs have a throwaway board
+		if history = e.plannerHistoryFor(ctx); history != "" {
+			historyNonce = worker.NewNonce()
+		}
+	}
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role, RoleBody: roleBody,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
 		Branch: branch, Review: r.Stage == "PLAN_REVIEW", Skills: installedSkills(e, kitIDs, r.Stage, runDir),
-		Intent: intentFor(r.Stage, e.absDir()), Checks: checks, Prior: prior, Folder: folder}.Render()
+		Intent: intentFor(r.Stage, e.absDir()), Checks: checks, Prior: prior, Folder: folder, History: history, HistoryNonce: historyNonce}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}

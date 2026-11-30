@@ -50,6 +50,9 @@ type Capsule struct {
 	// Folder, when set, marks a PRODUCE run of a folder factory: Workspace is the task's run
 	// folder under outputs/, and the files left in it are the output (no git, no branch, no PR).
 	Folder *CapsuleFolder
+	// History, when set, is the Recent factory history section of a PLAN capsule: kernel-typed
+	// lines only (never worker text). HistoryNonce frames it; drawn once per claim (NewNonce).
+	History, HistoryNonce string
 }
 
 // CapsuleFolder is what a folder factory's worker is told about its folders.
