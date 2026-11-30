@@ -119,11 +119,12 @@ test("task: last error, attempt, Unblock + Cancel (AC-15)", () => {
   expect(out).toContain(">Cancel<");
   expect(pane("task", { kind: "task", live: taskLiveOf({ status: "loading" }) })).toContain("Loading task");
 });
-test("effect and killswitch primaries are destructive (I-4)", () => {
+test("killswitch primary is destructive; effect Approve primary is neutral", () => {
   const e = pane("effect", { kind: "item" });
   expect(e).toContain(">Effect<");
-  expect(primary(e)).toContain('data-variant="destructive"');
+  expect(primary(e)).toContain('data-variant="primary"');
   expect(primary(e)).toContain("Approve");
+  expect(primary(e)).not.toContain('data-variant="destructive"');
   const k = pane("killswitch", { kind: "item" });
   expect(primary(k)).toContain('data-variant="destructive"');
   expect(primary(k)).toContain("Turn off");
@@ -349,7 +350,9 @@ test("rev 2: Needs-you rows carry quick actions and a Details button; no drawer"
   expect(task).toMatch(/data-variant="destructive-outline"[^>]*>(<[^>]*>)*Cancel</);
   expect(rowOf(out, "plan:billing")).toMatch(/>Approve<span class="sr-only"> Approve plan billing</);
   expect(rowOf(out, "plan:billing")).toMatch(/>Reject</);
-  expect(rowOf(out, "eff-9")).toMatch(/data-variant="destructive"[^>]*>(<[^>]*>)*Approve</);
+  expect(rowOf(out, "eff-9")).toMatch(/data-variant="secondary"[^>]*>(<[^>]*>)*Approve</);
+  expect(rowOf(out, "eff-9")).not.toContain('data-variant="destructive"');
+  expect(rowOf(out, "eff-9")).not.toContain('data-variant="destructive-outline"');
   // Action buttons (design-system Button, data-slot="button") keep their natural width; the row body itself is a flex-1 layout button.
   expect([...rowOf(out, "plan:billing").matchAll(/<button[^>]*data-slot="button"[^>]*>/g)].map((m) => m[0]).join("")).not.toMatch(/(w-full|flex-1)/);
   for (const id of ["self.t101", "plan:billing", "eff-9", "release:self.t105"]) expect(rowOf(out, id)).toMatch(/>Details</);

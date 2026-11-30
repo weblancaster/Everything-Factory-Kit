@@ -221,7 +221,7 @@ test("rev 2: verb-only quick actions per kind (no object, no …), Details last 
   expect(k("plan-blocked")).toEqual(["Revise/revise/secondary", "Reject/reject/destructive-outline", "Details/details/ghost"]);
   expect(k("plan-stuck")).toEqual(["Retry/unblock/secondary", "Details/details/ghost"]);
   expect(k("config")).toEqual(["Apply/approve/secondary", "Details/details/ghost"]);
-  expect(k("effect")).toEqual(["Approve/approve/destructive", "Details/details/ghost"]);
+  expect(k("effect")).toEqual(["Approve/approve/secondary", "Details/details/ghost"]);
   expect(k("killswitch")).toEqual(["Turn off/killswitch/destructive", "Details/details/ghost"]);
   expect(k("improve")).toEqual(["Copy/copy/secondary", "Details/details/ghost"]);
   expect(k("mystery")).toEqual([]);

@@ -118,7 +118,7 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
         primary: { label: decisionKind(item) === "release" ? "Release" : "Unblock" }, secondary: decisionKind(item) === "release" ? undefined : "Cancel",
       };
     case "effect":
-      return { evidence: <ItemSheetBody item={item} />, primary: { label: "Approve", destructive: true } };
+      return { evidence: <ItemSheetBody item={item} />, primary: { label: "Approve" } };
     case "config": {
       const b = details.kind === "config" ? details.binding : ({ status: "loading" } as Binding);
       return { evidence: <BindingDetails b={b} onReload={reload} />, primary: { label: "Apply", disabled: !canApproveDecision(b) }, binding: bindingCta(b, reload) };

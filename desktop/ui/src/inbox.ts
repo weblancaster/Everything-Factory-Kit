@@ -246,7 +246,7 @@ export function rowActionsFor(kind: string): RowAction[] {
     case "plan-blocked": return [{ act: "revise", label: "Revise", variant: "secondary" }, { act: "reject", label: "Reject", variant: "destructive-outline" }, DETAILS];
     case "plan-stuck": return [{ act: "unblock", label: "Retry", variant: "secondary" }, DETAILS];
     case "config": return [{ act: "approve", label: "Apply", variant: "secondary" }, DETAILS];
-    case "effect": return [{ act: "approve", label: "Approve", variant: "destructive" }, DETAILS];
+    case "effect": return [{ act: "approve", label: "Approve", variant: "secondary" }, DETAILS];
     case "killswitch": return [{ act: "killswitch", label: "Turn off", variant: "destructive" }, DETAILS];
     case "improve": return [{ act: "copy", label: "Copy", variant: "secondary" }, DETAILS];
     default: return [];
