@@ -17,6 +17,7 @@ export function reopenIfClosed(dialog: { isConnected: boolean; open: boolean; sh
  * The New factory modal: a native modal <dialog> (inert page, focus trap, Escape), centred with a 24 px
  * gutter and at most max-w-6xl wide, a header, an optional stage rail on the left and a scrolling body.
  * Focus goes to [data-default-focus] or Close, and returns to the opener on unmount (as SlideOver does).
+ * `open:flex`, not `flex`: a bare display would override the browser's `display: none` for a closed dialog.
  */
 export function WizardModal({ title, subtitle, rail, onClose, children, labelId = "wizard-title" }: {
   title: ReactNode;
@@ -46,7 +47,7 @@ export function WizardModal({ title, subtitle, rail, onClose, children, labelId 
       aria-labelledby={labelId}
       onCancel={(e) => { e.preventDefault(); close.current(); }}
       onClose={() => { if (reopenIfClosed(ref.current, leaving.current)) close.current(); }}
-      className="fixed inset-6 m-auto flex h-auto max-h-none w-auto max-w-6xl flex-col overflow-hidden rounded-md border border-line bg-card p-0 text-ink shadow-2 backdrop:bg-ink/40"
+      className="fixed inset-6 m-auto open:flex h-auto max-h-none w-auto max-w-6xl flex-col overflow-hidden rounded-md border border-line bg-card p-0 text-ink shadow-2 backdrop:bg-ink/40"
     >
       <header className="flex items-center gap-3 border-b border-line px-6 py-4">
         <h2 id={labelId} className="m-0 text-heading font-semibold leading-tight tracking-tight text-ink">{title}</h2>

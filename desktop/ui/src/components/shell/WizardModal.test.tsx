@@ -41,3 +41,11 @@ test("reopenIfClosed: leaves it closed when the wizard itself is leaving, when i
   expect(reopenIfClosed(null, false)).toBe(false);
   expect(calls).toEqual([]);
 });
+
+test("WizardModal: display is set only while the dialog is open, so a closed dialog stays hidden (AC-16b)", () => {
+  // A bare `flex` overrides the browser's `dialog:not([open]) { display: none }`: a dialog the browser closed would stay on screen, not modal.
+  const cls = html(<WizardModal title="New factory" onClose={() => undefined}><p>body</p></WizardModal>).match(/^<dialog[^>]*class="([^"]*)"/)![1].split(" ");
+  expect(cls).toContain("open:flex");
+  expect(cls).not.toContain("flex");
+  expect(cls).toContain("flex-col");
+});
