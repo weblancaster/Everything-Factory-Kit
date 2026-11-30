@@ -9,7 +9,10 @@ import (
 )
 
 // Secret patterns redacted from worker logs. Port of src/scrub.ts SECRET_* patterns (PEM blocks
-// are matched per line: a BEGIN line and everything after it on that line).
+// are matched per line: a BEGIN line and everything after it on that line). The BEGIN pattern is
+// upper case only, and stays so for Redact's other callers: LogTail leaves a lower-case BEGIN line
+// of a certificate or a public key as it is (TestLogTailLeavesOtherArmorBlocks). The worker.log
+// writer spells the marker in upper case before it calls Redact (redactLogLine).
 var (
 	secretPlain = []*regexp.Regexp{
 		regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`),
@@ -49,23 +52,38 @@ type lockedWriter struct {
 func (l *lockedWriter) line(s string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, _ = io.WriteString(l.w, Redact(s))
+	_, _ = io.WriteString(l.w, redactLogLine(s))
 }
 
 // What pump takes for the armor lines of a block: where a BEGIN line and an END line start, of any
-// label (a certificate or a public key block is blanked as well) and in upper case, as Redact reads
-// a BEGIN line. That is wider than the stripper's pemKeyBegin and pemKeyEnd, which match a private
-// key's armor line in any letter case and nothing else; armorMatching reads either pair alike.
+// label (a certificate or a public key block is blanked as well) and in any letter case, as the
+// stripper reads a private key's armor lines. That is wider than the stripper's pemKeyBegin and
+// pemKeyEnd, which match a private key's armor lines and nothing else; armorMatching reads either
+// pair alike.
 var (
-	pumpBegin = regexp.MustCompile(`-----BEGIN`)
-	pumpEnd   = regexp.MustCompile(`-----END`)
+	pumpBegin = regexp.MustCompile(`(?i)-----BEGIN`)
+	pumpEnd   = regexp.MustCompile(`(?i)-----END`)
 )
+
+// redactLogLine is Redact for a line of worker.log. Redact replaces a BEGIN armor line from its
+// upper-case marker to the end of the line, and pump opens a block on a marker of any letter case,
+// so the marker is spelled in upper case first: the line that opens a block is written the way an
+// upper-case one is, whatever its case. A BEGIN line left in the log beside a blanked END line
+// would make LogTail read a key with no end and drop the rest of the retry capsule's tail. A line
+// with no BEGIN marker, or with upper-case ones, comes out as Redact writes it.
+func redactLogLine(s string) string {
+	if strings.Contains(s, "-----") { // every marker holds five dashes
+		s = pumpBegin.ReplaceAllLiteralString(s, "-----BEGIN")
+	}
+	return Redact(s)
+}
 
 // pump copies r to w line by line, redacting each line. Inside a PEM block (BEGIN … END) every
 // line is replaced, including the END line. The armor lines on a line are read in the order they
 // stand, as the stripper reads them (armorLines.inAfter): the last one decides whether a block is
 // open after the line, so an END run into the next key's BEGIN ends the first block and opens the
-// second, and a line with none leaves the state as it was.
+// second, and a line with none leaves the state as it was. The markers are read in any letter
+// case: a key whose armor lines a tool or a model rewrote in lower case is blanked as well.
 func pump(r io.Reader, w *lockedWriter, done func()) {
 	defer done()
 	br := bufio.NewReaderSize(r, 64*1024)
