@@ -70,14 +70,19 @@ run_case() {
 	ok "$name with $var=<victim>/$suffix leaves the victim repository unchanged"
 }
 
+mkdir -p "$T/harness"
+for h in pi hermes; do printf '#!/bin/sh\nexit 0\n' >"$T/harness/$h" && chmod +x "$T/harness/$h"; done
 for var in GIT_DIR GIT_INDEX_FILE; do
 	case $var in GIT_DIR) suffix=.git ;; *) suffix=.git/index ;; esac
 	run_case post-merge_test.sh "$var" "$suffix" '[ "$RC" = 0 ] && grep -qx PASS "$OUT"' sh "$ROOT/scripts/hooks/post-merge_test.sh"
 	run_case e2e-fresh.sh "$var" "$suffix" '[ "$RC" = 0 ] && grep -q "^e2e-fresh: OK" "$OUT"' env EFK_BIN="$EFK" "$ROOT/scripts/e2e-fresh.sh"
 	# soak.sh with 0 minutes runs every git step, starts the daemon, writes the CSV header and stops
 	# (its summary line then exits 1 on an unset REL); the header proves it got past the git setup.
+	# With no harness on PATH, efk init compiles roles without a model and soak's efk apply refuses
+	# (CONFIG_CHECKER_NOT_INDEPENDENT), so fake ones stand in, as in e2e-fresh.sh; at 0 minutes the
+	# daemon never starts a worker.
 	CSV=$T/soak-$var.csv
-	run_case soak.sh "$var" "$suffix" '[ "$(head -1 "$CSV" 2>/dev/null)" = elapsed_s,rss_kb,tasks_released ]' env EFK_BIN="$EFK" "$ROOT/scripts/soak.sh" 0 "$CSV"
+	run_case soak.sh "$var" "$suffix" '[ "$(head -1 "$CSV" 2>/dev/null)" = elapsed_s,rss_kb,tasks_released ]' env EFK_BIN="$EFK" PATH="$T/harness:$PATH" "$ROOT/scripts/soak.sh" 0 "$CSV"
 done
 
 [ "$fails" -eq 0 ] && echo PASS || { echo "FAIL ($fails)"; exit 1; }
