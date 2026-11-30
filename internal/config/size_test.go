@@ -34,6 +34,11 @@ func TestDaemonLimitsValidation(t *testing.T) {
 `, "CONFIG_INVALID", "daemon_memory_max"},
 		{"limits: {daemon_tasks_max: 31}\n", "CONFIG_INVALID", "daemon_tasks_max"},
 		{"limits: {daemon_tasks_max: 0}\n", "CONFIG_INVALID", "daemon_tasks_max"},
+		{"limits: {worker_stall_timeout: 1m}\n", "", ""},
+		{"limits: {worker_stall_timeout: 90m}\n", "", ""},
+		{"limits: {worker_stall_timeout: 59s}\n", "CONFIG_INVALID", "1m minimum"},
+		{"limits: {worker_stall_timeout: 10}\n", "CONFIG_INVALID", "worker_stall_timeout"},
+		{"limits: {worker_stall_timeout: soon}\n", "CONFIG_INVALID", "worker_stall_timeout"},
 	} {
 		_, err := Parse("efk.yaml", []byte(tc.yaml), Options{})
 		if tc.code == "" {
