@@ -48,6 +48,14 @@ func (e *cfgEnv) priorAttempt(ctx context.Context, t *board.Task, runID string) 
 	if k == 0 {
 		return nil
 	}
+	// A run that was only rate limited failed nothing: quoting it would mislead the retry, so the
+	// run before it is the previous attempt (none when every earlier run was throttled).
+	for k > 0 && runs[k-1].throttled {
+		k--
+	}
+	if k == 0 {
+		return nil
+	}
 	p := runs[k-1]
 	pa := &worker.PriorAttempt{Attempt: t.Attempt, RunID: p.RunID, Log: priorLog(e.absDir(), p.RunID), Nonce: worker.NewNonce()}
 	if p.verdict == "verified_fail" && p.ErrorCode == "GATE_FAILED" && p.GateLogSHA256 != "" {

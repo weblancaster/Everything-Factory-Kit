@@ -35,6 +35,8 @@ type taskRun struct {
 	GateLogTruncated bool           `json:"gate_log_truncated,omitempty"`
 	verdict          string
 	FeedbackSHA256   string `json:"feedback_sha256,omitempty"`
+	// throttled: the run ended on a harness_throttled (a rate limit, not a failure of the task).
+	throttled bool
 	// Usage fields are copied from the run's run_usage event; all absent without one.
 	Model            string         `json:"model,omitempty"`
 	ModelSource      string         `json:"model_source,omitempty"`
@@ -144,6 +146,12 @@ func readTask(ctx context.Context, s store.Store, id string) (*taskRead, error) 
 				run.Model, run.ModelSource, run.UsageSource, run.PriceTable, run.CostUSD = u.Model, u.ModelSource, u.UsageSource, u.PriceTable, u.CostUSD
 				run.Tools, run.Skills, run.ActivitySource, run.ActivityPartial = u.Tools, u.Skills, u.ActivitySource, u.ActivityPartial
 				run.InputTokens, run.OutputTokens, run.CacheReadTokens, run.CacheWriteTokens = &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens
+			}
+			return nil
+		}
+		if ev.Type == "harness_throttled" { // not an outcome: the requeued or blocked_human after it is
+			if i, ok := idx[d.RunID]; ok {
+				r.runs[i].throttled = true
 			}
 			return nil
 		}

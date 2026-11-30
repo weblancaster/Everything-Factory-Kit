@@ -207,7 +207,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		}
 		status := ""
 		if *settle {
-			status = settleRun(e.dir, task.TaskID, runID, tok)
+			status = settleRun(e.dir, task.TaskID, runID, tok, res)
 		}
 		return writeJSON(out, map[string]any{"run_id": runID, "task_id": task.TaskID, "code": res.Code, "timed_out": res.TimedOut, "status": status})
 	}
@@ -217,9 +217,10 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 // not submit is submitted for it; a PLAN_REVIEW run that wrote a review.json but no result.json
 // gets a synthesized one and is submitted the same way; a result.json misplaced in the run's own
 // artifacts dirs is recovered first. No result at all requeues the task once (NO_RESULT) and
-// blocks it for a human the second time, instead of looping the same failing worker. Returns the
-// task status afterwards.
-func settleRun(dir, taskID, runID, tok string) string {
+// blocks it for a human the second time, instead of looping the same failing worker. A run that
+// exited non-zero with no result and a rate-limit signature at the end of its worker.log is a
+// throttle, not a failure (settleThrottle). Returns the task status afterwards.
+func settleRun(dir, taskID, runID, tok string, res worker.Result) string {
 	ctx := context.Background()
 	s := store.Open(filepath.Clean(dir), store.Options{})
 	defer func() { _ = s.Close(ctx) }()
@@ -244,6 +245,11 @@ func settleRun(dir, taskID, runID, tok string) string {
 					return nil
 				}
 				ref := eventlog.TaskRef{TaskID: taskID, RunID: runID}
+				if !res.Stopped {
+					if th, ok := runThrottle(filepath.Clean(dir), t, runID, res); ok {
+						return settleThrottle(tx, t, ref, th, settleNow())
+					}
+				}
 				// One automatic retry per lineage (reset by task_queued / unblocked), separate from
 				// retries.max_attempts; the second NO_RESULT blocks for a human.
 				if t.NoResultCount == 0 {
@@ -623,4 +629,53 @@ func conflictPreamble(ctx context.Context, ws, base string, errw io.Writer) stri
 		return ""
 	}
 	return baseConflictSection(base, gitOutIn(ws, "rev-parse", "--verify", "origin/"+base), paths)
+}
+
+// settleNow is the clock of throttle settlement (a test seam).
+var settleNow = time.Now
+
+// throttleParkAtCap is how many counted throttles in a row at the 5h cap park a task.
+const throttleParkAtCap = 5
+
+// runThrottle reports whether the finished run t was stopped by a provider rate or quota limit:
+// non-zero exit, no result.json (the caller checked) and a signature in the last non-empty lines
+// of its worker.log. A role that runs a command (no harness) never throttles.
+func runThrottle(dir string, t *board.Task, runID string, res worker.Result) (harness.Throttle, bool) {
+	if t.Harness == "" || res.Code == 0 {
+		return harness.Throttle{}, false
+	}
+	b, _, err := tailConfined(dir, "runs/"+runID+"/worker.log", 64<<10)
+	if err != nil {
+		return harness.Throttle{}, false
+	}
+	return harness.DetectThrottle(t.Harness, res.Code, false, string(b), settleNow())
+}
+
+// settleThrottle records a throttled run inside the caller's Mutate: it computes Counted, Until
+// and Capped from the board snapshot (so replay never reads a clock), emits harness_throttled,
+// then requeues the task without using a retry (HARNESS_THROTTLED), or parks it blocked_human
+// when this counted throttle is the throttleParkAtCap-th in a row at the cap.
+func settleThrottle(tx *store.Tx, t *board.Task, ref eventlog.TaskRef, th harness.Throttle, now time.Time) error {
+	key := board.CooldownKey(t.Harness, t.Model)
+	cd, has := tx.Board.HarnessCooldowns[key]
+	d := eventlog.ThrottleData{TaskRef: ref, Key: key, Harness: t.Harness, Reason: th.Reason}
+	d.Counted = !has || !now.Before(cd.Until)
+	if d.Counted {
+		wait, capped := th.Wait(cd.Consecutive + 1)
+		d.Until, d.Capped = now.Add(wait).UTC(), capped
+	} else {
+		d.Until = cd.Until
+	}
+	if _, err := tx.Emit("harness_throttled", d); err != nil {
+		return err
+	}
+	if d.Counted && d.Capped && cd.AtCap+1 >= throttleParkAtCap {
+		_, err := tx.Emit("blocked_human", eventlog.RunData{TaskRef: ref, ErrorCode: "HARNESS_THROTTLED",
+			Message: fmt.Sprintf("%s hit its rate limit %d times in a row at the %s cap (%s); wait for the quota to reset, then efk unblock %s",
+				key, throttleParkAtCap, harness.MaxCooldown, th.Reason, t.TaskID)})
+		return err
+	}
+	_, err := tx.Emit("requeued", eventlog.RunData{TaskRef: ref, ErrorCode: "HARNESS_THROTTLED",
+		Message: fmt.Sprintf("%s is rate limited (%s); requeued without using a retry, claims for it pause until %s", key, th.Reason, d.Until.Format(time.RFC3339))})
+	return err
 }
