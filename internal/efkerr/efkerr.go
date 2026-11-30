@@ -112,6 +112,8 @@ var remediations = map[string]string{
 	"PLAN_RESPONSES_INCOMPLETE":      "Answer every blocker of the previous review, and only those, with a line before the first task: `- <blocker id>: FIX|CONTEST <note>` (YAML: responses: [{id, action, note}]). See `efk plan show <id>` prior_review.",
 	"PLAN_NOT_FOUND":                 "List plans with `efk board`.",
 	"DAEMON_RUNNING":                 "One daemon per factory: stop the other (`efk daemon uninstall` or kill it) or run `efk daemon status`.",
+	"WORKTREE_HYDRATION_FAILED":      "The task is blocked_human; read the message. A clean worktree was removed (no --force); a dirty one is named in the message: inspect or delete it yourself, fix worktree.copy_ignored / worktree.setup, `efk apply`, then `efk unblock <task>`.",
+	"WORKTREE_SECRET_REFUSED":        "worktree.copy_ignored reaches a secret-looking file; remove the path, or list the exact file or its directory in worktree.allow_secret_copies, `efk apply`, then `efk unblock <task>`.",
 	"WORKSPACE_FAILED":               "Check `git worktree list`; remove a stale .worktrees/<task> with `git worktree remove --force` and retry.",
 	"SERVICE_FAILED":                 "Check launchctl/systemctl output; run `efk daemon` in a terminal to see the error directly.",
 	"TEARDOWN_DIRTY":                 "Push, merge or copy it, or rerun the preview with --force to discard it.",

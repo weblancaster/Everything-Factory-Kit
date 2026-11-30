@@ -148,7 +148,8 @@ let `systemctl --user` reach your user manager for `efk daemon install` and `uni
 ## Credential masking
 
 `sandbox.mask_credentials: true` (a safety key, off by default) runs every worker (`efk next`),
-gate (`efk verify`, including the `gates.fingerprint` command) and `efk improve` shadow run under
+gate (`efk verify`, including the `gates.fingerprint` command), `efk improve` shadow run and
+`worktree.setup` command under
 bubblewrap with the standard Git/GitHub credential locations masked. It masks; it is not a
 sandbox: what it does not cover is listed in [SECURITY.md](../SECURITY.md#credential-masking-sandboxmask_credentials-linux)
 and below.
@@ -233,6 +234,18 @@ EFK_REQUIRE_MASK_TESTS=1 go test ./internal/worker ./internal/gate ./internal/cl
 # run any command under the production mask (EFK_MASK_SMOKE_DIR sets its directory)
 EFK_MASK_SMOKE_CMD='hermes -z "Reply with the single word OK"' go test ./internal/worker -run TestMaskSmoke -v
 ```
+
+## Worktree hydration
+
+`worktree.copy_ignored` copies gitignored paths (such as `node_modules` or a build cache) from the
+primary checkout into each new PRODUCE worktree before the task is claimed; `worktree.setup` then
+runs once in it (`sh -c`, own process group, 30 minutes, the same env as a gate, output redacted into
+`.factory/worktree-setup/<task>.log`, under the credential mask when `sandbox.mask_credentials` is on).
+Copies are private (no symlink into the primary checkout): on Linux each file is reflinked with
+`FICLONE` where the filesystem supports it (btrfs, XFS with reflink) and plain-copied otherwise;
+plain copies count against the 2 GiB budget, reflinks do not. A failure parks the task
+`blocked_human` and removes the worktree with `git worktree remove` (never `--force`); one git
+refuses to remove stays, with its path in the task's message.
 
 ## Desktop app
 

@@ -339,6 +339,7 @@ func Verify(reg *effect.Registry) VerbFunc {
 			spec.Dir, spec.Env = *baseDir, append(gateEnv(), gateIdentity(id, *baseDir, root)...)
 			if spec.Cache != nil {
 				spec.Cache.Tree = gitOutIn(*baseDir, "rev-parse", "--verify", "HEAD^{tree}")
+				spec.Cache.HydrationDigest = hydrationDigest(eff.Worktree, spec.Dir)
 			}
 			// The baseline and the task run each keep their own output tail: a task receipt never
 			// holds baseline output. The tail comes first so a failing errw cannot starve it.
@@ -366,8 +367,12 @@ func Verify(reg *effect.Registry) VerbFunc {
 			}
 		}
 		spec.Dir, spec.Env = ws, append(gateEnv(), gateIdentity(id, ws, root)...)
-		if spec.Cache != nil && *baseDir != "" {
-			spec.Cache.Tree = gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
+		if spec.Cache != nil {
+			if *baseDir != "" {
+				spec.Cache.Tree = gitOutIn(ws, "rev-parse", "--verify", "HEAD^{tree}")
+			}
+			// Per run: the baseline directory and the task worktree differ in ignored files.
+			spec.Cache.HydrationDigest = hydrationDigest(eff.Worktree, spec.Dir)
 		}
 		taskTail := gate.NewTail(gate.ReceiptBytes)
 		live := openLiveGateLog(e.dir, t.RunID, errw)

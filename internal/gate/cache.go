@@ -16,11 +16,15 @@ const CacheTTL = 7 * 24 * time.Hour
 // Cache enables the content-addressed pass cache for a Run. It is off unless Dir, Tree and
 // Fingerprint are all set: without a toolchain fingerprint nothing is guessed.
 type Cache struct {
-	Dir         string           // e.g. .factory/cache/gates
-	Tree        string           // git tree id of the committed HEAD
-	Fingerprint string           // output of gates.fingerprint
-	RunID       string           // recorded as the source of entries stored by this run
-	Now         func() time.Time // nil = time.Now
+	Dir         string // e.g. .factory/cache/gates
+	Tree        string // git tree id of the committed HEAD
+	Fingerprint string // output of gates.fingerprint
+	RunID       string // recorded as the source of entries stored by this run
+	// HydrationDigest fingerprints the copied-in ignored files of the directory being tested (see
+	// cli.hydrationDigest). Part of the key only when non-empty, so a factory without hydration
+	// keeps its existing entries.
+	HydrationDigest string
+	Now             func() time.Time // nil = time.Now
 }
 
 func (c *Cache) on() bool { return c != nil && c.Dir != "" && c.Tree != "" && c.Fingerprint != "" }
@@ -41,7 +45,11 @@ type entry struct {
 func (c *Cache) Key(name, command string, env []string) string {
 	e := slices.Clone(env)
 	slices.Sort(e)
-	b, _ := json.Marshal([]any{c.Tree, name, command, e, c.Fingerprint})
+	parts := []any{c.Tree, name, command, e, c.Fingerprint}
+	if c.HydrationDigest != "" {
+		parts = append(parts, c.HydrationDigest)
+	}
+	b, _ := json.Marshal(parts)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

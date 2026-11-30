@@ -134,6 +134,16 @@
         "mask_credentials": {"type": "boolean", "default": false, "description": "Linux only, off by default: run every worker and gate process under bubblewrap with the standard Git/GitHub credential locations masked (`~/.ssh`, `~/.config/gh`, `$GH_CONFIG_DIR`, `$XDG_CONFIG_HOME/gh`, `~/.cache/git/credential`, `~/.git-credential-cache`, `/run/user/<uid>`, `~/.git-credentials`, `~/.config/git/credentials`, `~/.netrc`) and SSH_AUTH_SOCK, GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN, GIT_ASKPASS and SSH_ASKPASS unset. When bubblewrap cannot run, efk refuses to claim work or run gates (SANDBOX_UNAVAILABLE). It also binds EFK's control plane read-only where it exists (git hooks and config, ~/.gitconfig, ~/.efk, the installed efk binary, the factory registry directory, systemd user units). It masks; it is not a sandbox: other key and token locations and the network stay reachable (SECURITY.md, docs/linux.md).", "x-efk-class": "safety"}
       }
     },
+    "worktree": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Private copy-only hydration of new task worktrees (code mode only; a folder factory rejects the block). Nothing is ever symlinked in.",
+      "properties": {
+        "copy_ignored": {"type": "array", "maxItems": 100, "items": {"type": "string", "minLength": 1}, "description": "Gitignored paths (files or directories, relative to the repo root, no globs, no `..`, no `.git`, not `.factory` or `.worktrees`) copied privately into each new PRODUCE worktree: APFS clonefile or Linux FICLONE when the filesystem supports it, plain copy otherwise, at most 2 GiB copied and 50,000 entries. Symlinks are kept only when they point strictly inside the copied tree; any other symlink, FIFO, socket or device fails the hydration (WORKTREE_HYDRATION_FAILED). Secret-looking files (`.env`, `.env.*`, `*.pem`, `*.key`, `.npmrc`, `id_rsa*`, `id_ed25519*`, `*.p12`, `*.pfx`, `.netrc`, `.pypirc`, `.git-credentials`) are refused (WORKTREE_SECRET_REFUSED) unless listed in allow_secret_copies. Changing a copied file changes the gate cache key.", "x-efk-class": "safety"},
+        "allow_secret_copies": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Exact paths or directory prefixes (relative to the repo root) whose secret-looking files copy_ignored may copy. Shown as a warning by `efk diagnostics`.", "x-efk-class": "safety"},
+        "setup": {"type": "string", "description": "Shell command run once in each new PRODUCE worktree after the copy and before the task is claimed (30 minute limit, own process group, redacted log, masked when sandbox.mask_credentials is on). A failure parks the task blocked_human (WORKTREE_HYDRATION_FAILED).", "x-efk-class": "safety"}
+      }
+    },
     "improve": {
       "type": "object",
       "additionalProperties": false,

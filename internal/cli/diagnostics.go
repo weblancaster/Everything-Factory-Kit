@@ -70,7 +70,7 @@ const (
 	diagFailMB = 100
 )
 
-// Diagnostics implements `efk diagnostics [--dir D] [--probe-auth]`: fifteen read-only health
+// Diagnostics implements `efk diagnostics [--dir D] [--probe-auth]`: sixteen read-only health
 // checks in a fixed order. It writes nothing under the factory dir, prints no env values or
 // tokens, and exits 1 when any check fails (the JSON is still printed on stdout). Only with
 // --probe-auth it also runs each role harness's auth-status command (see diagAuthProbes) and
@@ -188,7 +188,7 @@ func RunDiagnosticsWith(dir string, reg *effect.Registry, opts DiagOptions) Diag
 	if eff.Folder() {
 		pin = func() DiagCheck { return diagFolderRow("git_pin") }
 	}
-	checks = append(checks, diagSandbox(eff), base(eff), pin())
+	checks = append(checks, diagSandbox(eff), base(eff), pin(), diagWorktree(eff))
 	if opts.ProbeAuth {
 		checks = append(checks, diagAuthProbes(dir, reg, rp, logOK))
 	}
@@ -1002,4 +1002,32 @@ func apiReason(stderr string, err error) string {
 		s = err.Error()
 	}
 	return worker.Redact(firstLine(s))
+}
+
+// diagWorktree reports the worktree hydration config: ok when none or plain, warn when
+// worktree.allow_secret_copies lets secret-looking files into every new worktree.
+func diagWorktree(eff *config.Config) DiagCheck {
+	c := DiagCheck{ID: "worktree"}
+	if eff == nil { // the config did not load: the config row says so
+		c.Status, c.Detail = diagOK, "no worktree hydration configured"
+		return c
+	}
+	w := eff.Worktree
+	switch {
+	case eff.Folder():
+		c.Status, c.Detail = diagOK, "not used: folder factory (no git worktrees)"
+	case len(w.AllowSecretCopies) > 0:
+		c.Status = diagWarn
+		c.Detail = fmt.Sprintf("worktree.allow_secret_copies lets secret-looking files into every new worktree: %s", strings.Join(w.AllowSecretCopies, ", "))
+		c.Fix = "Remove the paths from worktree.allow_secret_copies in efk.yaml and run `efk apply`, unless the task workers may read them"
+	case len(w.CopyIgnored) == 0 && w.Setup == "":
+		c.Status, c.Detail = diagOK, "no worktree hydration configured"
+	default:
+		setup := "no setup command"
+		if w.Setup != "" {
+			setup = "setup command set"
+		}
+		c.Status, c.Detail = diagOK, fmt.Sprintf("hydrating %d ignored paths; %s", len(w.CopyIgnored), setup)
+	}
+	return c
 }

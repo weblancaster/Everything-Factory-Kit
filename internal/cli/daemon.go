@@ -23,6 +23,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
 // Daemon implements `efk daemon [--once] [--interval 30s]`: the factory loop. Each tick drives
@@ -610,6 +611,20 @@ func (d *daemon) produce(t *board.Task, folder bool) (map[string]any, error) {
 	}
 	ws := filepath.Join(root, ".worktrees", t.TaskID)
 	if _, err := os.Stat(ws); errors.Is(err, os.ErrNotExist) {
+		_, applied, _, err := d.e.load(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		if applied == nil {
+			return nil, efkerr.New("CONFIG_NOT_APPLIED", "no applied config")
+		}
+		// worktree.setup runs under the credential mask like every worker and gate process.
+		var prefix []string
+		if applied.Worktree.Setup != "" && applied.MaskCredentials() {
+			if prefix, err = worker.MaskPrefix(); err != nil {
+				return nil, err
+			}
+		}
 		start := "HEAD"
 		if len(t.DependsOn) > 0 {
 			// A dependent builds on merged code: origin/<the base its dependencies merged into>.
@@ -625,6 +640,11 @@ func (d *daemon) produce(t *board.Task, folder bool) (map[string]any, error) {
 		if b, err := gitRun("git", "worktree", "add", "-q", "-B", "efk/"+t.TaskID, ws, start); err != nil {
 			return nil, efkerr.New("WORKSPACE_FAILED", fmt.Sprintf("git worktree add %s: %v: %s", ws, err, bytes.TrimSpace(b)))
 		}
+		if err := d.hydrateNew(t, root, ws, applied, prefix); err != nil {
+			return nil, err
+		}
+	} else if err := d.checkHydrationLeftover(t, ws); err != nil {
+		return nil, err
 	} else if err := d.syncRetryBase(t, ws); err != nil {
 		return nil, err
 	}

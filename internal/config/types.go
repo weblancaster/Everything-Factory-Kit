@@ -22,6 +22,28 @@ type Config struct {
 	Improve   Improve                   `yaml:"improve,omitempty" json:"improve,omitempty"`
 	Paths     Paths                     `yaml:"paths,omitempty" json:"paths,omitempty"`
 	Sandbox   Sandbox                   `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	Worktree  Worktree                  `yaml:"worktree,omitempty" json:"worktree,omitempty"`
+}
+
+// Worktree controls how a new PRODUCE worktree is hydrated from the primary checkout. Every key is
+// a safety key and code-mode only. Hydration is copy-only: nothing is ever symlinked in.
+type Worktree struct {
+	// CopyIgnored lists gitignored paths (files or directories, relative to the repo root, at most
+	// MaxCopyIgnored entries) copied privately into each new worktree.
+	CopyIgnored []string `yaml:"copy_ignored,omitempty" json:"copy_ignored,omitempty"`
+	// AllowSecretCopies lists exact paths or directory prefixes under copy_ignored whose
+	// secret-looking files may be copied anyway.
+	AllowSecretCopies []string `yaml:"allow_secret_copies,omitempty" json:"allow_secret_copies,omitempty"`
+	// Setup is a shell command run once in a new worktree after the copy, before the task is claimed.
+	Setup string `yaml:"setup,omitempty" json:"setup,omitempty"`
+}
+
+// MaxCopyIgnored is the most worktree.copy_ignored entries one factory may list.
+const MaxCopyIgnored = 100
+
+// Set reports whether any worktree.* key is configured.
+func (w Worktree) Set() bool {
+	return len(w.CopyIgnored) > 0 || len(w.AllowSecretCopies) > 0 || w.Setup != ""
 }
 
 // Factory modes (top-level `mode`, chosen at `efk init`).
