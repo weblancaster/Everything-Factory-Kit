@@ -77,7 +77,7 @@ test("no run mode: every request's plan waits for approval in the Inbox", () => 
   }
 });
 
-test("lifecycle: success resets the fields; the sheet shows Sent with View in Pipeline and Done", () => {
+test("lifecycle: success resets the fields; the sheet shows Sent with View on Board and Done", () => {
   const f = { text: "first", planId: "p1", phase: { kind: "sending" } as const };
   const ok = settleSend(f, { ok: true, planId: "first" });
   expect(ok.text).toBe("");
@@ -88,7 +88,7 @@ test("lifecycle: success resets the fields; the sheet shows Sent with View in Pi
   expect(out).not.toContain("Dismiss");
   expect(out).not.toContain("<textarea");
   expect(text(out)).toContain("(first)");
-  expect(text(out)).toContain("View in Pipeline");
+  expect(text(out)).toContain("View on Board");
   expect(out).toContain('href="#f/f1/board?stage=planning"');
   expect(sendBtn(out)).toBe("");
   expect(text(out)).not.toContain("Cancel");
@@ -139,7 +139,7 @@ test("AC-8 error: code + copy, text preserved, Try again", () => {
   expect(out.indexOf("data-note=\"bad\"")).toBeLessThan(out.indexOf("<textarea"));
 });
 
-test("AC-8 success: Sent note, View in Pipeline (planning); daemon-stopped warning", () => {
+test("AC-8 success: Sent note, View on Board (planning); daemon-stopped warning", () => {
   const out = view({ text: "x", phase: { kind: "success", planId: "hello" } });
   expect(text(out)).toContain("The planner is working on “x” (hello).");
   const long = view({ text: "Add a healthz endpoint. Return 200.", phase: { kind: "success", planId: "add-a-healthz-endpoint-return-200" } });

@@ -43,7 +43,7 @@ export function previewControls(state: string): ShellControls {
 export function shellViews(id: string, data?: Overview): ShellView[] {
   return [
     { id: "inbox", label: "Inbox", href: inboxHash(id), count: data ? needsYouCount(data) : undefined },
-    { id: "pipeline", label: "Pipeline", href: boardHashFor(id, []) },
+    { id: "pipeline", label: "Board", href: boardHashFor(id, []) },
     { id: "routines", label: "Routines", href: routinesHash(id) },
     { id: "activity", label: "Activity", href: activityHash(id) },
     { id: "health", label: "Health", href: healthHash(id) },

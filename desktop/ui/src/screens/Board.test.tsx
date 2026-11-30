@@ -27,10 +27,10 @@ const cardsOf = (colHtml: string) => [...colHtml.matchAll(/<li[^>]*data-board-ca
 const actionsCtx = { call: async () => ({}), factory: "f", onDone: () => {} };
 const noStage = (id: string): Overview => ({ ...FULL, off_path: FULL.off_path.map((b) => ({ ...b, items: b.items.map((i) => (i.id === id ? { ...i, stage: undefined } : i)) })) });
 
-test("title Pipeline and the attention sub-line (AC-7)", () => {
+test("title Board and the attention sub-line (AC-7)", () => {
   const out = html(<BoardView data={FULL} stages={[]} />);
-  expect(out).toContain(">Pipeline<");
-  expect(out).not.toContain(">Board<");
+  expect(out).toContain(">Board<");
+  expect(out).not.toContain(">Pipeline<");
   expect(text(out)).toContain("17 in flight · 5 need attention");
   const one: Overview = { ...FULL, metrics: { ...FULL.metrics, in_flight: 1 }, off_path: FULL.off_path.map((b) => (b.id === "needs_you" ? { ...b, count: 1 } : { ...b, count: 0 })) };
   expect(text(html(<BoardView data={one} stages={[]} />))).toContain("1 in flight · 1 needs attention");
@@ -161,7 +161,7 @@ test("empty columns say so; loading shows skeleton columns; post-ask error keeps
   const loading = html(<BoardView loading stages={[]} />);
   expect(loading).toContain('aria-busy="true"');
   expect(loading).toContain("data-skeleton");
-  expect(text(html(<BoardView stages={[]} awaitingPostAsk error={{ code: "E", message: "m" }} onRetry={() => {}} />))).toContain("Couldn't load the pipeline.");
+  expect(text(html(<BoardView stages={[]} awaitingPostAsk error={{ code: "E", message: "m" }} onRetry={() => {}} />))).toContain("Couldn't load the board.");
   expect(text(html(<BoardView stages={[]} error={{ code: "E_X", message: "m" }} />))).toContain("Couldn't read the factory. E_X");
 });
 
@@ -197,7 +197,7 @@ test("a plan being revised renders in Planning with a Revising badge", () => {
   expect(t).toContain("Revising");
 });
 
-test("pipeline screen has no breadcrumb: no 'All factories' link or factory switcher above the title", async () => {
+test("board screen has no breadcrumb: no 'All factories' link or factory switcher above the title", async () => {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { OverviewScreen } = await import("./OverviewScreen");
   const store = new Map<string, string>();
@@ -215,7 +215,7 @@ test("pipeline screen has no breadcrumb: no 'All factories' link or factory swit
   } finally {
     if (!had) delete g.window;
   }
-  expect(text(out)).toContain("Pipeline");
+  expect(text(out)).toContain("Board");
   expect(out).not.toContain('aria-label="Breadcrumb"');
   // "All factories" lives in the sidebar now; the main column (where the breadcrumb sat) has none.
   const main = out.slice(out.indexOf("<main"));

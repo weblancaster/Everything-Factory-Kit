@@ -17,7 +17,7 @@ const t = (id: string): SeqEntry => ({ type: "task", id, title: id });
 const L = [t("a"), t("b"), t("c")];
 const pager = (id: string, live: SeqEntry[] | null = L, last: SeqEntry[] = []) => <DetailPager nav={neighbours(live, last, { type: "task", id })} onPrev={noop} onNext={noop} />;
 const buttons = (out: string) => [...out.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => [text(m[2]).trim(), m[1].includes('disabled=""')] as const);
-const top = <DetailTopBar backLabel="Back to Pipeline" onBack={noop} pager={pager("b")} />;
+const top = <DetailTopBar backLabel="Back to Board" onBack={noop} pager={pager("b")} />;
 const ctx = { factory: "f", call: async () => ({}), onDone: () => {} } as never;
 const headerOf = (out: string) => out.match(/<header[\s\S]*?<\/header>/)![0];
 
@@ -41,7 +41,7 @@ test("pager: position, disabled ends, moved, loading, polite live region", () =>
 test("task page: CTAs at the top of the right card in one row; Progress card then Description card in main", () => {
   const out = wrap(<TaskPageView taskId="self.t101" title="feat(cli): factories --json for desktop" live={previewTaskLive("taskpassed")!} top={top}
     actions={<TaskActions ctx={ctx} taskId="self.t101" status="verified_pass" />} onOpenPlan={noop} onOpenTask={noop} />);
-  expect(out.indexOf('Back<span class="sr-only"> to Pipeline</span>')).toBeLessThan(out.indexOf("<h1"));
+  expect(out.indexOf('Back<span class="sr-only"> to Board</span>')).toBeLessThan(out.indexOf("<h1"));
   expect(out).toMatch(/<h1 id="detail-title" tabindex="-1"[^>]*>feat\(cli\): factories --json for desktop<\/h1>/);
   expect(headerOf(out)).not.toContain("<button");
   const asideAt = out.indexOf("<aside");
@@ -82,7 +82,7 @@ test("task page: CTAs at the top of the right card in one row; Progress card the
 test("task page loading and error keep Back and the pager; main spans the full width", () => {
   const loading = html(<TaskPageView taskId="x" title="x" live={taskLiveOf({ status: "loading" })} top={top} />);
   expect(text(loading)).toContain("Loading task");
-  expect(loading).toContain('Back<span class="sr-only"> to Pipeline</span>');
+  expect(loading).toContain('Back<span class="sr-only"> to Board</span>');
   expect(loading).toContain('aria-label="Previous and next"');
   expect(loading).toContain("xl:col-span-3");
   const err = html(<TaskPageView taskId="x" title="x" live={taskLiveOf({ status: "error", error: { code: "TASK_NOT_FOUND", message: "no task x" } })} top={top} />);
@@ -119,7 +119,7 @@ test("plan page loading, error and PLAN_NOT_FOUND", () => {
   expect(text(html(<PlanPageView planId="p" title="p" live={staticPlanLive("p", { status: "loading" }, null, null)} top={top} />))).toContain("Loading plan");
   const err = html(<PlanPageView planId="p" title="p" live={staticPlanLive("p", { status: "error", error: { code: "COMMAND_FAILED", message: "boom" } }, null, null)} top={top} />);
   expect(text(err)).toContain("COMMAND_FAILED");
-  expect(err).toContain('Back<span class="sr-only"> to Pipeline</span>');
+  expect(err).toContain('Back<span class="sr-only"> to Board</span>');
   const notFound = { status: "error" as const, error: { code: "PLAN_NOT_FOUND", message: "no plan p" } };
   expect(text(html(<PlanPageView planId="p" title="p" live={staticPlanLive("p", notFound, null, null)} top={top} />))).toContain("PLAN_NOT_FOUND");
   expect(text(html(<PlanPageView planId="self" title="self" live={staticPlanLive("self", notFound, PREVIEW_PLANNER("claimed"), null)} top={top} />))).not.toContain("PLAN_NOT_FOUND.");

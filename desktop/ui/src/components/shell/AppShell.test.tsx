@@ -8,7 +8,7 @@ const base = {
   current: "a",
   views: [
     { id: "inbox" as const, label: "Inbox", href: "#f/a/inbox", count: 3 },
-    { id: "pipeline" as const, label: "Pipeline", href: "#f/a/board" },
+    { id: "pipeline" as const, label: "Board", href: "#f/a/board" },
     { id: "activity" as const, label: "Activity", href: "#f/a/activity" },
     { id: "health" as const, label: "Health", href: "#f/a/health" },
   ],
@@ -25,7 +25,7 @@ test("factories: current marked, count only when > 0 (AC-3)", () => {
 test("views in order with the current one marked", () => {
   const out = html(<AppShell {...base} view="health"><p /></AppShell>);
   const nav = out.match(/aria-label="Views"[\s\S]*?<\/nav>/)![0];
-  expect([...nav.matchAll(/<span class="flex-1">([^<]+)</g)].map((m) => m[1])).toEqual(["Inbox", "Pipeline", "Activity", "Health"]);
+  expect([...nav.matchAll(/<span class="flex-1">([^<]+)</g)].map((m) => m[1])).toEqual(["Inbox", "Board", "Activity", "Health"]);
   expect(nav).toMatch(/href="#f\/a\/health" aria-current="page"/);
 });
 test("loading factory count renders no badge", () => {

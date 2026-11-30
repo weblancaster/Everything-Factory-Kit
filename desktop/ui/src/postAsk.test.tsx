@@ -45,7 +45,7 @@ test("failed refetch: error with Retry, not empty, flag still set", () => {
   const s = session(); s.send();
   expect(s.view(true).view).toBe("error");
   const out = board(s, true);
-  expect(text(out)).toContain("Couldn't load the pipeline.");
+  expect(text(out)).toContain("Couldn't load the board.");
   expect(text(out)).toContain("Retry");
   expect(text(out)).not.toContain("Nothing in this stage");
   expect(s.flags.has("f1")).toBe(true);

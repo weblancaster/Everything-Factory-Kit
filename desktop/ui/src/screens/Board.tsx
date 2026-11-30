@@ -208,7 +208,7 @@ function SkeletonColumns() {
 }
 
 /**
- * The Pipeline: one column per stage, flagged (needs you / retrying / blocked) tasks on top of the column they were in.
+ * The Board: one column per stage, flagged (needs you / retrying / blocked) tasks on top of the column they were in.
  * Items come from the overview payload (Go `internal/overview` classifies); `boardColumns` only places them.
  */
 export function BoardView({ stages, onStages, data, error, loading, onBack, tabs, actions, awaitingPostAsk, onRetry, onOpen, onInbox }: BoardViewProps) {
@@ -225,7 +225,7 @@ export function BoardView({ stages, onStages, data, error, loading, onBack, tabs
   let subline: string | null = null;
   let inboxCount = 0;
   if (gate.view === "loading") body = <SkeletonColumns />;
-  else if (gate.view === "error") body = <EmptyState tone="error" title="Couldn't load the pipeline." action={<Button size="sm" onClick={onRetry}>Retry</Button>} />;
+  else if (gate.view === "error") body = <EmptyState tone="error" title="Couldn't load the board." action={<Button size="sm" onClick={onRetry}>Retry</Button>} />;
   else if (!data && error) body = <EmptyState tone="error" title={`Couldn't read the factory. ${error.code}`} description={error.remediation ?? error.message} />;
   else if (!data) body = <SkeletonColumns />;
   else {
@@ -253,7 +253,7 @@ export function BoardView({ stages, onStages, data, error, loading, onBack, tabs
     <div className="flex min-w-0 flex-col gap-4 text-ink">
       <header className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-2">
-          <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Pipeline</h1>
+          <h1 className="m-0 truncate text-title leading-tight font-semibold tracking-tight text-ink">Board</h1>
           {subline && <p data-board-subline className="m-0 text-label text-ink-2">{subline}</p>}
           {tabs}
         </div>
