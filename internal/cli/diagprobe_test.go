@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/harness"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
 // diagApplied writes cfg as efk.yaml and applies it.
@@ -132,14 +133,14 @@ func TestDiagnosticsProbeAuthMaskPrefix(t *testing.T) {
 	diagApplied(t, probeCfg+"sandbox: {mask_credentials: true}\n")
 	t.Setenv("PATH", fakeBin(t, "claude"))
 	prefix := []string{"/usr/bin/bwrap", "--ro-bind", "/", "/", "--"}
-	diagMaskPrefix = func() ([]string, error) { return prefix, nil }
+	diagMaskPrefix = func(worker.MaskOpts) ([]string, error) { return prefix, nil }
 	calls := probeSeams(t, &harness.ProbeSpec{Argv: []string{"claude", "auth", "status"}}, nil)
 	diagWith(t, "--probe-auth")
 	if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0].Prefix, prefix) {
 		t.Fatalf("calls %+v", *calls)
 	}
 	// Masking required but unavailable: nothing runs unmasked.
-	diagMaskPrefix = func() ([]string, error) { return nil, errors.New("no bwrap") }
+	diagMaskPrefix = func(worker.MaskOpts) ([]string, error) { return nil, errors.New("no bwrap") }
 	*calls = nil
 	r := diagWith(t, "--probe-auth")
 	if c := want(t, r, "auth_probe", diagWarn); len(*calls) != 0 || !strings.Contains(c.Detail, "masking cannot run") {
