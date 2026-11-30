@@ -24,7 +24,7 @@ test("MARKET_ARGV is exactly the allowlisted argv", () => {
 });
 
 test("listPacks and showPack call only market_action", async () => {
-  const entry = { id: "a1", name: "A", summary: "s", author: { kind: "github", value: "alice" }, workflows: 1, sha256: "x" };
+  const entry = { id: "a1", name: "A", summary: "s", author: { kind: "github", value: "alice" } as const, workflows: 1, sha256: "x" };
   const l = recorder({ registry: "r", packs: [entry] });
   expect(await listPacks(l.call)).toEqual([entry]);
   expect(l.calls).toEqual([["market_action", { argv: ["pack", "list"] }]]);
