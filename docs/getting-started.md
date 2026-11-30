@@ -31,7 +31,7 @@ efk daemon --once            # PRODUCE → VERIFY → RELEASE one step per task;
 efk board                    # where every task is
 ```
 
-In the desktop app: **New factory → In this app** runs the same steps (interview, recommendations, `efk init`, `efk daemon install`) in a folder you pick, and asks your agent CLI for each workflow's follow-up questions (`efk interview clarify --workflow <id> --run`).
+In the desktop app: **New factory** opens a window with five stages (Folder, About, Workflows, Tools, Create). It runs the same steps (interview, recommendations, `efk init`, `efk daemon install`) in a folder you pick, and asks your agent CLI for each workflow's follow-up questions (`efk interview clarify --workflow <id> --run`). **Set up with your AI agent or in a terminal instead**, under the folder prompt, shows the same steps to run yourself.
 
 What each daemon tick does for a task:
 
