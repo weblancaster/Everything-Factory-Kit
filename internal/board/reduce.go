@@ -56,6 +56,12 @@ func apply(b *Board, e eventlog.Event) error {
 			return err
 		}
 		return applyTask(b, e, d)
+	case "harness_throttled":
+		var d eventlog.ThrottleData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		return applyThrottle(b, d)
 	case "task_auto_approve_set":
 		var d eventlog.AutoApproveData
 		if err := decode(e, &d); err != nil {
@@ -290,6 +296,11 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if (e.Type == "requeued" || e.Type == "blocked") && d.ErrorCode == "NO_RESULT" {
 		t.NoResultCount++
 	}
+	// A rate-limited run failed nothing of the task's: undo the attempt its claim counted, so a
+	// throttle never uses up retries.max_attempts (and, unlike NO_RESULT, never the one retry).
+	if e.Type == "requeued" && d.ErrorCode == "HARNESS_THROTTLED" && t.Attempt > 0 {
+		t.Attempt--
+	}
 	switch e.Type {
 	case "claimed":
 		if d.Attempt > 0 {
@@ -299,7 +310,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		}
 		t.ClaimedSeq, t.ClaimedAtUnix = e.Seq, e.TS.Unix()
 		t.ContractSHA256, t.LastError, t.LastMessage = d.ContractSHA256, "", ""
-		t.WorkerTokenSHA256, t.Model = d.WorkerTokenSHA256, d.Model
+		t.WorkerTokenSHA256, t.Model, t.Harness = d.WorkerTokenSHA256, d.Model, d.Harness
 		setIf(&t.Workspace, d.Workspace) // the run's worktree: verify/release act there
 		if d.Harness != "" && d.HarnessVersion != "" {
 			if b.HarnessVersions == nil {
@@ -309,6 +320,13 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		}
 	case "submitted":
 		t.ArtifactsSHA256, t.VerifiedSHA, t.Merge = d.ArtifactsSHA256, "", nil
+		// A run that got a result through is proof the provider answers: end its throttle streak.
+		if k := CooldownKey(t.Harness, t.Model); t.Harness != "" {
+			if cd, ok := b.HarnessCooldowns[k]; ok && (cd.Consecutive != 0 || cd.AtCap != 0) {
+				cd.Consecutive, cd.AtCap = 0, 0
+				b.HarnessCooldowns[k] = cd
+			}
+		}
 	case "verified_pass":
 		t.VerifiedSHA, t.Merge = d.VerifiedSHA, mergeOf(d)
 	case "verified_fail":
@@ -333,8 +351,36 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		if prevStatus == StatusBlockedHuman && prev == QuestionCode && t.Attempt > 0 {
 			t.Attempt--
 		}
+		// Likewise a task parked for a rate limit: the run that parked it did not use an attempt.
+		if prevStatus == StatusBlockedHuman && prev == "HARNESS_THROTTLED" && t.Attempt > 0 {
+			t.Attempt--
+		}
 		t.LastError, t.LastMessage, t.NoResultCount = "", "", 0
 	}
+	return nil
+}
+
+// applyThrottle records a harness_throttled event. Only a counted one touches the cooldown: an
+// uncounted one was seen while the key was already cooling (a burst), so it changes nothing.
+func applyThrottle(b *Board, d eventlog.ThrottleData) error {
+	if d.Key == "" {
+		return fmt.Errorf("harness_throttled needs a key")
+	}
+	if !d.Counted {
+		return nil
+	}
+	if b.HarnessCooldowns == nil {
+		b.HarnessCooldowns = map[string]HarnessCooldown{}
+	}
+	cd := b.HarnessCooldowns[d.Key]
+	cd.Until, cd.Reason = d.Until, d.Reason
+	cd.Consecutive++
+	if d.Capped {
+		cd.AtCap++
+	} else {
+		cd.AtCap = 0
+	}
+	b.HarnessCooldowns[d.Key] = cd
 	return nil
 }
 

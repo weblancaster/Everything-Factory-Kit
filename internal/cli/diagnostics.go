@@ -164,7 +164,7 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		diagPrecheckDrift(diagDaemonEfk(dir), rp, logOK),
 		diagKillswitch(rp, logOK),
 		diagClaims(dir, rp, logOK),
-		diagHarnesses(dir, reg, rp.versions(logOK)),
+		diagHarnesses(dir, reg, rp.versions(logOK), rp.cooldowns(logOK)),
 		gh(),
 		diagDisk(dir),
 		diagEnv(),
@@ -382,9 +382,43 @@ func (r replayResult) versions(logOK bool) map[string]string {
 	return r.tail.HarnessVersions
 }
 
+// cooldowns is the replayed board's harness cooldowns (nil when the log did not replay).
+func (r replayResult) cooldowns(logOK bool) map[string]board.HarnessCooldown {
+	if !logOK {
+		return nil
+	}
+	return r.tail.HarnessCooldowns
+}
+
+// cooldownDetail lists the cooldowns still in force at now ("" when none), sorted by key:
+// "rate limited: hermes/anthropic until 2026-11-30T07:00:00Z (throttle 2, rate limit)".
+func cooldownDetail(cds map[string]board.HarnessCooldown, now time.Time) string {
+	keys := make([]string, 0, len(cds))
+	for k, cd := range cds {
+		if now.Before(cd.Until) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		cd := cds[k]
+		s := fmt.Sprintf("%s until %s (throttle %d", k, cd.Until.UTC().Format(time.RFC3339), cd.Consecutive)
+		if cd.Reason != "" {
+			s += ", " + cd.Reason
+		}
+		parts = append(parts, s+")")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "rate limited: " + strings.Join(parts, "; ")
+}
+
 // diagHarnesses checks every role's harness binary resolves on PATH, and reports each one's
-// current version; it warns when that differs from the version its latest claim recorded.
-func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string) DiagCheck {
+// current version; it warns when that differs from the version its latest claim recorded, and
+// when a harness/provider is inside a rate-limit cooldown (the daemon claims nothing for it).
+func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string, cooldowns map[string]board.HarnessCooldown) DiagCheck {
 	c := DiagCheck{ID: "harnesses"}
 	e := &cfgEnv{dir: dir, reg: reg}
 	file, err := config.Load(e.file(), e.opts())
@@ -425,8 +459,12 @@ func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string) 
 			current[h] = harness.Version(context.Background(), path)
 		}
 	}
+	cool := cooldownDetail(cooldowns, diagNow())
 	if len(missing) > 0 {
 		c.Status, c.Detail, c.Fix = diagFail, strings.Join(missing, "; "), "Install the missing binary or change roles.<role>.harness, then `efk apply`"
+		if cool != "" {
+			c.Detail += "; " + cool
+		}
 		return c
 	}
 	c.Status, c.Detail = diagOK, fmt.Sprintf("%d harness binaries resolve on PATH", len(used))
@@ -452,6 +490,12 @@ func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string) 
 	if len(drift) > 0 {
 		c.Status, c.Detail = diagWarn, c.Detail+"; version drift: "+strings.Join(drift, "; ")
 		c.Fix = "Check the updated harness CLI still works; the next claim records the new version"
+	}
+	if cool != "" {
+		c.Status, c.Detail = diagWarn, c.Detail+"; "+cool
+		if c.Fix == "" {
+			c.Fix = "Wait for the cooldown to end: the daemon resumes claims for that harness/provider by itself (`efk next` ignores it)"
+		}
 	}
 	return c
 }

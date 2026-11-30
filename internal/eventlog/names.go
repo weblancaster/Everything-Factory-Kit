@@ -16,6 +16,7 @@ var Names = []string{
 	"loop_started", "loop_stopped", "killswitch_engaged", "killswitch_released",
 	"conflict_rejected", "imported_v2",
 	"config_applied", "config_reloaded", "config_reload_failed", "git_pinned",
+	"harness_throttled",
 }
 
 // NonMutating events do not bump StateVersion.

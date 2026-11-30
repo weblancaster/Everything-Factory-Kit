@@ -197,11 +197,35 @@ type Overview struct {
 	Recent      []Recent   `json:"recent"`
 	Activity    []Activity `json:"activity"`
 	Daemon      Daemon     `json:"daemon"`
-	Autonomy    Autonomy   `json:"autonomy"`
-	Cost        Cost       `json:"cost"`
+	// Cooldowns lists the harness/provider rate-limit cooldowns still in force (now < until),
+	// sorted by key; omitted when none. The daemon claims nothing for these keys until `until`.
+	Cooldowns []Cooldown `json:"cooldowns,omitempty"`
+	Autonomy  Autonomy   `json:"autonomy"`
+	Cost      Cost       `json:"cost"`
 	// Plans holds the plans referenced by a plan_id on any returned item or activity entry.
 	Plans map[string]PlanRef `json:"plans,omitempty"`
 	Older Older              `json:"-"`
+}
+
+// Cooldown is one active harness/provider rate-limit cooldown.
+type Cooldown struct {
+	Key         string `json:"key"`
+	Until       string `json:"until"` // RFC 3339 UTC
+	Consecutive int    `json:"consecutive"`
+	AtCap       int    `json:"at_cap"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// ActiveCooldowns returns the cooldowns of b still in force at now, sorted by key.
+func ActiveCooldowns(b board.Board, now time.Time) []Cooldown {
+	var out []Cooldown
+	for k, cd := range b.HarnessCooldowns {
+		if now.Before(cd.Until) {
+			out = append(out, Cooldown{Key: k, Until: cd.Until.UTC().Format(time.RFC3339), Consecutive: cd.Consecutive, AtCap: cd.AtCap, Reason: cd.Reason})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
 }
 
 // PlanRef is the title ("" when the plan has no `# Title`) and board status of a referenced plan.
@@ -713,6 +737,7 @@ func Build(in Input) Overview {
 	ov.V, ov.WindowDays = 1, WindowDays
 	ov.GeneratedAt = now.UTC().Format(time.RFC3339)
 	ov.Daemon = in.Daemon
+	ov.Cooldowns = ActiveCooldowns(in.Board, now)
 	ov.Stages, ov.OffPath = []Bucket{}, []Bucket{}
 	for _, n := range names {
 		ov.Stages = append(ov.Stages, st[n].bucket(title))
