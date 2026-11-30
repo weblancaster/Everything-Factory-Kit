@@ -14,8 +14,10 @@ import (
 )
 
 // TestMain points every cli test at a throwaway registry so no test can touch the user's
-// ~/.config/efk/factories.json.
+// ~/.config/efk/factories.json, and drops the git variables that name a repository (GIT_DIR, ...)
+// so none of them can send the git commands of a test to another repository: see gitenv_test.go.
 func TestMain(m *testing.M) {
+	unsetRepoGitEnv()
 	d, err := os.MkdirTemp("", "efk-cli-registry-")
 	if err != nil {
 		panic(err)
