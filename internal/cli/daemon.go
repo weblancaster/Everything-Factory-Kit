@@ -365,6 +365,14 @@ func (d *daemon) tick(ctx context.Context) error {
 		return efkerr.New("CONFIG_NOT_APPLIED", "no applied config; run `efk apply` first")
 	}
 	d.warnReservedEnv(applied)
+	// The harness and model a claim records come from the effective config (model is operational:
+	// the applied baseline does not carry it), so the cooldown key is read from the same place.
+	claimRoles := applied.Roles
+	if ov, oerr := config.ParseOverrides(d.e.sets, os.Environ(), file); oerr == nil {
+		if eff, _, eerr := config.Effective(file, applied, ov); eerr == nil {
+			claimRoles = eff.Roles
+		}
+	}
 	max := d.maxWorkers(file, applied)
 	if err := d.fireRoutines(ctx, applied); err != nil {
 		return err
@@ -413,6 +421,9 @@ func (d *daemon) tick(ctx context.Context) error {
 				if first {
 					d.log("waiting", id, nil, map[string]any{"waiting_on": w})
 				}
+				continue
+			}
+			if d.cooling(b, claimRoles[t.Role]) { // the role's harness/provider is rate limited: leave the task queued
 				continue
 			}
 			step = "produce"
@@ -483,6 +494,34 @@ func (d *daemon) tick(ctx context.Context) error {
 		d.reclaimWorktrees(ctx)
 	}
 	return nil
+}
+
+// cooling reports whether the harness/provider of role r is inside a rate-limit cooldown at the
+// daemon's clock (board.HarnessCooldowns[CooldownKey] and now < Until). A task of such a role is
+// not claimed; the other keys keep running. The first call per cooldown window logs one `waiting`
+// line (waiting_on cooldown:<key>, with until), however many tasks wait. A role with no harness
+// (a command role) never cools. Manual `efk next` does not call this: it bypasses cooldowns.
+func (d *daemon) cooling(b board.Board, r config.Role) bool {
+	if r.Harness == "" {
+		return false
+	}
+	key := board.CooldownKey(r.Harness, r.Model)
+	cd, ok := b.HarnessCooldowns[key]
+	if !ok || !d.clock().Before(cd.Until) {
+		return false
+	}
+	wk := "cooldown:" + key + "@" + cd.Until.UTC().Format(time.RFC3339)
+	d.mu.Lock()
+	if d.waiting == nil {
+		d.waiting = map[string]bool{}
+	}
+	first := !d.waiting[wk]
+	d.waiting[wk] = true
+	d.mu.Unlock()
+	if first {
+		d.logGlobal("waiting", map[string]any{"waiting_on": []string{"cooldown:" + key}, "until": cd.Until.UTC().Format(time.RFC3339), "reason": cd.Reason})
+	}
+	return true
 }
 
 // diskLogEvery bounds DISK_LOW log lines per task while the disk stays low.
