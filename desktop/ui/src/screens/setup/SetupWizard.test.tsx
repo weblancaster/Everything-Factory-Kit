@@ -737,7 +737,7 @@ test("LeaveGuard: no bar and a live step until a close or folder switch needs as
   const out = html(<LeaveGuard confirm={false}><p data-step="s">step</p></LeaveGuard>);
   expect(out).not.toContain("inert");
   expect(out).not.toContain("role=\"alert\"");
-  expect(out).toBe('<div><p data-step="s">step</p></div>');
+  expect(out).toMatch(/^<div class="[^"]*">\s*<p data-step="s">step<\/p><\/div>$/);
 });
 
 test("LeaveGuard: asked to close, it shows the warning bar with Keep editing and Close, and the step below is inert (AC-16b, D4b)", () => {
@@ -751,7 +751,7 @@ test("LeaveGuard: asked to close, it shows the warning bar with Keep editing and
   for (const cls of ["rounded-md", "border", "border-warn-ink", "bg-warn-fill", "p-3", "flex", "items-center", "gap-3"]) expect(bar).toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`));
   expect(out.indexOf('role="alert"')).toBeLessThan(out.indexOf("data-step"));
   // The step sits in an inert wrapper; the bar itself is not inert.
-  expect(out).toMatch(/<div inert="">\s*<p data-step="s">step<\/p><\/div>$/);
+  expect(out).toMatch(/<div inert="" class="[^"]*">\s*<p data-step="s">step<\/p><\/div>$/);
   expect(out.slice(0, out.indexOf("<div inert"))).not.toContain("inert");
 });
 
@@ -762,7 +762,16 @@ test("LeaveGuard: asked to choose another folder, the copy and the button name t
   expect(button(out, "Choose another folder")).toContain('data-variant="ghost"');
   expect(button(out, "Keep editing")).toContain('data-variant="secondary"');
   expect(button(out, "Close")).toBeUndefined();
-  expect(out).toContain('<div inert="">');
+  expect(out).toContain('<div inert="" class="');
+});
+
+test("LeaveGuard: the step fills the body, so a short step's footer sits at the bottom of the window and not under its text (D6)", () => {
+  // The wrapper grows and is a column, and its step (a <section>) grows: the footer's mt-auto then has room to push.
+  for (const confirm of [false, "close"] as const) {
+    const wrap = html(<LeaveGuard confirm={confirm}><section>s</section></LeaveGuard>).match(/<div(?: inert="")? class="([^"]*)">/)![1].split(" ");
+    expect(wrap).toEqual(expect.arrayContaining(["flex", "flex-1", "flex-col"]));
+    expect(wrap.some((c) => c.startsWith("[&amp;&gt;section]:flex-1"))).toBe(true);
+  }
 });
 
 test("SetupWizard without a pack has no Starting from line", () => {

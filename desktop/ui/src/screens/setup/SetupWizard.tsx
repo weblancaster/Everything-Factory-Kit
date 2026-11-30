@@ -637,7 +637,8 @@ export function LeaveGuard({ confirm, onKeep, onLeave, children }: { confirm: fa
           <Button variant="ghost" size="sm" onClick={onLeave}>{folder ? SETUP_COPY.folderAnyway : SETUP_COPY.closeAnyway}</Button>
         </div>
       )}
-      <div inert={Boolean(confirm)}>{children}</div>
+      {/* The step fills the window's body, so a short step's footer (mt-auto) sits at the bottom, not under its text. */}
+      <div inert={Boolean(confirm)} className="flex flex-1 flex-col [&>section]:flex-1">{children}</div>
     </>
   );
 }
