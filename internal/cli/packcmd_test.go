@@ -31,7 +31,7 @@ func (f packFakeSrc) Get(_ context.Context, url string) (int, []byte, error) {
 }
 
 const packJSON = `{
-  "schema": 1,
+  "schema": 2,
   "id": "weekly-newsletter",
   "name": "Weekly newsletter",
   "summary": "Drafts and checks a weekly email newsletter.",
@@ -51,8 +51,8 @@ func withPackRegistry(t *testing.T, src packFakeSrc) {
 
 func registryWith(body string) packFakeSrc {
 	sum := sha256.Sum256([]byte(body))
-	ix, _ := json.Marshal(market.Index{Schema: 1, Packs: []market.Entry{{ID: "weekly-newsletter", Name: "Weekly newsletter",
-		Summary: "Drafts and checks a weekly email newsletter.", Author: "alice", Workflows: 1, SHA256: hex.EncodeToString(sum[:])}}})
+	ix, _ := json.Marshal(market.Index{Schema: 2, Packs: []market.Entry{{ID: "weekly-newsletter", Name: "Weekly newsletter",
+		Summary: "Drafts and checks a weekly email newsletter.", Author: market.Contact{Kind: "github", Value: "alice"}, Workflows: 1, SHA256: hex.EncodeToString(sum[:])}}})
 	return packFakeSrc{pages: map[string]string{market.IndexURL: string(ix), market.PackURL("weekly-newsletter"): body}}
 }
 
@@ -63,7 +63,7 @@ func TestPackListShowInstall(t *testing.T) {
 	withPackRegistry(t, registryWith(packJSON))
 	env := map[string]string{"EFK_WORKER_TOKEN": unset, "EFK_RUN_ID": unset}
 
-	if c, out, e := run(t, env, "pack", "list"); c != 0 || !strings.Contains(out, `"author":"alice"`) || !strings.Contains(out, `"registry":"weblancaster/efk-packs"`) {
+	if c, out, e := run(t, env, "pack", "list"); c != 0 || !strings.Contains(out, `"author":{"kind":"github","value":"alice"}`) || !strings.Contains(out, `"registry":"weblancaster/efk-packs"`) {
 		t.Fatalf("list: %d %s %s", c, out, e)
 	}
 	if c, out, e := run(t, env, "pack", "show", "weekly-newsletter"); c != 0 || !strings.Contains(out, `"done_when":"A draft is ready for review"`) {

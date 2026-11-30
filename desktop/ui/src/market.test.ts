@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MARKET_ARGV, PACK_MAX_BYTES, packBody, packBytes, packPageQueryOptions, packQueryOptions, listPacks, showPack, validPackId, type Pack } from "./market";
+import { MARKET_ARGV, PACK_MAX_BYTES, authorLabel, packBody, packBytes, packPageQueryOptions, packQueryOptions, listPacks, showPack, validContact, validPackId, type Pack } from "./market";
 
 const recorder = (reply: unknown) => {
   const calls: [string, Record<string, unknown> | undefined][] = [];
@@ -24,7 +24,7 @@ test("MARKET_ARGV is exactly the allowlisted argv", () => {
 });
 
 test("listPacks and showPack call only market_action", async () => {
-  const entry = { id: "a1", name: "A", summary: "s", author: "alice", workflows: 1, sha256: "x" };
+  const entry = { id: "a1", name: "A", summary: "s", author: { kind: "github", value: "alice" } as const, workflows: 1, sha256: "x" };
   const l = recorder({ registry: "r", packs: [entry] });
   expect(await listPacks(l.call)).toEqual([entry]);
   expect(l.calls).toEqual([["market_action", { argv: ["pack", "list"] }]]);
@@ -50,12 +50,37 @@ test("query options: the list runs pack list once, a pack page runs pack show on
 
 test("packBody trims the three edits and keeps everything else", () => {
   const draft: Pack = {
-    schema: 1, id: "old", name: "Old", summary: "old", goals: ["g"], never_without_me: ["n"],
+    schema: 2, id: "old", name: "Old", summary: "old", goals: ["g"], never_without_me: ["n"],
     workflows: [{ id: "w", name: "W", trigger: "t", steps: [{ do: "d", tool: "gh" }], done_when: "x", ships_to: "the email tool" }],
   };
-  const out = JSON.parse(packBody(draft, { id: " new-id ", name: "  New  ", summary: " Sum\n" })) as Pack;
-  expect(out).toEqual({ ...draft, id: "new-id", name: "New", summary: "Sum" });
-  expect(packBody(draft, { id: "a1", name: "n", summary: "s" }).endsWith("}\n")).toBe(true);
+  const author = { kind: "github", value: "alice" } as const;
+  const out = JSON.parse(packBody(draft, { id: " new-id ", name: "  New  ", summary: " Sum\n", author })) as Pack;
+  expect(out).toEqual({ ...draft, id: "new-id", name: "New", summary: "Sum", author });
+  expect(packBody(draft, { id: "a1", name: "n", summary: "s", author }).endsWith("}\n")).toBe(true);
+});
+
+test("packBody sets the contact author, dropping a leading @", () => {
+  const draft: Pack = { schema: 2, id: "old", name: "Old", summary: "old", goals: ["g"], workflows: [] };
+  const out = JSON.parse(packBody(draft, { id: "a1", name: "n", summary: "s", author: { kind: "x", value: " @alice " } })) as Pack;
+  expect(out.author).toEqual({ kind: "x", value: "alice" });
+});
+
+test("validContact is the Go, relay and registry rule", () => {
+  for (const ok of [
+    { kind: "github", value: "alice" }, { kind: "github", value: "@alice" }, { kind: "github", value: "a" },
+    { kind: "x", value: "alice_b" }, { kind: "website", value: "https://alice.dev/p" }, { kind: "email", value: "a+b@ex.co" },
+  ] as const) expect(validContact(ok)).toBe(true);
+  for (const bad of [
+    { kind: "github", value: "-a" }, { kind: "github", value: "alice-" }, { kind: "x", value: "waytoolonghandle_x" },
+    { kind: "website", value: "http://a.dev" }, { kind: "email", value: "a@b" },
+  ] as const) expect(validContact(bad)).toBe(false);
+});
+
+test("authorLabel names the contact kind", () => {
+  expect(authorLabel({ kind: "github", value: "alice" })).toBe("@alice on GitHub");
+  expect(authorLabel({ kind: "x", value: "alice" })).toBe("@alice on X");
+  expect(authorLabel({ kind: "website", value: "https://alice.dev/packs" })).toBe("alice.dev");
+  expect(authorLabel({ kind: "email", value: "alice@example.com" })).toBe("alice@example.com");
 });
 
 test("packBytes counts UTF-8 bytes, not characters", () => {

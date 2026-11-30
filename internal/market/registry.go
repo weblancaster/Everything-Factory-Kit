@@ -35,12 +35,12 @@ type Index struct {
 
 // Entry is one index row.
 type Entry struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Summary   string `json:"summary"`
-	Author    string `json:"author"`
-	Workflows int    `json:"workflows"`
-	SHA256    string `json:"sha256"`
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Summary   string  `json:"summary"`
+	Author    Contact `json:"author"`
+	Workflows int     `json:"workflows"`
+	SHA256    string  `json:"sha256"`
 }
 
 func get(ctx context.Context, src discover.Source, url string, max int) ([]byte, error) {
@@ -66,7 +66,7 @@ func List(ctx context.Context, src discover.Source) (Index, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	if err := dec.Decode(&ix); err != nil || ix.Schema != Schema {
-		return Index{}, efkerr.New("MARKET_UNREACHABLE", IndexURL+": not a schema 1 index")
+		return Index{}, efkerr.New("MARKET_UNREACHABLE", fmt.Sprintf("%s: not a schema %d index", IndexURL, Schema))
 	}
 	if ix.Packs == nil {
 		ix.Packs = []Entry{}

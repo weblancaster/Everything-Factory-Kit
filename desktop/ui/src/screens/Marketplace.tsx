@@ -6,7 +6,7 @@ import { ListRow } from "@/components/ds/ListRow";
 import { Panel } from "@/components/ds/Panel";
 import { Input } from "@/components/ui/input";
 import { normalizeError, type ActionError, type Call } from "@/actions";
-import { packPageQueryOptions, packQueryOptions, type Pack, type PackEntry } from "@/market";
+import { authorLabel, packPageQueryOptions, packQueryOptions, type Pack, type PackEntry } from "@/market";
 import { marketplaceHash } from "@/routes";
 import { DetailTopBar } from "./detail/DetailPage";
 import { PackContent } from "./PackContent";
@@ -31,7 +31,7 @@ const workflowsLabel = (n: number) => `${n} workflow${n === 1 ? "" : "s"}`;
 export function filterPacks(packs: PackEntry[], q: string): PackEntry[] {
   const needle = q.trim().toLowerCase();
   if (!needle) return packs;
-  return packs.filter((p) => [p.name, p.summary, p.author].some((f) => f.toLowerCase().includes(needle)));
+  return packs.filter((p) => [p.name, p.summary, authorLabel(p.author)].some((f) => f.toLowerCase().includes(needle)));
 }
 
 export type MarketplaceViewProps = {
@@ -70,7 +70,7 @@ export function MarketplaceView({ loading, error, packs, onRetry, onOpen, initia
             <ul aria-label="Packs" className="m-0 flex flex-col p-0">
               {shown.map((p) => (
                 <ListRow key={p.id} title={p.name} subtitle={p.summary} onClick={onOpen ? () => onOpen(p.id) : undefined}
-                  trailing={<span className="text-label whitespace-nowrap text-ink-2">{`by @${p.author} · ${workflowsLabel(p.workflows)}`}</span>} />
+                  trailing={<span className="text-label whitespace-nowrap text-ink-2">{`by ${authorLabel(p.author)} · ${workflowsLabel(p.workflows)}`}</span>} />
               ))}
             </ul>
           </Panel>
@@ -130,7 +130,7 @@ export function PackView({ loading, error, entry, pack, canUse, onUse, onBack, o
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h1 className="m-0 break-words text-title leading-tight font-semibold tracking-tight">{pack.name}</h1>
           <p className="m-0 break-words text-body text-ink">{pack.summary}</p>
-          {author && <p className="m-0 text-label text-ink-2">{`by @${author}`}</p>}
+          {author && <p className="m-0 text-label text-ink-2">{`by ${authorLabel(author)}`}</p>}
         </div>
         {canUse && onUse && <Button variant="primary" onClick={() => onUse(entry?.id ?? pack.id, pack.name)}>{MARKET_COPY.use}</Button>}
       </header>

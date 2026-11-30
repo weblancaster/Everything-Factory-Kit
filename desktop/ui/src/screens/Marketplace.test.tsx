@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { packPageQueryOptions, packQueryOptions, type PackEntry } from "@/market";
+import { authorLabel, packPageQueryOptions, packQueryOptions, type PackEntry } from "@/market";
 import { MarketplaceView, PackView, LiveMarketplace, filterPacks, MARKET_COPY } from "./Marketplace";
 import { PREVIEW_ENTRIES, PREVIEW_PACKS, previewInvoke } from "./factories.fixtures";
 
@@ -10,8 +10,8 @@ const wrap = (n: React.ReactNode) => html(<QueryClientProvider client={new Query
 const noop = () => undefined;
 
 const ENTRIES: PackEntry[] = [
-  { id: "weekly-newsletter", name: "Weekly newsletter", summary: "Drafts and checks a weekly email newsletter.", author: "alice", workflows: 1, sha256: "a".repeat(64) },
-  { id: "go-service", name: "Go service", summary: "Plans, builds, reviews.", author: "weblancaster", workflows: 2, sha256: "b".repeat(64) },
+  { id: "weekly-newsletter", name: "Weekly newsletter", summary: "Drafts and checks a weekly email newsletter.", author: { kind: "github", value: "alice" }, workflows: 1, sha256: "a".repeat(64) },
+  { id: "go-service", name: "Go service", summary: "Plans, builds, reviews.", author: { kind: "x", value: "efk" }, workflows: 2, sha256: "b".repeat(64) },
 ];
 
 const recorder = (reply: unknown) => {
@@ -19,14 +19,14 @@ const recorder = (reply: unknown) => {
   return { calls, call: async (cmd: string, args?: Record<string, unknown>) => { calls.push([cmd, args]); return reply; } };
 };
 
-test("list rows show name, summary and by @author · N workflows (AC-13)", () => {
+test("list rows show name, summary and by <contact> · N workflows (AC-13, AC-17)", () => {
   const out = html(<MarketplaceView packs={ENTRIES} onOpen={noop} />);
   expect(out).toContain(">Marketplace<");
   expect(out).toContain(esc(MARKET_COPY.subtitle));
   expect(out).toContain("Weekly newsletter");
   expect(out).toContain("Drafts and checks a weekly email newsletter.");
-  expect(out).toContain("by @alice · 1 workflow<");
-  expect(out).toContain("by @weblancaster · 2 workflows<");
+  expect(out).toContain("by @alice on GitHub · 1 workflow<");
+  expect(out).toContain("by @efk on X · 2 workflows<");
   expect(out.match(/data-row-button/g)?.length).toBe(2);
   expect(out).toContain('placeholder="Filter packs"');
 });
@@ -56,7 +56,8 @@ test("empty registry", () => {
 test("filter matches name, summary or author, case-insensitively; no match says so", () => {
   expect(filterPacks(ENTRIES, "NEWS").map((p) => p.id)).toEqual(["weekly-newsletter"]);
   expect(filterPacks(ENTRIES, "reviews").map((p) => p.id)).toEqual(["go-service"]);
-  expect(filterPacks(ENTRIES, "WEBLANC").map((p) => p.id)).toEqual(["go-service"]);
+  expect(filterPacks(ENTRIES, "EFK").map((p) => p.id)).toEqual(["go-service"]);
+  expect(filterPacks(ENTRIES, "github").map((p) => p.id)).toEqual(["weekly-newsletter"]);
   expect(filterPacks(ENTRIES, "  ").length).toBe(2);
   const out = html(<MarketplaceView packs={ENTRIES} initialQuery="podcast" />);
   expect(out).toContain("No pack matches “podcast”.");
@@ -69,7 +70,7 @@ test("pack page: PackContent headings, summary, author and Use this pack only wh
   const on = html(<PackView {...base} canUse />);
   for (const h of [">Goals<", ">Workflows<", "to Marketplace"]) expect(on).toContain(h);
   expect(on).toContain(esc(pack.summary));
-  expect(on).toContain(`by @${PREVIEW_ENTRIES[0].author}`);
+  expect(on).toContain(`by ${authorLabel(PREVIEW_ENTRIES[0].author)}`);
   expect(on).toContain(">Use this pack<");
   expect(on).toContain(esc(MARKET_COPY.useNote));
   expect(html(<PackView {...base} canUse={false} />)).not.toContain("Use this pack");
@@ -111,12 +112,13 @@ test("browser preview answers the marketplace and share verbs", async () => {
     expect(r.pack.id).toBe(e.id);
   }
   expect(await inv("market_action", { argv: ["pack", "show", "nope-x"] }).catch((e: { code: string }) => e.code)).toBe("MARKET_PACK_NOT_FOUND");
-  const ex = (await inv("run_action", { id: "efk-self", argv: ["pack", "export"] })) as { id: string; author?: string };
+  const ex = (await inv("run_action", { id: "efk-self", argv: ["pack", "export"] })) as { id: string; author?: unknown };
   expect(ex.id).toBe(PREVIEW_PACKS[0].id);
   expect(ex.author).toBeUndefined();
-  const pub = (await inv("run_action", { id: "efk-self", argv: ["pack", "publish", "--stdin"], stdin: JSON.stringify({ id: "my-pack" }) })) as { pr_url: string; branch: string };
+  const pub = (await inv("run_action", { id: "efk-self", argv: ["pack", "publish", "--stdin"], stdin: JSON.stringify({ id: "my-pack" }) })) as { pr_url: string; updated: boolean; key_file: string };
   expect(pub.pr_url).toBe("https://github.com/weblancaster/efk-packs/pull/7");
-  expect(pub.branch).toBe("pack-my-pack-1700000000");
+  expect(pub.updated).toBe(false);
+  expect(pub.key_file).toBe("/home/you/.config/efk/pack-keys.json");
   const err = await previewInvoke("market-error")("market_action", { argv: ["pack", "list"] }).catch((e: { code: string; remediation: string }) => e);
   expect((err as { code: string }).code).toBe("MARKET_UNREACHABLE");
   // `?state=market-error` reaches the preview as "market" (previewStateFor stops at the dash).
