@@ -338,9 +338,9 @@ const NR_TEXT = "Add a /healthz endpoint that returns 200 and the build sha.\n\n
 type NrPreview = { text: string; phase: NewRequestPhase; role: boolean; open: boolean; draft: boolean };
 
 /**
- * Browser preview of the New request sheet: `#inbox?state=nrheader|nrempty|nrsheet|nrsending|nrerror|nrnorole|nrsuccess|nrdraft`.
- * Every state opens the sheet except `nrheader` (button only) and `nrempty` (empty Inbox CTA).
- * `nrdraft` shows the header as "Resume draft" (sheet closed).
+ * Browser preview of the New request modal: `#inbox?state=nrheader|nrempty|nrsheet|nrsending|nrerror|nrnorole|nrsuccess|nrdraft`.
+ * Every state opens the modal except `nrheader` (button only) and `nrempty` (empty Inbox CTA).
+ * `nrdraft` shows the header as "Resume draft" (modal closed).
  */
 export function previewNewRequest(state: string): NrPreview | null {
   const base = { text: NR_TEXT, phase: { kind: "editing" } as NewRequestPhase, role: true, open: true, draft: false };

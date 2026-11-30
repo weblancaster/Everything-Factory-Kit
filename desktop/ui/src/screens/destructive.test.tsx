@@ -48,7 +48,7 @@ test("Config Discard is destructive-outline", () => {
   expect(variantOf(html(<ConfigView factoryId="f1" {...previewConfig("edit")} />), "Discard")).toBe("destructive-outline");
 });
 test("NewRequest Discard draft is ghost, never destructive", () => {
-  const out = html(<NewRequestView factoryId="f1" text="x" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" />);
+  const out = html(<NewRequestView factoryId="f1" text="x" planId="" phase={{ kind: "editing" }} hasPlanRole daemon="running" portal={false} />);
   expect(variantOf(out, "Discard draft")).toBe("ghost");
 });
 test("sync Dismiss stays neutral", () => {

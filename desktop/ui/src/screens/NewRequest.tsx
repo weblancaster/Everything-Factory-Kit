@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ds/Button";
-import { SlideOver } from "@/components/shell/SlideOver";
+import { IconButton } from "@/components/ds/IconButton";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
+import { X } from "lucide-react";
 import { runAction, type ActionError } from "@/actions";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
@@ -40,12 +42,14 @@ export type NewRequestViewProps = {
   onPlanId?: (v: string) => void;
   onSend?: () => void;
   inputRef?: React.Ref<HTMLTextAreaElement>;
-  /** Closes the sheet (Esc, backdrop, Close, Cancel, Done); ignored while sending. */
+  /** Closes the modal (Esc, backdrop, Close, Cancel, Done); ignored while sending. */
   onClose?: () => void;
   /** Clears the saved draft and the fields. */
   onDiscard?: () => void;
   /** Tauri invoke for the Update efk button. */
   call?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+  /** Render the modal inside a portal (default true). Static-markup tests pass false. */
+  portal?: boolean;
 };
 
 function Note({ tone, title, children }: { tone: "ok" | "warn" | "bad"; title: string; children?: React.ReactNode }) {
@@ -70,7 +74,7 @@ export function sendHint(platform: string | undefined = typeof navigator === "un
 /** Cmd+Enter / Ctrl+Enter in a field sends. */
 export const isSendChord = (e: { key: string; metaKey: boolean; ctrlKey: boolean }): boolean => e.key === "Enter" && (e.metaKey || e.ctrlKey);
 
-/** New request sheet (pure): right-edge SlideOver with the request, plan id and a phase-specific footer. */
+/** New request modal (pure): centered Dialog with the request, plan id and a phase-specific footer. */
 export function NewRequestView(p: NewRequestViewProps) {
   const { phase } = p;
   const sending = phase.kind === "sending";
@@ -103,9 +107,25 @@ export function NewRequestView(p: NewRequestViewProps) {
     </div>
   );
   return (
-    <SlideOver labelId="new-request-title" title="New request"
-      subtitle={<p className="m-0 text-label text-ink-2">Describe what you want built. The planner turns it into a plan.</p>}
-      footer={footer} onClose={() => { if (!sending) p.onClose?.(); }}>
+    <Dialog open onOpenChange={(o) => { if (!o && !sending) p.onClose?.(); }}>
+      <DialogContent portal={p.portal} aria-describedby="new-request-desc" data-new-request-modal="" showCloseButton={false}
+        className="w-full sm:max-w-2xl max-h-dvh flex flex-col p-0 gap-0"
+        onOpenAutoFocus={(e) => {
+          const el = document.querySelector<HTMLElement>("[data-default-focus]");
+          if (el) { e.preventDefault(); el.focus(); }
+        }}
+        onEscapeKeyDown={(e) => { if (sending) e.preventDefault(); }}
+        onPointerDownOutside={(e) => { if (sending) e.preventDefault(); }}>
+        <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <DialogTitle id="new-request-title">New request</DialogTitle>
+            <DialogDescription id="new-request-desc" className="m-0">Describe what you want built. The planner turns it into a plan.</DialogDescription>
+          </div>
+          <DialogClose asChild>
+            <IconButton label="Close" icon={<X />} variant="ghost" size="sm" disabled={sending} />
+          </DialogClose>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6">
       <div data-composer="" className="flex min-w-0 flex-col gap-4">
         {blocked && (
           <Note tone="warn" title="This factory has no planner role">
@@ -164,7 +184,10 @@ export function NewRequestView(p: NewRequestViewProps) {
           </>
         )}
       </div>
-    </SlideOver>
+        </div>
+        <DialogFooter className="border-t border-line px-6 py-4 sm:flex-col sm:justify-start">{footer}</DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

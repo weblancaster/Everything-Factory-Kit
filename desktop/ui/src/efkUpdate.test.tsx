@@ -54,7 +54,7 @@ test("Health NOT_INSTALLED offers Update efk instead of a shell command", () => 
 test("new request USAGE error from an older efk offers Update efk", () => {
   const error = { code: "USAGE", message: "usage: efk ask" };
   expect(requestErrorCopy(error)).toContain("update efk");
-  const out = html(<NewRequestView factoryId="f1" text="x" planId="" phase={{ kind: "error", error }} hasPlanRole daemon="running" />);
+  const out = html(<NewRequestView factoryId="f1" text="x" planId="" phase={{ kind: "error", error }} hasPlanRole daemon="running" portal={false} />);
   expect(text(out)).toContain("Couldn't send. USAGE");
   expect(out).toMatch(/<button[^>]*><span[^>]*>Update efk</);
 });
