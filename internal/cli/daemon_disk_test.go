@@ -53,6 +53,15 @@ func count(logs *bytes.Buffer, sub string) int {
 	return n
 }
 
+// waitRuns makes t wait for every run a tick of d dispatched (d.dispatch: goroutines counted in
+// d.wg) before t returns. Cleanups run last-in first-out, so a daemon built after the test's
+// t.Chdir waits here before the working directory is restored: a late run would otherwise run its
+// git (`worktree add` in produce resolves the cwd) in the directory the test started in.
+func waitRuns(t *testing.T, d *daemon) {
+	t.Helper()
+	t.Cleanup(d.wg.Wait)
+}
+
 func tickWait(t *testing.T, d *daemon) {
 	t.Helper()
 	if err := d.tick(context.Background()); err != nil {

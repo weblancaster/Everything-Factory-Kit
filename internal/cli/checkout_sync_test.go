@@ -52,6 +52,7 @@ func (e *ckEnv) start(t *testing.T) {
 	old := e.d
 	e.d = &daemon{e: old.e, reg: old.reg, out: e.logs, timeout: time.Minute, skip: map[string]string{}, busy: map[string]int{},
 		waiting: map[string]bool{}, worker: old.worker, release: old.release}
+	waitRuns(t, e.d)
 	tk := task(t, "r.a") // the retry task of syncSetup is not part of these cases
 	e.d.skip["r.a"] = skipKey(tk.Status, tk.Attempt)
 	e.outside(t, func() {

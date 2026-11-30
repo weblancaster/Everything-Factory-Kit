@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,8 +68,59 @@ func newSweepDaemon(t *testing.T) (*daemon, *bytes.Buffer) {
 	reg := effect.NewRegistry()
 	_ = sdlc.Register(reg, nil)
 	var logs bytes.Buffer
-	return &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, out: &logs, timeout: time.Minute,
-		skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}, &logs
+	d := &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, out: &logs, timeout: time.Minute,
+		skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
+	waitRuns(t, d)
+	return d, &logs
+}
+
+// A run that a tick dispatched has finished when the test that ticked returns. The worker blocks
+// until released; the release comes only after the subtest returned, or after 300ms. If the
+// subtest returns without waiting, the worker is still blocked at that point and the test fails.
+// The parent's own t.Chdir keeps a late run out of the package directory.
+func TestNewSweepDaemonWaitsForDispatchedRuns(t *testing.T) {
+	t.Chdir(t.TempDir())
+	started, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var finished atomic.Bool
+	go func() {
+		select {
+		case <-started:
+		case <-returned: // the subtest failed before the worker ran
+		}
+		select {
+		case <-returned:
+		case <-time.After(300 * time.Millisecond):
+		}
+		close(release)
+	}()
+	var d *daemon
+	t.Run("tick", func(t *testing.T) {
+		parallelSetup(t, 0, 2, "0")
+		queue(t, "w1")
+		d, _ = newSweepDaemon(t)
+		d.worker = func(*board.Task, string) (map[string]any, error) {
+			close(started)
+			<-release
+			finished.Store(true)
+			return nil, nil
+		}
+		if err := d.tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		select { // the worktree add ran in this subtest's directory before the worker started
+		case <-started:
+		case <-time.After(time.Minute):
+			t.Fatal("the tick dispatched no run")
+		}
+	})
+	done := finished.Load()
+	close(returned)
+	if d != nil {
+		d.wg.Wait() // a late run settles before this test's own cleanups
+	}
+	if !done {
+		t.Fatal("the subtest returned while the run its tick dispatched was still blocked")
+	}
 }
 
 func TestDaemonSweepExpiresDeadClaim(t *testing.T) {
