@@ -53,18 +53,13 @@ func Overview(reg *effect.Registry) VerbFunc {
 			return err
 		}
 		var events []eventlog.Event
-		merges := map[string][]mergeRef{}
+		meta := map[string]*taskHistoryMeta{}
 		err = eventlog.ReadFrom(ctx, filepath.Join(filepath.Clean(e.dir), "events.jsonl"), 0, "", 0, func(ev eventlog.Event, _ int64) error {
 			if ev.Seq > b.HeadSeq {
 				return errPastHead
 			}
 			events = append(events, ev)
-			if ev.Type == "effect_proposed" {
-				var d eventlog.EffectData
-				if json.Unmarshal(ev.Data, &d) == nil && d.Kind == MergeKind && d.TaskID != "" {
-					merges[d.TaskID] = append(merges[d.TaskID], mergeRef{ev.Seq, d.ParamsSHA256})
-				}
-			}
+			scanTaskEvents(meta, ev)
 			return nil
 		})
 		if err != nil && !errors.Is(err, errPastHead) {
@@ -113,7 +108,12 @@ func Overview(reg *effect.Registry) VerbFunc {
 				}
 				return ""
 			},
-			PR: func(id string) *int { return mergePR(blobs, merges[id]) },
+			PR: func(id string) *int {
+				if m := meta[id]; m != nil {
+					return mergePR(blobs, m.MergeRefs)
+				}
+				return nil
+			},
 		})
 		return writeJSON(out, ov)
 	}

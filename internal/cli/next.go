@@ -120,6 +120,14 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		runID := newRunID()
 		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
 		s := e.store()
+		// Probe the harness CLI version BEFORE Mutate: the board lock is never held across the
+		// up-to-5s exec. Skipped when nothing is queued so an idle daemon poll execs nothing.
+		var harnessVersion string
+		if r.Harness != "" {
+			if peek, perr := s.Board(ctx); perr != nil || *only != "" || oldestQueued(peek, *role) != nil {
+				harnessVersion = harnessVersionProbe(ctx, r.Harness, workerPath(r.EnvAllow))
+			}
+		}
 		err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 			task = oldestQueued(tx.Board, *role)
 			if *only != "" {
@@ -158,6 +166,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			kitIDs = installedKit(tx.Board)
 			roleBody = liveRoleBody(tx.Board, e.blobs(), *role)
 			d.TaskID, d.RunID, d.WorkerTokenSHA256, d.Workspace = task.TaskID, runID, tokSHA, root
+			d.HarnessVersion = harnessVersion
 			_, err = tx.Emit("claimed", d)
 			return err
 		})
@@ -347,10 +356,16 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	if folder == nil {
 		branch = branchFor(r, root)
 	}
+	var history, historyNonce string
+	if r.Stage == "PLAN" && len(efkDir) == 0 { // planners only; shadow runs have a throwaway board
+		if history = e.plannerHistoryFor(ctx); history != "" {
+			historyNonce = worker.NewNonce()
+		}
+	}
 	body, err := worker.Capsule{TaskID: t.TaskID, Attempt: t.Attempt + 1, Description: desc, Role: t.Role, RoleBody: roleBody,
 		Workspace: root, ArtifactsDir: artDir, ResultPath: filepath.Join(runDir, "result.json"),
 		Branch: branch, Review: r.Stage == "PLAN_REVIEW", Skills: installedSkills(e, kitIDs, r.Stage, runDir),
-		Intent: intentFor(r.Stage, e.absDir()), Checks: checks, Prior: prior, Folder: folder}.Render()
+		Intent: intentFor(r.Stage, e.absDir()), Checks: checks, Prior: prior, Folder: folder, History: history, HistoryNonce: historyNonce}.Render()
 	if err != nil {
 		return worker.Result{}, err
 	}
@@ -412,6 +427,43 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 	_ = os.Remove(filepath.Join(runDir, "pgid"))
 	refreshActivity(r.Harness, len(efkDir) == 1, prefix, env, runDir, os.Stderr) // before captureUsage reads activity.json
 	return res, err
+}
+
+// workerPath is the PATH a worker with this env_allow gets (worker.Env passes the parent's PATH
+// only when allowed).
+func workerPath(envAllow []string) string {
+	if slices.Contains(envAllow, "PATH") {
+		return os.Getenv("PATH")
+	}
+	return ""
+}
+
+// harnessBinary resolves the executable of harness id on path ("" when the harness is unknown or
+// the binary is not on path).
+func harnessBinary(id, path string) string {
+	a, err := harness.Get(id)
+	if err != nil {
+		return ""
+	}
+	sp, err := a.Build(harness.Invocation{CapsulePath: "capsule.md", RunDir: os.TempDir(), Workspace: "."})
+	if err != nil || len(sp.Argv) == 0 {
+		return ""
+	}
+	argv := resolve(sp.Argv[:1], []string{"PATH=" + path})
+	if !filepath.IsAbs(argv[0]) {
+		return ""
+	}
+	return argv[0]
+}
+
+// harnessVersionProbe returns the version of harness id's CLI as found on path, "" if unknown.
+// A test seam: tests replace it to observe or order the probe.
+var harnessVersionProbe = func(ctx context.Context, id, path string) string {
+	bin := harnessBinary(id, path)
+	if bin == "" {
+		return ""
+	}
+	return harness.Version(ctx, bin)
 }
 
 // resolve looks argv[0] up on the worker's PATH (exec uses the parent's PATH otherwise). Relative

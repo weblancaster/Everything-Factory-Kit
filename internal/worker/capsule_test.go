@@ -77,3 +77,27 @@ func TestCapsuleAsksForNotTestedAndRisks(t *testing.T) {
 		t.Fatalf("review capsule asks for not_tested:\n%s", b)
 	}
 }
+
+func TestCapsuleHistory(t *testing.T) {
+	c := Capsule{TaskID: "p.plan", Attempt: 1, Description: "Plan it.", Role: "planner", Workspace: "/repo",
+		ArtifactsDir: "/f/artifacts/r4", ResultPath: "/f/runs/r4/result.json",
+		Skills:  []CapsuleSkill{{Name: "pdf", Description: "Work with PDFs.", Path: "/f/kit/skills/pdf/SKILL.md"}},
+		History: "a.t1 | status=released | attempts=1 | error=none | pr=#7 | failed_gates=none\nb.t2 | status=blocked_human | attempts=3 | error=GATE_FAILED | pr=none | failed_gates=lint,test", HistoryNonce: "abc123def456"}
+	b, err := c.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !(strings.Index(s, "## Skills") < strings.Index(s, "## Recent factory history") && strings.Index(s, "## Recent factory history") < strings.Index(s, "## Role:")) {
+		t.Fatalf("history is not between Skills and Role:\n%s", s)
+	}
+	golden(t, "capsule/history.golden", b)
+	c.History = ""
+	b, err = c.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "Recent factory history") {
+		t.Fatalf("empty history rendered a section:\n%s", b)
+	}
+}
