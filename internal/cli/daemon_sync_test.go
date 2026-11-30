@@ -187,9 +187,13 @@ func TestRetrySyncNonConflictMergeFailure(t *testing.T) { // AC-11
 	e := syncSetup(t)
 	e.commitOwn(t, "own.txt")
 	e.advance(t, "main", "new.txt")
-	hook := filepath.Join(strings.TrimSpace(gitIn(t, e.ws, "rev-parse", "--git-common-dir")), "hooks", "pre-merge-commit")
-	_ = os.MkdirAll(filepath.Dir(hook), 0o755)
-	_ = os.WriteFile(hook, []byte("#!/bin/sh\necho hook says no >&2\nexit 1\n"), 0o755)
+	// A merge that fails without conflicting: the worktree's index is locked. (A pre-merge-commit
+	// hook used to do this; kernel git no longer runs hooks.)
+	lock := filepath.Join(strings.TrimSpace(gitIn(t, e.ws, "rev-parse", "--absolute-git-dir")), "index.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(lock) })
 	before, st := e.head(t), gitIn(t, e.ws, "status", "--porcelain")
 	if err := e.produce(t); err != nil {
 		t.Fatal(err)

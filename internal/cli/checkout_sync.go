@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -142,6 +143,18 @@ func (d *daemon) ckGit(args ...string) (string, *gitErr, error) {
 		return string(out), &gitErr{args: args, out: string(out)}, err
 	}
 	return string(out), nil, nil
+}
+
+// ckGitRaw is ckGit without hook/fsmonitor neutralization, for read-only `rev-parse` only.
+func (d *daemon) ckGitRaw(args ...string) (string, *gitErr, error) {
+	gitMu.Lock()
+	defer gitMu.Unlock()
+	var out bytes.Buffer
+	err := gitExecRaw(context.Background(), "", &out, &out, append([]string{"-C", repoRoot(d.e.dir)}, args...)...)
+	if err != nil {
+		return out.String(), &gitErr{args: args, out: out.String()}, err
+	}
+	return out.String(), nil, nil
 }
 
 // ckState reads the branch ("" when detached), HEAD and the first line of the tracked
@@ -303,7 +316,7 @@ func (d *daemon) checkoutSync(ctx context.Context, released []string) error {
 // is executable, from the repo root with argument 0. The fast-forward stands whatever happens.
 // Right before it runs, the branch, HEAD (still newHead) and tracked cleanliness are re-checked.
 func (d *daemon) checkoutHook(ctx context.Context, branch, newHead string, released []string, failed func(*gitErr)) {
-	out, ge, err := d.ckGit("rev-parse", "--git-path", "hooks/post-merge")
+	out, ge, err := d.ckGitRaw("rev-parse", "--git-path", "hooks/post-merge")
 	if err != nil {
 		failed(ge)
 		return

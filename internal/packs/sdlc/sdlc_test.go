@@ -426,3 +426,106 @@ func TestViewReadsHeadRefOid(t *testing.T) {
 		t.Fatal(err, i)
 	}
 }
+
+// pushFixture is a workspace on efk/feat whose origin is a bare repo; it returns the pieces.
+func pushFixture(t *testing.T) (ws, remote, head string, g func(dir string, args ...string) string) {
+	t.Helper()
+	g = func(dir string, args ...string) string {
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+		b, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	remote, ws = t.TempDir(), t.TempDir()
+	g(remote, "init", "-q", "--bare")
+	g(ws, "init", "-q", "-b", "efk/feat")
+	g(ws, "commit", "-q", "--allow-empty", "-m", "c")
+	g(ws, "remote", "add", "origin", remote)
+	return ws, remote, g(ws, "rev-parse", "HEAD"), g
+}
+
+func pushParams(ws, head string) PRCreateParams {
+	return PRCreateParams{Repo: "o/r", Head: "efk/feat", Base: "main", Title: "T", Workspace: ws, HeadSHA: head}
+}
+
+func plantHook(t *testing.T, ws, name string) string {
+	t.Helper()
+	marker := filepath.Join(t.TempDir(), name+".ran")
+	hook := filepath.Join(ws, ".git", "hooks", name)
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho ran > '"+marker+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return marker
+}
+
+func TestPushIgnoresPlantedHooks(t *testing.T) {
+	ws, remote, head, g := pushFixture(t)
+	marker := plantHook(t, ws, "pre-push")
+	if err := push(context.Background(), pushParams(ws, head)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("planted pre-push hook ran")
+	}
+	if got := g(remote, "rev-parse", "refs/heads/efk/feat"); got != head {
+		t.Fatalf("remote feat=%s want %s", got, head)
+	}
+}
+
+func TestPushIgnoresPlantedPushURL(t *testing.T) {
+	ws, remote, head, g := pushFixture(t)
+	decoy := t.TempDir()
+	g(decoy, "init", "-q", "--bare")
+	g(ws, "config", "remote.origin.pushurl", decoy)
+	if err := push(context.Background(), pushParams(ws, head)); err != nil {
+		t.Fatal(err)
+	}
+	if got := g(decoy, "for-each-ref"); got != "" {
+		t.Fatalf("decoy received refs: %s", got)
+	}
+	if got := g(remote, "rev-parse", "refs/heads/efk/feat"); got != head {
+		t.Fatalf("remote feat=%s want %s", got, head)
+	}
+}
+
+func TestPushRejectsBadRemoteURL(t *testing.T) {
+	for name, url := range map[string]string{
+		"option-like":       "--upload-pack=touch PWNED",
+		"ext-option":        "-ext::sh -c touch% PWNED",
+		"relative path":     "../remote.git",
+		"other github repo": "git@github.com:evil/other.git",
+		"other host":        "https://example.com/o/r.git",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws, remote, head, g := pushFixture(t)
+			g(ws, "config", "remote.origin.url", url)
+			err := push(context.Background(), pushParams(ws, head))
+			if err == nil || !strings.Contains(err.Error(), "refusing to push") {
+				t.Fatalf("err %v", err)
+			}
+			if got := g(remote, "for-each-ref"); got != "" {
+				t.Fatalf("remote received refs: %s", got)
+			}
+		})
+	}
+}
+
+func TestPushTargetAccepts(t *testing.T) {
+	for _, u := range []string{"git@github.com:o/r.git", "https://github.com/O/r", "https://github.com/o/r.git", "ssh://git@github.com/o/r.git", "/abs/path/remote.git", "file:///abs/remote.git"} {
+		if got, err := pushTarget(u, "o/r"); err != nil || got != u {
+			t.Fatalf("%s: %q %v", u, got, err)
+		}
+	}
+}
+
+func TestPushRecordsRemoteTrackingRef(t *testing.T) {
+	ws, _, head, g := pushFixture(t)
+	if err := push(context.Background(), pushParams(ws, head)); err != nil {
+		t.Fatal(err)
+	}
+	if got := g(ws, "rev-parse", "refs/remotes/origin/efk/feat"); got != head {
+		t.Fatalf("tracking ref %s want %s", got, head)
+	}
+}
