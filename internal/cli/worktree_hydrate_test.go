@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -414,4 +415,33 @@ func TestVerifyDigestIsPerRun(t *testing.T) {
 	if has(key(dTask, base)) || has(key(dBase, root)) {
 		t.Error("a run was keyed with the other directory's digest")
 	}
+}
+
+// worktree.setup under sandbox.mask_credentials runs through a mask prefix built for this checkout:
+// GitCommonDir is set, so the mask binds the shared hooks dir read-only (a setup command cannot
+// plant a hook that later runs unmasked).
+func TestHydrationSetupMaskBindsGitCommonDir(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("credential masking is Linux-only (SANDBOX_UNAVAILABLE elsewhere)")
+	}
+	log := fakeBwrap(t, false)
+	hydrateSetup(t, "worktree:\n  copy_ignored: [cache]\n  setup: 'echo masked=${EFK_TEST_MASKED:-0} > cache/setup.txt'\n"+maskOn,
+		map[string]string{"cache/a.txt": "A"})
+	hydrateDaemonOnce(t)
+	if b, err := os.ReadFile(filepath.Join(".worktrees", "p.a", "cache", "setup.txt")); err != nil || string(b) != "masked=1\n" {
+		t.Fatalf("setup did not run through the mask prefix: %q %v; task %+v; bwrap %q", b, err, task(t, "p.a"), bwrapCalls(log))
+	}
+	root, _ := filepath.Abs(".")
+	hooks := filepath.Join(root, ".git", "hooks")
+	want := "--ro-bind " + hooks + " " + hooks
+	// The daemon also runs the worker masked; only the setup call (it writes cache/setup.txt) counts.
+	for _, c := range bwrapCalls(log) {
+		if strings.Contains(c, "cache/setup.txt") {
+			if !strings.Contains(c, want) {
+				t.Fatalf("setup's mask does not bind %s read-only (GitCommonDir unset?): %q", hooks, c)
+			}
+			return
+		}
+	}
+	t.Fatalf("no bwrap call ran the setup command: %q", bwrapCalls(log))
 }
