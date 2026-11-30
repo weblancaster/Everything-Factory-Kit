@@ -160,3 +160,37 @@ func TestCapsulePreviousAttemptLogOnly(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// A retry whose only prior-attempt content is the human's rejection reason still renders the
+// section, with the reason inside a nonce-framed human-feedback block.
+func TestCapsulePreviousAttemptFeedbackOnly(t *testing.T) {
+	c := priorCapsule()
+	c.Prior = &PriorAttempt{Attempt: 1, RunID: "r1", Feedback: "wrong movers\n", Nonce: "0123456789ab"}
+	b, err := c.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{"## Previous attempt", "the human's reason for rejecting attempt 1's output (run r1)",
+		"Your retry must address it.",
+		"<efk-data source=\"human-feedback\" nonce=\"0123456789ab\">\nwrong movers\n</efk-data nonce=\"0123456789ab\">"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "failed these gates") || strings.Contains(s, "worker-log") || strings.Contains(s, "gate-output") {
+		t.Fatalf("feedback-only section renders gate or log parts:\n%s", s)
+	}
+}
+
+// Feedback built with SanitizeOutput carries no ANSI or control characters and stays bounded.
+func TestPriorFeedbackSanitizedAndBounded(t *testing.T) {
+	got := SanitizeOutput("bad \x1b[31mred\x1b[0m\x07\x00 text", 200, 16<<10)
+	if got != "bad red text" {
+		t.Fatalf("%q", got)
+	}
+	big := SanitizeOutput(strings.Repeat("y", 40<<10), 200, 16<<10)
+	if len(big) != 16<<10 {
+		t.Fatalf("len %d", len(big))
+	}
+}

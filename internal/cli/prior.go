@@ -64,7 +64,10 @@ func (e *cfgEnv) priorAttempt(ctx context.Context, t *board.Task, runID string) 
 			pa.Output = worker.SanitizeOutput(string(body), priorLines, priorBytes)
 		}
 	}
-	if !pa.Gate && pa.Log == "" {
+	if p.ErrorCode == "OUTPUT_REJECTED" && p.Message != "" {
+		pa.Feedback = worker.SanitizeOutput(p.Message, priorLines, priorBytes)
+	}
+	if !pa.Gate && pa.Log == "" && pa.Feedback == "" {
 		return nil
 	}
 	return pa
