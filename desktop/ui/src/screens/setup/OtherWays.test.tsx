@@ -14,6 +14,14 @@ test("OtherWays: one collapsed link; the agent and terminal text only once it is
   expect(closed).not.toContain("<code");
 });
 
+test("OtherWays: the trigger reads as one left-aligned link, not a full-width button", () => {
+  const trigger = html(<OtherWays />).match(/<button[^>]*>/)![0];
+  expect(trigger).toMatch(/class="[^"]*\bself-start\b/);
+  expect(trigger).toMatch(/class="[^"]*(?:^|\s)-ml-3\b/); // its px-3 would otherwise indent the text from the line above
+  expect(trigger).toMatch(/class="[^"]*\bunderline\b/);
+  expect(trigger).toMatch(/class="[^"]*\bunderline-offset-4\b/);
+});
+
 test("OtherWays: open, the agent request appears once with one Copy, then the four commands in order, each with a Copy (AC-3)", () => {
   const out = html(<OtherWays defaultOpen />);
   expect(out).toContain('aria-expanded="true"');

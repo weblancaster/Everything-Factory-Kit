@@ -40,7 +40,7 @@ export function OtherWays({ defaultOpen = false }: { defaultOpen?: boolean }) {
   return (
     <Collapsible defaultOpen={defaultOpen} className="flex flex-col gap-3">
       <CollapsibleTrigger asChild>
-        <UiButton variant="ghost" size="sm">{SETUP_COPY.otherWays}</UiButton>
+        <UiButton variant="ghost" size="sm" className="-ml-3 self-start underline underline-offset-4">{SETUP_COPY.otherWays}</UiButton>
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-4">
         <p className="m-0 text-label text-ink-2">Paste this into your AI agent (Claude Code, Codex, Hermes or Pi), started in the repo folder.</p>
