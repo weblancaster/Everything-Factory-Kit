@@ -184,12 +184,22 @@ var taskMoves = map[string]struct {
 // release found the PR itself unmergeable (conflict, superseded by its base, closed, or merged outside EFK), or a dependent
 // task's derived base is no longer usable (BASE_NOT_ALLOWED, DEPENDENCY_BASE_UNKNOWN,
 // DEPENDENCY_BASE_MISMATCH).
-var prParkCodes = []string{"PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED", "DEPENDENCY_BASE_UNKNOWN", "DEPENDENCY_BASE_MISMATCH"}
+var prParkCodes = []string{"PR_CONFLICT", "PR_SUPERSEDED", "PR_CLOSED", "PR_MERGED_OUTSIDE", "BASE_NOT_ALLOWED", "DEPENDENCY_BASE_UNKNOWN", "DEPENDENCY_BASE_MISMATCH", PRChangesPending}
 
 // OutputRejected is the only error code that moves a verified_pass task to verified_fail: a human
 // rejected a folder factory's held output (`efk reject output:<task>`). No efk wrote that move
 // before it, so every older log replays unchanged.
 const OutputRejected = "OUTPUT_REJECTED"
+
+// PRChangesRequested also moves a verified_pass task to verified_fail: release found an eligible
+// collaborator's open change request on the PR and handed its comments to the retry. Release emits
+// it as the human actor (the daemon calls verbs in-process as the user), so the rule is human-only
+// like OutputRejected; worker and system actors stay refused. Legacy logs lack this move and replay
+// unchanged. PRChangesPending parks a task whose change request was already handed over.
+const (
+	PRChangesRequested = "PR_CHANGES_REQUESTED"
+	PRChangesPending   = "PR_CHANGES_PENDING"
+)
 
 // QuestionCode is the error code of the blocked_human event a worker's result.json "question"
 // records. The task waits for the human's `efk reply`; the next run is told the exchange. No efk
@@ -267,8 +277,8 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if e.Type == "blocked_human" && t.Status == StatusVerifiedPass && !imported(b, e) && !slices.Contains(prParkCodes, d.ErrorCode) {
 		return fmt.Errorf("task %s: illegal from %s without a PR park code (%s)", id, t.Status, strings.Join(prParkCodes, ", "))
 	}
-	if e.Type == "verified_fail" && t.Status == StatusVerifiedPass && (d.ErrorCode != OutputRejected || e.Actor.Kind != "human" || imported(b, e)) {
-		return fmt.Errorf("task %s: illegal from %s: only a human's %s fails a verified task (%s actor %q, code %q)", id, t.Status, OutputRejected, e.Actor.Kind, e.Actor.ID, d.ErrorCode)
+	if e.Type == "verified_fail" && t.Status == StatusVerifiedPass && ((d.ErrorCode != OutputRejected && d.ErrorCode != PRChangesRequested) || e.Actor.Kind != "human" || imported(b, e)) {
+		return fmt.Errorf("task %s: illegal from %s: only a human's %s or %s fails a verified task (%s actor %q, code %q)", id, t.Status, OutputRejected, PRChangesRequested, e.Actor.Kind, e.Actor.ID, d.ErrorCode)
 	}
 	prev, prevStatus := t.LastError, t.Status
 	t.Status = mv.to
@@ -305,6 +315,9 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	case "verified_fail":
 		if prevStatus == StatusVerifiedPass {
 			t.VerifiedSHA, t.Merge = "", nil // a rejected output is no longer verified
+			if d.ErrorCode == PRChangesRequested {
+				t.ConsumedReviewID = max(t.ConsumedReviewID, d.ReviewID)
+			}
 		}
 		limit := d.MaxAttempts
 		if limit <= 0 {

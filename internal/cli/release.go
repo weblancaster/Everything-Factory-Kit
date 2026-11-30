@@ -164,7 +164,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		// execute nothing, record no effect_failed.
 		// A PR that cannot merge parks the task for the human first (a conflict must not hide
 		// behind pending CI); an unknown mergeability is a wait too.
-		pr, info, fallbacks, err := e.prState(ctx, s, reg, effectID)
+		pr, repo, info, fallbacks, err := e.prState(ctx, s, reg, effectID)
 		if err != nil {
 			return err
 		}
@@ -182,6 +182,10 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 					return perr
 				}
 				return efkerr.New(code, msg)
+			}
+			// An eligible reviewer's open change request comes before pending checks and the merge.
+			if err := e.reviewGate(ctx, s, m, t, repo, pr, effectID, applied.Retries.MaxAttempts); err != nil {
+				return err
 			}
 			if info.Mergeable == "UNKNOWN" {
 				return efkerr.New("CHECKS_PENDING", fmt.Sprintf("%s: PR #%d mergeability is still being computed", effectID, pr))
@@ -418,31 +422,31 @@ func (e *cfgEnv) conflictParks(ctx context.Context, b board.Board, t *board.Task
 
 // prState reads the PR bound to the merge effect (read-only gh pr view). info is nil when the
 // effect is gone or already executed, so there is nothing to check.
-func (e *cfgEnv) prState(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) (int, *sdlc.PRInfo, map[string]string, error) {
+func (e *cfgEnv) prState(ctx context.Context, s store.Store, reg *effect.Registry, effectID string) (int, string, *sdlc.PRInfo, map[string]string, error) {
 	b, err := s.Board(ctx)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, "", nil, nil, err
 	}
 	ef := b.Effects[effectID]
 	if ef == nil || ef.Status == board.EffectExecuted {
-		return 0, nil, nil, nil
+		return 0, "", nil, nil, nil
 	}
 	raw, err := reg.Blobs.Get(ef.ParamsSHA256)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, "", nil, nil, err
 	}
 	var p sdlc.MergeParams
 	if err := json.Unmarshal(raw, &p); err != nil || p.Repo == "" {
-		return 0, nil, nil, nil
+		return 0, "", nil, nil, nil
 	}
 	if err := sdlc.AuthCheck(ctx); err != nil {
-		return 0, nil, nil, err
+		return 0, "", nil, nil, err
 	}
 	i, err := sdlc.View(ctx, p.Repo, p.PR)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, "", nil, nil, err
 	}
-	return p.PR, &i, p.CheckFallbacks, nil
+	return p.PR, p.Repo, &i, p.CheckFallbacks, nil
 }
 
 var conventionalTitle = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\s][^()]*\))?!?: \S.*$`)

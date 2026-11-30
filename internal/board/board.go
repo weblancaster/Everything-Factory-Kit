@@ -85,6 +85,9 @@ type Task struct {
 	// VerifiedSHA is the commit the gates passed on (verified_pass); release merges exactly this.
 	VerifiedSHA string `json:"verified_sha,omitempty"`
 	LastError   string `json:"last_error,omitempty"`
+	// ConsumedReviewID is the highest PR change-request review id handed to a retry capsule
+	// (PR_CHANGES_REQUESTED); release parks instead of re-handing the same one.
+	ConsumedReviewID int64 `json:"consumed_review_id,omitempty"`
 	// LastMessage is the human-readable detail of the last error_code (e.g. which PR conflicts).
 	LastMessage string `json:"last_message,omitempty"`
 	// NoResultCount counts NO_RESULT requeues/blocks since the task was last queued or unblocked;
