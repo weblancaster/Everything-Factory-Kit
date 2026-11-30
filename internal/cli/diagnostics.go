@@ -70,18 +70,21 @@ const (
 	diagFailMB = 100
 )
 
-// Diagnostics implements `efk diagnostics [--dir D]`: thirteen read-only health checks in a fixed
-// order. It writes nothing under the factory dir, prints no env values or tokens, and exits 1
-// when any check fails (the JSON is still printed on stdout).
+// Diagnostics implements `efk diagnostics [--dir D] [--probe-auth]`: fifteen read-only health
+// checks in a fixed order. It writes nothing under the factory dir, prints no env values or
+// tokens, and exits 1 when any check fails (the JSON is still printed on stdout). Only with
+// --probe-auth it also runs each role harness's auth-status command (see diagAuthProbes) and
+// appends an `auth_probe` row.
 func Diagnostics(reg *effect.Registry) VerbFunc {
 	return func(args []string, out, errw io.Writer) error {
 		fs := flag.NewFlagSet("diagnostics", flag.ContinueOnError)
 		fs.SetOutput(errw)
 		dir := dirFlag(fs)
+		probe := fs.Bool("probe-auth", false, "run each role harness's auth-status command (external CLIs that may refresh local auth files)")
 		if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
-			return efkerr.New("USAGE", "efk diagnostics [--dir D]")
+			return efkerr.New("USAGE", "efk diagnostics [--dir D] [--probe-auth]")
 		}
-		rep := RunDiagnostics(filepath.Clean(*dir), reg)
+		rep := RunDiagnosticsWith(filepath.Clean(*dir), reg, DiagOptions{ProbeAuth: *probe})
 		if err := writeJSON(out, rep); err != nil {
 			return err
 		}
@@ -125,8 +128,19 @@ func replayLog(path string, snapOff int64) replayResult {
 	return r
 }
 
-// RunDiagnostics runs every check against the factory dir (reg may be nil).
+// DiagOptions are the opt-ins of `efk diagnostics`.
+type DiagOptions struct {
+	ProbeAuth bool // run the auth probes (external CLIs); off by default
+}
+
+// RunDiagnostics runs every check against the factory dir (reg may be nil), read-only: no auth
+// probe runs.
 func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
+	return RunDiagnosticsWith(dir, reg, DiagOptions{})
+}
+
+// RunDiagnosticsWith is RunDiagnostics with opts.
+func RunDiagnosticsWith(dir string, reg *effect.Registry, opts DiagOptions) DiagReport {
 	logPath := filepath.Join(dir, "events.jsonl")
 	snapPath := filepath.Join(dir, "snapshot.json")
 	var logSize int64
@@ -165,6 +179,7 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		diagKillswitch(rp, logOK),
 		diagClaims(dir, rp, logOK),
 		diagHarnesses(dir, reg, rp.versions(logOK), rp.cooldowns(logOK)),
+		diagGateTools(dir, eff),
 		gh(),
 		diagDisk(dir),
 		diagEnv(),
@@ -174,6 +189,9 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		pin = func() DiagCheck { return diagFolderRow("git_pin") }
 	}
 	checks = append(checks, diagSandbox(eff), base(eff), pin())
+	if opts.ProbeAuth {
+		checks = append(checks, diagAuthProbes(dir, reg, rp, logOK))
+	}
 	rep := DiagReport{Status: diagOK, Checks: checks}
 	for _, c := range checks {
 		if c.Status == diagFail {
@@ -415,7 +433,22 @@ func cooldownDetail(cds map[string]board.HarnessCooldown, now time.Time) string 
 	return "rate limited: " + strings.Join(parts, "; ")
 }
 
-// diagHarnesses checks every role's harness binary resolves on PATH, and reports each one's
+// diagDaemonPath is the PATH the factory's installed daemon service gives its workers and gates
+// (servicePath of the service file), with the name to show for it; the current PATH when no
+// service is installed or its file sets none.
+func diagDaemonPath(dir string) (path, name string) {
+	if sp, err := serviceFor(dir, repoRoot(dir)); err == nil {
+		if f := sp.installedFile(); f != "" {
+			if p := servicePath(f); p != "" {
+				return p, "the daemon PATH"
+			}
+		}
+	}
+	return os.Getenv("PATH"), "PATH"
+}
+
+// diagHarnesses checks every role's harness binary resolves on the daemon's PATH (the current
+// PATH without an installed service), and reports each one's
 // current version; it warns when that differs from the version its latest claim recorded, and
 // when a harness/provider is inside a rate-limit cooldown (the daemon claims nothing for it).
 func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string, cooldowns map[string]board.HarnessCooldown) DiagCheck {
@@ -431,6 +464,7 @@ func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string, 
 		roles = append(roles, n)
 	}
 	sort.Strings(roles)
+	daemonPath, pathName := diagDaemonPath(dir)
 	var missing []string
 	used := map[string]bool{}
 	current := map[string]string{} // harness id → current version ("" = unknown)
@@ -450,9 +484,9 @@ func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string, 
 		}
 		bin := sp.Argv[0]
 		used[bin] = true
-		path, err := exec.LookPath(bin)
-		if err != nil {
-			missing = append(missing, fmt.Sprintf("role %s: %s not on PATH", n, bin))
+		path := lookPathIn(bin, daemonPath)
+		if path == "" {
+			missing = append(missing, fmt.Sprintf("role %s: %s not on %s", n, bin, pathName))
 			continue
 		}
 		if _, seen := current[h]; !seen {
@@ -467,7 +501,7 @@ func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string, 
 		}
 		return c
 	}
-	c.Status, c.Detail = diagOK, fmt.Sprintf("%d harness binaries resolve on PATH", len(used))
+	c.Status, c.Detail = diagOK, fmt.Sprintf("%d harness binaries resolve on %s", len(used), pathName)
 	ids := make([]string, 0, len(current))
 	for h := range current {
 		ids = append(ids, h)
