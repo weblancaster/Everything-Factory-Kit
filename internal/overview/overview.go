@@ -76,6 +76,9 @@ type Item struct {
 	LogLine   string `json:"log_line,omitempty"`
 	// Stage is the stage an off-path task was in (needs_you, retrying, blocked task items only).
 	Stage string `json:"stage,omitempty"`
+	// Question is the worker's question on a needs_you task waiting for `efk reply` (ErrorCode
+	// WORKER_QUESTION); untrusted worker text, shown as plain text.
+	Question string `json:"question,omitempty"`
 	// Evidence is the release checklist (passed-stage tasks only; null elsewhere).
 	Evidence *Evidence `json:"evidence"`
 }
@@ -590,6 +593,9 @@ func Build(in Input) Overview {
 			offPath.Stage = f.lastStage[id]
 		}
 		if t.Status == board.StatusBlockedHuman {
+			if t.LastError == board.QuestionCode {
+				offPath.ErrorCode, offPath.Question = t.LastError, t.LastMessage
+			}
 			st["needs_you"].add(offPath, at, has, true)
 			continue
 		}

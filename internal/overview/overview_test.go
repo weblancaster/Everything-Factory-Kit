@@ -976,3 +976,25 @@ func TestOverviewJSONStageOmitted(t *testing.T) {
 		t.Errorf("stage key missing on off-path item: %s", raw)
 	}
 }
+
+// A worker's question rides on its needs_you item, for the app's reply box; other blocks carry none.
+func TestNeedsYouCarriesWorkerQuestion(t *testing.T) {
+	f := newFx(t)
+	t0 := now.Add(-time.Hour)
+	f.queue(t0, "q", "")
+	f.claim(t0, "q")
+	f.emit(t0, "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "q"}, ErrorCode: board.QuestionCode, Message: "Which port?"})
+	f.queue(t0, "x", "")
+	f.claim(t0, "x")
+	f.emit(t0, "blocked_human", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "x"}, ErrorCode: "NO_RESULT", Message: "no result"})
+	got := map[string]Item{}
+	for _, it := range stage(f.build(), "needs_you").Items {
+		got[it.ID] = it
+	}
+	if q := got["q"]; q.ErrorCode != board.QuestionCode || q.Question != "Which port?" {
+		t.Fatalf("q %+v", q)
+	}
+	if x := got["x"]; x.ErrorCode != "" || x.Question != "" {
+		t.Fatalf("x %+v", x)
+	}
+}

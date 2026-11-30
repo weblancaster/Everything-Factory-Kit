@@ -20,5 +20,6 @@ Work in /desk/outputs/scan/20261125T150405Z-wf-scan-p1.s1: this task's run folde
 - No git: never commit, branch or push. A folder factory has no `effects`: omit them.
 - If your tool shows token usage, add `"usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "source": "self"}`; otherwise omit it.
 - Notes go in /desk/.factory/artifacts/r1/progress.md (never shown to the verifier, and not part of the output).
+- If you cannot finish without a decision only the human can make, stop and write /desk/.factory/runs/r1/result.json as `{"summary": "<what you did so far>", "question": "<one question, at most 2000 bytes>"}`. EFK pauses the task and runs no checks; the next run of this task gets your summary, your question and the human's answer under *Conversation with the human*, and the workspace as you left it. Ask only what the task, the Plan context, the Intent and the workspace do not answer.
 - Checks that will run in the run folder:
   - test

@@ -71,6 +71,8 @@ var remediations = map[string]string{
 	"AUTO_APPROVE_HUMAN_ONLY":        "Only a human can set a task's auto-approve flag; ask the human to run it from a terminal.",
 	"TASK_CLOSED":                    "The task is released or cancelled and can no longer change; queue a new task instead.",
 	"TASK_NOT_FOUND":                 "Use a task id from `efk board`.",
+	"NO_QUESTION":                    "Only a task waiting on a worker's question takes `efk reply`. Check `efk task show <task>`: use `efk unblock <task>` for any other blocked task.",
+	"REPLY_INVALID":                  "Shorten the answer to at most 4000 bytes; put long material in a file in the repo and name it in the answer.",
 	"ILLEGAL_TRANSITION":             "Check the task's status with `efk board`; the verb does not apply from that status.",
 	"BASELINE_RED":                   "The gates fail on the base branch already. Fix main first, then `efk unblock <task>`; or have a human set gates.baseline_red: allow via efk apply.",
 	"RECONCILE_MISMATCH":             "The PR was merged at another head or closed; inspect it on GitHub, then requeue or cancel the task.",
