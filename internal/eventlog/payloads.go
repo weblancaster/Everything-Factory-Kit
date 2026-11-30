@@ -94,6 +94,10 @@ type RunData struct {
 	// HarnessVersion is the first stdout line of `<harness> --version` probed at claim time
 	// (`claimed` only; empty when the probe failed or the role runs a command).
 	HarnessVersion string `json:"harness_version,omitempty"`
+	// FeedbackSHA256 is the blob of the PR review comments a PR_CHANGES_REQUESTED verified_fail
+	// hands to the retry capsule; ReviewID is the highest change-request review id it covers.
+	FeedbackSHA256 string `json:"feedback_sha256,omitempty"`
+	ReviewID       int64  `json:"review_id,omitempty"`
 	GateStatus     string `json:"gate_status,omitempty"`
 	// GateCached maps gate name → source run id for gates answered from the gate cache.
 	GateCached   map[string]string `json:"gate_cached,omitempty"`

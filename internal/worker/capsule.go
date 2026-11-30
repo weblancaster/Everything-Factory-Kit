@@ -71,7 +71,10 @@ type PriorAttempt struct {
 	Output   string         // SanitizeOutput of the gate receipt, or "(gate output unavailable: <error>)"
 	Log      string         // LogTail of the run's worker.log; "" = no log block
 	Feedback string         // SanitizeOutput of the human's OUTPUT_REJECTED reason; "" = no feedback block
-	Nonce    string         // frames Output, Log and Feedback; drawn once per claim (NewNonce)
+	// PRComments is SanitizeOutput of the eligible PR review comments of a PR_CHANGES_REQUESTED
+	// retry; untrusted external text. "" = no block.
+	PRComments string
+	Nonce      string // frames Output, Log, Feedback and PRComments; drawn once per claim (NewNonce)
 }
 
 // FailedList renders the failed gates in name order with their exit codes: "a (exit 1), b (exit 2)".
