@@ -223,6 +223,12 @@ type Routine struct {
 	// SkipDueUnix is the latest slot answered by a skipped schedule_fired.
 	SkipDueUnix    int64  `json:"skip_due_unix,omitempty"`
 	LastSkipReason string `json:"last_skip_reason,omitempty"`
+	// Precheck and PrecheckTimeout copy the routine file's (routine_added / routine_edited).
+	Precheck        string `json:"precheck,omitempty"`
+	PrecheckTimeout string `json:"precheck_timeout,omitempty"`
+	// ConsecutivePrecheckFailures counts slots in a row skipped with PRECHECK_FAILED. It resets on
+	// a fired slot, a clean precheck skip (exit 1), an edit and a pause.
+	ConsecutivePrecheckFailures int `json:"consecutive_precheck_failures,omitempty"`
 }
 
 type Board struct {

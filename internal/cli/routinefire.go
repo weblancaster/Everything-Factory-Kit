@@ -136,6 +136,17 @@ func (d *daemon) fireRoutine(ctx context.Context, id string, applied *config.Con
 	if r.LastPlanID != "" && planActive(b, r.LastPlanID) {
 		return d.skipSlot(ctx, id, due, "previous run active", "")
 	}
+	// The precheck runs only here, on a fresh slot: never in repairOrCollide (a partly fired slot
+	// is finished, not re-decided) and never inside a Mutate.
+	switch v, detail := d.runPrecheck(ctx, applied, f); v {
+	case precheckCancelled:
+		return nil
+	case precheckSkip:
+		return d.skipSlot(ctx, id, due, "precheck", "")
+	case precheckFailed:
+		d.log("routine_precheck", id, fmt.Errorf("%s", detail), map[string]any{"due_unix": due.Unix()})
+		return d.skipSlot(ctx, id, due, "precheck", "PRECHECK_FAILED")
+	}
 	return d.fireSteps(ctx, b, id, f, due, applied)
 }
 

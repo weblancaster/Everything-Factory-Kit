@@ -161,7 +161,7 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		diagEventlog(rp),
 		diagSnapshot(dir, logSize, snapProblem, snap, rp),
 		diagDaemon(dir),
-		diagDaemonEfk(dir),
+		diagPrecheckDrift(diagDaemonEfk(dir), rp, logOK),
 		diagKillswitch(rp, logOK),
 		diagClaims(dir, rp, logOK),
 		diagHarnesses(dir, reg),
@@ -272,6 +272,27 @@ func diagDaemonEfk(dir string) DiagCheck {
 		}
 		c.Fix = "Run `" + e.Fix + "`"
 	}
+	return c
+}
+
+// diagPrecheckDrift adds to a daemon_efk warning (the daemon runs another build than this efk) the
+// approved routines that declare a precheck: a daemon built before prechecks existed fires their
+// slots without running the command.
+func diagPrecheckDrift(c DiagCheck, rp replayResult, logOK bool) DiagCheck {
+	if c.Status != diagWarn || !logOK {
+		return c
+	}
+	var ids []string
+	for id, r := range rp.tail.Routines {
+		if r.Status == "approved" && r.Precheck != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return c
+	}
+	sort.Strings(ids)
+	c.Detail += "; approved routine(s) " + strings.Join(ids, ", ") + " declare a precheck, which an older daemon ignores (it fires the slot without running it)"
 	return c
 }
 

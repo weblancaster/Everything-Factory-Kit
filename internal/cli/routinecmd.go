@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"time"
+	"unicode"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/approve"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
@@ -45,8 +47,37 @@ func routineItems(b board.Board) []pendingItem {
 			continue
 		}
 		c := []byte(fmt.Sprintf("routine:%s:%s:%s:%d", id, r.SHA256, r.Status, r.Seq))
-		items = append(items, pendingItem{ID: "routine:" + id, Token: approve.Token(c), content: c, Tier: r.Tier, TaskCount: r.TaskCount,
-			What: fmt.Sprintf("%s routine %s (%s, %s, tier %s, %d tasks; efk routine show %s)", verb, id, schedule.Describe(r.Schedule), r.Timezone, r.Tier, r.TaskCount, id)})
+		what := fmt.Sprintf("%s routine %s (%s, %s, tier %s, %d tasks; efk routine show %s)", verb, id, schedule.Describe(r.Schedule), r.Timezone, r.Tier, r.TaskCount, id)
+		if r.Precheck != "" {
+			what += "; runs precheck: " + showCommand(r.Precheck)
+		}
+		items = append(items, pendingItem{ID: "routine:" + id, Token: approve.Token(c), content: c, Tier: r.Tier, TaskCount: r.TaskCount, Precheck: r.Precheck, What: what})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return items
+}
+
+// showCommand is cmd as the approver reads it: verbatim, or quoted when it holds a character that
+// could hide part of it on a terminal (newline, escape, other control or non-printing runes).
+func showCommand(cmd string) string {
+	for _, r := range cmd {
+		if r != ' ' && !unicode.IsPrint(r) {
+			return strconv.Quote(cmd)
+		}
+	}
+	return cmd
+}
+
+// routinePrecheckItems lists each approved routine whose precheck failed 3 times in a row. No token:
+// there is nothing to approve; the human fixes or pauses the routine.
+func routinePrecheckItems(b board.Board) []pendingItem {
+	var items []pendingItem
+	for id, r := range b.Routines {
+		if r.Status != "approved" || r.ConsecutivePrecheckFailures < precheckStreakAlert {
+			continue
+		}
+		items = append(items, pendingItem{ID: "routine-precheck:" + id, ErrorCode: "PRECHECK_FAILED", Precheck: r.Precheck,
+			What: fmt.Sprintf("routine %s precheck failed %d times in a row (PRECHECK_FAILED); fix it with efk routine edit %s or stop it with efk routine pause %s", id, r.ConsecutivePrecheckFailures, id, id)})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	return items
@@ -78,21 +109,24 @@ func readRoutineFile(arg string) ([]byte, error) {
 
 // routineRun is the next-run view of one routine.
 type routineView struct {
-	ID            string      `json:"id"`
-	Status        string      `json:"status"`
-	Schedule      string      `json:"schedule"`
-	Timezone      string      `json:"timezone"`
-	Tier          string      `json:"tier"`
-	TaskCount     int         `json:"task_count"`
-	NextUnix      *int64      `json:"next_unix"`
-	LastDueUnix   *int64      `json:"last_due_unix"`
-	LastPlanID    *string     `json:"last_plan_id"`
-	LastRunStatus *string     `json:"last_run_status"`
-	LastSkip      *string     `json:"last_skip_reason"`
-	Text          string      `json:"text,omitempty"`
-	Title         string      `json:"title,omitempty"`
-	Context       string      `json:"context,omitempty"`
-	Tasks         []plan.Task `json:"tasks,omitempty"`
+	ID               string      `json:"id"`
+	Status           string      `json:"status"`
+	Schedule         string      `json:"schedule"`
+	Timezone         string      `json:"timezone"`
+	Tier             string      `json:"tier"`
+	TaskCount        int         `json:"task_count"`
+	NextUnix         *int64      `json:"next_unix"`
+	LastDueUnix      *int64      `json:"last_due_unix"`
+	LastPlanID       *string     `json:"last_plan_id"`
+	LastRunStatus    *string     `json:"last_run_status"`
+	LastSkip         *string     `json:"last_skip_reason"`
+	Text             string      `json:"text,omitempty"`
+	Title            string      `json:"title,omitempty"`
+	Context          string      `json:"context,omitempty"`
+	Tasks            []plan.Task `json:"tasks,omitempty"`
+	Precheck         string      `json:"precheck,omitempty"`
+	PrecheckTimeout  string      `json:"precheck_timeout,omitempty"`
+	PrecheckFailures int         `json:"consecutive_precheck_failures,omitempty"`
 }
 
 func lastRunStatus(b board.Board, planID string) *string {
@@ -127,7 +161,8 @@ func lastRunStatus(b board.Board, planID string) *string {
 }
 
 func viewOf(b board.Board, r *board.Routine) routineView {
-	v := routineView{ID: r.RoutineID, Status: r.Status, Schedule: r.Schedule, Timezone: r.Timezone, Tier: r.Tier, TaskCount: r.TaskCount}
+	v := routineView{ID: r.RoutineID, Status: r.Status, Schedule: r.Schedule, Timezone: r.Timezone, Tier: r.Tier, TaskCount: r.TaskCount,
+		Precheck: r.Precheck, PrecheckTimeout: r.PrecheckTimeout, PrecheckFailures: r.ConsecutivePrecheckFailures}
 	v.Text = schedule.Describe(r.Schedule)
 	if r.Status == "approved" {
 		if s, err := schedule.Parse(r.Schedule); err == nil {
@@ -283,7 +318,7 @@ func Routine(reg *effect.Registry) VerbFunc {
 			case verb == "edit" && cur == nil:
 				return efkerr.New("ROUTINE_NOT_FOUND", "no routine "+f.ID)
 			}
-			_, err := tx.Emit(typ, eventlog.RoutineData{RoutineID: f.ID, RoutineSHA256: sha, Schedule: f.Schedule, Timezone: f.Timezone, Tier: f.Tier, TaskCount: len(f.Tasks)})
+			_, err := tx.Emit(typ, eventlog.RoutineData{RoutineID: f.ID, RoutineSHA256: sha, Schedule: f.Schedule, Timezone: f.Timezone, Tier: f.Tier, TaskCount: len(f.Tasks), Precheck: f.Precheck, PrecheckTimeout: f.PrecheckTimeout})
 			return err
 		})
 		if err != nil {

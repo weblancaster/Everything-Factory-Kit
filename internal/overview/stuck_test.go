@@ -49,3 +49,19 @@ func TestPlanStuck(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// A routine whose precheck failed 3 times in a row is a needs_you item of kind routine-precheck.
+func TestRoutinePrecheckPending(t *testing.T) {
+	f := newFx(t)
+	o := f.build(Pending{ID: "routine-precheck:nightly", What: "routine nightly precheck failed 3 times in a row", ErrorCode: "PRECHECK_FAILED"})
+	var got *Item
+	for _, it := range stage(o, "needs_you").Items {
+		if it.ID == "routine-precheck:nightly" {
+			c := it
+			got = &c
+		}
+	}
+	if got == nil || got.Kind != "routine-precheck" || got.Status != "pending" || !strings.Contains(got.Title, "failed 3 times") {
+		t.Fatalf("%+v", got)
+	}
+}
