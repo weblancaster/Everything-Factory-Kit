@@ -33,11 +33,8 @@ func TestGoldenArgv(t *testing.T) {
 		}
 		i := inv()
 		i.Model, i.Effort = models[id], "high"
-		if id == "antigravity" || id == "claude-code" {
+		if id == "claude-code" {
 			i.Effort = "" // no verified effort flag (review #298-7)
-		}
-		if id == "antigravity" {
-			i.Model = "" // no verified model flag
 		}
 		sp, err := a.Build(i)
 		if err != nil {
@@ -155,5 +152,47 @@ func TestDetectFixtures(t *testing.T) {
 	ids := IDs()
 	if !sort.StringsAreSorted(ids) || len(ids) != 5 {
 		t.Fatal(ids)
+	}
+}
+
+func TestAntigravityModelEffortArgv(t *testing.T) {
+	a, _ := Get("antigravity")
+	for name, c := range map[string]struct{ model, effort, wantModel, wantEffort string }{
+		"google prefix":    {"google/gemini-3.8-flash", "", "gemini-3.8-flash", ""},
+		"anthropic prefix": {"anthropic/claude-sonnet-4.6", "", "claude-sonnet-4.6", ""},
+		"bare+effort":      {"gemini-3.8-flash", "high", "gemini-3.8-flash", "high"},
+		"none":             {"", "", "", ""},
+	} {
+		i := inv()
+		i.Model, i.Effort = c.model, c.effort
+		sp, err := a.Build(i)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		flag := func(f string) string {
+			for k, v := range sp.Argv {
+				if v == f && k+1 < len(sp.Argv) {
+					return sp.Argv[k+1]
+				}
+			}
+			return ""
+		}
+		if got := flag("--model"); got != c.wantModel {
+			t.Errorf("%s: --model %q, want %q (%v)", name, got, c.wantModel, sp.Argv)
+		}
+		if got := flag("--effort"); got != c.wantEffort {
+			t.Errorf("%s: --effort %q, want %q (%v)", name, got, c.wantEffort, sp.Argv)
+		}
+	}
+}
+
+func TestAntigravityEffortConflict(t *testing.T) {
+	for m, want := range map[string]bool{
+		"gemini-3.8-flash-low": true, "google/gemini-3.8-flash-high": true, "claude-x-xhigh": true,
+		"anthropic/claude-x-max": true, "gemini-3.8-flash": false, "gemini-3-pro": false,
+	} {
+		if got := AntigravityEffortConflict(m); got != want {
+			t.Errorf("%s: %v, want %v", m, got, want)
+		}
 	}
 }

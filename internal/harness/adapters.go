@@ -146,13 +146,30 @@ func (hermes) Build(i Invocation) (Spawn, error) {
 	return Spawn{Argv: a}, nil
 }
 
-// antigravity: `agy -p <prompt> --dangerously-skip-permissions` (adapters/antigravity.yaml).
+// antigravity: `agy -p <prompt> --dangerously-skip-permissions [--model M] [--effort E]`
+// (adapters/antigravity.yaml). --model and --effort are verified against `agy 1.5.20 --help`;
+// live probes: agy rejects a provider-prefixed model (google/..., anthropic/...) and exits 1 when
+// an effort-suffixed model (gemini-3.8-flash-low) is combined with --effort.
 type antigravity struct{}
+
+// AntigravityModel strips the provider prefixes agy does not accept.
+func AntigravityModel(m string) string { return stripProvider(stripProvider(m, "google"), "anthropic") }
+
+// AntigravityEffortConflict reports whether model already encodes an effort level in its name,
+// which agy refuses to combine with --effort.
+func AntigravityEffortConflict(model string) bool {
+	m := AntigravityModel(model)
+	for _, s := range []string{"-low", "-medium", "-high", "-xhigh", "-max"} {
+		if strings.HasSuffix(m, s) {
+			return true
+		}
+	}
+	return false
+}
 
 func (antigravity) ID() string { return "antigravity" }
 func (antigravity) KnownModel(m string) bool {
-	m = stripProvider(stripProvider(m, "google"), "anthropic")
-	return hasPrefix(m, "gemini-", "claude-")
+	return hasPrefix(AntigravityModel(m), "gemini-", "claude-")
 }
 func (antigravity) Detect(func(string) string) []string { return nil }
 func (antigravity) Build(i Invocation) (Spawn, error) {
@@ -160,11 +177,7 @@ func (antigravity) Build(i Invocation) (Spawn, error) {
 		return Spawn{}, err
 	}
 	a := []string{"agy", "-p", prompt(i), "--dangerously-skip-permissions"}
-	if err := unverified("antigravity", "model", i.Model); err != nil {
-		return Spawn{}, err
-	}
-	if err := unverified("antigravity", "effort", i.Effort); err != nil {
-		return Spawn{}, err
-	}
+	a = opt(a, "--model", AntigravityModel(i.Model))
+	a = opt(a, "--effort", i.Effort)
 	return Spawn{Argv: a}, nil
 }

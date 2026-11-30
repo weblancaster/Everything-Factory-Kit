@@ -36,7 +36,6 @@ func TestMCPSecretsNotInArgvOrRepo(t *testing.T) {
 // review #298-7: flags no one verified against the real CLI are refused, not guessed.
 func TestUnverifiedFlagsRefused(t *testing.T) {
 	for id, f := range map[string]func(*Invocation){
-		"antigravity": func(i *Invocation) { i.Model = "gemini-3-pro" },
 		"claude-code": func(i *Invocation) { i.Effort = "high" },
 	} {
 		a, _ := Get(id)
