@@ -20,12 +20,9 @@ test("modal: centered dialog with every field present when empty; Send disabled"
   expect(out).toContain("data-composer");
   expect(text(out)).toContain("New request Describe what you want built. The planner turns it into a plan.");
   expect(out).toMatch(/<label[^>]*for="new-request-text"[^>]*>Request</);
-  expect(out).toMatch(/<textarea[^>]*data-default-focus[^>]*rows="10"/);
+  expect(out).toMatch(/<textarea[^>]*data-default-focus[^>]*rows="8"/);
   expect(out).toContain("resize-y");
-  expect(out).toMatch(/<label[^>]*for="new-request-id"/);
-  expect(out).toContain("font-mono");
-  expect(out).toContain('placeholder="from the request"');
-  expect(text(out)).toContain("Generated from your request");
+  expect(out).not.toContain('id="new-request-id"');
   expect(text(out)).toContain("0 B / 64 KB");
   expect(text(out)).toContain("Nothing is built until you approve it");
   expect(text(out)).toContain("Cancel");
@@ -38,8 +35,10 @@ test("modal: centered dialog with every field present when empty; Send disabled"
 test("sheet: text enables Send; plan id helper shows the suggested id", () => {
   const out = view({ text: "build a hello page" });
   expect(sendBtn(out)).not.toContain('disabled=""');
-  expect(out).toContain('placeholder="build-a-hello-page"');
-  expect(text(out)).toContain("Leave empty to use build-a-hello-page");
+  expect(out).not.toContain('id="new-request-id"');
+  const open = view({ text: "build a hello page", planId: "mine" });
+  expect(open).toContain('placeholder="build-a-hello-page"');
+  expect(text(open)).toContain("Leave empty to use build-a-hello-page");
   expect(text(out)).toContain("18 B / 64 KB");
   expect(sendBtn(view({ text: "   " }))).toContain('disabled=""');
   expect(text(out)).toContain(sendHint());
@@ -76,7 +75,8 @@ test("no run mode: every request's plan waits for approval in the Inbox", () => 
     expect(out).not.toContain('aria-label="Run mode"');
     expect(out).not.toContain("toggle-group");
     expect(text(out)).not.toContain("Run autonomously");
-    expect(text(out)).toContain("Nothing is built until you approve it in your Inbox, where you can also run it autonomously.");
+    expect(text(out)).toContain("You review and approve it in your Inbox");
+    expect(text(out)).toContain("Nothing is built until you approve it.");
   }
 });
 
@@ -121,6 +121,7 @@ test("AC-8 invalid: whitespace, over 64 KB, bad id show inline errors and disabl
   expect(text(big)).toContain("Too long (max 64 KB).");
   expect(sendBtn(big)).toContain('disabled=""');
   const id = view({ text: "x", planId: "a:b" });
+  expect(id).toContain('id="new-request-id"');
   expect(id).toContain('aria-invalid="true"');
   expect(sendBtn(id)).toContain('disabled=""');
 });
@@ -209,6 +210,43 @@ test("after Send, the planner's own progress shows under the note", () => {
   expect(t).toContain("Drafting the plan 4m 20s");
   expect(t).toContain("Check the draft");
   expect(text(view({ phase: { kind: "success", planId: "x" } }))).not.toContain("Drafting the plan");
+});
+
+test("polish: What happens next lists exactly 3 steps", () => {
+  const out = view({});
+  const ol = out.match(/<ol aria-label="What happens next"[\s\S]*?<\/ol>/)?.[0] ?? "";
+  expect(ol).not.toBe("");
+  expect((ol.match(/<li/g) ?? []).length).toBe(3);
+  expect(text(ol)).toContain("1 Planner drafts a plan 2 You review and approve it in your Inbox 3 The factory builds it");
+});
+
+test("polish: Advanced is collapsed with an id hint when the plan id is empty", () => {
+  const out = view({ text: "build a hello page" });
+  expect(out).not.toContain('<input id="new-request-id"');
+  expect(out).not.toContain('id="new-request-id"');
+  const trigger = out.match(/<button[^>]*data-slot="collapsible-trigger"[\s\S]*?<\/button>/)?.[0] ?? "";
+  expect(text(trigger)).toContain("Advanced");
+  expect(text(trigger)).toContain("id: build-a-hello-page");
+  expect(text(view({ text: "" }).match(/<button[^>]*data-slot="collapsible-trigger"[\s\S]*?<\/button>/)?.[0] ?? "")).not.toContain("id:");
+});
+
+test("polish: a bad plan id opens Advanced and shows the id error", () => {
+  const out = view({ text: "x", planId: "Bad Id" });
+  expect(out).toContain('id="new-request-id"');
+  expect(out).toMatch(/<p id="new-request-id-error" role="alert"/);
+});
+
+test("polish: the footer shows the send hint in a kbd", () => {
+  const out = view({ text: "x" });
+  const kbd = out.match(/<kbd[^>]*>([^<]*)<\/kbd>/)?.[1];
+  expect(kbd).toBe(sendHint().replace(" to send", ""));
+  expect(text(out)).toContain("to send");
+});
+
+test("polish: success shows Request sent and the sentence naming the plan id", () => {
+  const out = view({ phase: { kind: "success", planId: "add-a-healthz-endpoint" } });
+  expect(text(out)).toContain("Request sent");
+  expect(text(out)).toContain("(add-a-healthz-endpoint)");
 });
 
 test("modal: sending disables the Close button", () => {

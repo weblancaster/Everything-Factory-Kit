@@ -3,7 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ds/Button";
 import { IconButton } from "@/components/ds/IconButton";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, CircleAlert, Sparkles, X } from "lucide-react";
+import { Button as UiButton } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { runAction, type ActionError } from "@/actions";
 import type { ShellControls } from "@/components/shell/AppShell";
 import { requestTitle, MAX_REQUEST_BYTES, planRoleOf, requestErrorCopy, sendRequest, suggestedId, utf8Bytes, validatePlanId, validateRequest } from "@/request";
@@ -52,19 +54,23 @@ export type NewRequestViewProps = {
   portal?: boolean;
 };
 
-function Note({ tone, title, children }: { tone: "ok" | "warn" | "bad"; title: string; children?: React.ReactNode }) {
+function Note({ tone, title, children }: { tone: "warn" | "bad"; title: string; children?: React.ReactNode }) {
+  const Icon = tone === "bad" ? CircleAlert : AlertTriangle;
   return (
     <div role={tone === "bad" ? "alert" : "status"} data-note={tone}
-      className={cn("flex flex-col gap-1 rounded-lg p-4 text-label", tone === "ok" ? "bg-ok-fill text-ok-ink" : tone === "warn" ? "bg-warn-fill text-warn-ink" : "bg-bad-fill text-bad-ink")}>
-      <span className="font-semibold">{title}</span>
-      {children}
+      className={cn("flex items-start gap-3 rounded-lg p-4 text-label", tone === "warn" ? "bg-warn-fill text-warn-ink" : "bg-bad-fill text-bad-ink")}>
+      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="font-semibold">{title}</span>
+        {children}
+      </div>
     </div>
   );
 }
 
 const fmtKB = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
-const REVIEW_NOTE = "The planner writes a draft plan. Nothing is built until you approve it in your Inbox, where you can also run it autonomously.";
+const NEXT_STEPS = ["Planner drafts a plan", "You review and approve it in your Inbox", "The factory builds it"];
 
 /** "⌘↵ to send" on macOS, "Ctrl+↵ to send" elsewhere. */
 export function sendHint(platform: string | undefined = typeof navigator === "undefined" ? undefined : navigator.platform): string {
@@ -88,6 +94,7 @@ export function NewRequestView(p: NewRequestViewProps) {
   const canSend = !blocked && !sending && validateRequest(p.text) === null && idErr === null;
   const daemonDown = p.daemon === "stopped" || p.daemon === "not_installed";
   const suggested = suggestedId(p.text);
+  const advancedOpen = p.planId !== "" || idErr !== null;
   const hasFields = p.text !== "" || p.planId !== "";
   const onChord = (e: React.KeyboardEvent) => { if (isSendChord(e)) { e.preventDefault(); p.onSend?.(); } };
   const footer = done ? (
@@ -100,7 +107,10 @@ export function NewRequestView(p: NewRequestViewProps) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>{editing && hasFields && <Button variant="ghost" onClick={p.onDiscard}>Discard draft</Button>}</div>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <span className="text-caption text-ink-2">{sendHint()}</span>
+        <span className="flex items-center gap-1.5 text-caption text-ink-2">
+          <kbd className="rounded-md border border-line bg-panel px-1.5 font-mono text-caption text-ink-2">{sendHint().replace(/ to send$/, "")}</kbd>
+          <span>to send</span>
+        </span>
         <Button onClick={p.onClose} disabled={sending}>Cancel</Button>
         <Button variant="primary" loading={sending} disabled={!canSend && !sending} onClick={p.onSend}>{phase.kind === "error" ? "Try again" : "Send request"}</Button>
       </div>
@@ -117,9 +127,14 @@ export function NewRequestView(p: NewRequestViewProps) {
         onEscapeKeyDown={(e) => { if (sending) e.preventDefault(); }}
         onPointerDownOutside={(e) => { if (sending) e.preventDefault(); }}>
         <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
-          <div className="flex min-w-0 flex-col gap-1">
-            <DialogTitle id="new-request-title">New request</DialogTitle>
-            <DialogDescription id="new-request-desc" className="m-0">Describe what you want built. The planner turns it into a plan.</DialogDescription>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-panel text-ink">
+              <Sparkles aria-hidden="true" className="size-5" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <DialogTitle id="new-request-title">New request</DialogTitle>
+              <DialogDescription id="new-request-desc" className="m-0">Describe what you want built. The planner turns it into a plan.</DialogDescription>
+            </div>
           </div>
           <DialogClose asChild>
             <IconButton label="Close" icon={<X />} variant="ghost" size="sm" disabled={sending} />
@@ -139,9 +154,13 @@ export function NewRequestView(p: NewRequestViewProps) {
           </Note>
         )}
         {done && (
-          <Note tone="ok" title="Sent">
-            <span>{`The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). Its draft plan appears in your Inbox for approval.`}</span>
-          </Note>
+          <div role="status" data-note="ok" className="flex flex-col items-center gap-3 py-2 text-center">
+            <span className="flex size-12 items-center justify-center rounded-lg bg-ok-fill text-ok-ink">
+              <Check aria-hidden="true" className="size-6" />
+            </span>
+            <h3 className="m-0 text-heading font-semibold text-ink">Request sent</h3>
+            <p className="m-0 text-label text-ink-2">{`The planner is working on “${phase.title || requestTitle(p.text) || phase.planId}” (${phase.planId}). Its draft plan appears in your Inbox for approval.`}</p>
+          </div>
         )}
         {done && p.planner?.show.status === "ready" && (
           <section aria-label="Planner" className="flex flex-col gap-2">
@@ -158,7 +177,7 @@ export function NewRequestView(p: NewRequestViewProps) {
           <>
             <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="new-request-text" className="font-medium">Request</Label>
-              <Textarea id="new-request-text" ref={p.inputRef} data-default-focus="" rows={10} className="resize-y" value={p.text} disabled={locked}
+              <Textarea id="new-request-text" ref={p.inputRef} data-default-focus="" rows={8} className="resize-y" value={p.text} disabled={locked}
                 placeholder="What should the factory build? Include the goal, constraints and how you'll know it works."
                 aria-invalid={textErr ? true : undefined} aria-describedby={textErr ? "new-request-text-error new-request-count" : "new-request-count"}
                 onKeyDown={onChord} onChange={(e) => p.onText?.(e.target.value)} />
@@ -170,17 +189,36 @@ export function NewRequestView(p: NewRequestViewProps) {
                 </span>
               </div>
             </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label htmlFor="new-request-id" className="font-medium">Plan id <span className="font-normal text-ink-2">(optional)</span></Label>
-              <Input id="new-request-id" className="font-mono" value={p.planId} disabled={locked} placeholder={suggested || "from the request"}
-                aria-invalid={idErr ? true : undefined} aria-describedby={idErr ? "new-request-id-help new-request-id-error" : "new-request-id-help"}
-                onKeyDown={onChord} onChange={(e) => p.onPlanId?.(e.target.value)} />
-              <p id="new-request-id-help" className="m-0 text-caption text-ink-2">
-                {suggested ? <>Leave empty to use <code className="font-mono">{suggested}</code></> : "Generated from your request"}
-              </p>
-              {idErr && <p id="new-request-id-error" role="alert" className="m-0 text-caption text-bad-ink">{idErr}</p>}
-            </div>
-            <p className="m-0 text-caption text-ink-2">{REVIEW_NOTE}</p>
+            <ol aria-label="What happens next" className="m-0 flex list-none flex-col gap-2 p-0">
+              {NEXT_STEPS.map((t, n) => (
+                <li key={t} className="flex items-center gap-3 text-label text-ink">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-panel text-caption font-semibold tabular-nums text-ink">{n + 1}</span>
+                  <span>{t}</span>
+                </li>
+              ))}
+            </ol>
+            <p className="m-0 text-caption text-ink-2">Nothing is built until you approve it.</p>
+            <Collapsible defaultOpen={advancedOpen} className="flex flex-col gap-3">
+              <CollapsibleTrigger asChild>
+                <UiButton variant="ghost" size="sm" className="group -ml-3 self-start">
+                  <span>Advanced</span>
+                  <ChevronDown aria-hidden="true" className="transition-transform duration-150 motion-reduce:transition-none group-data-[state=open]:rotate-180" />
+                  {suggested && <span className="font-mono text-caption font-normal text-ink-2 group-data-[state=open]:hidden">{`id: ${suggested}`}</span>}
+                </UiButton>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label htmlFor="new-request-id" className="font-medium">Plan id <span className="font-normal text-ink-2">(optional)</span></Label>
+                  <Input id="new-request-id" className="font-mono" value={p.planId} disabled={locked} placeholder={suggested || "from the request"}
+                    aria-invalid={idErr ? true : undefined} aria-describedby={idErr ? "new-request-id-help new-request-id-error" : "new-request-id-help"}
+                    onKeyDown={onChord} onChange={(e) => p.onPlanId?.(e.target.value)} />
+                  <p id="new-request-id-help" className="m-0 text-caption text-ink-2">
+                    {suggested ? <>Leave empty to use <code className="font-mono">{suggested}</code></> : "Generated from your request"}
+                  </p>
+                  {idErr && <p id="new-request-id-error" role="alert" className="m-0 text-caption text-bad-ink">{idErr}</p>}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
           </>
         )}
       </div>
