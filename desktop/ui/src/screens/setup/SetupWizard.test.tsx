@@ -33,6 +33,19 @@ test("FolderStep: the intro and Choose folder…; busy shows Checking the folder
   expect(text(failed)).toContain("Pick a folder inside your home.");
 });
 
+test("FolderStep: the agent and terminal paths stay one click away, as a collapsed link above the footer (AC-3, D14)", () => {
+  const out = html(<FolderStep />);
+  expect(count(out, SETUP_COPY.otherWays)).toBe(1);
+  expect(out).toContain('aria-expanded="false"');
+  expect(out.indexOf(SETUP_COPY.otherWays)).toBeLessThan(out.indexOf("data-setup-actions"));
+  expect(text(out)).not.toContain("efk interview start");
+  // The busy line and the error stay above it too, so the footer is last.
+  expect(out.indexOf("Checking the folder")).toBe(-1);
+  const busy = html(<FolderStep busy error={{ code: "SETUP_ROOT_INVALID", message: "m" }} />);
+  expect(busy.indexOf("Checking the folder")).toBeLessThan(busy.indexOf(SETUP_COPY.otherWays));
+  expect(busy.indexOf('role="alert"')).toBeLessThan(busy.indexOf(SETUP_COPY.otherWays));
+});
+
 test("RegisteredStep: the folder is already a factory, with Open factory", () => {
   const out = html(<RegisteredStep name="marketing-site" />);
   expect(out).toContain('data-setup-step="registered"');

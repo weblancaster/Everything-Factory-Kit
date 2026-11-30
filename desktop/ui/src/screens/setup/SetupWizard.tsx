@@ -17,10 +17,13 @@ import {
   type Discover, type InitResult, type Mode, type Question, type Rec, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
 import { remediationFor, useStore } from "../NeedsYouActions";
+import { OtherWays } from "./OtherWays";
 
 /** Every string of the New factory tab (plan § User journey). The steps render only these. */
 export const SETUP_COPY = {
+  modalTitle: "New factory",
   browserOnly: "Setting up in the app needs the EFK desktop app. In a browser, use your AI agent or a terminal.",
+  otherWays: "Set up with your AI agent or in a terminal instead",
   pick: "Pick the folder this factory works in. EFK keeps its own files in a .factory folder inside it.",
   chooseFolder: "Choose folder…",
   chooseAnother: "Choose another folder…",
@@ -149,6 +152,7 @@ export function FolderStep({ busy, error, onChoose }: Shared & { onChoose?: () =
       <Note>{SETUP_COPY.pick}</Note>
       {error && <SetupErrorLine error={error} />}
       {busy && <Waiting>{SETUP_COPY.checking}</Waiting>}
+      <OtherWays />
       <StepFooter><Button variant="primary" loading={busy} onClick={onChoose}>{SETUP_COPY.chooseFolder}</Button></StepFooter>
     </section>
   );

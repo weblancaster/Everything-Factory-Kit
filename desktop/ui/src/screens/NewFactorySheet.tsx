@@ -1,35 +1,11 @@
-import type { ReactNode } from "react";
 import { CopyButton } from "@/components/ds/CopyButton";
 import { SlideOver } from "@/components/shell/SlideOver";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { LIST_POLL_MS } from "@/factories";
+import { AGENT_REQUEST, APPEARS, NEW_FACTORY_STEPS, Step } from "./setup/OtherWays";
 import { SETUP_COPY, SetupWizard, type SetupBridge } from "./setup/SetupWizard";
 
-/** CLI steps that turn a repo into a registered factory. */
-export const NEW_FACTORY_STEPS = [
-  { title: "Answer the setup interview", command: "efk interview start" },
-  { title: "Decide on recommended tools and skills", command: "efk discover --json" },
-  { title: "Create the factory", command: "efk init" },
-  { title: "Register it in this app", command: "efk daemon install" },
-] as const;
-
-/**
- * The one prompt the human gives their agent: self-contained, approvals stay with the human (START-HERE.md, efk skill).
- * Names only harnesses EFK can install the skill into (internal/skills/install.go Dir).
- */
-export const AGENT_REQUEST =
-  "Set up Everything Factory (EFK) in this folder. First make sure you have the efk skill: run efk skills install (if it says no agent harness was detected, run efk skills install --harness <your id>, where the id is claude-code, codex, hermes or pi). Then run efk skills list, take the dir of your harness, and read efk/SKILL.md inside that dir. Follow the efk skill: ask me each interview question and each recommendation one at a time and wait for my answer; never answer for me. Ask me whether this is a code or a folder factory. Run efk init and walk me through .factory/efk.yaml. Then run efk daemon install so the factory appears in the EFK desktop app. Do not approve the config or run efk apply for me; I approve it myself.";
-
-const APPEARS = `The factory appears here within ${LIST_POLL_MS / 1000} seconds.`;
-
-function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
-  return (
-    <li className="flex list-none flex-col gap-2 rounded-lg bg-panel p-3">
-      <p className="m-0 text-label font-medium text-ink">{n}. {title}</p>
-      {children}
-    </li>
-  );
-}
+// The agent and terminal paths live in setup/OtherWays now; existing imports keep working.
+export { AGENT_REQUEST, NEW_FACTORY_STEPS } from "./setup/OtherWays";
 
 /**
  * New factory sheet: set it up in this app (default; needs the desktop app's `setup` bridge), hand one prompt to your
