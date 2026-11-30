@@ -113,6 +113,10 @@ function Field({ label, htmlFor, children, className }: { label: string; htmlFor
 const Heading = ({ children }: { children: ReactNode }) => <h3 className="m-0 text-body font-semibold text-ink">{children}</h3>;
 const Note = ({ children }: { children: ReactNode }) => <p className="m-0 text-label text-ink-2">{children}</p>;
 const Actions = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap items-center justify-end gap-2">{children}</div>;
+/** The one sticky bar at the bottom of a stage (D6). Inline row actions keep using `Actions`. */
+function StepFooter({ children, ...marker }: { children: ReactNode; "data-setup-footer"?: "" }) {
+  return <div {...marker} data-setup-actions className="sticky bottom-0 z-10 -mx-8 mt-auto flex items-center justify-end gap-2 border-t border-line bg-card px-8 py-4">{children}</div>;
+}
 const Waiting = ({ children }: { children: ReactNode }) => <p role="status" className="m-0 flex items-center gap-2 text-label text-ink-2"><Spinner size="sm" decorative />{children}</p>;
 
 /**
@@ -144,8 +148,8 @@ export function FolderStep({ busy, error, onChoose }: Shared & { onChoose?: () =
     <section data-setup-step="pick" className="flex flex-col gap-3">
       <Note>{SETUP_COPY.pick}</Note>
       {error && <SetupErrorLine error={error} />}
-      <Actions><Button variant="primary" loading={busy} onClick={onChoose}>{SETUP_COPY.chooseFolder}</Button></Actions>
       {busy && <Waiting>{SETUP_COPY.checking}</Waiting>}
+      <StepFooter><Button variant="primary" loading={busy} onClick={onChoose}>{SETUP_COPY.chooseFolder}</Button></StepFooter>
     </section>
   );
 }
@@ -154,7 +158,7 @@ export function RegisteredStep({ name, onOpen }: { name: string; onOpen?: () => 
   return (
     <section data-setup-step="registered" className="flex flex-col gap-3">
       <p className="m-0 text-body text-ink">{SETUP_COPY.registered(name)}</p>
-      <Actions><Button variant="primary" onClick={onOpen}>{SETUP_COPY.openFactory}</Button></Actions>
+      <StepFooter><Button variant="primary" onClick={onOpen}>{SETUP_COPY.openFactory}</Button></StepFooter>
     </section>
   );
 }
@@ -224,10 +228,10 @@ export function QuestionStep(p: QuestionStepProps) {
           </div>
         )}
         {p.error && <SetupErrorLine error={p.error} />}
-        <Actions>
+        <StepFooter>
           <Button disabled={p.busy} onClick={p.onNone}>{SETUP_COPY.startMyself}</Button>
           <Button variant="primary" disabled={!p.preview} loading={p.busy} onClick={p.onNext}>{SETUP_COPY.next}</Button>
-        </Actions>
+        </StepFooter>
       </section>
     );
   }
@@ -260,10 +264,10 @@ export function QuestionStep(p: QuestionStepProps) {
       {input}
       {hint}
       {p.error && <SetupErrorLine error={p.error} />}
-      <Actions>
+      <StepFooter>
         {qn.optional && <Button disabled={p.busy} onClick={p.onSkip}>{SETUP_COPY.skip}</Button>}
         <Button variant="primary" disabled={!ready} loading={p.busy} onClick={p.onNext}>{SETUP_COPY.next}</Button>
-      </Actions>
+      </StepFooter>
     </section>
   );
 }
@@ -317,10 +321,10 @@ export function WorkflowStep({ form, taken, formError, error, busy, onForm, onSa
       {name && <p className="m-0 text-caption text-ink-2">{SETUP_COPY.savedAs(workflowId(name, taken))}</p>}
       {formError && <p role="alert" className="m-0 text-caption text-bad-ink">{formError}</p>}
       {error && <SetupErrorLine error={error} />}
-      <Actions>
+      <StepFooter>
         {taken.length > 0 && <Button disabled={busy} onClick={onCancel}>{SETUP_COPY.cancel}</Button>}
         <Button variant="primary" loading={busy} onClick={onSave}>{SETUP_COPY.saveWorkflow}</Button>
-      </Actions>
+      </StepFooter>
     </section>
   );
 }
@@ -333,11 +337,11 @@ export function FinishStep({ names, busy, error, onAdd, onFinish }: Shared & { n
         {names.map((n, i) => <li key={`${i}-${n}`} className="break-words text-body text-ink">{n}</li>)}
       </ul>
       {error && <SetupErrorLine error={error} />}
-      <Actions>
+      {busy && <Waiting>{SETUP_COPY.finding}</Waiting>}
+      <StepFooter>
         <Button disabled={busy} onClick={onAdd}>{SETUP_COPY.addAnother}</Button>
         <Button variant="primary" loading={busy} onClick={onFinish}>{SETUP_COPY.finishInterview}</Button>
-      </Actions>
-      {busy && <Waiting>{SETUP_COPY.finding}</Waiting>}
+      </StepFooter>
     </section>
   );
 }
@@ -371,7 +375,7 @@ export function FollowUpStep({ workflow, name, running, error, busy, onAsk, onSk
           {failed && <SetupErrorLine error={inApp ? { code: failed.code, message: inApp } : failed} />}
           {/* The detail names the exit code and the run.log; BUSY's names a CLI command, which the in-app line replaces. */}
           {failed && inApp && failed.code !== "INTERVIEW_CLARIFY_BUSY" && <p className="m-0 text-caption text-ink-2 font-mono">{failed.message}</p>}
-          <Actions>
+          <StepFooter>
             {failed ? (
               <>
                 {failed.code !== "INTERVIEW_CLARIFY_BUSY" && <Button disabled={busy} onClick={onSkip}>{SETUP_COPY.continueWithout}</Button>}
@@ -380,7 +384,7 @@ export function FollowUpStep({ workflow, name, running, error, busy, onAsk, onSk
             ) : (
               <Button variant="primary" loading={busy} onClick={onAsk}>{SETUP_COPY.askAgent}</Button>
             )}
-          </Actions>
+          </StepFooter>
         </>
       )}
     </section>
@@ -469,10 +473,10 @@ export function ToolsStep(p: ToolsStepProps) {
         </ul>
       )}
       {p.error && <SetupErrorLine error={p.error} />}
-      <div data-setup-footer className="flex items-center justify-end gap-2">
+      <StepFooter data-setup-footer="">
         {left > 0 && <p className="m-0 mr-auto text-label text-ink-2">{SETUP_COPY.leftToDecide(left)}</p>}
         <Button variant="primary" disabled={left > 0 || p.busy} onClick={p.onContinue}>{SETUP_COPY.continue}</Button>
-      </div>
+      </StepFooter>
     </section>
   );
 }
@@ -492,9 +496,9 @@ export function CreateStep({ git, mode, busy, error, onMode, onCreate }: Shared 
       </p>
       {!git && <Note>{SETUP_COPY.notGit}</Note>}
       {error && <SetupErrorLine error={error} />}
-      <Actions>
+      <StepFooter>
         <Button variant="primary" disabled={!mode} loading={busy} onClick={onCreate}>{SETUP_COPY.createFactory}</Button>
-      </Actions>
+      </StepFooter>
     </section>
   );
 }
@@ -511,13 +515,13 @@ export function RegisterStep({ created, added, busy, error, onRegister, onCheck 
       )}
       <Note>{SETUP_COPY.registerIntro}</Note>
       {error && <SetupErrorLine error={error} />}
-      <Actions>
+      <StepFooter>
         {added ? (
           <Button variant="primary" loading={busy} onClick={onCheck}>{SETUP_COPY.checkAgain}</Button>
         ) : (
           <Button variant="primary" loading={busy} onClick={onRegister}>{SETUP_COPY.addToEfk}</Button>
         )}
-      </Actions>
+      </StepFooter>
     </section>
   );
 }

@@ -445,6 +445,45 @@ test("CreateStep: in a git repo both modes are open and Create factory waits for
   expect(button(html(<CreateStep git mode="code" busy />), "Create factory")).toContain('aria-busy="true"');
 });
 
+// ---- D6: one sticky footer per stage; the Actions inside Tools rows stay inline ----
+test("StepFooter: Create has exactly one data-setup-actions, and Tools one sticky footer however many rows it lists (D6)", () => {
+  expect(count(html(<CreateStep git mode="folder" />), "data-setup-actions")).toBe(1);
+  const d: Discover = { recommendations: [KIT, SKILL], undecided: ["gh-cli", "skill:a/b/c"] };
+  const tools = html(<ToolsStep discover={d} />);
+  expect(count(tools, "sticky bottom-0")).toBe(1);
+  expect(count(tools, "data-setup-actions")).toBe(1);
+  // The rows keep their inline Add / No thanks, outside the footer; the footer keeps its marker.
+  expect(button(row(tools, "gh-cli"), "Add")).toBeDefined();
+  expect(row(tools, "gh-cli")).not.toContain("data-setup-actions");
+  expect(row(tools, "skill:a/b/c")).not.toContain("data-setup-actions");
+  expect(tools).toContain("data-setup-footer");
+});
+
+test("StepFooter: every step has exactly one, and it is the last thing in the step (D6)", () => {
+  const sched = q({ id: "wf.x.schedule", optional: true });
+  const steps: [string, string][] = [
+    ["FolderStep", html(<FolderStep busy />)],
+    ["RegisteredStep", html(<RegisteredStep name="n" />)],
+    ["QuestionStep", html(<QuestionStep question={q()} value="x" />)],
+    ["QuestionStep (schedule)", html(<QuestionStep question={sched} value="" />)],
+    ["WorkflowStep", html(<WorkflowStep form={emptyWorkflow()} taken={[]} />)],
+    ["FinishStep", html(<FinishStep names={["a"]} busy />)],
+    ["FollowUpStep", html(<FollowUpStep workflow="x" name="X" />)],
+    ["FollowUpStep (failed)", html(<FollowUpStep workflow="x" name="X" error={{ code: "INTERVIEW_CLARIFY_RUN_FAILED", message: "m" }} />)],
+    ["ToolsStep", html(<ToolsStep discover={{ recommendations: [KIT], undecided: ["gh-cli"] }} />)],
+    ["CreateStep", html(<CreateStep git mode="code" />)],
+    ["RegisterStep", html(<RegisterStep />)],
+  ];
+  for (const [name, out] of steps) {
+    expect([name, count(out, "data-setup-actions")]).toEqual([name, 1]);
+    expect([name, count(out, "sticky bottom-0")]).toEqual([name, 1]);
+    // Nothing (a spinner line, another row of buttons) follows it inside the step.
+    expect([name, out.endsWith("</button></div></section>")]).toEqual([name, true]);
+  }
+  // A step that is running has nothing to press: no footer.
+  expect(html(<FollowUpStep workflow="x" name="X" running />)).not.toContain("data-setup-actions");
+});
+
 test("RegisterStep: what init created, the roles' harnesses, and Add to EFK and open (AC-19)", () => {
   const created: InitResult = { config: "/p/.factory/efk.yaml", mode: "folder", harnesses: ["hermes"] };
   const out = html(<RegisterStep created={created} />);
