@@ -292,6 +292,12 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 		t.ContractSHA256, t.LastError, t.LastMessage = d.ContractSHA256, "", ""
 		t.WorkerTokenSHA256, t.Model = d.WorkerTokenSHA256, d.Model
 		setIf(&t.Workspace, d.Workspace) // the run's worktree: verify/release act there
+		if d.Harness != "" && d.HarnessVersion != "" {
+			if b.HarnessVersions == nil {
+				b.HarnessVersions = map[string]string{}
+			}
+			b.HarnessVersions[d.Harness] = d.HarnessVersion
+		}
 	case "submitted":
 		t.ArtifactsSHA256, t.VerifiedSHA, t.Merge = d.ArtifactsSHA256, "", nil
 	case "verified_pass":
