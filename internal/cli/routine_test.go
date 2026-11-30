@@ -70,6 +70,7 @@ func newDaemon(t *testing.T, reg *effect.Registry, now *time.Time, st store.Stor
 	t.Helper()
 	d := &daemon{e: &cfgEnv{reg: reg, dir: ".factory"}, reg: reg, out: &bytes.Buffer{}, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{},
 		now: func() time.Time { return *now }, rstore: st}
+	waitRuns(t, d)
 	_, applied, _, err := d.e.load(context.Background())
 	if err != nil || applied == nil {
 		t.Fatal(err)

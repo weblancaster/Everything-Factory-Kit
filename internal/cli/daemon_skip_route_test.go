@@ -22,6 +22,7 @@ func TestDaemonReleasesAfterClosedPRUnblock(t *testing.T) {
 	var buf bytes.Buffer
 	d := &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, out: &buf, timeout: time.Minute,
 		skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
+	waitRuns(t, d)
 	ctx := context.Background()
 	fakeGHBin(t, parkView("MERGEABLE", "CLOSED", doneRollup))
 	if err := d.tick(ctx); err != nil {

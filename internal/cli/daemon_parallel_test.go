@@ -404,6 +404,7 @@ func TestDaemonLimitLoweredMidFlight(t *testing.T) {
 	var logs bytes.Buffer
 	d := &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, out: &logs, timeout: time.Minute,
 		skip: map[string]string{}, busy: map[string]int{"other": 1}}
+	waitRuns(t, d)
 	if err := d.tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}

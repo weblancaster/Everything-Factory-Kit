@@ -209,7 +209,7 @@ func TestDaemonWarnsReservedEnvOncePerName(t *testing.T) {
 
 	// One daemon value: tick 1 says it, ticks 2 and 3 stay quiet.
 	var logs, errs bytes.Buffer
-	d := floorDaemon(reg, &logs)
+	d := floorDaemon(t, reg, &logs)
 	d.errw = &errs
 	for i := 1; i <= 3; i++ {
 		errs.Reset()
@@ -227,7 +227,7 @@ func TestDaemonWarnsReservedEnvOncePerName(t *testing.T) {
 	}
 
 	// A restarted daemon is a new process: it says it once more.
-	d = floorDaemon(reg, &logs)
+	d = floorDaemon(t, reg, &logs)
 	d.errw = &errs
 	errs.Reset()
 	if err := d.tick(context.Background()); err != nil {
@@ -276,7 +276,7 @@ func TestDaemonReservedEnvWarningRolesGoInIDOrder(t *testing.T) {
 		want = append(want, "ENV_ALLOW_RESERVED: roles."+id+".env_allow: LD_X not passed to the worker (LD_*: ")
 	}
 	var logs, errs bytes.Buffer
-	d := floorDaemon(effect.NewRegistry(), &logs)
+	d := floorDaemon(t, effect.NewRegistry(), &logs)
 	d.errw = &errs
 	d.warnReservedEnv(applied)
 	warnedLines(t, errs.String(), want...)
@@ -292,8 +292,8 @@ func TestDaemonReservedEnvWarningIsSafeAcrossGoroutines(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs, errs bytes.Buffer
-	floorDaemon(effect.NewRegistry(), &logs).warnReservedEnv(applied) // no errw: nothing to write to, no panic
-	d := floorDaemon(effect.NewRegistry(), &logs)
+	floorDaemon(t, effect.NewRegistry(), &logs).warnReservedEnv(applied) // no errw: nothing to write to, no panic
+	d := floorDaemon(t, effect.NewRegistry(), &logs)
 	d.errw = &errs
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {

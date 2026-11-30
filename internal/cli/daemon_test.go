@@ -178,9 +178,12 @@ func TestDaemonServiceInstall(t *testing.T) {
 }
 
 // floorDaemon builds one daemon instance the way the Daemon verb does, logging to buf.
-func floorDaemon(reg *effect.Registry, buf *bytes.Buffer) *daemon {
-	return &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, checks: []policy.Check{sdlc.PRGates{}}, out: buf,
+func floorDaemon(t *testing.T, reg *effect.Registry, buf *bytes.Buffer) *daemon {
+	t.Helper()
+	d := &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, checks: []policy.Check{sdlc.PRGates{}}, out: buf,
 		timeout: time.Minute, skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
+	waitRuns(t, d)
+	return d
 }
 
 // dropFetchSkip removes the one checkout_sync_skipped (fetch_failed) line a release now leaves in
@@ -239,7 +242,7 @@ func notSkipped(t *testing.T, d *daemon) {
 func TestDaemonWaitsForMergeApproval(t *testing.T) {
 	reg, rec := floorRig(t, "REVIEWED", "REVIEWED")
 	var buf bytes.Buffer
-	d := floorDaemon(reg, &buf)
+	d := floorDaemon(t, reg, &buf)
 	onlyWaiting(t, tickLines(t, d, &buf), mergeA1)
 	notSkipped(t, d)
 	if ef := floorEffect(t, mergeA1); ef.Status != board.EffectProposed || !ef.RequiresHuman {
@@ -255,7 +258,7 @@ func TestDaemonWaitsForMergeApproval(t *testing.T) {
 	notSkipped(t, d)
 	// A restarted daemon logs the wait again, still without calling gh.
 	var buf2 bytes.Buffer
-	onlyWaiting(t, tickLines(t, floorDaemon(reg, &buf2), &buf2), mergeA1)
+	onlyWaiting(t, tickLines(t, floorDaemon(t, reg, &buf2), &buf2), mergeA1)
 	if ghLog(t, rec) != before {
 		t.Fatal("a restarted daemon called gh while waiting")
 	}
@@ -275,7 +278,7 @@ func TestDaemonChecksPendingLoggedEachTick(t *testing.T) {
 	reg, _ := floorRig(t, "REVIEWED", "AUTO")
 	fakeGHBin(t, checksPendingGH)
 	var buf bytes.Buffer
-	d := floorDaemon(reg, &buf)
+	d := floorDaemon(t, reg, &buf)
 	for i := 0; i < 3; i++ {
 		lines := tickLines(t, d, &buf)
 		if len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error_code"] != "CHECKS_PENDING" {
@@ -304,7 +307,7 @@ func TestDaemonWaitsOnUnreadableMergeParams(t *testing.T) {
 	}
 	rec := fakeGHBin(t, floorGH)
 	var buf bytes.Buffer
-	d := floorDaemon(reg, &buf)
+	d := floorDaemon(t, reg, &buf)
 	onlyWaiting(t, tickLines(t, d, &buf), mergeA1)
 	if l := ghLog(t, rec); l != "" {
 		t.Fatalf("gh called: %s", l)
@@ -326,7 +329,7 @@ func TestDaemonFreshRegistryReleasesMergeWithoutYes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	d := floorDaemon(fresh, &buf)
+	d := floorDaemon(t, fresh, &buf)
 	lines := dropFetchSkip(t, tickLines(t, d, &buf))
 	if len(lines) != 1 || lines[0]["step"] != "release" || lines[0]["error"] != nil {
 		t.Fatalf("%v", lines)
@@ -349,7 +352,7 @@ func TestDaemonWaitsForPRCreateApproval(t *testing.T) {
 	}
 	const pr = "pr-p.a-a1"
 	var buf bytes.Buffer
-	d := floorDaemon(reg, &buf)
+	d := floorDaemon(t, reg, &buf)
 	onlyWaiting(t, tickLines(t, d, &buf), pr)
 	if strings.Contains(ghLog(t, rec), "pr\ncreate\n") {
 		t.Fatal("PR opened without a yes")
@@ -373,7 +376,7 @@ func TestDaemonWaitsForPRCreateApproval(t *testing.T) {
 func TestDaemonApprovalRequiredWithoutWaitingEffectSkips(t *testing.T) {
 	reg, _ := floorRig(t, "REVIEWED", "")
 	var buf bytes.Buffer
-	d := floorDaemon(reg, &buf)
+	d := floorDaemon(t, reg, &buf)
 	calls := 0
 	d.release = func([]string, io.Writer, io.Writer) error {
 		calls++
