@@ -26,6 +26,8 @@ export type OverviewItem = {
   task_id?: string;
   error_code?: string;
   log_line?: string;
+  /** needs_you task waiting on `efk reply` (error_code WORKER_QUESTION; efk ≥ worker-questions): the worker's question, untrusted text shown as plain text. */
+  question?: string;
 };
 
 /** Merge evidence recorded at gate pass (checked against the local origin/<base>, no fetch). */

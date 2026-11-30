@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CheckCircle2, X, CircleAlert, FileText, Plus, Power, Rocket, Server, Settings2, Sparkles, Zap } from "lucide-react";
+import { CheckCircle2, X, CircleAlert, FileText, MessageCircleQuestionMark, Plus, Power, Rocket, Server, Settings2, Sparkles, Zap } from "lucide-react";
 import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { IconButton } from "@/components/ds/IconButton";
@@ -61,7 +61,7 @@ export type InboxViewProps = {
 export const INBOX_ACTIVITY_ROWS = 12;
 
 const KIND_ICON: Record<DecisionKind, typeof Zap> = {
-  task: CircleAlert, plan: FileText, "plan-blocked": FileText, "plan-stuck": CircleAlert, effect: Zap, config: Settings2, killswitch: Power, improve: Sparkles, release: Rocket,
+  task: CircleAlert, question: MessageCircleQuestionMark, plan: FileText, "plan-blocked": FileText, "plan-stuck": CircleAlert, effect: Zap, config: Settings2, killswitch: Power, improve: Sparkles, release: Rocket,
 };
 
 function Banner({ tone, icon: I, title, body, action }: { tone: "bad" | "warn"; icon: typeof Zap; title: string; body: string; action: ReactNode }) {
@@ -138,7 +138,7 @@ function NeedsYou({ data, selected, onSelect, onOpen, onOpenPlan, onRowAction, b
           const k = decisionKind(it)!;
           const I = KIND_ICON[k];
           const when = ago(it.since, data.generated_at);
-          const sub = k === "plan-blocked" ? `${planIdOf(it.id)} · ${it.status === "revising" ? "revising" : `${it.blockers ?? 0} blockers`}` : k === "plan" ? planIdOf(it.id) : k === "release" ? releaseTaskIdOf(it.id) : k === "plan-stuck" ? `${it.plan_id ?? it.id} · ${it.error_code ?? it.status}` : it.id;
+          const sub = k === "plan-blocked" ? `${planIdOf(it.id)} · ${it.status === "revising" ? "revising" : `${it.blockers ?? 0} blockers`}` : k === "plan" ? planIdOf(it.id) : k === "release" ? releaseTaskIdOf(it.id) : k === "plan-stuck" ? `${it.plan_id ?? it.id} · ${it.error_code ?? it.status}` : k === "question" ? `${it.id} · ${it.question ?? "question"}` : it.id;
           const pid = planChipFor(it);
           return (
             <ListRow key={it.id} id={`decision-${it.id}`} current={it.id === selected} className="px-2" title={it.title || it.id}

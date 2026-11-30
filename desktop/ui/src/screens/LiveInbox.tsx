@@ -9,7 +9,7 @@ import { factoryName, isUsable, listOverviewOptions, type FactoryRow } from "@/f
 import { autonomyLabel, daemonState, decisionKind, decisions, isRevising, inboxKey, isTypingTarget, keepDecision, needsYouCount, allClearOnPayload, readAllClearDismissed, writeAllClearDismissed, readLastVisit, writeLastVisit, type RowAction } from "@/inbox";
 import { FailureStreak, POLL_MS, type Overview, type OverviewItem } from "@/overview";
 import { activityHash, boardHashFor, healthHash, inboxHash, routinesHash, settingsHash } from "@/routes";
-import { ApprovalDialog, AutonomousApproveDialog, ConfirmDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
+import { ApprovalDialog, AutonomousApproveDialog, ConfirmDialog, ReplyDialog, ReviseDialog, useStore, type ActionsCtx } from "./NeedsYouActions";
 import { toLoad } from "./TaskActions";
 import type { DecisionActions, DecisionDetails } from "./DecisionPane";
 import { useTaskLive } from "./task/useTaskLive";
@@ -83,7 +83,7 @@ function useDecisionDetails(ctx: ActionsCtx, item: OverviewItem | null): { detai
     enabled: wantsBinding,
     retry: 0,
   });
-  const isTask = k === "task" || k === "release" || (k === "plan-stuck" && !!item?.task_id);
+  const isTask = k === "task" || k === "question" || k === "release" || (k === "plan-stuck" && !!item?.task_id);
   const taskId = k === "plan-stuck" ? item?.task_id ?? "" : k === "release" && item ? releaseTaskIdOf(item.id) : item?.id ?? "";
   const task = useTaskLive(ctx, taskId, { enabled: isTask });
   const pendingTask = useQuery({
@@ -129,7 +129,7 @@ export const cancelTarget = (it: OverviewItem): { id: string; status: string } =
 function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details: DecisionDetails, reload: () => void) {
   const runner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const run = useStore(runner.store);
-  const [dialog, setDialog] = useState<"approve" | "cancel" | "revise" | null>(null);
+  const [dialog, setDialog] = useState<"approve" | "cancel" | "revise" | "reply" | null>(null);
   const cancelRunner = useMemo(() => createRunner(ctx.call, ctx.factory, ctx.onDone), [ctx.call, ctx.factory, ctx.onDone]);
   const cancelState = useStore(cancelRunner.store);
   useEffect(() => { runner.reset(); setDialog(null); }, [item?.id, runner]);
@@ -147,7 +147,7 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
     autoBusy: autoState.status === "previewing" || autoState.status === "pending",
   };
   if (item) {
-    const ref = { id: item.id, kind: item.kind, title: item.title, task_id: item.task_id };
+    const ref = { id: item.id, kind: item.kind, title: item.title, task_id: item.task_id, error_code: item.error_code };
     const k = decisionKind(item);
     const b = details.kind === "plan" || details.kind === "config" ? details.binding : null;
     if ((k === "plan" || k === "config") && b?.status === "ready") actions.onPrimary = () => void runner.run(approveArgv(ref, b.token));
@@ -162,6 +162,10 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
       actions.onPrimary = () => void runner.run(unblockArgv(ref));
       actions.onSecondary = () => { cancelRunner.reset(); setDialog("cancel"); };
     }
+    if (k === "question") {
+      actions.onPrimary = () => setDialog("reply");
+      actions.onSecondary = () => { cancelRunner.reset(); setDialog("cancel"); };
+    }
     if (k === "release") actions.onPrimary = () => rel.start(releaseTaskIdOf(item.id));
     if (k === "effect" || k === "killswitch") actions.onPrimary = () => setDialog("approve");
     if (k === "improve") actions.onCopy = (text) => void navigator.clipboard?.writeText(text);
@@ -173,6 +177,8 @@ function useDecisionActions(ctx: ActionsCtx, item: OverviewItem | null, details:
     <ApprovalDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
   ) : item && dialog === "revise" ? (
     <ReviseDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title }} onClose={() => setDialog(null)} />
+  ) : item && dialog === "reply" ? (
+    <ReplyDialog ctx={ctx} item={{ id: item.id, kind: item.kind, title: item.title, question: item.question }} onClose={() => setDialog(null)} />
   ) : item && dialog === "cancel" ? (
     <ConfirmDialog title={`Cancel ${cancelTarget(item).id}?`} tone="destructive" confirmLabel="Cancel" state={cancelState} run={() => void cancelRunner.run(cancelArgv(cancelTarget(item).id, cancelTarget(item).status))} onClose={() => setDialog(null)} />
   ) : null);
@@ -235,16 +241,17 @@ export function useRowActions(ctx: ActionsCtx) {
   const rejectState = useStore(rejectRunner.store);
   const rel = useReleaseAction(ctx);
   const [busy, setBusy] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<{ kind: "cancel" | "killswitch" | "approve" | "reject" | "revise"; item: OverviewItem } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "cancel" | "killswitch" | "approve" | "reject" | "revise" | "reply"; item: OverviewItem } | null>(null);
   useEffect(() => { if (cancelState.status === "success" || rejectState.status === "success") setDialog(null); }, [cancelState.status, rejectState.status]);
   useEffect(() => { if (run.status !== "pending") setBusy(null); }, [run.status]);
   const onRowAction = useCallback((item: OverviewItem, act: RowAction["act"]) => {
     if (act === "unblock") {
       if (item.kind === "plan-stuck" && !item.task_id) return;
-      setBusy(item.id); void runner.run(unblockArgv({ id: item.id, kind: item.kind, title: item.title, task_id: item.task_id }));
+      setBusy(item.id); void runner.run(unblockArgv({ id: item.id, kind: item.kind, title: item.title, task_id: item.task_id, error_code: item.error_code }));
     }
     else if (act === "cancel") { cancelRunner.reset(); setDialog({ kind: "cancel", item }); }
     else if (act === "reject") { rejectRunner.reset(); setDialog({ kind: "reject", item }); }
+    else if (act === "reply") setDialog({ kind: "reply", item });
     else if (act === "killswitch" || act === "approve" || act === "revise") setDialog({ kind: act, item });
     else if (act === "release") rel.start(releaseTaskIdOf(item.id));
     else if (act === "copy") void navigator.clipboard?.writeText(improveCommand(item));
@@ -255,6 +262,8 @@ export function useRowActions(ctx: ActionsCtx) {
     <ConfirmDialog title={`Cancel ${dialog.item.id}?`} tone="destructive" confirmLabel="Cancel" state={cancelState} run={() => void cancelRunner.run(cancelArgv(dialog.item.id, dialog.item.status))} onClose={close} />
   ) : dialog?.kind === "reject" && ref ? (
     <ConfirmDialog title={`Reject plan ${planIdOf(dialog.item.id)}?`} tone="destructive" confirmLabel="Reject" state={rejectState} run={() => void rejectRunner.run(rejectArgv(ref))} onClose={close} />
+  ) : dialog?.kind === "reply" ? (
+    <ReplyDialog ctx={ctx} item={{ id: dialog.item.id, kind: dialog.item.kind, title: dialog.item.title, question: dialog.item.question }} onClose={close} />
   ) : (dialog?.kind === "killswitch" || dialog?.kind === "approve") && ref ? (
     <ApprovalDialog ctx={ctx} item={ref} onClose={close} />
   ) : dialog?.kind === "revise" && ref ? (

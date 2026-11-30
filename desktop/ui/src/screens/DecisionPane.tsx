@@ -90,6 +90,23 @@ function spec(item: OverviewItem, details: DecisionDetails, actions: DecisionAct
         primary: { label: "Retry", disabled: !item.task_id }, secondary: "Cancel", secondaryDisabled: !item.task_id,
         note: `Review stuck · ${item.error_code || item.status}. The reviewer finished without a result and the automatic retry did not help; Retry runs it again (efk unblock).`,
       };
+    case "question":
+      return {
+        evidence: details.kind === "task" ? (
+          <>
+            <TaskFull live={details.live} onOpenPlan={onOpenPlan} />
+            {details.live.show.status === "error" && actions.onReload && <div><Button size="sm" onClick={actions.onReload}>Reload</Button></div>}
+          </>
+        ) : <Loading />,
+        extra: item.question ? (
+          <div className="flex min-w-0 flex-col gap-1">
+            <p className="m-0 text-caption text-ink-2">The worker asks</p>
+            <p className="m-0 block whitespace-pre-wrap break-words text-body text-ink">{item.question}</p>
+          </div>
+        ) : null,
+        primary: { label: "Reply" }, secondary: "Cancel",
+        note: "The worker stopped to ask you. Reply runs the task again with your answer (efk reply); Cancel ends it.",
+      };
     case "task": case "release":
       return {
         evidence: details.kind === "task" ? (
@@ -158,7 +175,7 @@ export function decisionParts({ item, details, actions, release, plans, onOpenPl
       <span className="min-w-0 truncate text-label text-ink-2">{k === "plan" || k === "plan-blocked" ? planIdOf(item.id) : k === "release" ? releaseTaskIdOf(item.id) : item.id}</span>
     </div>
   );
-  const evidence = k === "task" || k === "release" || k === "plan-stuck" ? s.evidence : <Section title="Details">{s.evidence}</Section>;
+  const evidence = k === "task" || k === "question" || k === "release" || k === "plan-stuck" ? s.evidence : <Section title="Details">{s.evidence}</Section>;
   const extras = (
     <>
       {s.extra}
