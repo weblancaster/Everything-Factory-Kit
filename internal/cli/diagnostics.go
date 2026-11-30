@@ -164,7 +164,7 @@ func RunDiagnostics(dir string, reg *effect.Registry) DiagReport {
 		diagDaemonEfk(dir),
 		diagKillswitch(rp, logOK),
 		diagClaims(dir, rp, logOK),
-		diagHarnesses(dir, reg),
+		diagHarnesses(dir, reg, rp.versions(logOK)),
 		gh(),
 		diagDisk(dir),
 		diagEnv(),
@@ -349,7 +349,17 @@ func diagClaims(dir string, rp replayResult, logOK bool) DiagCheck {
 	return c
 }
 
-func diagHarnesses(dir string, reg *effect.Registry) DiagCheck {
+// versions is the harness id → version map of the replayed board (nil when the log did not replay).
+func (r replayResult) versions(logOK bool) map[string]string {
+	if !logOK {
+		return nil
+	}
+	return r.tail.HarnessVersions
+}
+
+// diagHarnesses checks every role's harness binary resolves on PATH, and reports each one's
+// current version; it warns when that differs from the version its latest claim recorded.
+func diagHarnesses(dir string, reg *effect.Registry, claimed map[string]string) DiagCheck {
 	c := DiagCheck{ID: "harnesses"}
 	e := &cfgEnv{dir: dir, reg: reg}
 	file, err := config.Load(e.file(), e.opts())
@@ -364,6 +374,7 @@ func diagHarnesses(dir string, reg *effect.Registry) DiagCheck {
 	sort.Strings(roles)
 	var missing []string
 	used := map[string]bool{}
+	current := map[string]string{} // harness id → current version ("" = unknown)
 	for _, n := range roles {
 		h := file.Roles[n].Harness
 		if h == "" {
@@ -380,8 +391,13 @@ func diagHarnesses(dir string, reg *effect.Registry) DiagCheck {
 		}
 		bin := sp.Argv[0]
 		used[bin] = true
-		if _, err := exec.LookPath(bin); err != nil {
+		path, err := exec.LookPath(bin)
+		if err != nil {
 			missing = append(missing, fmt.Sprintf("role %s: %s not on PATH", n, bin))
+			continue
+		}
+		if _, seen := current[h]; !seen {
+			current[h] = harness.Version(context.Background(), path)
 		}
 	}
 	if len(missing) > 0 {
@@ -389,6 +405,29 @@ func diagHarnesses(dir string, reg *effect.Registry) DiagCheck {
 		return c
 	}
 	c.Status, c.Detail = diagOK, fmt.Sprintf("%d harness binaries resolve on PATH", len(used))
+	ids := make([]string, 0, len(current))
+	for h := range current {
+		ids = append(ids, h)
+	}
+	sort.Strings(ids)
+	var vers, drift []string
+	for _, h := range ids {
+		cur := current[h]
+		if cur == "" {
+			continue
+		}
+		vers = append(vers, fmt.Sprintf("%s %s", h, cur))
+		if was := claimed[h]; was != "" && was != cur {
+			drift = append(drift, fmt.Sprintf("%s was %q at its last claim, now %q", h, was, cur))
+		}
+	}
+	if len(vers) > 0 {
+		c.Detail += " (" + strings.Join(vers, "; ") + ")"
+	}
+	if len(drift) > 0 {
+		c.Status, c.Detail = diagWarn, c.Detail+"; version drift: "+strings.Join(drift, "; ")
+		c.Fix = "Check the updated harness CLI still works; the next claim records the new version"
+	}
 	return c
 }
 

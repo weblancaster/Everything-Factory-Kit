@@ -322,3 +322,43 @@ func listing(t *testing.T) string {
 	})
 	return b.String()
 }
+
+func TestDiagnosticsHarnessVersionDrift(t *testing.T) {
+	diagFactory(t)
+	writeCfg(t, "roles:\n  engineer: {harness: claude-code, model: claude-sonnet-5.5}\n")
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'claude 2.0.0' \necho 'junk'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	// No recorded version (legacy log): the version shows, no warning.
+	c := want(t, mustReport(t), "harnesses", diagOK)
+	if !strings.Contains(c.Detail, "claude-code claude 2.0.0") {
+		t.Fatalf("detail %q", c.Detail)
+	}
+
+	claim := func(version string) {
+		ctx := context.Background()
+		s := store.Open(".factory", store.Options{})
+		defer func() { _ = s.Close(ctx) }()
+		if err := s.Mutate(ctx, store.Meta{Actor: eventlog.Actor{Kind: "system", ID: "t"}}, func(tx *store.Tx) error {
+			if _, err := tx.Emit("task_queued", eventlog.TaskRef{TaskID: "t-" + version, Role: "engineer"}); err != nil {
+				return err
+			}
+			_, err := tx.Emit("claimed", eventlog.RunData{TaskRef: eventlog.TaskRef{TaskID: "t-" + version, RunID: "r-" + version}, Harness: "claude-code", HarnessVersion: version})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim("claude 2.0.0")
+	want(t, mustReport(t), "harnesses", diagOK)
+
+	claim("claude 1.9.0")
+	c = want(t, mustReport(t), "harnesses", diagWarn)
+	if !strings.Contains(c.Detail, `claude-code was "claude 1.9.0" at its last claim, now "claude 2.0.0"`) {
+		t.Fatalf("detail %q", c.Detail)
+	}
+}
