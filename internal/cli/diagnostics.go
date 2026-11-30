@@ -414,9 +414,9 @@ func diagDisk(dir string) DiagCheck {
 	case free < 0:
 		c.Status, c.Detail = diagOK, "free space unknown on this platform"
 	case free < diagFailMB:
-		c.Status, c.Detail, c.Fix = diagFail, fmt.Sprintf("%d MiB free under %s (< 100 MiB)", free, dir), "Run `du -sh .factory/*` and delete old runs/ and artifacts/ dirs"
+		c.Status, c.Detail, c.Fix = diagFail, fmt.Sprintf("%d MiB free under %s (< 100 MiB)", free, dir), "Run `du -sh .factory/* .worktrees/*` and delete old runs/, artifacts/ and finished .worktrees/ dirs (`git worktree remove <dir>`)"
 	case free < diagWarnMB:
-		c.Status, c.Detail, c.Fix = diagWarn, fmt.Sprintf("%d MiB free under %s (< 1 GiB)", free, dir), "Run `du -sh .factory/*` and delete old runs/ and artifacts/ dirs"
+		c.Status, c.Detail, c.Fix = diagWarn, fmt.Sprintf("%d MiB free under %s (< 1 GiB)", free, dir), "Run `du -sh .factory/* .worktrees/*` and delete old runs/, artifacts/ and finished .worktrees/ dirs (`git worktree remove <dir>`)"
 	default:
 		c.Status, c.Detail = diagOK, fmt.Sprintf("%d MiB free under %s", free, dir)
 	}
