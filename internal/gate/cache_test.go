@@ -149,3 +149,20 @@ func TestCacheKeyCoversIdentity(t *testing.T) {
 		t.Fatalf("command saw %q, want %q", b, "t1\nt2\n")
 	}
 }
+
+func TestCacheKeyHydrationDigest(t *testing.T) {
+	c := mk(t)
+	base := c.Key("t", "cmd", []string{"A=1"})
+	// Empty digest: the key is what it was before the field existed.
+	c.HydrationDigest = ""
+	if c.Key("t", "cmd", []string{"A=1"}) != base {
+		t.Fatal("empty digest changed the key")
+	}
+	c.HydrationDigest = "d1"
+	k1 := c.Key("t", "cmd", []string{"A=1"})
+	c.HydrationDigest = "d2"
+	k2 := c.Key("t", "cmd", []string{"A=1"})
+	if k1 == base || k1 == k2 {
+		t.Fatalf("digest does not invalidate: %s %s %s", base, k1, k2)
+	}
+}

@@ -16,6 +16,9 @@ func folderProblems(c *Config, top *yaml.Node, line func(string) int) []Problem 
 	if hasTopKey(top, "sdlc") || len(c.SDLC.Repos) > 0 || len(c.SDLC.BaseBranches) > 0 || len(c.SDLC.CheckFallbacks) > 0 {
 		probs = append(probs, Problem{"CONFIG_INVALID", line("/sdlc"), "sdlc: a folder factory (mode: folder) has no git repo, branches or pull requests; remove the sdlc block"})
 	}
+	if hasTopKey(top, "worktree") || c.Worktree.Set() {
+		probs = append(probs, Problem{"CONFIG_INVALID", line("/worktree"), "worktree: a folder factory (mode: folder) has no git worktrees; remove the worktree block"})
+	}
 	kinds := make([]string, 0, len(c.Effects))
 	for k := range c.Effects {
 		if strings.HasPrefix(k, "git.") || strings.HasPrefix(k, "gh.") {

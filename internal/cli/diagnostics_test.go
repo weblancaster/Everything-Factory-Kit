@@ -15,7 +15,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 )
 
-var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "daemon_efk", "killswitch", "claims", "harnesses", "gh", "disk", "env", "sandbox", "base_branch"}
+var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "daemon_efk", "killswitch", "claims", "harnesses", "gh", "disk", "env", "sandbox", "base_branch", "worktree"}
 
 // diagFactory is an applied factory in a temp cwd with every external fact stubbed healthy.
 func diagFactory(t *testing.T) {
@@ -330,4 +330,20 @@ func listing(t *testing.T) string {
 		return nil
 	})
 	return b.String()
+}
+
+func TestDiagnosticsWorktreeRow(t *testing.T) {
+	diagFactory(t)
+	if c, _ := diagRow(t, "worktree"); c.Status != diagOK || !strings.Contains(c.Detail, "no worktree hydration") {
+		t.Fatalf("unconfigured: %+v", c)
+	}
+	diagApplyCfg(t, "worktree:\n  copy_ignored: [.env.local.d]\n  setup: make deps\n")
+	if c, _ := diagRow(t, "worktree"); c.Status != diagOK || !strings.Contains(c.Detail, "hydrating 1 ignored paths; setup command set") {
+		t.Fatalf("configured: %+v", c)
+	}
+	diagApplyCfg(t, "worktree:\n  copy_ignored: [secrets]\n  allow_secret_copies: [secrets/dev]\n")
+	c, _ := diagRow(t, "worktree")
+	if c.Status != diagWarn || !strings.Contains(c.Detail, "secrets/dev") || c.Fix == "" {
+		t.Fatalf("allow_secret_copies: %+v", c)
+	}
 }
