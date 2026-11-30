@@ -86,7 +86,7 @@ func TestFolderFactoryInsideGitRepo(t *testing.T) {
 			t.Errorf("%s: %+v", id, r)
 		}
 	}
-	if len(rep.Checks) != 15 {
+	if len(rep.Checks) != len(diagOrder) {
 		t.Fatalf("%d rows", len(rep.Checks))
 	}
 	withService(t, "linux")

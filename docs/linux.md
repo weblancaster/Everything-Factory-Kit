@@ -44,6 +44,20 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   done
   ```
 
+- `efk diagnostics` reads that PATH back (`servicePath` in `internal/cli/daemon_restart.go`; it never
+  re-parses the unit itself): row `harnesses` resolves each role's harness CLI on it and row
+  `gate_tools` resolves the executable of every applied gate command (`make`, `go`, `bun`, a script
+  under the repo root). A missing tool is a warn; fix it with the loop above, then re-run
+  `efk daemon install` from a login shell where the tool resolves. A gate command the row cannot
+  read (command substitution, subshell, compound command, a path after `cd`) is a warn too:
+  call a script under the repo from the gate. Without an installed unit the rows use the PATH of
+  the shell that runs `efk diagnostics`.
+- `efk diagnostics --probe-auth` (opt-in) runs each role harness's auth-status command in the
+  role's worker environment, under the credential mask when it is on, with a 10 s limit and its
+  output discarded (`diagAuthProbes` in `internal/cli/diagprobe.go`). It may refresh local auth
+  files. No built-in harness has a verified auth-status subcommand yet, so every probe reports
+  `skip`.
+
 - Cap the daemon's unit in `.factory/efk.yaml` (operational keys, read from the file without an
   apply; `internal/cli/daemon_service.go`):
 
