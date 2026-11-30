@@ -65,6 +65,8 @@ test("T5 in components/ui: animate-in/out needs the reduced-motion block", () =>
   expect(scanFile("components/ui/p.tsx", src, { reducedMotionOk: true })).toEqual([]);
   expect(reducedMotionGuard(read(join(UI_SRC, "styles.css")))).toBe(true);
   expect(reducedMotionGuard("")).toBe(false);
+  const partial = `@media (prefers-reduced-motion: reduce) {\n  [data-slot="popover-content"],\n  [data-slot="tabs-content"] {\n    animation: none;\n  }\n}`;
+  expect(reducedMotionGuard(partial)).toBe(false);
 });
 
 test("T8 fails when theme redeclares a core name", () => {

@@ -85,7 +85,7 @@ function walk(dir: string): string[] {
 // animate-in/out in components/ui/ is allowed only while styles.css disables it under reduced motion.
 export function reducedMotionGuard(css: string): boolean {
   return [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g)].some((m) =>
-    ["popover-content", "tabs-content"].every((slot) => new RegExp(`\\[data-slot="${slot}"\\][^{]*\\{[^}]*animation:\\s*none`).test(m[1])));
+    ["popover-content", "tabs-content", "dialog-content", "dialog-overlay"].every((slot) => new RegExp(`\\[data-slot="${slot}"\\][^{]*\\{[^}]*animation:\\s*none`).test(m[1])));
 }
 
 export function scanTree(root: string): Violation[] {
