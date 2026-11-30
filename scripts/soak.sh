@@ -3,6 +3,9 @@
 # loop mode (--interval 1s). Samples daemon RSS every 5 s to CSV; fails if max RSS >= 40 MB.
 # Usage: scripts/soak.sh [minutes=5] [out.csv]
 set -euo pipefail
+# Git exports GIT_DIR and GIT_INDEX_FILE to hooks (linked worktrees); drop them so every git below acts on
+# the temp repos, never on the repository that started this script (scripts/gitenv_test.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
 MIN=${1:-5}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CSV=${2:-$ROOT/dist/soak.csv}

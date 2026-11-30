@@ -3,6 +3,9 @@
 # efk init → efk apply (under a pty) → efk plan add → efk daemon --once (fake worker, fake gh) →
 # task released, branch pushed, PR opened and merged by EFK effects. No tokens, no network.
 set -euo pipefail
+# Git exports GIT_DIR and GIT_INDEX_FILE to hooks (linked worktrees); drop them so every git below acts on
+# the temp repos, never on the repository that started this script (scripts/gitenv_test.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 EFK=${EFK_BIN:-$ROOT/dist/efk}
 [ -x "$EFK" ] || (cd "$ROOT" && CGO_ENABLED=0 go build -o dist/efk ./cmd/efk)
