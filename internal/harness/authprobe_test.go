@@ -19,6 +19,8 @@ func TestCheckProbeDenylist(t *testing.T) {
 		{"pi", "auth", "print-api-key"},
 		{"pi", "auth", "print-bearer-token"},
 		{"/usr/local/bin/pi", "auth", "print-anything"},
+		{"/usr/local/bin/PI", "auth", "print-anything"},
+		{"pi.exe", "auth", "print-anything"},
 		{"pi", "auth", "PRINT-API-KEY"},
 		{"other", "print-api-key"},
 		{"other", "x", "print-bearer-token"},

@@ -38,7 +38,7 @@ func CheckProbe(p *ProbeSpec) error {
 	if p == nil || len(p.Argv) == 0 || strings.TrimSpace(p.Argv[0]) == "" {
 		return fmt.Errorf("auth probe has no command")
 	}
-	bin := filepath.Base(p.Argv[0])
+	bin := strings.ToLower(strings.TrimSuffix(filepath.Base(p.Argv[0]), ".exe"))
 	auth := false
 	for _, a := range p.Argv[1:] {
 		a = strings.ToLower(strings.TrimSpace(a))
