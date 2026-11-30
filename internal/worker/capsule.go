@@ -60,14 +60,15 @@ type CapsuleFolder struct {
 
 // PriorAttempt is what the run right before this one left, shown to the retry.
 type PriorAttempt struct {
-	Attempt int
-	RunID   string
-	Gate    bool           // the run failed its gates: Failed, Codes and Output are rendered
-	Failed  []string       // gate names with a non-zero exit code, sorted
-	Codes   map[string]int // every gate's exit code
-	Output  string         // SanitizeOutput of the gate receipt, or "(gate output unavailable: <error>)"
-	Log     string         // LogTail of the run's worker.log; "" = no log block
-	Nonce   string         // frames Output and Log; drawn once per claim (NewNonce)
+	Attempt  int
+	RunID    string
+	Gate     bool           // the run failed its gates: Failed, Codes and Output are rendered
+	Failed   []string       // gate names with a non-zero exit code, sorted
+	Codes    map[string]int // every gate's exit code
+	Output   string         // SanitizeOutput of the gate receipt, or "(gate output unavailable: <error>)"
+	Log      string         // LogTail of the run's worker.log; "" = no log block
+	Feedback string         // SanitizeOutput of the human's OUTPUT_REJECTED reason; "" = no feedback block
+	Nonce    string         // frames Output, Log and Feedback; drawn once per claim (NewNonce)
 }
 
 // FailedList renders the failed gates in name order with their exit codes: "a (exit 1), b (exit 2)".

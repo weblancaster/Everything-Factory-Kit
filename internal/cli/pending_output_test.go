@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -323,6 +324,8 @@ func TestApproveOutputReleases(t *testing.T) {
 	}
 }
 
+var feedbackBlockRe = regexp.MustCompile(`(?s)<efk-data source="human-feedback" nonce="([0-9a-f]{12})">\n(.*)\n</efk-data nonce="([0-9a-f]{12})">`)
+
 // AC-5: `efk reject output:<task>` fails the task with OUTPUT_REJECTED; the daemon redoes it in
 // the same run folder (a new attempt, held and listed again with a new token), and the next
 // rejection at retries.max_attempts (2) leaves it blocked_human. Workers cannot reject.
@@ -354,7 +357,7 @@ func TestRejectOutputRetries(t *testing.T) {
 	if c, _, e := run(t, workerEnv, "reject", o); c == 0 || !strings.Contains(e, "WORKER_FORBIDDEN") {
 		t.Fatalf("worker: %d %s", c, e)
 	}
-	c, out, e := run(t, humanCLI, "reject", o, "--reason", "wrong movers")
+	c, out, e := run(t, humanCLI, "reject", o, "--reason", "wrong movers\x1b[31m!\x1b[0m\x07")
 	res := jsonMap(t, out)
 	if c != 0 || res["rejected"] != o || res["status"] != board.StatusVerifiedFail || res["error_code"] != "OUTPUT_REJECTED" || res["attempt"] != 1.0 {
 		t.Fatalf("%d %s %s", c, out, e)
@@ -374,6 +377,10 @@ func TestRejectOutputRetries(t *testing.T) {
 	}
 	if capsule, err := os.ReadFile(filepath.Join(".factory", "runs", second.RunID, "capsule.md")); err != nil || !strings.Contains(string(capsule), "files from a previous attempt") {
 		t.Fatalf("retry capsule: %v\n%s", err, capsule)
+	} else if m := feedbackBlockRe.FindStringSubmatch(string(capsule)); m == nil || m[1] != m[3] ||
+		!strings.Contains(m[2], "wrong movers!") || strings.ContainsAny(m[2], "\x1b\x07") ||
+		!strings.Contains(string(capsule), "## Previous attempt") {
+		t.Fatalf("retry capsule lacks the framed, sanitized human feedback: %q\n%s", m, capsule)
 	}
 	if token(t, o) == tok {
 		t.Fatal("a new attempt kept the old token")
