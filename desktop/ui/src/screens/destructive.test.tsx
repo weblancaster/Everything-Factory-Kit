@@ -11,6 +11,7 @@ import { EfkSyncNoticeView } from "../efkUpdate";
 import { DecisionPageView } from "./DecisionPane";
 import { taskLiveOf } from "./task/useTaskLive";
 import type { Call } from "../actions";
+import { rowActionsFor } from "../inbox";
 
 /** data-variant of the first <button> whose text is exactly `label`. */
 export function variantOf(out: string, label: string): string | undefined {
@@ -64,4 +65,10 @@ test("DecisionPane secondary Reject / Cancel are destructive-outline", () => {
 test("DecisionPane Run autonomously is secondary, never destructive", () => {
   const out = html(<DecisionPageView item={{ id: "plan:x", kind: "plan", title: "x", status: "reviewed", since: null } as never} details={{ kind: "plan", binding: { status: "loading" } } as never} actions={{ busy: false }} top={null} />);
   expect(variantOf(out, "Run autonomously")).toBe("secondary");
+});
+test("Approve is never red", () => {
+  const acts = { busy: false, onPrimary: () => {}, onSecondary: () => {} };
+  const out = html(<DecisionPageView item={{ id: "x", kind: "effect", title: "x" } as never} details={{ kind: "item" } as never} actions={acts as never} top={null} />);
+  expect(variantOf(out, "Approve")).toBe("primary");
+  expect(rowActionsFor("effect").filter((a) => a.label === "Approve" && a.variant.startsWith("destructive"))).toEqual([]);
 });
