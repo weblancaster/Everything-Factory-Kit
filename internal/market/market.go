@@ -3,7 +3,8 @@
 // names, models, harnesses, examples, clarifications or time zones: the installer's own efk
 // compiles roles and gates from their own folder, and they approve the config as usual.
 // The registry is a public GitHub repo (RegistryRepo). efk reads its index.json and pack files
-// over HTTPS; publishing opens a pull request there with the human's own gh login.
+// over HTTPS. Publishing needs no GitHub account: efk sends the pack to the relay
+// (site/api/packs.mjs), which opens the pull request there with its own GitHub App.
 package market
 
 import (
@@ -19,8 +20,9 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/kit"
 )
 
-// Schema is the only pack file version this efk reads and writes.
-const Schema = 1
+// Schema is the only pack file version this efk reads and writes. 2: author is a Contact and the
+// registry file carries edit_key_sha256 (packs are shared through the relay, no GitHub account).
+const Schema = 2
 
 // MaxPackBytes caps a pack file (export output, publish input, registry download).
 const MaxPackBytes = 64 << 10
@@ -30,20 +32,56 @@ const maxWorkflows = 10
 
 var (
 	idRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$`)
-	authorRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
+	editHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// contactRe is the value rule per Contact kind. The relay (site/api/packs.mjs) and the
+	// registry's scripts/check-pack.sh hold the same rules.
+	contactRe = map[string]*regexp.Regexp{
+		"github":  regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`),
+		"x":       regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`),
+		"website": regexp.MustCompile(`^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%!$&'()*+,;=:@/-]*)?$`),
+		"email":   regexp.MustCompile(`^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`),
+	}
 )
 
 // Pack is one shareable pipeline (packs/<id>/pack.json in the registry).
 type Pack struct {
-	Schema         int                  `json:"schema"`
-	ID             string               `json:"id"`
-	Name           string               `json:"name"`
-	Summary        string               `json:"summary"`
-	Author         string               `json:"author,omitempty"`
+	Schema  int      `json:"schema"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Summary string   `json:"summary"`
+	Author  *Contact `json:"author,omitempty"`
+	// EditKeySHA256 is written by the relay: sha256 (hex) of the author's edit key. Only the holder
+	// of that key can update the pack through the relay. Export and publish never set it.
+	EditKeySHA256  string               `json:"edit_key_sha256,omitempty"`
 	Goals          []string             `json:"goals"`
 	Constraints    []string             `json:"constraints,omitempty"`
 	NeverWithoutMe []string             `json:"never_without_me,omitempty"`
 	Workflows      []interview.Workflow `json:"workflows"`
+}
+
+// Contact is how people reach a pack's author. It is public: the registry and the app show it.
+type Contact struct {
+	Kind  string `json:"kind"` // github | x | website | email
+	Value string `json:"value"`
+}
+
+func (c Contact) valid() bool {
+	re := contactRe[c.Kind]
+	return re != nil && len(c.Value) <= 200 && re.MatchString(c.Value)
+}
+
+// ParseContact reads "<kind>:<value>", e.g. "github:alice", "x:alice", "website:https://alice.dev",
+// "email:alice@example.com". One leading @ is dropped from a GitHub or X value ("x:@alice").
+func ParseContact(s string) (Contact, error) {
+	kind, value, _ := strings.Cut(strings.TrimSpace(s), ":")
+	c := Contact{Kind: strings.ToLower(kind), Value: strings.TrimSpace(value)}
+	if c.Kind == "github" || c.Kind == "x" {
+		c.Value = strings.TrimPrefix(c.Value, "@")
+	}
+	if !c.valid() {
+		return Contact{}, invalid("--contact must be github:<login>, x:<handle>, website:<https://address> or email:<address>")
+	}
+	return c, nil
 }
 
 func invalid(format string, a ...any) error {
@@ -82,8 +120,11 @@ func Validate(p Pack) error {
 	if !text(p.Summary, 280) {
 		return invalid("summary is required (at most 280 characters)")
 	}
-	if p.Author != "" && !authorRe.MatchString(p.Author) {
-		return invalid("author must be a GitHub login")
+	if p.Author != nil && !p.Author.valid() {
+		return invalid("author: kind is github, x, website or email, and the value a GitHub login, an X handle, an https:// address or an email address (at most 200 characters)")
+	}
+	if p.EditKeySHA256 != "" && !editHash.MatchString(p.EditKeySHA256) {
+		return invalid("edit_key_sha256 must be 64 lowercase hex characters")
 	}
 	if len(p.Goals) == 0 {
 		return invalid("goals: at least one goal")

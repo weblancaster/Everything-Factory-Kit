@@ -12,7 +12,7 @@ import (
 
 func samplePack() Pack {
 	no := false
-	return Pack{Schema: 1, ID: "weekly-newsletter", Name: "Weekly newsletter", Summary: "Drafts and checks a weekly email newsletter.",
+	return Pack{Schema: 2, ID: "weekly-newsletter", Name: "Weekly newsletter", Summary: "Drafts and checks a weekly email newsletter.",
 		Goals:          []string{"Send one newsletter every week", "Keep the tone friendly"},
 		NeverWithoutMe: []string{"send anything to subscribers"},
 		Workflows: []interview.Workflow{{ID: "newsletter", Name: "Newsletter", Trigger: "Every Monday", Schedule: "0 9 * * 1",
@@ -49,7 +49,7 @@ func TestValidateRefuses(t *testing.T) {
 		code string
 		msg  string
 	}{
-		"schema":        {func(p *Pack) { p.Schema = 2 }, "MARKET_PACK_INVALID", "schema must be 1"},
+		"schema":        {func(p *Pack) { p.Schema = 1 }, "MARKET_PACK_INVALID", "schema must be 2"},
 		"id":            {func(p *Pack) { p.ID = "Bad_ID" }, "MARKET_PACK_INVALID", "id must match"},
 		"id dash":       {func(p *Pack) { p.ID = "ab-" }, "MARKET_PACK_INVALID", "id must match"},
 		"newline":       {func(p *Pack) { p.Goals = []string{"one\ntwo"} }, "MARKET_PACK_INVALID", "goals: each item"},
@@ -57,7 +57,9 @@ func TestValidateRefuses(t *testing.T) {
 		"name":          {func(p *Pack) { p.Name = "  " }, "MARKET_PACK_INVALID", "name is required"},
 		"name long":     {func(p *Pack) { p.Name = strings.Repeat("é", 81) }, "MARKET_PACK_INVALID", "name is required"},
 		"summary":       {func(p *Pack) { p.Summary = "" }, "MARKET_PACK_INVALID", "summary is required"},
-		"author":        {func(p *Pack) { p.Author = "not a login" }, "MARKET_PACK_INVALID", "author must be a GitHub login"},
+		"author":        {func(p *Pack) { p.Author = &Contact{Kind: "github", Value: "not a login"} }, "MARKET_PACK_INVALID", "author: kind is github"},
+		"author kind":   {func(p *Pack) { p.Author = &Contact{Kind: "mastodon", Value: "alice"} }, "MARKET_PACK_INVALID", "author: kind is github"},
+		"edit hash":     {func(p *Pack) { p.EditKeySHA256 = "ABC" }, "MARKET_PACK_INVALID", "edit_key_sha256 must be"},
 		"no goals":      {func(p *Pack) { p.Goals = nil }, "MARKET_PACK_INVALID", "goals: at least one goal"},
 		"long goal":     {func(p *Pack) { p.Goals = []string{strings.Repeat("a", 301)} }, "MARKET_PACK_INVALID", "goals: each item"},
 		"no workflows":  {func(p *Pack) { p.Workflows = nil }, "MARKET_PACK_INVALID", "workflows: 1-10"},
@@ -85,10 +87,10 @@ func TestParseIsStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, in := range map[string]string{
-		"unknown key": strings.Replace(good, `"schema": 1,`, `"schema": 1, "gates": ["rm -rf /"],`, 1),
+		"unknown key": strings.Replace(good, `"schema": 2,`, `"schema": 2, "gates": ["rm -rf /"],`, 1),
 		"trailing":    good + "{}",
 		"oversize":    good + strings.Repeat(" ", MaxPackBytes),
-		"not json":    "schema: 1",
+		"not json":    "schema: 2",
 	} {
 		if _, err := Parse([]byte(in)); code(err) != "MARKET_PACK_INVALID" {
 			t.Errorf("%s: got %v", name, err)
@@ -141,5 +143,36 @@ func TestSeedKeepsAOneItemListWhole(t *testing.T) {
 	}
 	if got := s.Intent().Goals; len(got) != 1 || got[0] != "Ship features, fix bugs; weekly" {
 		t.Fatalf("goals = %q", got)
+	}
+}
+
+func TestContact(t *testing.T) {
+	for in, want := range map[string]Contact{
+		"github:alice":                     {"github", "alice"},
+		"GitHub: alice-b ":                 {"github", "alice-b"},
+		"x:alice_b":                        {"x", "alice_b"},
+		"x:@alice":                         {"x", "alice"},
+		"github:a":                         {"github", "a"},
+		"website:https://alice.dev/packs":  {"website", "https://alice.dev/packs"},
+		"website:https://alice.dev:8443/a": {"website", "https://alice.dev:8443/a"},
+		"email:alice+packs@example.co.uk":  {"email", "alice+packs@example.co.uk"},
+	} {
+		got, err := ParseContact(in)
+		if err != nil || got != want {
+			t.Errorf("ParseContact(%q) = %+v, %v; want %+v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "alice", "github:", "github:-alice", "github:alice-", "github:@@alice", "x:waytoolonghandle_x", "website:http://alice.dev",
+		"website:https://alice.dev/?q=1", "website:javascript:alert(1)", "email:alice", "email:a@b", "mastodon:@a@b.social",
+		"email:" + strings.Repeat("a", 64) + "@" + strings.Repeat("b", 140) + ".com"} {
+		if _, err := ParseContact(in); code(err) != "MARKET_PACK_INVALID" {
+			t.Errorf("ParseContact(%q) = %v, want MARKET_PACK_INVALID", in, err)
+		}
+	}
+	p := samplePack()
+	p.Author = &Contact{Kind: "email", Value: "alice@example.com"}
+	p.EditKeySHA256 = strings.Repeat("ab", 32)
+	if err := Validate(p); err != nil {
+		t.Fatalf("a registry file with author and edit hash must validate: %v", err)
 	}
 }
