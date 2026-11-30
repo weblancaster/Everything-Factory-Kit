@@ -284,7 +284,7 @@ func applyTask(b *Board, e eventlog.Event, d eventlog.RunData) error {
 	if d.ErrorCode != "" {
 		t.LastError, t.LastMessage = d.ErrorCode, d.Message
 	}
-	if (e.Type == "requeued" || e.Type == "blocked") && d.ErrorCode == "NO_RESULT" {
+	if (e.Type == "requeued" || e.Type == "blocked") && (d.ErrorCode == "NO_RESULT" || d.ErrorCode == "WORKER_STALLED") {
 		t.NoResultCount++
 	}
 	// A rate-limited run failed nothing of the task's: undo the attempt its claim counted, so a

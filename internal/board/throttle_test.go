@@ -224,3 +224,17 @@ func TestThrottleReplayDeterministic(t *testing.T) {
 		t.Fatal("replay differs")
 	}
 }
+
+// WORKER_STALLED shares NoResultCount with NO_RESULT: a stall then a NO_RESULT (or the reverse)
+// uses the one automatic retry.
+func TestWorkerStalledCountsTowardNoResult(t *testing.T) {
+	b := boardWithTask(StatusQueued, 0)
+	applyAll(t, &b, claim("t1", "r", "pi", "m", 0), ev(0, "requeued", eventlog.RunData{TaskRef: task("t1"), ErrorCode: "WORKER_STALLED"}))
+	if tk := b.Tasks["t1"]; tk.Attempt != 1 || tk.NoResultCount != 1 || tk.LastError != "WORKER_STALLED" {
+		t.Fatalf("%+v", tk)
+	}
+	applyAll(t, &b, claim("t1", "r2", "pi", "m", 0), ev(0, "blocked", eventlog.RunData{TaskRef: task("t1"), ErrorCode: "WORKER_STALLED"}))
+	if tk := b.Tasks["t1"]; tk.Status != StatusBlocked || tk.NoResultCount != 2 {
+		t.Fatalf("%+v", tk)
+	}
+}

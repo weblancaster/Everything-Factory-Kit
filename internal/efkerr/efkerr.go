@@ -67,6 +67,7 @@ var remediations = map[string]string{
 	"TASK_NOT_CLAIMED":               "The run's claim is gone (expired, requeued or already submitted); stop and let efk next start a fresh run.",
 	"RESULT_INVALID":                 "Write $EFK_RESULT_PATH ($EFK_RUN_DIR/result.json) as {\"summary\": ...} plus only the optional fields the capsule names (artifacts, branch, title, effects, not_tested, risks), no unknown fields; the task was requeued.",
 	"NO_RESULT":                      "The worker exited without writing $EFK_RESULT_PATH. EFK retries it once automatically; after a second NO_RESULT the task is blocked: check `efk task log <task>`, fix the cause (e.g. harness credentials), then `efk unblock <task>`.",
+	"WORKER_STALLED":                 "A streaming harness worker wrote nothing to stdout or stderr for limits.worker_stall_timeout and was killed. EFK retries it once automatically; after a second WORKER_STALLED the task is blocked: check `efk task log <task>`, raise limits.worker_stall_timeout above the longest tool call or gate the worker runs if it was healthy, then `efk unblock <task>`.",
 	"VERIFY_FROM_WORKER":             "Run efk verify from the supervisor or a human terminal, not from a worker run.",
 	"WORKER_FORBIDDEN":               "Ask the supervisor or a human to run this verb.",
 	"AUTO_APPROVE_HUMAN_ONLY":        "Only a human can set a task's auto-approve flag; ask the human to run it from a terminal.",
