@@ -13,6 +13,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/board"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/lock"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/packs/sdlc"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/policy"
@@ -187,13 +188,16 @@ func floorDaemon(t *testing.T, reg *effect.Registry, buf *bytes.Buffer) *daemon 
 }
 
 // dropFetchSkip removes the one checkout_sync_skipped (fetch_failed) line a release now leaves in
-// these tests (their origin has no main branch) and fails on any other checkout_* line.
+// these tests (their origin has no main branch) and fails on any other checkout_* line. It also
+// drops worktree_reclaimed: the release leaves a clean released worktree the same tick reclaims.
 func dropFetchSkip(t *testing.T, lines []map[string]any) []map[string]any {
 	t.Helper()
 	var rest []map[string]any
 	n := 0
 	for _, l := range lines {
-		if step, _ := l["step"].(string); strings.HasPrefix(step, "checkout_") {
+		if step, _ := l["step"].(string); step == "worktree_reclaimed" {
+			continue
+		} else if strings.HasPrefix(step, "checkout_") {
 			if step != "checkout_sync_skipped" || l["reason"] != "fetch_failed" {
 				t.Fatalf("unexpected checkout line: %v", l)
 			}
@@ -393,4 +397,201 @@ func TestDaemonApprovalRequiredWithoutWaitingEffectSkips(t *testing.T) {
 	if lines := tickLines(t, d, &buf); len(lines) != 0 || calls != 1 {
 		t.Fatalf("skipped task ran again: %d %v", calls, lines)
 	}
+}
+
+// reclaimDaemon is a code-mode daemon over a fresh repo with an origin remote, for the worktree
+// reclaim pass. Its log lines go to the returned buffer.
+func reclaimDaemon(t *testing.T) (*daemon, *bytes.Buffer) {
+	t.Helper()
+	workSetup(t, "gates:\n  commands:\n    test: \"true\"\n")
+	remote := t.TempDir()
+	gitT(t, "init", "-q", "--bare", remote)
+	gitT(t, "remote", "add", "origin", remote)
+	reg := effect.NewRegistry()
+	_ = sdlc.Register(reg, nil)
+	var logs bytes.Buffer
+	d := &daemon{e: &cfgEnv{dir: ".factory", reg: reg}, reg: reg, out: &logs, timeout: time.Minute,
+		skip: map[string]string{}, busy: map[string]int{}, waiting: map[string]bool{}}
+	waitRuns(t, d)
+	return d, &logs
+}
+
+// reclaimWorktree adds .worktrees/<id> on branch efk/<id> and returns its path.
+func reclaimWorktree(t *testing.T, id string) string {
+	t.Helper()
+	ws, _ := filepath.Abs(filepath.Join(".worktrees", id))
+	gitT(t, "worktree", "add", "-q", "-B", "efk/"+id, ws, "HEAD")
+	return ws
+}
+
+func cancelledTask(t *testing.T, id string) {
+	t.Helper()
+	queue(t, id)
+	if c, _, e := run(t, nil, "cancel", id); c != 0 || task(t, id).Status != board.StatusCancelled {
+		t.Fatal(c, e)
+	}
+}
+
+func reclaimLogged(logs *bytes.Buffer, step, reason string) int {
+	n := 0
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, `"step":"`+step+`"`) && (reason == "" || strings.Contains(l, `"reason":"`+reason+`"`)) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDaemonTickReclaimsCleanReleasedWorktree(t *testing.T) {
+	d, logs := reclaimDaemon(t)
+	releasedDep(t, "p.a", "main")
+	ws := reclaimWorktree(t, "p.a")
+	if err := d.tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ws); !os.IsNotExist(err) {
+		t.Fatalf("worktree still there: %v", err)
+	}
+	if gitT(t, "rev-parse", "--verify", "efk/p.a") == "" || strings.Contains(gitT(t, "worktree", "list"), "p.a") {
+		t.Fatal("branch must remain and the worktree must be pruned")
+	}
+	if reclaimLogged(logs, "worktree_reclaimed", "") != 1 {
+		t.Fatal(logs.String())
+	}
+}
+
+func TestReclaimCancelledPushedOrCleanWorktree(t *testing.T) {
+	d, logs := reclaimDaemon(t)
+	cancelledTask(t, "p.a")
+	cancelledTask(t, "p.b")
+	a, b := reclaimWorktree(t, "p.a"), reclaimWorktree(t, "p.b")
+	// p.b carries a commit that is on the remote: 0 unpushed.
+	_ = os.WriteFile(filepath.Join(b, "x.txt"), []byte("x"), 0o644)
+	gitT(t, "-C", b, "add", "-A")
+	gitT(t, "-C", b, "commit", "-qm", "x")
+	gitT(t, "push", "-q", "origin", "efk/p.b")
+	d.reclaimWorktrees(context.Background())
+	for _, ws := range []string{a, b} {
+		if _, err := os.Stat(ws); !os.IsNotExist(err) {
+			t.Fatalf("%s kept: %v", ws, err)
+		}
+	}
+	if reclaimLogged(logs, "worktree_reclaimed", "") != 2 {
+		t.Fatal(logs.String())
+	}
+}
+
+func TestReclaimKeepsDirtyCancelledWorktree(t *testing.T) {
+	for name, dirty := range map[string]func(ws string){
+		"untracked": func(ws string) { _ = os.WriteFile(filepath.Join(ws, "new.txt"), []byte("n"), 0o644) },
+		"modified": func(ws string) {
+			_ = os.WriteFile(filepath.Join(ws, ".gitignore"), []byte("changed\n"), 0o644)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, logs := reclaimDaemon(t)
+			cancelledTask(t, "p.a")
+			ws := reclaimWorktree(t, "p.a")
+			dirty(ws)
+			d.reclaimWorktrees(context.Background())
+			d.reclaimWorktrees(context.Background())
+			if _, err := os.Stat(ws); err != nil {
+				t.Fatalf("dirty worktree removed: %v", err)
+			}
+			if n := reclaimLogged(logs, "worktree_reclaim_skipped", "dirty"); n != 1 {
+				t.Fatalf("want one dirty skip line, got %d: %s", n, logs.String())
+			}
+		})
+	}
+}
+
+func TestReclaimKeepsCancelledWorktreeWithUnpushedCommits(t *testing.T) {
+	d, logs := reclaimDaemon(t)
+	cancelledTask(t, "p.a")
+	ws := reclaimWorktree(t, "p.a")
+	_ = os.WriteFile(filepath.Join(ws, "x.txt"), []byte("x"), 0o644)
+	gitT(t, "-C", ws, "add", "-A")
+	gitT(t, "-C", ws, "commit", "-qm", "local only")
+	d.reclaimWorktrees(context.Background())
+	d.reclaimWorktrees(context.Background())
+	if _, err := os.Stat(ws); err != nil {
+		t.Fatalf("worktree with unpushed commits removed: %v", err)
+	}
+	if n := reclaimLogged(logs, "worktree_reclaim_skipped", "unpushed"); n != 1 {
+		t.Fatalf("want one unpushed skip line, got %d: %s", n, logs.String())
+	}
+}
+
+func TestReclaimKeepsActivePendingAndBusyWorktrees(t *testing.T) {
+	d, logs := reclaimDaemon(t)
+	queue(t, "act.a")
+	releasedDep(t, "pend.a", "main")
+	releasedDep(t, "busy.a", "main")
+	emitT(t, em("effect_proposed", eventlog.EffectData{EffectID: "x-pend.a", Kind: "gh.pr_create", TaskRef: eventlog.TaskRef{TaskID: "pend.a"}}))
+	d.busy["busy.a"] = 1
+	var wss []string
+	for _, id := range []string{"act.a", "pend.a", "busy.a", "unknown"} {
+		wss = append(wss, reclaimWorktree(t, id))
+	}
+	d.reclaimWorktrees(context.Background())
+	for _, ws := range wss {
+		if _, err := os.Stat(ws); err != nil {
+			t.Fatalf("%s removed: %v", ws, err)
+		}
+	}
+	if reclaimLogged(logs, "worktree_reclaimed", "") != 0 {
+		t.Fatal(logs.String())
+	}
+	// Once the effect executes and the worker is gone, the worktree is reclaimed.
+	emitT(t, em("effect_executed", eventlog.EffectData{EffectID: "x-pend.a", Kind: "gh.pr_create", TaskRef: eventlog.TaskRef{TaskID: "pend.a"}}))
+	delete(d.busy, "busy.a")
+	d.reclaimWorktrees(context.Background())
+	for _, ws := range wss[1:3] {
+		if _, err := os.Stat(ws); !os.IsNotExist(err) {
+			t.Fatalf("%s kept: %v", ws, err)
+		}
+	}
+}
+
+func TestReclaimIgnoresSymlinkedWorktreesDir(t *testing.T) {
+	d, logs := reclaimDaemon(t)
+	releasedDep(t, "p.a", "main")
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "p.a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, ".worktrees"); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	d.reclaimWorktrees(context.Background())
+	if _, err := os.Stat(filepath.Join(outside, "p.a")); err != nil || logs.Len() != 0 {
+		t.Fatalf("symlinked .worktrees was followed: %v %s", err, logs.String())
+	}
+}
+
+func TestReclaimFolderModeNeverRunsGit(t *testing.T) {
+	_, git := folderFactory(t, folderWorker, "true", "")
+	tk := addWorkflowTask(t, "f1", "")
+	for i := 0; i < 4; i++ {
+		daemonOnce(t)
+	}
+	if got := task(t, tk).Status; got != board.StatusVerifiedPass {
+		t.Fatalf("status %s", got)
+	}
+	_ = os.MkdirAll(filepath.Join(".worktrees", tk), 0o755)
+	before := outputsListing(t)
+	daemonOnce(t)
+	if n := git.n(); n != 0 {
+		t.Fatalf("%d git calls: %v", n, git.list())
+	}
+	if _, err := os.Stat(filepath.Join(".worktrees", tk)); err != nil || before != outputsListing(t) {
+		t.Fatalf("folder mode touched files: %v", err)
+	}
+}
+
+func outputsListing(t *testing.T) string {
+	t.Helper()
+	var s []string
+	_ = filepath.WalkDir("outputs", func(p string, _ os.DirEntry, _ error) error { s = append(s, p); return nil })
+	return strings.Join(s, "\n")
 }

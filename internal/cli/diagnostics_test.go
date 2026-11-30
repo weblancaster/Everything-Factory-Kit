@@ -280,6 +280,15 @@ func TestDiagnosticsHarnessesGHDiskEnv(t *testing.T) {
 		diagFreeMB = func(string) int64 { return free }
 		want(t, mustReport(t), "disk", st)
 	}
+	for free, st := range map[int64]string{1023: diagWarn, 99: diagFail} {
+		diagFreeMB = func(string) int64 { return free }
+		_, r, _ := diag(t)
+		for _, c := range r.Checks {
+			if c.ID == "disk" && !strings.Contains(c.Fix, ".worktrees/") {
+				t.Fatalf("%s disk fix does not mention .worktrees/: %q", st, c.Fix)
+			}
+		}
+	}
 
 	diagFreeMB = func(string) int64 { return 50000 }
 	t.Setenv("HERMES_TEST_SENTINEL", "s3cr3t-value")
