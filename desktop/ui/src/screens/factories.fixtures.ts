@@ -26,7 +26,7 @@ export function previewRows(state: string): FactoryRow[] {
 /** Browser-preview Marketplace: two packs; the first sets every optional field a pack can carry. */
 export const PREVIEW_PACKS: Pack[] = [
   {
-    schema: 1, id: "weekly-newsletter", name: "Weekly newsletter", summary: "Drafts and checks a weekly email newsletter.", author: "alice",
+    schema: 2, id: "weekly-newsletter", name: "Weekly newsletter", summary: "Drafts and checks a weekly email newsletter.", author: { kind: "github", value: "alice" },
     goals: ["Send one newsletter every week", "Keep the tone friendly"],
     never_without_me: ["send anything to subscribers"],
     constraints: ["Keep it under 500 words"],
@@ -41,7 +41,7 @@ export const PREVIEW_PACKS: Pack[] = [
     }],
   },
   {
-    schema: 1, id: "go-service", name: "Go service: plan, build, review, ship", summary: "Plans each change, builds it on a branch, has a second model review it and opens a PR you merge.", author: "weblancaster",
+    schema: 2, id: "go-service", name: "Go service: plan, build, review, ship", summary: "Plans each change, builds it on a branch, has a second model review it and opens a PR you merge.", author: { kind: "website", value: "https://everythingfactory.io" },
     goals: ["Ship small, reviewed changes"],
     workflows: [
       { id: "ship-pr", name: "Ship a PR", trigger: "A request is filed", steps: [{ do: "Plan the change" }, { do: "Build it on a branch" }, { do: "Open a pull request" }], done_when: "The PR is open" },
@@ -50,7 +50,7 @@ export const PREVIEW_PACKS: Pack[] = [
   },
 ];
 export const PREVIEW_ENTRIES: PackEntry[] = PREVIEW_PACKS.map((p, i) => ({
-  id: p.id, name: p.name, summary: p.summary, author: p.author ?? "", workflows: p.workflows.length, sha256: String(i + 1).repeat(64),
+  id: p.id, name: p.name, summary: p.summary, author: p.author ?? { kind: "github", value: "unknown" }, workflows: p.workflows.length, sha256: String(i + 1).repeat(64),
 }));
 const MARKET_UNREACHABLE = {
   code: "MARKET_UNREACHABLE", message: "could not read the pack registry",
@@ -92,7 +92,7 @@ export function previewInvoke(state: string) {
       if (argv[0] === "pack" && argv[1] === "export") return { ...PREVIEW_PACKS[0], author: undefined };
       if (argv[0] === "pack" && argv[1] === "publish") {
         const id = (JSON.parse(String(args?.stdin ?? "{}")) as { id?: string }).id ?? "pack";
-        return { pr_url: "https://github.com/weblancaster/efk-packs/pull/7", id, author: "alice", branch: `pack-${id}-1700000000` };
+        return { pr_url: "https://github.com/weblancaster/efk-packs/pull/7", id, updated: false, author: { kind: "github", value: "alice" }, key_file: "/home/you/.config/efk/pack-keys.json" };
       }
       return { ok: true };
     }

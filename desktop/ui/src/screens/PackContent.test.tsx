@@ -4,7 +4,7 @@ import type { Pack } from "@/market";
 import { PackContent } from "./PackContent";
 
 const FULL: Pack = {
-  schema: 1, id: "weekly-newsletter", name: "Weekly newsletter", summary: "s", author: "alice",
+  schema: 2, id: "weekly-newsletter", name: "Weekly newsletter", summary: "s", author: { kind: "github", value: "alice" },
   goals: ["Send one newsletter every week", "Keep the tone friendly"],
   never_without_me: ["send anything to subscribers"],
   constraints: ["No more than 500 words"],
@@ -19,7 +19,7 @@ const FULL: Pack = {
   }],
 };
 const BARE: Pack = {
-  schema: 1, id: "bare", name: "Bare", summary: "s", goals: ["g"],
+  schema: 2, id: "bare", name: "Bare", summary: "s", goals: ["g"],
   workflows: [{ id: "w", name: "W", trigger: "on request", steps: [{ do: "do it" }], done_when: "done" }],
 };
 
