@@ -441,11 +441,18 @@ export const answerToSend = (s: Pick<WizardState, "answer" | "cron" | "zone">, q
   isScheduleQuestion(q) ? [s.cron.trim(), s.zone.trim()].filter(Boolean).join(" ") : answerText(q, s.answer);
 
 export const closeAction = (x: { busy: boolean; dirty: boolean }): "ignore" | "confirm" | "close" => (x.busy ? "ignore" : x.dirty ? "confirm" : "close");
-/** Unsent work in the wizard (D4b): typed drafts and the old forms' typed text from PR 1 on (Sol B1, round 4). */
-export const isDirty = (s: Pick<WizardState, "view" | "answer" | "form" | "drafts">): boolean =>
+/**
+ * Unsent work in the wizard (D4b, D24): typed drafts and the old forms' typed text from PR 1 on (Sol B1, round 4). That
+ * includes the schedule question's cron and a zone the field did not start with (it starts at the machine's), and the
+ * command typed into a Tools row's MCP box: none of them is in `answer`.
+ */
+export const isDirty = (s: Pick<WizardState, "view" | "answer" | "form" | "drafts" | "cron" | "zone" | "mcpOpen" | "command">): boolean =>
   Object.values(s.drafts).some((d) => d.trim() !== "") ||
-  (s.view.kind === "question" && (Array.isArray(s.answer) ? s.answer.length > 0 : s.answer.trim() !== "")) ||
-  (s.view.kind === "workflow" && JSON.stringify(s.form) !== JSON.stringify(emptyWorkflow()));
+  (s.view.kind === "question" && (isScheduleQuestion(s.view.question)
+    ? s.cron.trim() !== "" || s.zone.trim() !== (machineZone() || "")
+    : Array.isArray(s.answer) ? s.answer.length > 0 : s.answer.trim() !== "")) ||
+  (s.view.kind === "workflow" && JSON.stringify(s.form) !== JSON.stringify(emptyWorkflow())) ||
+  (s.view.kind === "tools" && s.mcpOpen !== null && s.command.trim() !== "");
 // PR 2 adds the about case; PR 3c replaces the workflow case with the canvas case (the old form is gone).
 
 /** Where the wizard sends the window once the factory is listed: its Inbox, where the config approval waits. */

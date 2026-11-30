@@ -936,6 +936,29 @@ test("isDirty: a typed draft, text typed into the old question card and an edite
   expect(isDirty({ ...clean, form: { ...emptyWorkflow(), name: "left over" } })).toBe(false);
 });
 
+test("isDirty: a typed cron, a changed zone and a typed MCP command are unsent work too (AC-16b, D24)", () => {
+  const clean = initialState("/p");
+  const sched: Question = { id: "wf.w.schedule", pack: "generic", kind: "text", field: "workflow:w:schedule", text: "When?" };
+  const plain: Question = { id: "goals", pack: "generic", kind: "text", field: "goals", text: "?" };
+  const asking = (q: Question, over: Partial<WizardState>): WizardState => ({ ...clean, view: { kind: "question", question: q }, ...over });
+  const zone = machineZone() || ""; // what enterView puts in the field: a default, not an edit
+  // The schedule question keeps its text in cron and zone, not in answer.
+  expect(isDirty(asking(sched, { cron: "0 9 * * 1", zone }))).toBe(true);
+  expect(isDirty(asking(sched, { cron: "   ", zone }))).toBe(false);
+  expect(isDirty(asking(sched, { cron: "", zone }))).toBe(false);
+  expect(isDirty(asking(sched, { cron: "", zone: zone + "/typed" }))).toBe(true);
+  expect(isDirty(asking(sched, { cron: "", zone: "" }))).toBe(zone !== "");
+  // cron and zone count on a schedule question only: another question, or another view, leaves them behind.
+  expect(isDirty(asking(plain, { cron: "0 9 * * 1" }))).toBe(false);
+  expect(isDirty({ ...clean, cron: "0 9 * * 1" })).toBe(false);
+  // The MCP command box on Tools: text typed while a row's command input is open.
+  const tools = (over: Partial<WizardState>): WizardState => ({ ...clean, view: { kind: "tools", discover: D0 }, ...over });
+  expect(isDirty(tools({ mcpOpen: "mcp:github", command: "/usr/local/bin/github-mcp" }))).toBe(true);
+  expect(isDirty(tools({ mcpOpen: "mcp:github", command: "  " }))).toBe(false);
+  expect(isDirty(tools({ mcpOpen: null, command: "left over" }))).toBe(false);
+  expect(isDirty({ ...clean, mcpOpen: "mcp:github", command: "/x" })).toBe(false); // not on the Tools view
+});
+
 test("initialState and enterView: the close bar and the chip drafts start empty and every new view resets them (AC-16b, D4b, D24)", () => {
   const s = initialState("/p");
   expect(s.confirmClose).toBe(false);
