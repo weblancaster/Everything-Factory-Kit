@@ -140,6 +140,15 @@ func apply(b *Board, e eventlog.Event) error {
 			return fmt.Errorf("missing config_sha256")
 		}
 		b.ConfigSHA256 = d.ConfigSHA256
+	case "git_pinned":
+		var d eventlog.GitPinData
+		if err := decode(e, &d); err != nil {
+			return err
+		}
+		if d.ConfigSHA256 == "" {
+			return fmt.Errorf("missing config_sha256")
+		}
+		b.GitConfigSHA256, b.PostMergeHookSHA256 = d.ConfigSHA256, d.PostMergeSHA256
 	case "imported_v2":
 		// Only a log that starts with the anchor is an import; a later imported_v2 unlocks nothing.
 		var d struct {

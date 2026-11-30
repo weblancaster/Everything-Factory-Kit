@@ -15,7 +15,7 @@ func TestNamesUnique(t *testing.T) {
 			t.Fatalf("NonMutating %q not in Names", n)
 		}
 	}
-	for _, n := range []string{"config_applied", "config_reloaded", "config_reload_failed"} {
+	for _, n := range []string{"config_applied", "config_reloaded", "config_reload_failed", "git_pinned"} {
 		if !seen[n] {
 			t.Fatalf("missing %q", n)
 		}

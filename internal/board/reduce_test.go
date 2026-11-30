@@ -306,6 +306,25 @@ func TestConfigApplied(t *testing.T) {
 	}
 }
 
+func TestGitPinned(t *testing.T) {
+	b := New()
+	if b.GitConfigSHA256 != "" || b.PostMergeHookSHA256 != "" { // a log without git_pinned replays unpinned
+		t.Fatalf("%+v", b)
+	}
+	b, err := Reduce(b, ev(1, "git_pinned", eventlog.GitPinData{ConfigSHA256: "cfg", PostMergeSHA256: "hook"}))
+	if err != nil || b.GitConfigSHA256 != "cfg" || b.PostMergeHookSHA256 != "hook" {
+		t.Fatalf("%v %+v", err, b)
+	}
+	// A re-pin with no hook clears the hook pin.
+	b, err = Reduce(b, ev(2, "git_pinned", eventlog.GitPinData{ConfigSHA256: "cfg2"}))
+	if err != nil || b.GitConfigSHA256 != "cfg2" || b.PostMergeHookSHA256 != "" {
+		t.Fatalf("%v %+v", err, b)
+	}
+	if _, err := Reduce(New(), ev(1, "git_pinned", eventlog.GitPinData{})); err == nil {
+		t.Fatal("git_pinned without a config digest must be rejected")
+	}
+}
+
 // User decision 2026-11-15: an agent's yes is accepted only as an explicit self-approval.
 func TestAgentSelfApproval(t *testing.T) {
 	agent := eventlog.Actor{Kind: "agent", ID: "r1"}

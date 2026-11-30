@@ -90,6 +90,7 @@ func Release(reg *effect.Registry, checks ...policy.Check) VerbFunc {
 		if err != nil {
 			return err
 		}
+		installGitPin(b)
 		t := b.Tasks[id]
 		if t != nil && t.Status == board.StatusReleased && before.Tasks[id] != nil && before.Tasks[id].Status == board.StatusVerifiedPass {
 			for eid, ef := range b.Effects {
@@ -278,6 +279,17 @@ func (e *cfgEnv) openPR(ctx context.Context, s store.Store, reg *effect.Registry
 		}
 	}
 	if b.Effects[id] == nil || b.Effects[id].Status != board.EffectExecuted {
+		// gh.pr_create pushes with the repo's git config: a worker-planted core.sshCommand, remote
+		// rewrite or credential helper must not run. Unpinned (legacy) factories are not blocked.
+		if pin := b.GitConfigSHA256; pin != "" {
+			dir := t.Workspace
+			if dir == "" {
+				dir = "."
+			}
+			if err := checkGitPin(ctx, "", pin, "-C", dir); err != nil {
+				return nil, err
+			}
+		}
 		if err := effect.Execute(ctx, s, reg, pol, facts, m, id); err != nil {
 			return nil, err
 		}

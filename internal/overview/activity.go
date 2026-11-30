@@ -85,7 +85,7 @@ func activityOf(b board.Board, e eventlog.Event, title func(string) string) (Act
 	case "candidate_proposed", "candidate_promoted", "candidate_rejected", "candidate_reverted", "kit_suggested":
 		a.Kind, a.Ref = "improve", first(d.CandidateID, d.ItemID)
 		a.Title, a.Detail = a.Ref, d.TargetID
-	case "killswitch_engaged", "killswitch_released", "config_applied", "config_reloaded", "config_reload_failed",
+	case "killswitch_engaged", "killswitch_released", "config_applied", "config_reloaded", "config_reload_failed", "git_pinned",
 		"intent_recorded", "factory_compiled", "factory_applied", "kit_installed", "kit_removed", "kit_declined",
 		"loop_started", "loop_stopped", "schedule_fired":
 		a.Kind, a.Ref = "factory", d.ItemID

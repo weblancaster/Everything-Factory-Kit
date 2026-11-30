@@ -120,6 +120,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		runID := newRunID()
 		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
 		s := e.store()
+		pinGit(ctx, s)
 		err = s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
 			task = oldestQueued(tx.Board, *role)
 			if *only != "" {
