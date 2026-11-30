@@ -1,6 +1,9 @@
 package eventlog
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Payloads: every field omitempty; large text is stored as *_sha256 with the body in Blobs.
 
@@ -129,6 +132,21 @@ type RunData struct {
 	GateNames   []string          `json:"gate_names,omitempty"`
 	GateSkipped map[string]string `json:"gate_skipped,omitempty"`
 	GateMS      map[string]int64  `json:"gate_ms,omitempty"`
+}
+
+// ThrottleData is the payload of harness_throttled: a worker run ended without a result.json
+// and its log's tail matched a rate-limit or quota signature. Key is the cooldown key
+// (harness, or harness/provider). Until, Counted and Capped are computed once by the writer from
+// the board snapshot, so replay never depends on the clock: Counted false = the key was already
+// cooling (a burst), which leaves the cooldown unchanged; Capped = the wait was clamped to the cap.
+type ThrottleData struct {
+	TaskRef
+	Key     string    `json:"key"`
+	Harness string    `json:"harness,omitempty"`
+	Until   time.Time `json:"until"`
+	Reason  string    `json:"reason,omitempty"`
+	Counted bool      `json:"counted,omitempty"`
+	Capped  bool      `json:"capped,omitempty"`
 }
 
 // UsageData is the payload of run_usage: one per run, written after the worker process exits.

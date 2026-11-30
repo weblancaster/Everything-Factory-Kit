@@ -4,6 +4,7 @@ package board
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -70,7 +71,8 @@ type Task struct {
 	PlanID    string `json:"plan_id,omitempty"`
 	LineageID string `json:"lineage_id,omitempty"`
 	Role      string `json:"role,omitempty"`
-	// Model is the model recorded on the current run (set on claimed).
+	// Harness and Model are the harness and model recorded on the current run (set on claimed).
+	Harness         string `json:"harness,omitempty"`
 	Model           string `json:"model,omitempty"`
 	Stage           string `json:"stage,omitempty"`
 	Tier            string `json:"tier,omitempty"`
@@ -257,6 +259,30 @@ type Board struct {
 	// HarnessVersions maps harness id → the version recorded on its latest `claimed` event that
 	// carried one. Logs written before harness_version existed leave it empty.
 	HarnessVersions map[string]string `json:"harness_versions,omitempty"`
+	// HarnessCooldowns maps a cooldown key (CooldownKey) → the rate-limit cooldown a counted
+	// harness_throttled event recorded. Entries stay after Until passes (the streak is kept until
+	// a submit resets it); active means now < Until.
+	HarnessCooldowns map[string]HarnessCooldown `json:"harness_cooldowns,omitempty"`
+}
+
+// HarnessCooldown is one harness/provider's rate-limit state. Consecutive counts counted throttles
+// since the last submit; AtCap counts the consecutive counted throttles whose wait was clamped to
+// the cap (a counted throttle below the cap resets it).
+type HarnessCooldown struct {
+	Until       time.Time `json:"until"`
+	Consecutive int       `json:"consecutive"`
+	AtCap       int       `json:"at_cap,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+}
+
+// CooldownKey is the key of a role's rate-limit cooldown: the harness plus the model's provider
+// prefix ("hermes/anthropic" for model "anthropic/claude-x"), or the bare harness when the model
+// has no "provider/" prefix, so unrelated providers behind one harness never pause each other.
+func CooldownKey(harness, model string) string {
+	if i := strings.Index(model, "/"); i > 0 {
+		return harness + "/" + model[:i]
+	}
+	return harness
 }
 
 // New returns an empty board with every map non-nil.
@@ -321,6 +347,7 @@ func (b Board) Clone() Board {
 	}
 	c.UsageRuns = maps.Clone(b.UsageRuns)
 	c.HarnessVersions = maps.Clone(b.HarnessVersions)
+	c.HarnessCooldowns = maps.Clone(b.HarnessCooldowns)
 	c.OpIDs = maps.Clone(b.OpIDs)
 	if c.OpIDs == nil {
 		c.OpIDs = map[string]uint64{}
