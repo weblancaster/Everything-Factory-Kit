@@ -13,3 +13,11 @@ test("WizardModal: a centred native dialog with a header, a rail and a scrolling
   for (const cls of ["fixed", "inset-6", "m-auto", "max-w-6xl", "rounded-md", "bg-card"]) expect(out.match(/^<dialog[^>]*>/)![0]).toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`));
   expect(out).not.toContain("data-slideover");
 });
+
+test("WizardModal: the subtitle sits in a div, so it can hold a block such as the folder line (T1.8)", () => {
+  const out = html(<WizardModal title="New factory" subtitle={<div data-line="folder">line</div>} onClose={() => undefined}><p>body</p></WizardModal>);
+  expect(out).toContain('<div class="min-w-0 flex-1 text-label text-ink-2"><div data-line="folder">line</div></div>');
+  expect(out).not.toContain("<p class=\"min-w-0");
+  // No subtitle: a spacer keeps Close at the right.
+  expect(html(<WizardModal title="New factory" onClose={() => undefined}><p>body</p></WizardModal>)).toContain('<span class="flex-1"></span>');
+});

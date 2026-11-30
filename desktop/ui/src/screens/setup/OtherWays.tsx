@@ -20,9 +20,9 @@ export const NEW_FACTORY_STEPS = [
 export const AGENT_REQUEST =
   "Set up Everything Factory (EFK) in this folder. First make sure you have the efk skill: run efk skills install (if it says no agent harness was detected, run efk skills install --harness <your id>, where the id is claude-code, codex, hermes or pi). Then run efk skills list, take the dir of your harness, and read efk/SKILL.md inside that dir. Follow the efk skill: ask me each interview question and each recommendation one at a time and wait for my answer; never answer for me. Ask me whether this is a code or a folder factory. Run efk init and walk me through .factory/efk.yaml. Then run efk daemon install so the factory appears in the EFK desktop app. Do not approve the config or run efk apply for me; I approve it myself.";
 
-export const APPEARS = `The factory appears here within ${LIST_POLL_MS / 1000} seconds.`;
+const APPEARS = `The factory appears here within ${LIST_POLL_MS / 1000} seconds.`;
 
-export function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
     <li className="flex list-none flex-col gap-2 rounded-lg bg-panel p-3">
       <p className="m-0 text-label font-medium text-ink">{n}. {title}</p>

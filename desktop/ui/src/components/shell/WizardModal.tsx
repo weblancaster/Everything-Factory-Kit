@@ -37,7 +37,7 @@ export function WizardModal({ title, subtitle, rail, onClose, children, labelId 
     >
       <header className="flex items-center gap-3 border-b border-line px-6 py-4">
         <h2 id={labelId} className="m-0 text-heading font-semibold leading-tight tracking-tight text-ink">{title}</h2>
-        {subtitle ? <div className="min-w-0 flex-1 truncate text-label text-ink-2">{subtitle}</div> : <span className="flex-1" />}
+        {subtitle ? <div className="min-w-0 flex-1 text-label text-ink-2">{subtitle}</div> : <span className="flex-1" />}
         <IconButton size="sm" variant="ghost" label="Close" icon={<X aria-hidden="true" />} onClick={() => close.current()} />
       </header>
       <div className="flex min-h-0 flex-1">

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as html } from "react-dom/server";
 import { emptyWorkflow, type Discover, type InitResult, type Question, type Rec, type Review, type SetupError } from "@/setup";
-import { CreateStep, FinishStep, FolderStep, FollowUpStep, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, SetupWizard, ToolsStep, WorkflowStep } from "./SetupWizard";
+import { CreateStep, FinishStep, FolderStep, FollowUpStep, LeaveGuard, QuestionStep, RegisteredStep, RegisterStep, RootLine, SETUP_COPY, SetupErrorLine, SetupWizard, ToolsStep, WorkflowStep } from "./SetupWizard";
 
 const text = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 /** The `<button>` whose visible label is exactly `label` (a loading button also carries the spinner's hidden "Loading"). */
@@ -711,12 +711,58 @@ test("CreateStep: any other state keeps Create factory as the only, primary acti
   }
 });
 
-const bridge = { call: async () => ({}), pick: async () => null, onOpened: () => undefined };
+const bridge = { call: async () => ({}), pick: async () => null, onOpened: () => undefined, onClose: () => undefined };
 
-test("SetupWizard with a pack: Starting from: <name> on the pick view (AC-15)", () => {
+test("SetupWizard with a pack: Starting from: <name> in the modal's header on the pick view (AC-15)", () => {
   const out = html(<SetupWizard {...bridge} pack={{ id: "weekly-newsletter", name: "Weekly newsletter" }} />);
-  expect(text(out)).toContain("Starting from: Weekly newsletter");
+  expect(text(out.match(/<header[\s\S]*?<\/header>/)![0])).toContain("Starting from: Weekly newsletter");
+  expect(out).not.toContain("data-setup-pack");
   expect(text(out)).toContain(SETUP_COPY.chooseFolder);
+});
+
+test("SetupWizard is the modal: dialog, stage rail with the Folder stage current, the step in the body (AC-1)", () => {
+  const out = html(<SetupWizard {...bridge} />);
+  expect(out).toMatch(/^<dialog[^>]*data-wizard-modal=""/);
+  expect(text(out.match(/<header[\s\S]*?<\/header>/)![0])).toContain(SETUP_COPY.modalTitle);
+  expect([...out.matchAll(/data-stage="([A-Za-z]+)" data-state="([a-z]+)"/g)].map((m) => m[2])).toEqual(["current", "upcoming", "upcoming", "upcoming", "upcoming"]);
+  expect(out).toMatch(/<nav[^>]*aria-label="Setup steps"[\s\S]*data-stage="Folder"/);
+  expect(out.indexOf("data-wizard-body")).toBeLessThan(out.indexOf('data-setup-step="pick"'));
+  // No bar and no inert step until there is unsent work to lose.
+  expect(out).not.toContain("inert");
+  expect(text(out)).not.toContain(SETUP_COPY.closeDirty);
+});
+
+// ---- D4b: the unsent-work bar ----
+test("LeaveGuard: no bar and a live step until a close or folder switch needs asking", () => {
+  const out = html(<LeaveGuard confirm={false}><p data-step="s">step</p></LeaveGuard>);
+  expect(out).not.toContain("inert");
+  expect(out).not.toContain("role=\"alert\"");
+  expect(out).toBe('<div><p data-step="s">step</p></div>');
+});
+
+test("LeaveGuard: asked to close, it shows the warning bar with Keep editing and Close, and the step below is inert (AC-16b, D4b)", () => {
+  const out = html(<LeaveGuard confirm="close"><p data-step="s">step</p></LeaveGuard>);
+  expect(text(out)).toContain("Close and lose your unsaved changes?");
+  expect(button(out, "Keep editing")).toContain('data-variant="secondary"');
+  expect(button(out, "Close")).toContain('data-variant="ghost"');
+  expect(button(out, "Choose another folder")).toBeUndefined();
+  // The bar is a warning strip (rounded-md border border-warn-ink bg-warn-fill p-3 flex items-center gap-3) above the step.
+  const bar = out.match(/^<div[^>]*role="alert"[^>]*>/)![0];
+  for (const cls of ["rounded-md", "border", "border-warn-ink", "bg-warn-fill", "p-3", "flex", "items-center", "gap-3"]) expect(bar).toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`));
+  expect(out.indexOf('role="alert"')).toBeLessThan(out.indexOf("data-step"));
+  // The step sits in an inert wrapper; the bar itself is not inert.
+  expect(out).toMatch(/<div inert="">\s*<p data-step="s">step<\/p><\/div>$/);
+  expect(out.slice(0, out.indexOf("<div inert"))).not.toContain("inert");
+});
+
+test("LeaveGuard: asked to choose another folder, the copy and the button name that (AC-16b, D4b)", () => {
+  const out = html(<LeaveGuard confirm="folder"><p data-step="s">step</p></LeaveGuard>);
+  expect(text(out)).toContain("Choose another folder and lose your unsaved changes?");
+  expect(text(out)).not.toContain("Close and lose");
+  expect(button(out, "Choose another folder")).toContain('data-variant="ghost"');
+  expect(button(out, "Keep editing")).toContain('data-variant="secondary"');
+  expect(button(out, "Close")).toBeUndefined();
+  expect(out).toContain('<div inert="">');
 });
 
 test("SetupWizard without a pack has no Starting from line", () => {

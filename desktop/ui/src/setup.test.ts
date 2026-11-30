@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Call } from "./actions";
 import {
-  ARGV, STAGES, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, create, createAndRegister, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion,
+  ARGV, STAGES, addWorkflow, answer, answerText, answerToSend, cancelWorkflow, closeAction, create, createAndRegister, decide, emptyWorkflow, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isDirty, isMcpCommand, isScheduleQuestion,
   keepRows, lastRoot, listedId, load, machineZone, openedHash, preview, register, rememberRoot, resume, reviewOf, reviewView, route, saveWorkflow, setupError, skipFollowUp, stageOf, startFromPack, withoutWarning, workflowBody, workflowFormError, workflowId,
   type Decision, type Discover, type InitResult, type InterviewNext, type Question, type Rec, type Review, type SetupProbe, type Stage, type View, type WizardState, type WorkflowForm,
 } from "./setup";
@@ -903,4 +903,47 @@ test("enterView: create preselects the kind, Code for a git folder and Folder ot
   expect(into({ probe: probe({ git: true }), mode: "code" })).toBe("code");
   // A folder that is not a git repo has Folder only: a kind left over from another folder never survives.
   expect(into({ probe: probe({ git: false }), mode: "code" })).toBe("folder");
+});
+
+// ---- D4b, D24: no silent loss ----
+test("closeAction: busy ignores, then dirty asks, else closes (AC-16b)", () => {
+  expect(closeAction({ busy: true, dirty: false })).toBe("ignore");
+  expect(closeAction({ busy: true, dirty: true })).toBe("ignore"); // busy wins: force never skips it
+  expect(closeAction({ busy: false, dirty: true })).toBe("confirm");
+  expect(closeAction({ busy: false, dirty: false })).toBe("close");
+});
+
+test("isDirty: a typed draft, text typed into the old question card and an edited old workflow form are unsent work (AC-16b, D24)", () => {
+  const clean = initialState("/p");
+  const sample: Question = { id: "goals", pack: "generic", kind: "text", field: "goals", text: "?" };
+  const asking = (over: Partial<WizardState>): WizardState => ({ ...clean, view: { kind: "question", question: sample }, ...over });
+  expect(isDirty(clean)).toBe(false);
+  // Chip drafts live in state, keyed by field id; blanks do not count.
+  expect(isDirty({ ...clean, drafts: { "about-goals": "Ship" } })).toBe(true);
+  expect(isDirty({ ...clean, drafts: { "about-goals": "  ", "step-2-inputs": "" } })).toBe(false);
+  expect(isDirty({ ...clean, drafts: { "about-goals": "", "about-never": " x " } })).toBe(true);
+  // The old question card: typed text, or a picked choice, on a question view only.
+  expect(isDirty(asking({ answer: "typed" }))).toBe(true);
+  expect(isDirty(asking({ answer: "   " }))).toBe(false);
+  expect(isDirty(asking({ answer: ["sdlc"] }))).toBe(true);
+  expect(isDirty(asking({ answer: [] }))).toBe(false);
+  expect(isDirty({ ...clean, answer: "left over from another view" })).toBe(false);
+  // The old workflow form: edited, or still the empty one the view started with, on a workflow view only.
+  const wf = (form: WorkflowForm): WizardState => ({ ...clean, view: { kind: "workflow", taken: [] }, form });
+  expect(isDirty(wf(emptyWorkflow()))).toBe(false);
+  expect(isDirty(wf({ ...emptyWorkflow(), name: "Ship" }))).toBe(true);
+  expect(isDirty(wf({ ...emptyWorkflow(), steps: ["", "b"] }))).toBe(true);
+  expect(isDirty({ ...clean, form: { ...emptyWorkflow(), name: "left over" } })).toBe(false);
+});
+
+test("initialState and enterView: the close bar and the chip drafts start empty and every new view resets them (AC-16b, D4b, D24)", () => {
+  const s = initialState("/p");
+  expect(s.confirmClose).toBe(false);
+  expect(s.drafts).toEqual({});
+  const d: WizardState = { ...dirty(), confirmClose: "folder", drafts: { "about-goals": "half a goal" } };
+  for (const view of [{ kind: "pick" }, { kind: "question", question: Q }, { kind: "workflow", taken: [] }, { kind: "tools", discover: D0 }, { kind: "create" }, { kind: "register" }] as View[]) {
+    const e = enterView(d, view);
+    expect([view.kind, e.confirmClose, e.drafts]).toEqual([view.kind, false, {}]);
+  }
+  expect(d.drafts).toEqual({ "about-goals": "half a goal" }); // the input state is not touched
 });

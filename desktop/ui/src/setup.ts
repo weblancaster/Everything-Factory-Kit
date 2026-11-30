@@ -379,24 +379,28 @@ export type WizardState = {
   mode: Mode | null;
   /** `daemon install` ran but the registry does not list the folder yet: only Check again is offered. */
   added: boolean;
+  /** The unsent-work bar (D4b), asked for closing the window or for choosing another folder. */
+  confirmClose: false | "close" | "folder";
+  /** Unsent chip text by field id (D24, e.g. `about-goals`), so closing with a half-typed chip asks first. */
+  drafts: Record<string, string>;
 };
 
 export const initialState = (root: string | null): WizardState => ({
   root, probe: null, view: { kind: "pick" }, busy: false, pending: null, error: null,
   form: emptyWorkflow(), formError: null, answer: "", cron: "", zone: "", preview: null, previewError: null,
-  mcpOpen: null, command: "", warnings: {}, mode: null, added: false,
+  mcpOpen: null, command: "", warnings: {}, mode: null, added: false, confirmClose: false, drafts: {},
 });
 
 /**
  * The state after entering a view: everything per-step starts clean so a value typed for one step never
  * shows in the next of the same kind. The audit warnings survive only inside the tools step, where each
- * decision re-enters it. Create preselects the kind (D19): Code for a git folder (a kind the user already picked stays),
+ * decision re-enters it. A new view also closes the unsent-work bar and drops the chip drafts. Create preselects the kind (D19): Code for a git folder (a kind the user already picked stays),
  * Folder otherwise, because a folder that is not a git repo can only be a Folder factory.
  */
 export function enterView(s: WizardState, view: View): WizardState {
   const next: WizardState = {
     ...s, view, error: null, formError: null, answer: "", preview: null, previewError: null, added: false,
-    mcpOpen: null, command: "", warnings: view.kind === "tools" ? s.warnings : {},
+    mcpOpen: null, command: "", warnings: view.kind === "tools" ? s.warnings : {}, confirmClose: false, drafts: {},
   };
   switch (view.kind) {
     case "workflow": return { ...next, form: emptyWorkflow() };
@@ -435,6 +439,14 @@ export const withoutWarning = (s: WizardState, id: string): WizardState => {
 /** The text `interview answer` gets for the question as the form holds it: `<cron> <zone>` for a schedule. */
 export const answerToSend = (s: Pick<WizardState, "answer" | "cron" | "zone">, q: Question): string =>
   isScheduleQuestion(q) ? [s.cron.trim(), s.zone.trim()].filter(Boolean).join(" ") : answerText(q, s.answer);
+
+export const closeAction = (x: { busy: boolean; dirty: boolean }): "ignore" | "confirm" | "close" => (x.busy ? "ignore" : x.dirty ? "confirm" : "close");
+/** Unsent work in the wizard (D4b): typed drafts and the old forms' typed text from PR 1 on (Sol B1, round 4). */
+export const isDirty = (s: Pick<WizardState, "view" | "answer" | "form" | "drafts">): boolean =>
+  Object.values(s.drafts).some((d) => d.trim() !== "") ||
+  (s.view.kind === "question" && (Array.isArray(s.answer) ? s.answer.length > 0 : s.answer.trim() !== "")) ||
+  (s.view.kind === "workflow" && JSON.stringify(s.form) !== JSON.stringify(emptyWorkflow()));
+// PR 2 adds the about case; PR 3c replaces the workflow case with the canvas case (the old form is gone).
 
 /** Where the wizard sends the window once the factory is listed: its Inbox, where the config approval waits. */
 export const openedHash = (id: string) => inboxHash(id);

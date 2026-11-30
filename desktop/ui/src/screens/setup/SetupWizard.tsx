@@ -5,6 +5,7 @@ import { Badge } from "@/components/ds/Badge";
 import { Button } from "@/components/ds/Button";
 import { IconButton } from "@/components/ds/IconButton";
 import { Spinner } from "@/components/ds/Spinner";
+import { WizardModal } from "@/components/shell/WizardModal";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,12 +13,13 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { fmtWhen, machineZone, onlyNonEmpty, type RoutinePreview } from "@/routines";
 import {
-  addWorkflow, answer, answerToSend, cancelWorkflow, createAndRegister, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
-  preview as previewSchedule, register, rememberRoot, resume, reviewView, saveWorkflow, setupError, skipFollowUp, startFromPack, withoutWarning, workflowFormError, workflowId,
+  addWorkflow, answer, answerToSend, cancelWorkflow, closeAction, createAndRegister, decide, enterView, finish, followUp, followUpKey, inflight, inflightStore, initialState, isDirty, isMcpCommand, isScheduleQuestion, keepRows, lastRoot, listedId, load,
+  preview as previewSchedule, register, rememberRoot, resume, reviewView, saveWorkflow, setupError, skipFollowUp, stageOf, startFromPack, withoutWarning, workflowFormError, workflowId,
   type Discover, type InitResult, type Mode, type Question, type Rec, type Review, type SetupError, type SetupProbe, type View, type WizardState, type WorkflowForm,
 } from "@/setup";
 import { remediationFor, useStore } from "../NeedsYouActions";
 import { OtherWays } from "./OtherWays";
+import { Stepper } from "./Stepper";
 
 /** Every string of the New factory window (plan § User journey). The steps render only these. */
 export const SETUP_COPY = {
@@ -108,6 +110,11 @@ export const SETUP_COPY = {
   harnessLabels: { "claude-code": "Claude Code", codex: "Codex", hermes: "Hermes", pi: "Pi", antigravity: "Antigravity" } as Record<string, string>,
   mergeLabels: { AUTO: "EFK merges", REVIEWED: "I approve each", HUMAN: "I merge" } as Record<string, string>,
   kindQuestion: "What kind of factory is it?",
+  closeDirty: "Close and lose your unsaved changes?",
+  keepEditing: "Keep editing",
+  closeAnyway: "Close",
+  folderDirty: "Choose another folder and lose your unsaved changes?",
+  folderAnyway: "Choose another folder",
   code: "Code",
   codeDesc: "A git repo. Each change ships as a pull request.",
   folder: "Folder",
@@ -615,15 +622,36 @@ export function RegisterStep({ created, added, busy, error, onRegister, onCheck 
   );
 }
 
+/**
+ * The unsent-work bar (D4b): asked to close the window or to choose another folder with work in the wizard, a warning strip
+ * above the step offers Keep editing or the way out, and the step below it is inert until one is chosen.
+ */
+export function LeaveGuard({ confirm, onKeep, onLeave, children }: { confirm: false | "close" | "folder"; onKeep?: () => void; onLeave?: () => void; children: ReactNode }) {
+  const folder = confirm === "folder";
+  return (
+    <>
+      {confirm && (
+        <div role="alert" className="flex items-center gap-3 rounded-md border border-warn-ink bg-warn-fill p-3">
+          <p className="m-0 min-w-0 flex-1 text-label text-ink">{folder ? SETUP_COPY.folderDirty : SETUP_COPY.closeDirty}</p>
+          <Button variant="secondary" size="sm" onClick={onKeep}>{SETUP_COPY.keepEditing}</Button>
+          <Button variant="ghost" size="sm" onClick={onLeave}>{folder ? SETUP_COPY.folderAnyway : SETUP_COPY.closeAnyway}</Button>
+        </div>
+      )}
+      <div inert={Boolean(confirm)}>{children}</div>
+    </>
+  );
+}
+
 export type SetupBridge = { call: Call; pick: () => Promise<string | null>; onOpened: (id: string) => void };
 
-/** The live New factory tab: one state object, the helpers of `setup.ts` for every transition, and the steps above as views. */
+/** The live New factory window: one state object, the helpers of `setup.ts` for every transition, and the steps above as views, inside the modal. */
 /** `pack`: Use this pack. The folder pick installs the pack into a fresh folder, and a pack always starts at the picker. */
-export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack?: { id: string; name: string } }) {
+export function SetupWizard({ call, pick, onOpened, pack, onClose }: SetupBridge & { pack?: { id: string; name: string }; onClose: () => void }) {
   const [s, setS] = useState<WizardState>(() => initialState(pack ? null : lastRoot));
   const running = useStore(inflightStore);
   // The state lags a render behind: this ref is what keeps a click and an effect from running two actions at once.
   const working = useRef(false);
+  const latest = useRef(s); latest.current = s; // read the newest state, not a render closure
   const root = s.root ?? "";
   const { view } = s;
 
@@ -668,17 +696,31 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
   }
   async function choose() {
     if (working.current) return;
-    let path: string | null;
     try {
-      path = await pick();
-    } catch (e) {
-      setS((x) => ({ ...x, error: setupError(e) }));
-      return;
+      let path: string | null;
+      try {
+        path = await pick();
+      } catch (e) {
+        setS((x) => ({ ...x, error: setupError(e) }));
+        return;
+      }
+      if (!path) return;
+      if (pack) await enterFolder(async () => ({ root: path, ...(await startFromPack(call, path, pack.id)) }));
+      else await enterFolder(() => load(call, path));
+    } finally {
+      // A cancelled or failed picker never leaves the unsent-work bar, or the inert step under it, behind.
+      setS((x) => ({ ...x, confirmClose: false }));
     }
-    if (!path) return;
-    if (pack) await enterFolder(async () => ({ root: path, ...(await startFromPack(call, path, pack.id)) }));
-    else await enterFolder(() => load(call, path));
   }
+
+  /** The one way out (D4b): close the window or choose another folder. Busy is never skipped; `force` skips only the dirty check. */
+  const requestLeave = (what: "close" | "folder", force = false) => {
+    const x = latest.current;
+    const a = closeAction({ busy: x.busy || working.current, dirty: !force && isDirty(x) });
+    if (a === "close") { if (what === "close") onClose(); else void choose(); }
+    if (a === "confirm") setS((y) => ({ ...y, confirmClose: what }));
+  };
+  const requestClose = (force = false) => requestLeave("close", force);
 
   // Reopening the sheet resumes at the folder picked last, without the picker (StrictMode runs this effect twice).
   const booted = useRef(false);
@@ -831,10 +873,23 @@ export function SetupWizard({ call, pick, onOpened, pack }: SetupBridge & { pack
       break;
   }
   return (
-    <div data-setup-wizard className="flex flex-col gap-3 break-words">
-      {pack && <p data-setup-pack className="m-0 text-label text-ink-2">{`Starting from: ${pack.name}`}</p>}
-      {view.kind !== "pick" && s.root && <RootLine root={s.root} busy={s.busy} onChoose={() => void choose()} />}
-      {step}
-    </div>
+    <WizardModal
+      title={SETUP_COPY.modalTitle}
+      subtitle={view.kind !== "pick" && s.root
+        ? <RootLine root={s.root} busy={s.busy} onChoose={() => requestLeave("folder")} />
+        : pack ? `Starting from: ${pack.name}` : undefined}
+      rail={<Stepper current={stageOf(view)} />}
+      onClose={() => requestClose()}
+    >
+      <div data-setup-wizard className="flex min-h-full flex-col gap-5 break-words">
+        <LeaveGuard
+          confirm={s.confirmClose}
+          onKeep={() => setS((x) => ({ ...x, confirmClose: false }))}
+          onLeave={() => { if (s.confirmClose) requestLeave(s.confirmClose, true); }}
+        >
+          {step}
+        </LeaveGuard>
+      </div>
+    </WizardModal>
   );
 }
