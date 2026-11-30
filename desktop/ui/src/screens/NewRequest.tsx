@@ -89,7 +89,7 @@ export function NewRequestView(p: NewRequestViewProps) {
   const footer = done ? (
     <div className="flex justify-end gap-2">
       <a href={boardHashFor(p.factoryId, "planning")} onClick={() => p.onClose?.()}
-        className="inline-flex h-10 items-center rounded-pill px-4 text-body font-medium text-ink no-underline hover:bg-panel focus-visible:outline-2 focus-visible:outline-focus">View in Pipeline</a>
+        className="inline-flex h-10 items-center rounded-pill px-4 text-body font-medium text-ink no-underline hover:bg-panel focus-visible:outline-2 focus-visible:outline-focus">View on Board</a>
       <Button variant="primary" onClick={p.onClose}>Done</Button>
     </div>
   ) : (

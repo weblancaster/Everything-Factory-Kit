@@ -94,7 +94,7 @@ describe("keys and back", () => {
     }
     expect(backTarget({ list: "none" }, "a", 2)).toEqual({ kind: "history" });
     expect(backTarget({ list: "none" }, "a", 1)).toEqual({ kind: "hash", hash: "#f/a/inbox" });
-    expect([backLabel({ list: "board", stages: [] }), backLabel({ list: "plan", planId: "p" }), backLabel({ list: "inbox" }), backLabel({ list: "none" })]).toEqual(["Back to Pipeline", "Back to plan", "Back to Inbox", "Back"]);
+    expect([backLabel({ list: "board", stages: [] }), backLabel({ list: "plan", planId: "p" }), backLabel({ list: "inbox" }), backLabel({ list: "none" })]).toEqual(["Back to Board", "Back to plan", "Back to Inbox", "Back"]);
   });
 });
 

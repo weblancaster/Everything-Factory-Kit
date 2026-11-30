@@ -223,7 +223,7 @@ test("controls mapping, preview controls and sidebar views (T12, R6, R7)", () =>
   expect(previewControls("empty").daemon).toBe("not_installed");
   expect(previewControls("error")).toEqual({ daemon: "unknown", killswitch: null });
   const v = shellViews("efk", FULL);
-  expect(v.map((x) => x.label)).toEqual(["Inbox", "Pipeline", "Routines", "Activity", "Health", "Settings"]);
+  expect(v.map((x) => x.label)).toEqual(["Inbox", "Board", "Routines", "Activity", "Health", "Settings"]);
   expect(v[0].count).toBe(FULL.off_path.find((b) => b.id === "needs_you")!.count);
   expect(v.map((x) => x.href)).toEqual(["#f/efk/inbox", "#f/efk/board", "#f/efk/routines", "#f/efk/activity", "#f/efk/health", "#f/efk/settings"]);
 });

@@ -92,7 +92,7 @@ export function backTarget(from: DetailFrom, factory: string, historyLength: num
 }
 
 export const backLabel = (from: DetailFrom): string =>
-  from.list === "board" ? "Back to Pipeline" : from.list === "plan" ? "Back to plan" : from.list === "inbox" ? "Back to Inbox" : "Back";
+  from.list === "board" ? "Back to Board" : from.list === "plan" ? "Back to plan" : from.list === "inbox" ? "Back to Inbox" : "Back";
 
 /** The Needs-you decision about this page (its actions show at the top of the right card), else null. */
 export function pendingDecisionFor(data: Overview | undefined, t: DetailTarget): OverviewItem | null {
