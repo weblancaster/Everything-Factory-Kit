@@ -85,3 +85,47 @@ func TestTitleContextReachTheFiredPlan(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+const precheckBase = "id: r\nschedule: '0 9 * * 1'\ntimezone: America/Los_Angeles\n"
+const precheckTasks = "tasks:\n  - {id: a, role: eng}\n"
+
+func TestParsePrecheck(t *testing.T) {
+	// A routine without precheck keeps its canonical bytes: no precheck key, no default timeout.
+	f, err := Parse([]byte(precheckBase+precheckTasks), "eng", roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":"r","schedule":"0 9 * * 1","timezone":"America/Los_Angeles","tier":"AUTO","tasks":[{"id":"a","role":"eng"}]}`
+	if got := string(Canonical(f)); got != want {
+		t.Fatalf("canonical changed:\n got %s\nwant %s", got, want)
+	}
+	if got := PrecheckLimit(f); got != 60*time.Second {
+		t.Fatalf("default limit %s", got)
+	}
+	// With a precheck and no timeout, Parse does not materialise the 60s default.
+	f, err = Parse([]byte(precheckBase+"precheck: 'test -f x'\n"+precheckTasks), "eng", roles)
+	if err != nil || f.Precheck != "test -f x" || f.PrecheckTimeout != "" || strings.Contains(string(Canonical(f)), "precheck_timeout") {
+		t.Fatalf("%+v %v", f, err)
+	}
+	f, err = Parse([]byte(precheckBase+"precheck: 'true'\nprecheck_timeout: 2m\n"+precheckTasks), "eng", roles)
+	if err != nil || PrecheckLimit(f) != 2*time.Minute {
+		t.Fatalf("%+v %v", f, err)
+	}
+	long := strings.Repeat("a", MaxPrecheckBytes+1)
+	for name, body := range map[string]string{
+		"timeout over max": "precheck: 'true'\nprecheck_timeout: 121s\n",
+		"timeout zero":     "precheck: 'true'\nprecheck_timeout: 0s\n",
+		"timeout negative": "precheck: 'true'\nprecheck_timeout: -5s\n",
+		"timeout garbage":  "precheck: 'true'\nprecheck_timeout: soon\n",
+		"over 1024 bytes":  "precheck: '" + long + "'\n",
+		"NUL":              "precheck: \"a\\0b\"\n",
+	} {
+		if _, err := Parse([]byte(precheckBase+body+precheckTasks), "eng", roles); err == nil || !strings.Contains(err.Error(), "ROUTINE_INVALID") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Exactly 1024 bytes is allowed.
+	if _, err := Parse([]byte(precheckBase+"precheck: '"+strings.Repeat("a", MaxPrecheckBytes)+"'\n"+precheckTasks), "eng", roles); err != nil {
+		t.Errorf("1024 bytes: %v", err)
+	}
+}

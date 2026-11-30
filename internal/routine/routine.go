@@ -34,6 +34,29 @@ type File struct {
 	// them keeps its canonical bytes, sha256 and approval token.
 	Title   string `yaml:"title,omitempty" json:"title,omitempty"`
 	Context string `yaml:"context,omitempty" json:"context,omitempty"`
+	// Precheck is a shell command run before each fresh firing: exit 0 fires, exit 1 skips the
+	// slot, anything else is a failed precheck. PrecheckTimeout is a Go duration (default 60s,
+	// applied at fire time, never written here, so a routine without them keeps its canonical
+	// bytes, sha256 and approval token).
+	Precheck        string `yaml:"precheck,omitempty" json:"precheck,omitempty"`
+	PrecheckTimeout string `yaml:"precheck_timeout,omitempty" json:"precheck_timeout,omitempty"`
+}
+
+// MaxPrecheckBytes caps a precheck command, so the routine event and the `efk pending` line stay bounded.
+const MaxPrecheckBytes = 1024
+
+// MaxPrecheckTimeout is the longest allowed precheck_timeout: a precheck runs inside the daemon's tick.
+const MaxPrecheckTimeout = 2 * time.Minute
+
+// DefaultPrecheckTimeout applies at fire time when precheck_timeout is empty.
+const DefaultPrecheckTimeout = 60 * time.Second
+
+// PrecheckLimit is the timeout a firing gives f's precheck: precheck_timeout, else the default.
+func PrecheckLimit(f File) time.Duration {
+	if d, err := time.ParseDuration(f.PrecheckTimeout); err == nil && d > 0 {
+		return d
+	}
+	return DefaultPrecheckTimeout
 }
 
 func invalid(format string, a ...any) error {
@@ -70,6 +93,18 @@ func Parse(body []byte, defaultRole string, roles Roles) (File, error) {
 	}
 	if f.Tier == "" {
 		f.Tier = "AUTO"
+	}
+	if len(f.Precheck) > MaxPrecheckBytes {
+		return f, invalid("precheck is %d bytes; at most %d", len(f.Precheck), MaxPrecheckBytes)
+	}
+	if strings.ContainsRune(f.Precheck, 0) {
+		return f, invalid("precheck contains a NUL byte")
+	}
+	if f.PrecheckTimeout != "" {
+		d, err := time.ParseDuration(f.PrecheckTimeout)
+		if err != nil || d <= 0 || d > MaxPrecheckTimeout {
+			return f, invalid("precheck_timeout %q: use a positive duration of at most %s, such as 30s", f.PrecheckTimeout, MaxPrecheckTimeout)
+		}
 	}
 	for _, t := range f.Tasks {
 		for _, d := range t.DependsOn {

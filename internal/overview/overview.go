@@ -503,6 +503,8 @@ func pendingKind(id string) string {
 		return "plan-blocked"
 	case strings.HasPrefix(id, "review-stuck:"):
 		return "plan-stuck"
+	case strings.HasPrefix(id, "routine-precheck:"):
+		return "routine-precheck"
 	case strings.HasPrefix(id, "effect:"):
 		return "effect"
 	case strings.HasPrefix(id, "improve:"):

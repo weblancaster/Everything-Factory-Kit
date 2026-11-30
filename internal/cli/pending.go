@@ -39,6 +39,8 @@ type pendingItem struct {
 	// Tier and TaskCount describe a routine awaiting approval or resume.
 	Tier      string `json:"tier,omitempty"`
 	TaskCount int    `json:"task_count,omitempty"`
+	// Precheck is the exact shell command a routine runs before each firing (routine items).
+	Precheck string `json:"precheck,omitempty"`
 	// Self-approved effects waiting to execute are listed for visibility (no token: nothing to approve).
 	SelfApproved      bool   `json:"self_approved,omitempty"`
 	SelfApproveReason string `json:"self_approve_reason,omitempty"`
@@ -95,6 +97,7 @@ func pendingItems(b board.Board, file, applied *config.Config, reg *effect.Regis
 	}
 	items = append(append(items, blockedItems(b)...), draftPlanItems(b, applied)...)
 	items = append(items, reviewStuckItems(b, applied)...)
+	items = append(items, routinePrecheckItems(b)...)
 	return append(items, append(append(routineItems(b), outputItems(b, applied)...), effects...)...)
 }
 

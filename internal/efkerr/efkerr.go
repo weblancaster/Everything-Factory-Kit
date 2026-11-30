@@ -201,6 +201,7 @@ var remediations = map[string]string{
 	"ROUTINE_EXISTS":                 "Routine ids are unique; change a routine with `efk routine edit <id> <file>`, or pick another id.",
 	"ROUTINE_NOT_FOUND":              "Run `efk routine list` for the routine ids.",
 	"SCHEDULE_INVALID":               "Use 5 cron fields (minute hour day-of-month month day-of-week, Sunday = 0), evaluated in the routine's IANA timezone (UTC elsewhere), with numbers, lists, ranges and steps; the schedule must fire within 5 years. A timezone is an IANA name such as America/Los_Angeles, never Local.",
+	"PRECHECK_FAILED":                "A routine's precheck could not give a yes or no: it exited other than 0 or 1, timed out, could not start, changed the main checkout, or masking was required and unavailable. The slot was skipped. Read the daemon log line `routine_precheck`, fix the command with `efk routine edit <id> <file>` (exit 0 = fire, exit 1 = skip quietly) or stop it with `efk routine pause <id>`.",
 	"UI_BUNDLE_INVALID":              "Rebuild the bundle with `make desktop-ui-bundle` and install the resulting dist/ui-<version>.tar.",
 	"EFFECT_FAILED":                  "The executor reported an error; read the effect_failed reasons and propose a new effect.",
 	"WAIT_TIMEOUT":                   "The task is still moving and stdout holds its status now. Run `efk wait` again (a longer --timeout, at most 24h), or check `efk daemon status` when nothing moves.",

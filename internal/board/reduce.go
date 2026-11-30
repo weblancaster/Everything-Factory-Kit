@@ -624,7 +624,8 @@ func applyRoutine(b *Board, e eventlog.Event, d eventlog.RoutineData) error {
 			b.Routines = map[string]*Routine{}
 		}
 		b.Routines[id] = &Routine{RoutineID: id, Status: "draft", SHA256: d.RoutineSHA256, Schedule: d.Schedule,
-			Timezone: d.Timezone, Tier: d.Tier, TaskCount: d.TaskCount, Seq: e.Seq}
+			Timezone: d.Timezone, Tier: d.Tier, TaskCount: d.TaskCount, Seq: e.Seq,
+			Precheck: d.Precheck, PrecheckTimeout: d.PrecheckTimeout}
 		return nil
 	}
 	if r == nil {
@@ -633,6 +634,7 @@ func applyRoutine(b *Board, e eventlog.Event, d eventlog.RoutineData) error {
 	switch e.Type {
 	case "routine_edited":
 		r.Status, r.SHA256, r.Schedule, r.Timezone, r.Tier, r.TaskCount = "draft", d.RoutineSHA256, d.Schedule, d.Timezone, d.Tier, d.TaskCount
+		r.Precheck, r.PrecheckTimeout, r.ConsecutivePrecheckFailures = d.Precheck, d.PrecheckTimeout, 0
 	case "routine_approved":
 		if r.Status != "draft" {
 			return fmt.Errorf("routine %s is %s; approval needs draft", id, r.Status)
@@ -642,7 +644,7 @@ func applyRoutine(b *Board, e eventlog.Event, d eventlog.RoutineData) error {
 		if r.Status != "approved" {
 			return fmt.Errorf("routine %s is %s; pause needs approved", id, r.Status)
 		}
-		r.Status = "paused"
+		r.Status, r.ConsecutivePrecheckFailures = "paused", 0
 	case "routine_resumed":
 		if r.Status != "paused" {
 			return fmt.Errorf("routine %s is %s; resume needs paused", id, r.Status)
@@ -665,8 +667,18 @@ func applyScheduleFired(b *Board, d eventlog.ScheduleData) {
 	switch d.Result {
 	case "fired":
 		r.LastDueUnix, r.LastPlanID, r.LastSkipReason = d.DueUnix, d.PlanID, ""
+		r.ConsecutivePrecheckFailures = 0
 	case "skipped":
 		r.SkipDueUnix, r.LastSkipReason = max(r.SkipDueUnix, d.DueUnix), d.Reason
+		// Only a precheck outcome moves the streak: a failed precheck extends it, a clean skip
+		// (exit 1) ends it; every other skip (previous run active, PLAN_EXISTS, ...) leaves it.
+		if d.Reason == "precheck" {
+			if d.ErrorCode == "PRECHECK_FAILED" {
+				r.ConsecutivePrecheckFailures++
+			} else if d.ErrorCode == "" {
+				r.ConsecutivePrecheckFailures = 0
+			}
+		}
 	}
 }
 

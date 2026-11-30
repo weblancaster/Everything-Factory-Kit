@@ -229,6 +229,10 @@ type RoutineData struct {
 	Timezone      string `json:"timezone,omitempty"`
 	Tier          string `json:"tier,omitempty"`
 	TaskCount     int    `json:"task_count,omitempty"`
+	// Precheck and PrecheckTimeout are the routine's precheck command and timeout, so a pending
+	// approval shows the exact command without reading the blob.
+	Precheck        string `json:"precheck,omitempty"`
+	PrecheckTimeout string `json:"precheck_timeout,omitempty"`
 	Approval
 }
 
