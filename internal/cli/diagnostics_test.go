@@ -11,12 +11,13 @@ import (
 	"time"
 
 	"github.com/weblancaster/Everything-Factory-Kit/internal/effect"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
-var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "daemon_efk", "killswitch", "claims", "harnesses", "gate_tools", "gh", "disk", "env", "sandbox", "base_branch", "git_pin", "worktree"}
+var diagOrder = []string{"config", "eventlog", "snapshot", "daemon", "daemon_efk", "killswitch", "claims", "harnesses", "gate_tools", "gh", "disk", "env", "sandbox", "base_branch", "git_pin", "worktree", "cgroup"}
 
 // diagFactory is an applied factory in a temp cwd with every external fact stubbed healthy.
 func diagFactory(t *testing.T) {
@@ -347,6 +348,35 @@ func TestDiagnosticsWorktreeRow(t *testing.T) {
 	c, _ := diagRow(t, "worktree")
 	if c.Status != diagWarn || !strings.Contains(c.Detail, "secrets/dev") || c.Fix == "" {
 		t.Fatalf("allow_secret_copies: %+v", c)
+	}
+}
+
+func TestDiagnosticsCgroupRow(t *testing.T) {
+	diagFactory(t)
+	oldOS, oldProbe := diagCgroupOS, diagCgroupProbe
+	t.Cleanup(func() { diagCgroupOS, diagCgroupProbe = oldOS, oldProbe })
+	probes := 0
+	diagCgroupOS = "linux"
+	diagCgroupProbe = func() error { probes++; return nil }
+	if c, _ := diagRow(t, "cgroup"); c.Status != diagOK || !strings.Contains(c.Detail, "no worker or gate memory limit") || probes != 0 {
+		t.Fatalf("no limits must run no probe: %+v probes=%d", c, probes)
+	}
+	writeCfg(t, "roles:\n  engineer: {command: \"true\"}\nlimits:\n  worker_memory_max: 4G\n") // operational: no apply needed
+	c, _ := diagRow(t, "cgroup")
+	if c.Status != diagOK || probes != 1 || !strings.Contains(c.Detail, "worker_memory_max 4G, gate_memory_max unset") {
+		t.Fatalf("limits + working scopes: %+v probes=%d", c, probes)
+	}
+	diagCgroupProbe = func() error {
+		return efkerr.New("CGROUP_UNAVAILABLE", "cannot confine the run to a memory-capped systemd scope: systemd-run not found")
+	}
+	c, _ = diagRow(t, "cgroup")
+	if c.Status != diagFail || !strings.Contains(c.Detail, "systemd-run not found") || !strings.Contains(c.Fix, "systemd-run --user --scope") {
+		t.Fatalf("unavailable: %+v", c)
+	}
+	diagCgroupOS, probes = "darwin", 0
+	c, _ = diagRow(t, "cgroup")
+	if c.Status != diagOK || probes != 0 || !strings.Contains(c.Detail, "soft cap") {
+		t.Fatalf("macOS: %+v probes=%d", c, probes)
 	}
 }
 

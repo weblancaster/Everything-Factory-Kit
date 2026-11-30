@@ -23,13 +23,17 @@ var (
 // locks/daemon.resources.json (read by `efk overview`). The daemon publishes no pid, so it is the
 // only process that can measure itself. The returned func stops the sampler and waits for it.
 func startResources(ctx context.Context, e *cfgEnv) func() {
-	unit := ""
+	unit, slice := "", ""
 	if sp, err := serviceFor(e.dir, repoRoot(e.dir)); err == nil && serviceOS == "linux" {
-		unit = sp.Label + ".service"
+		unit, slice = sp.Label+".service", sliceFor(sp.Label)
 	}
 	src := newResourceSource(unit)
 	if src == nil {
 		return func() {}
+	}
+	// Per-worker and per-gate scopes live in the factory slice, outside the daemon's service cgroup.
+	if ss, ok := src.(interface{ WithSlice(string) }); ok && slice != "" {
+		ss.WithSlice(slice)
 	}
 	r := &procstat.Runner{
 		Path:      procstat.Path(e.dir),

@@ -197,6 +197,17 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		warnReservedEnv(errw, *role, r.EnvAllow, map[string]bool{})
 		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, fold, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout, eff.Limits.StallTimeout())
 		if err != nil {
+			// The task is claimed: a run that could not be confined is blocked here, never left
+			// claimed for the sweep to report as WORKER_GONE.
+			if ee, ok := cgroupUnavailable(err); ok {
+				bs := e.store()
+				berr := blockClaimed(context.Background(), bs, task.TaskID, runID, "CGROUP_UNAVAILABLE",
+					ee.Message+"; fix the cgroup setup (efk diagnostics) or remove limits.worker_memory_max, then efk unblock "+task.TaskID)
+				_ = bs.Close(context.Background())
+				if berr != nil {
+					return berr
+				}
+			}
 			return err
 		}
 		// The worker process has exited: read its usage once (usage.json / result.json).
@@ -229,7 +240,11 @@ func settleRun(dir, taskID, runID, tok string, res worker.Result) string {
 	if err != nil || b.Tasks[taskID] == nil {
 		return ""
 	}
-	if t := b.Tasks[taskID]; t.Status == board.StatusClaimed && t.RunID == runID {
+	if t := b.Tasks[taskID]; t.Status == board.StatusClaimed && t.RunID == runID && res.OOM {
+		// Killed for memory: blocked (not requeued, no attempt spent) whatever it left behind; a
+		// human raises limits.worker_memory_max or reshapes the task, then unblocks it.
+		_ = blockClaimed(ctx, s, taskID, runID, "WORKER_OOM", workerOOMMessage(taskID))
+	} else if t.Status == board.StatusClaimed && t.RunID == runID {
 		resPath := filepath.Join(filepath.Clean(dir), "runs", runID, "result.json")
 		if _, err := os.Lstat(resPath); err != nil {
 			recoverMisplacedResult(filepath.Clean(dir), runID, taskID, resPath)
@@ -402,6 +417,10 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 		return worker.Result{}, err
 	}
 	spec := worker.Spec{Dir: root, Env: env, Timeout: timeout, Prefix: prefix}
+	if mem := cfg.Limits.WorkerMemoryMaxBytes(); mem > 0 {
+		spec.MemoryMax, spec.SliceName = mem, factorySlice(e.absDir())
+		spec.ScopeName = "efk-" + runID + "-worker-" + worker.ScopeNonce()
+	}
 	if r.Harness != "" {
 		a, err := harness.Get(r.Harness)
 		if err != nil {

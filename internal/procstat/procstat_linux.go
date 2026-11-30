@@ -4,6 +4,7 @@ package procstat
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,8 +22,9 @@ func NewSource(unit string) Source {
 }
 
 type linuxSource struct {
-	unit string
-	page int64
+	unit  string
+	slice string
+	page  int64
 }
 
 func (s *linuxSource) Rusage() (time.Duration, time.Duration, error) { return rusage() }
@@ -146,7 +148,12 @@ func (s *linuxSource) scan() ([]Proc, error) {
 	return out, nil
 }
 
-// Cgroup reads the daemon's cgroup v2 when /proc/self/cgroup ends in its own unit.
+// WithSlice also counts the daemon's factory slice (`efk-<label>.slice`): the per-run scopes of its
+// workers and gates live there, outside the daemon's own service cgroup.
+func (s *linuxSource) WithSlice(slice string) { s.slice = slice }
+
+// Cgroup reads the daemon's cgroup v2 when /proc/self/cgroup ends in its own unit, plus the
+// factory slice's scopes when one is set and exists.
 func (s *linuxSource) Cgroup() (Cgroup, bool) {
 	b, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
@@ -156,11 +163,30 @@ func (s *linuxSource) Cgroup() (Cgroup, bool) {
 	if p == "" {
 		return Cgroup{}, false
 	}
-	dir := filepath.Join("/sys/fs/cgroup", filepath.Clean(p))
+	own, ok := readCgroup(filepath.Join(cgroupFS, filepath.Clean(p)), false)
+	if !ok || own.Procs < 1 {
+		return Cgroup{}, false
+	}
+	if sp := slicePath(p, s.slice); sp != "" {
+		if sl, ok := readCgroup(filepath.Join(cgroupFS, sp), true); ok {
+			own.CPU += sl.CPU
+			own.Anon += sl.Anon
+			own.Procs += sl.Procs
+		}
+	}
+	return own, true
+}
+
+// cgroupFS is the cgroup v2 mount.
+const cgroupFS = "/sys/fs/cgroup"
+
+// readCgroup reads cpu.stat, memory.stat and cgroup.procs of dir. cpu.stat and memory.stat already
+// cover descendants; cgroup.procs lists only the cgroup's own processes, so deep sums every
+// descendant's.
+func readCgroup(dir string, deep bool) (Cgroup, bool) {
 	cpu, err1 := os.ReadFile(filepath.Join(dir, "cpu.stat"))
 	mem, err2 := os.ReadFile(filepath.Join(dir, "memory.stat"))
-	procs, err3 := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
-	if err1 != nil || err2 != nil || err3 != nil {
+	if err1 != nil || err2 != nil {
 		return Cgroup{}, false
 	}
 	usec, ok1 := statField(cpu, "usage_usec")
@@ -168,9 +194,20 @@ func (s *linuxSource) Cgroup() (Cgroup, bool) {
 	if !ok1 || !ok2 {
 		return Cgroup{}, false
 	}
-	n := len(bytes.Fields(procs))
-	if n < 1 {
-		return Cgroup{}, false
+	n := 0
+	count := func(d string) {
+		if procs, err := os.ReadFile(filepath.Join(d, "cgroup.procs")); err == nil {
+			n += len(bytes.Fields(procs))
+		}
+	}
+	count(dir)
+	if deep {
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() && path != dir {
+				count(path)
+			}
+			return nil
+		})
 	}
 	return Cgroup{CPU: time.Duration(usec) * time.Microsecond, Anon: anon, Procs: n}, true
 }

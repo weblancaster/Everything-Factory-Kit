@@ -621,7 +621,7 @@ func (d *daemon) produce(t *board.Task, folder bool) (map[string]any, error) {
 		// worktree.setup runs under the credential mask like every worker and gate process.
 		var prefix []string
 		if applied.Worktree.Setup != "" && applied.MaskCredentials() {
-			if prefix, err = worker.MaskPrefix(); err != nil {
+			if prefix, err = worker.MaskPrefix(maskOptsFor(context.Background(), false, root)); err != nil {
 				return nil, err
 			}
 		}

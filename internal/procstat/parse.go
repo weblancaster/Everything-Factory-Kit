@@ -157,3 +157,24 @@ func parsePSTime(s string) (time.Duration, bool) {
 	}
 	return total + time.Duration(days)*24*time.Hour, true
 }
+
+// slicePath is the cgroup path of the systemd user slice `slice` (e.g. `efk-a-b.slice`), given the
+// path of a unit of the same user manager (…/user@1000.service/app.slice/<unit>). Dashes nest
+// slices: efk-a-b.slice lives in /efk.slice/efk-a.slice/. "" when it cannot be derived.
+func slicePath(unitPath, slice string) string {
+	name, ok := strings.CutSuffix(slice, ".slice")
+	if !ok || name == "" {
+		return ""
+	}
+	i := strings.Index(unitPath, ".service/")
+	j := strings.LastIndex(unitPath[:max(i, 0)], "/user@")
+	if i < 0 || j < 0 {
+		return ""
+	}
+	out := unitPath[:i+len(".service")]
+	parts := strings.Split(name, "-")
+	for k := range parts {
+		out += "/" + strings.Join(parts[:k+1], "-") + ".slice"
+	}
+	return out
+}

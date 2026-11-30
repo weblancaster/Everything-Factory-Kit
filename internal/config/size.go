@@ -58,17 +58,38 @@ func ParseSize(s string) (int64, error) {
 	return n << shift, nil
 }
 
-// daemonLimitProblems validates the Go-side rules JSON Schema cannot express.
+// WorkerMemoryMaxBytes and GateMemoryMaxBytes parse limits.worker_memory_max / limits.gate_memory_max;
+// 0 = unset (an unparsable value, which Semantic refuses first, is also 0).
+func (l Limits) WorkerMemoryMaxBytes() int64 { return sizeOrZero(l.WorkerMemoryMax) }
+
+func (l Limits) GateMemoryMaxBytes() int64 { return sizeOrZero(l.GateMemoryMax) }
+
+func sizeOrZero(s string) int64 {
+	n, err := ParseSize(s)
+	if err != nil || n < MinDaemonMemoryMax {
+		return 0
+	}
+	return n
+}
+
+// daemonLimitProblems validates the Go-side rules JSON Schema cannot express: the daemon, worker and
+// gate memory caps are size strings of at least 256M.
 func daemonLimitProblems(c *Config, line func(string) int) []Problem {
-	if c.Limits.DaemonMemoryMax == "" {
-		return nil
+	var probs []Problem
+	for _, k := range []struct{ key, val string }{
+		{"daemon_memory_max", c.Limits.DaemonMemoryMax},
+		{"worker_memory_max", c.Limits.WorkerMemoryMax},
+		{"gate_memory_max", c.Limits.GateMemoryMax},
+	} {
+		if k.val == "" {
+			continue
+		}
+		n, err := ParseSize(k.val)
+		if err != nil {
+			probs = append(probs, Problem{"CONFIG_INVALID", line("/limits/" + k.key), "limits." + k.key + ": " + err.Error()})
+		} else if n < MinDaemonMemoryMax {
+			probs = append(probs, Problem{"CONFIG_INVALID", line("/limits/" + k.key), fmt.Sprintf("limits.%s: %s is below the 256M minimum", k.key, k.val)})
+		}
 	}
-	n, err := ParseSize(c.Limits.DaemonMemoryMax)
-	if err != nil {
-		return []Problem{{"CONFIG_INVALID", line("/limits/daemon_memory_max"), "limits.daemon_memory_max: " + err.Error()}}
-	}
-	if n < MinDaemonMemoryMax {
-		return []Problem{{"CONFIG_INVALID", line("/limits/daemon_memory_max"), fmt.Sprintf("limits.daemon_memory_max: %s is below the 256M minimum", c.Limits.DaemonMemoryMax)}}
-	}
-	return nil
+	return probs
 }

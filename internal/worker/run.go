@@ -6,8 +6,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/weblancaster/Everything-Factory-Kit/internal/procstat"
 )
 
 // Spec is one worker process. Exactly one of Argv (exec'd directly) or Shell (`sh -c`) is set.
@@ -30,6 +33,15 @@ type Spec struct {
 	// StallTimeout kills the worker when neither stdout nor stderr delivers a byte for this long
 	// (0 = off). Every read resets the idle timer; the wall-clock Timeout still applies.
 	StallTimeout time.Duration
+	// MemoryMax caps the run's memory in bytes (0 = no cap). On Linux the run gets its own cgroup v2
+	// scope (ScopeName, in SliceName) with MemoryMax=; a run that cannot be confined fails with
+	// CGROUP_UNAVAILABLE instead of running uncapped. Elsewhere it is a soft cap on the summed RSS of
+	// the process tree, sampled every 5s: the group is killed above it and Result.OOM is set.
+	MemoryMax int64
+	// ScopeName is the unit name of the scope, without ".scope"; unique per run (empty = generated).
+	ScopeName string
+	// SliceName is the systemd slice the scope joins (empty = the user manager's default).
+	SliceName string
 }
 
 type Result struct {
@@ -37,6 +49,7 @@ type Result struct {
 	TimedOut bool
 	Stopped  bool
 	Stalled  bool // killed by StallTimeout (TimedOut is false)
+	OOM      bool // killed for exceeding MemoryMax (kernel oom-kill on Linux, the soft RSS cap elsewhere)
 }
 
 // Run starts the worker in its own process group with stdin=/dev/null, streams stdout+stderr
@@ -57,8 +70,23 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	if s.Log == nil {
 		s.Log = io.Discard
 	}
+	env := s.Env
+	if s.scoped() {
+		if s.ScopeName == "" {
+			s.ScopeName = "efk-run-" + ScopeNonce()
+		}
+		if _, err := exec.LookPath(systemdRunBin); err != nil {
+			return Result{}, cgroupUnavailable(systemdRunBin + " not found: " + err.Error())
+		}
+		if !strings.Contains(argv[0], "/") { // systemd-run would look it up on the worker's PATH, not ours
+			if p, err := exec.LookPath(argv[0]); err == nil {
+				argv = append([]string{p}, argv[1:]...)
+			}
+		}
+		argv, env = scopeArgv(s, argv), scopeEnv(s.Env)
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = s.Dir, s.Env
+	cmd.Dir, cmd.Env = s.Dir, env
 	if cmd.Env == nil {
 		cmd.Env = []string{}
 	}
@@ -97,6 +125,23 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		_ = errW.Close()
 	}
 	pgid := cmd.Process.Pid
+	if s.scoped() {
+		if err := awaitScope(pgid, s); err != nil {
+			killGroup(pgid, true)
+			_ = cmd.Wait()
+			_ = outR.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+			why := err.Error()
+			if out := scopeFailure(outR); out != "" {
+				why += " (" + out + ")"
+			}
+			_ = outR.Close()
+			if s.NDJSON {
+				_ = errR.Close()
+			}
+			resetScope(s.ScopeName)
+			return Result{}, cgroupUnavailable(why)
+		}
+	}
 	if s.OnStart != nil {
 		s.OnStart(pgid)
 	}
@@ -145,6 +190,16 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		defer stall.Stop()
 		stallC = stall.C
 	}
+	var softC <-chan time.Time
+	var softSrc procstat.Source
+	if s.softCapped() {
+		if src := softCapSource(); src != nil {
+			tick := time.NewTicker(softCapEvery)
+			defer tick.Stop()
+			softC = tick.C
+			softSrc = src
+		}
+	}
 	terminate := func() {
 		if hard == nil {
 			killGroup(pgid, false)
@@ -186,6 +241,12 @@ loop:
 			ctx = context.Background()
 		case <-hard:
 			killGroup(pgid, true)
+		case <-softC:
+			if rssOver(softSrc, pgid, s.MemoryMax) {
+				res.OOM = true
+				killGroup(pgid, true)
+				softC = nil
+			}
 		}
 	}
 	killGroup(pgid, true) // stragglers that outlived the leader
@@ -215,7 +276,17 @@ loop:
 			res.Code = 128 + 9
 		}
 	default:
+		if s.scoped() {
+			resetScope(s.ScopeName)
+		}
 		return res, werr
+	}
+	if s.scoped() {
+		// Any non-zero exit, not only 137: the kernel may kill a child and the leader exit 1.
+		if res.Code != 0 {
+			res.OOM = scopeOOM(s.ScopeName)
+		}
+		resetScope(s.ScopeName)
 	}
 	return res, nil
 }

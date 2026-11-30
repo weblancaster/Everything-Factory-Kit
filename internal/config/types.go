@@ -136,6 +136,11 @@ type Limits struct {
 	// DaemonMemoryMax is a size string (`^(\d+)([KMGT]?)$`, at least 256M) rendered as MemoryMax= in
 	// the Linux systemd daemon unit; empty means unset.
 	DaemonMemoryMax string `yaml:"daemon_memory_max,omitempty" json:"daemon_memory_max,omitempty"`
+	// WorkerMemoryMax and GateMemoryMax are size strings (`^(\d+)([KMGT]?)$`, at least 256M): the
+	// MemoryMax= of each worker run's and each gate command's own scope (Linux), or a soft RSS cap
+	// (elsewhere). Empty means no cap.
+	WorkerMemoryMax string `yaml:"worker_memory_max,omitempty" json:"worker_memory_max,omitempty"`
+	GateMemoryMax   string `yaml:"gate_memory_max,omitempty" json:"gate_memory_max,omitempty"`
 	// DaemonTasksMax is rendered as TasksMax= in the Linux systemd daemon unit; 0 means unset.
 	DaemonTasksMax int `yaml:"daemon_tasks_max,omitempty" json:"daemon_tasks_max,omitempty"`
 	// WorkerStallTimeout is a Go duration string (at least 1m): a streaming (NDJSON) harness worker

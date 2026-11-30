@@ -25,7 +25,8 @@ var maskSeams = map[string][]string{
 	"internal/cli/work.go":             {"Verify", "verifyFolder"}, // verifyFolder gets Verify's prefix
 	"internal/cli/improvecmd.go":       {"shadowSide"},
 	"internal/cli/interviewrun.go":     {"runAgentOnce"},
-	"internal/gate/gate.go":            {"Run"},
+	"internal/gate/gate.go":            {"<package scope>"}, // runWorker = worker.Run; Run applies Spec.Prefix
+	"internal/cli/diagnostics.go":      {"<package scope>"}, // diagCgroupProbe: `true` in a throwaway scope, empty env, no credentials reachable
 }
 
 type seamSite struct{ file, fn, ref, pos string }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -63,6 +64,14 @@ var (
 		return string(out)
 	}
 	diagGHAPI = ghAPI
+	// diagCgroupOS and diagCgroupProbe are test seams of the cgroup row: the probe starts one
+	// throwaway scope under the same cap check a worker gets and reports why it cannot.
+	diagCgroupOS    = runtime.GOOS
+	diagCgroupProbe = func() error {
+		_, err := worker.Run(context.Background(), worker.Spec{Argv: []string{"true"}, Env: []string{"PATH=/usr/bin:/bin"},
+			Timeout: 30 * time.Second, MemoryMax: config.MinDaemonMemoryMax, ScopeName: "efk-diagnostics-" + worker.ScopeNonce()})
+		return err
+	}
 )
 
 const (
@@ -70,7 +79,7 @@ const (
 	diagFailMB = 100
 )
 
-// Diagnostics implements `efk diagnostics [--dir D] [--probe-auth]`: sixteen read-only health
+// Diagnostics implements `efk diagnostics [--dir D] [--probe-auth]`: seventeen read-only health
 // checks in a fixed order. It writes nothing under the factory dir, prints no env values or
 // tokens, and exits 1 when any check fails (the JSON is still printed on stdout). Only with
 // --probe-auth it also runs each role harness's auth-status command (see diagAuthProbes) and
@@ -188,7 +197,7 @@ func RunDiagnosticsWith(dir string, reg *effect.Registry, opts DiagOptions) Diag
 	if eff.Folder() {
 		pin = func() DiagCheck { return diagFolderRow("git_pin") }
 	}
-	checks = append(checks, diagSandbox(eff), base(eff), pin(), diagWorktree(eff))
+	checks = append(checks, diagSandbox(eff), base(eff), pin(), diagWorktree(eff), diagCgroup(diagLimits(dir, eff)))
 	if opts.ProbeAuth {
 		checks = append(checks, diagAuthProbes(dir, reg, rp, logOK))
 	}
@@ -1030,4 +1039,49 @@ func diagWorktree(eff *config.Config) DiagCheck {
 		c.Status, c.Detail = diagOK, fmt.Sprintf("hydrating %d ignored paths; %s", len(w.CopyIgnored), setup)
 	}
 	return c
+}
+
+// diagCgroup reports whether limits.worker_memory_max / limits.gate_memory_max can be enforced. With
+// neither set it is ok and runs nothing. On Linux it starts one throwaway scope (the probe), so a
+// host that cannot confine runs fails here instead of blocking every task with CGROUP_UNAVAILABLE.
+func diagCgroup(l config.Limits) DiagCheck {
+	c := DiagCheck{ID: "cgroup"}
+	if l.WorkerMemoryMax == "" && l.GateMemoryMax == "" {
+		c.Status, c.Detail = diagOK, "no worker or gate memory limit configured"
+		return c
+	}
+	set := fmt.Sprintf("worker_memory_max %s, gate_memory_max %s", orUnset(l.WorkerMemoryMax), orUnset(l.GateMemoryMax))
+	if diagCgroupOS != "linux" {
+		c.Status, c.Detail = diagOK, set+": soft cap (summed RSS of the run's process tree, sampled every 5 s; an upper bound, not kernel enforcement)"
+		return c
+	}
+	if err := diagCgroupProbe(); err != nil {
+		c.Status = diagFail
+		c.Detail = set + ": " + firstLine(err.Error())
+		c.Fix = "Make `systemd-run --user --scope --quiet true` work (XDG_RUNTIME_DIR, a running user manager, the memory controller delegated to it: docs/linux.md), or remove the limits and run `efk apply`; until then every capped run is blocked with CGROUP_UNAVAILABLE"
+		return c
+	}
+	c.Status, c.Detail = diagOK, set+": per-run systemd scopes work (memory.max verified)"
+	return c
+}
+
+func orUnset(s string) string {
+	if s == "" {
+		return "unset"
+	}
+	return s
+}
+
+// diagLimits are the limits the factory runs with: operational keys are read from efk.yaml (the
+// file wins, as for `efk next` and `efk verify`), else from the applied config.
+func diagLimits(dir string, eff *config.Config) config.Limits {
+	if f, err := config.Load(filepath.Join(dir, "efk.yaml"), config.Options{}); err == nil {
+		if e, _, err := config.Effective(f, nil, nil); err == nil {
+			return e.Limits
+		}
+	}
+	if eff != nil {
+		return eff.Limits
+	}
+	return config.Limits{}
 }

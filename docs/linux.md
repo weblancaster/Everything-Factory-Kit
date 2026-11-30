@@ -74,6 +74,54 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   has no equivalent and ignores them. The caps apply to the whole unit cgroup, daemon and
   everything it spawns. Once per-worker and per-gate scopes are enabled, `daemon_memory_max`
   caps the daemon process and the scopes cap workers and gates.
+- <a id="per-run-memory-scopes"></a>Cap each worker and each gate command with its own cgroup v2 scope
+  (operational keys, same size syntax and 256M minimum as `daemon_memory_max`; `internal/worker/cgroup.go`):
+
+  ```yaml
+  limits:
+    worker_memory_max: 6G   # MemoryMax= of each worker run's scope
+    gate_memory_max: 4G     # MemoryMax= of each gate command's scope
+  ```
+
+  With a key set, `worker.Run` starts the process as
+  `systemd-run --user --scope --quiet --slice=efk-<label>.slice --unit=<unit> -p MemoryMax=<bytes> -- [bwrap … --] <command>`.
+  `systemd-run` is outside the credential mask's `bwrap` (which hides `/run/user/<uid>/bus`), and it
+  stays a scope, not a service, so the run keeps its process group, `SameLeader` and `killGroup`.
+  `XDG_RUNTIME_DIR` (and `DBUS_SESSION_BUS_ADDRESS` when set) reach the process even when the role's
+  `env_allow` omits them: `systemd-run` needs them to find the user manager, and the command inherits them.
+  - Unit names: a worker is `efk-<run id>-worker-<nonce>`; gate command *n* (its index among the
+    sorted command names) is `efk-<run id>-<label>-<n>-<nonce>`, `<label>` being `base` (the
+    `--base-dir` baseline), `task`, `folder` (a folder factory's run) or `shadow-A`/`shadow-B`
+    (`efk improve run`, run id `shadow-<rand>`), and `<nonce>` 4 random bytes in hex. The baseline and
+    the task run of one verify share the run id, and a verify can run again, so the label and the
+    nonce keep every unit name unique.
+  - Slice: every scope joins `efk-<label>.slice`, `<label>` being the daemon service's label
+    (`dev.efk.daemon.<folder>-<hash>`); systemd nests a slice at each `-`. `efk daemon uninstall` and
+    teardown (`stopService`) also run `systemctl --user stop efk-<label>.slice`, so scoped workers
+    and gates stop with the daemon, and the daemon's resource sample adds the slice's `cpu.stat`,
+    `memory.stat` and every scope's `cgroup.procs` to the service cgroup's. A run started by hand
+    (`efk next`, `efk verify`) joins the same slice.
+  - Confinement is checked, not assumed: after the start the run's `/proc/<pid>/cgroup` is polled
+    (2 s at most) until it ends in `<unit>.scope`, then the scope's `memory.max` must be at most the
+    requested bytes and less than 64 KiB below them (page rounding). A run that does not get there is
+    killed and fails with `CGROUP_UNAVAILABLE`; it never runs uncapped. `efk next` blocks the claimed
+    task with it, `efk verify` blocks the submitted task. `efk diagnostics` row `cgroup` probes this.
+  - OOM attribution: on any non-zero exit EFK reads `systemctl --user show <unit>.scope -p Result --value`
+    (retrying for about 250 ms while systemd notices the emptied cgroup); `oom-kill` sets the run's
+    `OOM`. The scope is started without `--collect`, so the failed scope stays readable until EFK
+    runs `systemctl --user reset-failed <unit>.scope` afterwards. A worker with `OOM` blocks its task
+    with `WORKER_OOM`, a gate command with `GATE_OOM` (no verdict, no attempt spent); a human raises
+    the limit, then `efk unblock`.
+  - Requirements: a running systemd user manager, `XDG_RUNTIME_DIR`, and the `memory` controller
+    delegated to it (`cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers`).
+    `MemoryMax=` bounds RAM only: a host with swap lets a scope use swap beyond it before the kernel
+    kills anything, so also set `MemorySwapMax=0` on the user manager (or disable swap) when the cap
+    must be hard.
+  - macOS has no cgroups: the same keys are a soft cap. Every 5 s EFK sums the resident set of the
+    run's process tree (`internal/procstat`, as the daemon's own sample does) and, above the limit,
+    kills the process group and sets `OOM`. RSS counts shared pages once per process, so the figure is
+    an upper bound, a run can exceed the limit for up to one interval, and a process that left the
+    tree with `setsid` is not counted. On Linux the soft cap is never used: the kernel enforces the limit.
 - One daemon per factory: while the service runs, `efk daemon --once` fails with
   `DAEMON_RUNNING`. Watch with `efk board` and `efk pending`, or run `efk daemon uninstall` first.
 - The service name comes from the folder name and its real path. Run `efk daemon uninstall`
@@ -87,7 +135,8 @@ The unit is `~/.config/systemd/user/dev.efk.daemon.<folder-slug>-<id-hash>.servi
   (`internal/procstat`, shown by `efk overview` as `daemon.resources` and in the desktop app's
   sidebar). When `/proc/self/cgroup` ends in the factory's own unit (`<label>.service`), CPU is the
   cgroup's `cpu.stat` `usage_usec`, memory its `memory.stat` `anon` and the process count its
-  `cgroup.procs`, so processes that left the tree with `setsid` still count. Otherwise (a daemon
+  `cgroup.procs`, so processes that left the tree with `setsid` still count; the factory slice
+  (`efk-<label>.slice`, where per-run scopes live) is added to each of the three when it exists. Otherwise (a daemon
   started by hand, or another cgroup layout) it walks `/proc/<pid>/task/*/children` from its own
   pid: memory is the summed resident pages (`/proc/<pid>/statm`) of the tree (an upper bound), and
   CPU over each window is the sum of per-process growth, each process keyed by pid and start time

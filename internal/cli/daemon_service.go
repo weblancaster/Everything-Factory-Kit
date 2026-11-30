@@ -350,7 +350,13 @@ func stopService(sp serviceSpec) error {
 			return err
 		}
 	}
-	return stopUnit(sp.Label, sp.File)
+	err := stopUnit(sp.Label, sp.File)
+	if serviceOS == "linux" {
+		// Per-run scopes live in the factory slice, not in the daemon's service: stopping the
+		// service alone would leave them running.
+		_ = serviceRunner("systemctl", "--user", "stop", sliceFor(sp.Label))
+	}
+	return err
 }
 
 func stopUnit(label, file string) error {
