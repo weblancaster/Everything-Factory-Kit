@@ -108,6 +108,8 @@ func Semantic(c *Config, top *yaml.Node, o Options) []Problem {
 				probs = append(probs, Problem{"HARNESS_UNKNOWN", line("/roles/" + id + "/harness"), fmt.Sprintf("roles.%s.harness: %s", id, err.(*efkerr.Error).Message)})
 			} else if r.Model != "" && !a.KnownModel(r.Model) {
 				probs = append(probs, Problem{"HARNESS_MODEL_UNKNOWN", line("/roles/" + id + "/model"), fmt.Sprintf("roles.%s.model: %s is not a model %s can run", id, r.Model, r.Harness)})
+			} else if r.Harness == "antigravity" && r.Effort != "" && harness.AntigravityEffortConflict(r.Model) {
+				probs = append(probs, Problem{"CONFIG_INVALID", line("/roles/" + id + "/effort"), fmt.Sprintf("roles.%s: model %s already encodes an effort level; agy refuses it together with effort %s (use a bare model or unset effort)", id, r.Model, r.Effort)})
 			}
 		}
 		if r.Checks == "" {

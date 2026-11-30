@@ -162,3 +162,24 @@ func TestLoadEffectTierEnum(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityModelEffort(t *testing.T) {
+	for name, c := range map[string]struct{ src, want string }{
+		"unknown model":          {"roles:\n  e: {harness: antigravity, model: gpt-5}\n", "HARNESS_MODEL_UNKNOWN"},
+		"suffix+effort":          {"roles:\n  e: {harness: antigravity, model: gemini-3.8-flash-low, effort: high}\n", "CONFIG_INVALID"},
+		"prefixed suffix+effort": {"roles:\n  e: {harness: antigravity, model: google/gemini-3.8-flash-max, effort: low}\n", "CONFIG_INVALID"},
+		"suffix no effort":       {"roles:\n  e: {harness: antigravity, model: gemini-3.8-flash-low}\n", ""},
+		"bare+effort":            {"roles:\n  e: {harness: antigravity, model: anthropic/claude-sonnet-4.6, effort: high}\n", ""},
+	} {
+		_, err := Parse("efk.yaml", []byte(c.src), Options{})
+		if c.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if got, msg := code(t, err); got != c.want {
+			t.Errorf("%s: got %s (%s), want %s", name, got, msg, c.want)
+		}
+	}
+}
