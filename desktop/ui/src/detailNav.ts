@@ -2,20 +2,21 @@
 // and facts read from the overview payload. Pure: no window access.
 import { planIdOf, releaseTaskIdOf, type PlanTask } from "./actions";
 import { decisions } from "./inbox";
-import { STAGE_IDS, type Overview, type OverviewItem, type StageId } from "./overview";
+import { boardColumns } from "./board";
+import { type Overview, type OverviewItem, type StageId } from "./overview";
 import { boardHashFor, detailHash, inboxHash, type DetailFrom, type DetailTarget } from "./routes";
 
 export type SeqEntry = DetailTarget & { title: string };
 const same = (a: DetailTarget, b: DetailTarget) => a.type === b.type && a.id === b.id;
 
-/** The page a board row opens: tasks → task page, plans → plan page (bare id); other kinds open nothing. */
+/** The page a board card opens: tasks → task page, plans → plan page (bare id); other kinds open nothing. */
 export function rowTarget(it: OverviewItem): DetailTarget | null {
   if (it.kind === "task") return { type: "task", id: it.id };
   if (it.kind === "plan") return { type: "plan", id: planIdOf(it.id) };
   return null;
 }
 
-/** DOM id of a board row's Details button; returning to the Board focuses the row of the last page shown. */
+/** DOM id of a board card's open button; returning to the Board focuses the row of the last page shown. */
 export const rowDomId = (t: DetailTarget): string => `board-row-${t.type}-${t.id}`;
 
 /** The page a Needs-you decision's Details opens: its task, its plan, else the decision page. */
@@ -27,15 +28,11 @@ export function pageTargetOf(item: { id: string; kind: string; task_id?: string 
   return { type: "decision", id: item.id };
 }
 
-/** Board rows that open a page, in board order: selected stages (none = all) in STAGE_IDS order, payload order inside a stage. */
+/** Board cards that open a page, in board order: selected stages (none = all) in STAGE_IDS order, flagged cards first in their column, then payload order. */
 export function boardSequence(data: Overview, stages: StageId[]): SeqEntry[] {
-  const shown: readonly StageId[] = stages.length ? STAGE_IDS.filter((s) => stages.includes(s)) : STAGE_IDS;
-  return shown.flatMap((sid) =>
-    (data.stages.find((b) => b.id === sid)?.items ?? []).flatMap((it) => {
-      const target = rowTarget(it);
-      return target ? [{ ...target, title: it.title || it.id }] : [];
-    }),
-  );
+  return boardColumns(data)
+    .columns.filter((c) => !stages.length || stages.includes(c.id))
+    .flatMap((c) => c.cards.flatMap((card) => (card.target ? [{ ...card.target, title: card.item.title || card.item.id }] : [])));
 }
 
 /** Needs-you decisions in Inbox order, each as the page its Details opens. */

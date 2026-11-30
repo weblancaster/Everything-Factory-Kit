@@ -11,14 +11,20 @@ const K = { typing: false, dialogOpen: false, mod: false };
 const row = (id: string, kind: string, extra: Record<string, string> = {}) => ({ id, kind, title: "", status: "", since: null, ...extra });
 
 describe("sequences", () => {
-  test("board: selected stages in STAGE_IDS order, payload order inside a stage, tasks and plans only", () => {
+  test("board: selected stages in STAGE_IDS order, flagged cards first in their column, payload order after, tasks and plans only", () => {
     expect(ids(boardSequence(FULL, ["building", "queued"]))).toEqual(["task:self.t110", "task:self.t111", "task:self.t97", "task:self.t104b", "task:self.t107", "task:self.t99"]);
     expect(ids(boardSequence(FULL, ["planning"]))).toEqual(["plan:desktop-logs", "plan:billing", "task:ops.review"]);
     const all = ids(boardSequence(FULL, []));
-    expect(all.length).toBe(14);
+    expect(all.length).toBe(16);
     expect(all[0]).toBe("plan:desktop-logs");
-    expect(all[13]).toBe("task:self.t104");
+    expect(all.indexOf("task:self.t101")).toBe(12);
+    expect(all[15]).toBe("task:self.t104");
     expect(boardSequence(FULL, ["building"])[0].title).toBe("Design tokens");
+  });
+  test("board: flagged cards are part of the walk (AC-6)", () => {
+    expect(ids(boardSequence(FULL, ["passed"]))[0]).toBe("task:self.t101");
+    expect(ids(boardSequence(FULL, ["verifying"]))).toEqual(["task:self.t98", "task:self.t103b", "task:self.t106"]);
+    expect(ids(boardSequence(FULL, ["passed"]))).toEqual(["task:self.t101", "task:self.t102", "task:self.t105"]);
   });
   test("inbox: every Needs-you decision, in payload order, as the page it opens", () => {
     expect(ids(inboxSequence(FULL))).toEqual(["task:self.t101", "plan:billing", "decision:eff-9", "task:self.t105"]);

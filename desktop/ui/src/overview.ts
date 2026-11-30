@@ -20,7 +20,9 @@ export type OverviewItem = {
   evidence?: OverviewEvidence | null;
   /** Plan this row belongs to (tasks, effects via their task; efk ≥ G1); absent when none or older efk. */
   plan_id?: string;
-  /** plan-stuck only (efk ≥ stuck-review): the blocked review task, its error code and the first worker.log line. */
+  /** Off-path task items (needs_you, retrying, blocked; efk ≥ the stage slice): the stage the task was in. Absent when unknown or older efk. */
+  stage?: StageId;
+  /** plan-stuck (efk ≥ stuck-review): the blocked review task; effect items: the effect's task (efk ≥ the stage slice). Also the error code and the first worker.log line. */
   task_id?: string;
   error_code?: string;
   log_line?: string;
