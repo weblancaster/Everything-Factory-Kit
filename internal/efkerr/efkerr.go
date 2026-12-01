@@ -227,6 +227,7 @@ var remediations = map[string]string{
 	"REMOTE_ARGV_REJECTED":           "Install the same EFK release on both computers; efk serve runs only the commands the desktop app sends.",
 	"REMOTE_UNAUTHORIZED":            "Pair this computer again: on the EFK computer run `efk serve pair --name <device>` and paste the new line into the app's Connection dialog.",
 	"REMOTE_RATE_LIMITED":            "Wait one minute, then retry with a valid connection string.",
+	"REMOTE_PEER_REFUSED":            "The client's IP address is not loopback, LAN, link-local, IPv6 ULA or CGNAT/Tailscale. Connect over the LAN or a VPN, or start `efk serve --allow-public` if you accept public clients.",
 	"REMOTE_EXEC_FAILED":             "Read efk serve's log on the EFK computer; the command could not start.",
 }
 

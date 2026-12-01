@@ -33,6 +33,23 @@ On the other computer, open the desktop app, click *Connection* in the sidebar, 
 - Router port-forwarding to the internet is not recommended: a leaked connection string gives anyone on the internet the ability to run any command as you.
 - 10 failed sign-ins from one IP lock that IP out for the rest of the minute (`REMOTE_RATE_LIMITED`). Devices behind a shared NAT/CGNAT or VPN exit IP share one lockout window: 10 failures from another device behind it lock yours out for up to a minute.
 
+## Peer allowlist
+
+By default `efk serve` refuses (HTTP 403, `REMOTE_PEER_REFUSED`) any client whose IP address is not one of:
+
+- loopback (`127.0.0.0/8`, `::1`)
+- private LAN (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)
+- link-local (`169.254.0.0/16`, `fe80::/10`)
+- IPv6 unique local (`fc00::/7`)
+- CGNAT / Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). `100.64.0.0/10` is generic carrier-grade NAT space, not exclusively Tailscale.
+- an IPv6 address inside one of this computer's own interface prefixes (a global IPv6 LAN). Public IPv4 subnets on this computer's interfaces are not allowed this way.
+
+IPv4-mapped IPv6 clients (`::ffff:10.0.0.5`) match their IPv4 prefix; IPv6 zones are ignored. The check runs before the token check. A refused IP is logged once per minute. `--listen 0.0.0.0:7643` still works: it accepts connections, and the allowlist decides who gets served.
+
+`efk serve --allow-public` turns the check off, so a client on any address can reach the token check. Use it only behind your own firewall or VPN.
+
+**Tunnels bypass the allowlist.** Local tunnels and reverse proxies (`cloudflared`, `ngrok`, `tailscale funnel`, `ssh -R`) connect to `efk serve` from this computer, so every peer appears as `127.0.0.1` and is allowed. Do not point them at `efk serve` unless you want the internet to reach the token check.
+
 ## Keep it running
 
 Linux, as a systemd user unit:

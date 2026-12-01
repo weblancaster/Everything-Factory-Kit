@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,5 +267,70 @@ func TestTLS(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 400 {
 		t.Fatalf("plain http status %d", resp.StatusCode)
+	}
+}
+
+func peerFixture(t *testing.T, allowPublic bool, own ...string) (*fixture, *bytes.Buffer) {
+	t.Helper()
+	f := newFixture(t)
+	var ps []netip.Prefix
+	for _, o := range own {
+		ps = append(ps, netip.MustParsePrefix(o))
+	}
+	var log bytes.Buffer
+	f.cfg.AllowPublic = allowPublic
+	f.cfg.Interfaces = func() []netip.Prefix { return ps }
+	f.cfg.Log = &log
+	f.h = Handler(f.cfg)
+	return f, &log
+}
+
+func TestPeerAllowlist(t *testing.T) {
+	f, _ := peerFixture(t, false, "2001:db8:1::/64", "203.0.112.0/20")
+	good := "Bearer " + f.tok
+	for _, ip := range []string{"127.0.0.1", "[::1]", "10.0.0.5", "172.16.3.4", "192.168.1.9", "169.254.1.1", "[fe80::1]",
+		"[fe80::1%en0]", "[fc00::1]", "[fd12::1]", "100.64.0.1", "100.127.255.254", "[fd7a:115c:a1e0::1]",
+		"[::ffff:10.0.0.5]", "[2001:db8:1::77]"} {
+		expect(t, f.do("GET", "/v1/identity", ip, good, ""), 200, "")
+	}
+	for _, ip := range []string{"8.8.8.8", "203.0.113.9", "203.0.112.7", "[2606:4700::1]", "[2001:db8:2::1]", "[::ffff:8.8.8.8]", "100.128.0.1", "172.32.0.1", "[fe00::1]"} {
+		expect(t, f.do("GET", "/v1/identity", ip, good, ""), 403, "REMOTE_PEER_REFUSED")
+	}
+}
+
+func TestPeerRefusedBeforeAuth(t *testing.T) {
+	f, _ := peerFixture(t, false)
+	run := `{"argv":["/opt/efk","overview"],"cwd":"/r"}`
+	expect(t, f.do("POST", "/v1/run", "8.8.8.8", "", run), 403, "REMOTE_PEER_REFUSED")
+	expect(t, f.do("POST", "/v1/run", "8.8.8.8", "Bearer "+f.tok, run), 403, "REMOTE_PEER_REFUSED")
+	if n := f.calls.Load(); n != 0 {
+		t.Fatalf("Exec calls %d", n)
+	}
+}
+
+func TestPeerRefusedLogRateLimited(t *testing.T) {
+	f, log := peerFixture(t, false)
+	for i := 0; i < 50; i++ {
+		expect(t, f.do("GET", "/v1/identity", "8.8.8.8", "", ""), 403, "REMOTE_PEER_REFUSED")
+	}
+	expect(t, f.do("GET", "/v1/identity", "8.8.4.4", "", ""), 403, "REMOTE_PEER_REFUSED")
+	if n := strings.Count(log.String(), "REMOTE_PEER_REFUSED"); n != 2 {
+		t.Fatalf("log lines %d, want 2 (one per IP):\n%s", n, log.String())
+	}
+	*f.now = f.now.Add(61 * time.Second)
+	f.do("GET", "/v1/identity", "8.8.8.8", "", "")
+	if n := strings.Count(log.String(), "REMOTE_PEER_REFUSED"); n != 3 {
+		t.Fatalf("log lines %d after the window, want 3", n)
+	}
+}
+
+func TestAllowPublicOverride(t *testing.T) {
+	f, log := peerFixture(t, true)
+	good := "Bearer " + f.tok
+	expect(t, f.do("GET", "/v1/identity", "8.8.8.8", good, ""), 200, "")
+	expect(t, f.do("GET", "/v1/identity", "[2606:4700::1]", good, ""), 200, "")
+	expect(t, f.do("GET", "/v1/identity", "8.8.8.8", "", ""), 401, "REMOTE_UNAUTHORIZED")
+	if strings.Contains(log.String(), "REMOTE_PEER_REFUSED") {
+		t.Fatal("refusal logged with AllowPublic")
 	}
 }
