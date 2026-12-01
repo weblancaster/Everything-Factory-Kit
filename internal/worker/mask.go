@@ -43,13 +43,18 @@ type ControlPaths struct {
 	ServeDir     string // serve.Dir()
 	RegistryDir  string // filepath.Dir(registry.Path())
 	Executable   string // the symlink-resolved running binary (os.Executable())
+
+	// FactoryDir is the factory's .factory directory, bound read-only; RunDir and ArtifactsDir are
+	// the run's own directories under it, bound read-write on top. All "" = no .factory binds.
+	FactoryDir, RunDir, ArtifactsDir string
 }
 
 // CurrentControlPaths resolves ControlPaths for opts from this process: serve.Dir() (EFK_SERVE_DIR),
 // filepath.Dir(registry.Path()) (EFK_FACTORIES, EFK_USER_CONFIG) and os.Executable() with symlinks
 // resolved. A value that cannot be resolved is left empty (not bound).
 func CurrentControlPaths(opts MaskOpts) ControlPaths {
-	cp := ControlPaths{GitCommonDir: opts.GitCommonDir, RegistryDir: filepath.Dir(registry.Path())}
+	cp := ControlPaths{GitCommonDir: opts.GitCommonDir, RegistryDir: filepath.Dir(registry.Path()),
+		FactoryDir: opts.FactoryDir, RunDir: opts.RunDir, ArtifactsDir: opts.ArtifactsDir}
 	if d, err := serve.Dir(); err == nil {
 		cp.ServeDir = d
 	}
@@ -182,6 +187,19 @@ func maskArgs(home string, uid int, env func(string) string, exists func(string)
 			args = append(args, "--ro-bind", p, p)
 		}
 	}
+	// .factory is read-only (events.jsonl, efk.yaml, locks, blobs); only the run's own directories
+	// are writable again, bound after it so they sit on top. The kernel writes the board for the
+	// worker over EFK_KERNEL_SOCK (/tmp is bound, so the socket stays reachable).
+	if cp.FactoryDir != "" && filepath.IsAbs(cp.FactoryDir) {
+		if _, ok := exists(cp.FactoryDir); ok {
+			args = append(args, "--ro-bind", cp.FactoryDir, cp.FactoryDir)
+			for _, w := range []string{cp.RunDir, cp.ArtifactsDir} {
+				if _, ok := exists(w); ok && filepath.IsAbs(w) {
+					args = append(args, "--bind", w, w)
+				}
+			}
+		}
+	}
 	for _, k := range maskedEnv {
 		args = append(args, "--unsetenv", k)
 	}
@@ -198,9 +216,9 @@ var (
 // MaskOpts is what MaskPrefix needs to know about the run it masks. Zero values are allowed.
 type MaskOpts struct {
 	GitCommonDir string // absolute `git rev-parse --git-common-dir` of a code factory's checkout; "" for folder factories
-	FactoryDir   string // reserved: the factory's .factory directory (not yet bound)
-	RunDir       string // reserved: the run's own directory (not yet bound)
-	ArtifactsDir string // reserved: the run's artifacts directory (not yet bound)
+	FactoryDir   string // the factory's .factory directory (absolute): read-only under the mask; "" = not masked
+	RunDir       string // the run's own directory: writable under FactoryDir (must exist)
+	ArtifactsDir string // the run's artifacts directory: writable under FactoryDir (must exist)
 }
 
 // MaskPrefix returns the argv prefix that runs a command with the credential locations masked:

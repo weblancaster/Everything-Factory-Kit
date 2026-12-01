@@ -99,12 +99,6 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		if err != nil {
 			return err
 		}
-		var prefix []string
-		if eff.MaskCredentials() {
-			if prefix, err = worker.MaskPrefix(maskOptsFor(ctx, applied.Folder(), root)); err != nil {
-				return err
-			}
-		}
 		dir, _ := filepath.Abs(e.dir)
 		// A folder factory's PRODUCE task runs only in its own run folder (the daemon makes it).
 		folder, froot := applied.Folder(), filepath.Dir(dir)
@@ -119,6 +113,34 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 		var desc, roleBody, syncBase string
 		runID := newRunID()
 		runDir, artDir := filepath.Join(dir, "runs", runID), filepath.Join(dir, "artifacts", runID)
+		// Nothing is claimed unless the kernel socket can be served (SOCK_PATH_TOO_LONG) and the
+		// worker can run masked (SANDBOX_UNAVAILABLE). The socket dir is removed when next exits.
+		rpc, err := worker.StartRPC(tokSHA, kernelHandlers(&cfgEnv{reg: e.reg, dir: dir}, tok, r))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rpc.Close() }()
+		var prefix []string
+		if eff.MaskCredentials() {
+			// Under the mask .factory is read-only except this run's own directories, which must
+			// exist to be bound; they are removed again when nothing is claimed.
+			for _, d := range []string{runDir, artDir} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					return err
+				}
+			}
+			defer func() {
+				if task == nil {
+					_ = os.Remove(artDir)
+					_ = os.Remove(runDir)
+				}
+			}()
+			opts := maskOptsFor(ctx, applied.Folder(), root)
+			opts.FactoryDir, opts.RunDir, opts.ArtifactsDir = dir, runDir, artDir
+			if prefix, err = worker.MaskPrefix(opts); err != nil {
+				return err
+			}
+		}
 		s := e.store()
 		pinGit(ctx, s)
 		// Probe the harness CLI version BEFORE Mutate: the board lock is never held across the
@@ -195,7 +217,7 @@ func nextWithHook(reg *effect.Registry, afterRun func(root, runID string)) VerbF
 			checks = gateChecks(eff)
 		}
 		warnReservedEnv(errw, *role, r.EnvAllow, map[string]bool{})
-		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, fold, prefix, kitIDs, runID, runDir, artDir, root, tok, *timeout, eff.Limits.StallTimeout())
+		res, err := spawn(ctx, e, r, task, desc, roleBody, checks, prior, fold, prefix, kitIDs, runID, runDir, artDir, root, tok, rpc.Sock, *timeout, eff.Limits.StallTimeout())
 		if err != nil {
 			// The task is claimed: a run that could not be confined is blocked here, never left
 			// claimed for the sweep to report as WORKER_GONE.
@@ -365,7 +387,7 @@ func warnReservedEnv(errw io.Writer, role string, allow []string, seen map[strin
 // interpolated) with the allowlisted env plus EFK_RUN_ID / EFK_RUN_DIR / EFK_WORKER_TOKEN. A
 // non-nil prefix (worker.MaskPrefix) wraps the process. A non-nil folder is a folder factory's
 // run: root is its run folder, and no git is run (no branch).
-func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, checks []string, prior *worker.PriorAttempt, folder *worker.CapsuleFolder, prefix, kitIDs []string, runID, runDir, artDir, root, tok string, timeout, stall time.Duration, efkDir ...string) (worker.Result, error) {
+func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, roleBody string, checks []string, prior *worker.PriorAttempt, folder *worker.CapsuleFolder, prefix, kitIDs []string, runID, runDir, artDir, root, tok, kernelSock string, timeout, stall time.Duration, efkDir ...string) (worker.Result, error) {
 	factory := e.absDir()
 	if len(efkDir) == 1 {
 		factory = efkDir[0] // shadow runs: a throwaway EFK_DIR, so `efk` inside reaches no real board
@@ -409,6 +431,9 @@ func spawn(ctx context.Context, e *cfgEnv, r config.Role, t *board.Task, desc, r
 		return worker.Result{}, err
 	}
 	extra := map[string]string{"GH_CONFIG_DIR": ghDir, "EFK_DIR": factory, "EFK_RUN_ID": runID, "EFK_RUN_DIR": runDir, "EFK_RESULT_PATH": filepath.Join(runDir, "result.json"), "EFK_ARTIFACTS_DIR": artDir, "EFK_WORKER_TOKEN": tok, "EFK_ACTOR_MODEL": r.Model, "EFK_ACTOR_HARNESS": r.Harness}
+	if kernelSock != "" {
+		extra["EFK_KERNEL_SOCK"] = kernelSock
+	}
 	if r.Stage == "PLAN_REVIEW" {
 		extra["EFK_REVIEW_PATH"] = filepath.Join(artDir, "review.json")
 	}

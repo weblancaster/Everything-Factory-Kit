@@ -127,6 +127,13 @@ or hostile allowlist entry, not complete isolation: a worker still runs as you, 
 variables such as `PYTHONPATH`, `NODE_PATH` or `ZDOTDIR` stay allowed because they are normal
 dev setup.
 
+Among them, `EFK_KERNEL_SOCK` is the absolute path of the Unix socket (`/tmp/efk-<n>/k.sock`) on
+which `efk next` serves the worker's `efk submit` and `efk approve effect:<id> --justify`
+(authenticated by `EFK_WORKER_TOKEN`, nothing else is served). Under `sandbox.mask_credentials` the
+worker's `.factory/` is read-only except its `<run_dir>` and `<artifacts_dir>`, so those two verbs
+work only through the socket; the socket directory is removed when `efk next` exits
+([linux.md](linux.md#credential-masking), `SOCK_PATH_TOO_LONG`).
+
 | Name | Why |
 | :-- | :-- |
 | `EFK_*` | EFK sets its own `EFK_*` variables for each run; an inherited value would pose as another run |
@@ -381,6 +388,7 @@ factory without `mode:` is a code factory. Everything below keys on the applied 
 | `ROLE_NOT_FOUND` | Use a role id from roles: in .factory/efk.yaml (`efk config show --effective`). |
 | `RUN_NOT_FOUND` | Check the run id; only runs claimed with a config record (M4+) can be shown. |
 | `SANDBOX_UNAVAILABLE` | `sandbox.mask_credentials` is on but credential masking cannot run (not Linux or macOS, `bwrap` or `/usr/bin/sandbox-exec` missing, or its probe failed); `efk next` claims nothing and `efk verify` runs no gate. On Linux install bubblewrap (for example `sudo apt install bubblewrap` on Ubuntu/Debian) and check that `bwrap --bind / / --dev /dev --proc /proc -- true` runs as this user; on macOS check that /usr/bin/sandbox-exec exists and `/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true` runs as this user. Or set sandbox.mask_credentials: false and run efk apply. |
+| `SOCK_PATH_TOO_LONG` | The worker RPC socket path (/tmp/efk-<n>/k.sock) is longer than 100 bytes, more than a Unix socket path can hold (macOS allows 103). Check that /tmp is a short real directory (not a link to a long path), then run efk next again; nothing was claimed. |
 | `SECRET_NOT_FOUND` | Store it with `security add-generic-password -s efk -a <name> -w` (macOS) or `secret-tool store --label efk service efk name <name>` (Linux), or set it in the daemon's env. |
 | `SELF_APPROVE_DISABLED` | Ask a human to approve it (`efk pending`, then `efk approve effect:<id> --confirm <token>`), or have a human enable self-approval for this kind with `efk apply`. |
 | `SERVE_CLIENT_EXISTS` | Pick another --name, or run `efk serve revoke <name>` first. |

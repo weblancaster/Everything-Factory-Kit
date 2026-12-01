@@ -247,6 +247,18 @@ process's `/proc/<pid>/root` (an unmasked view of the files) or `/proc/<pid>/env
 
 | `<git-common-dir>/hooks`, `<git-common-dir>/config` and `config.worktree`, `~/.gitconfig`, `~/.config/git/config`, `$XDG_CONFIG_HOME/git/config`, `~/.efk`, the serve directory (`EFK_SERVE_DIR`), `~/.local/bin/efk`, the symlink-resolved running binary (`os.Executable()`), the registry directory (`filepath.Dir(registry.Path())`, honoring `EFK_FACTORIES` / `EFK_USER_CONFIG`; default `~/.config/efk`), `~/.config/systemd/user`, `$XDG_CONFIG_HOME/systemd/user` | `--ro-bind <path> <path>` over each existing path, after `--bind / /` (EFK's control plane; `objects/`, `refs/`, `worktrees/<task>/` and `logs/` stay writable so commits succeed) |
 
+| the factory directory (`.factory/`) | `--ro-bind <factory> <factory>`, then `--bind <run_dir> <run_dir>` and `--bind <artifacts_dir> <artifacts_dir>` on top (`MaskOpts{FactoryDir, RunDir, ArtifactsDir}`): a worker can write only its own run and artifacts directories |
+
+A worker cannot write the board, so `efk next` serves `efk submit` and `efk approve effect:<id>
+--justify` over a Unix socket: `os.MkdirTemp("/tmp", "efk-")` (mode `0700`), `<dir>/k.sock` (mode
+`0600`), exported as `EFK_KERNEL_SOCK` (the path is about 25 bytes, so a long `run_dir` cannot
+break it; never under `/run/user/<uid>`, which the mask empties). `/tmp` is bound, so the socket
+stays reachable. The directory is removed when `efk next` exits. A path over 100 bytes fails before
+the claim with `SOCK_PATH_TOO_LONG`. The kernel checks `Authorization: Bearer <EFK_WORKER_TOKEN>`
+(401 otherwise) and serves only `POST /v1/submit` and `POST /v1/approve`
+(`internal/worker/rpc.go`). The two verbs use the socket whenever `EFK_KERNEL_SOCK` is set in a
+worker, masked or not; without it they run locally as before.
+
 Missing paths are skipped, never created: bwrap cannot protect a path that does not exist inside a
 `--bind / /` root, so a worker that creates a missing global git config or `config.worktree` is
 caught by the git config pin (`GIT_CONFIG_CHANGED`), not blocked
@@ -280,6 +292,8 @@ Tests of the mask on this host (they skip, with the reason, where bubblewrap can
 
 ```sh
 EFK_REQUIRE_MASK_TESTS=1 go test ./internal/worker ./internal/gate ./internal/cli -run 'Mask|Sandbox' -v
+# read-only .factory/ and the kernel socket under bwrap (TestWorkerRPCBwrapLive must PASS, not skip)
+EFK_REQUIRE_MASK_TESTS=1 go test -v -run 'TestWorkerRPC' ./internal/...
 # run any command under the production mask (EFK_MASK_SMOKE_DIR sets its directory)
 EFK_MASK_SMOKE_CMD='hermes -z "Reply with the single word OK"' go test ./internal/worker -run TestMaskSmoke -v
 ```
