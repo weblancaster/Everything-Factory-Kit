@@ -168,6 +168,7 @@ func TestSeatbeltProfilePrefixUnsetsEnvWithEnvU(t *testing.T) {
 func TestSeatbeltProfileMaskPrefixDispatchAndFailClosed(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "") // hosted runners set it, which adds an 8th masked location
 	t.Setenv("SSH_AUTH_SOCK", "")
 	var probed [][]string
 	stubMask(t, "darwin", func(name string) (string, error) { return name, nil },
