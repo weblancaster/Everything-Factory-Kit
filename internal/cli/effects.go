@@ -82,18 +82,23 @@ func actor(ctx context.Context, s store.Store) eventlog.Actor {
 // apart from the human's own (CLI) events. Set and reset only by the Daemon verb.
 var daemonSession string
 
-func baseActor(ctx context.Context, s store.Store) eventlog.Actor {
-	if tok := os.Getenv("EFK_WORKER_TOKEN"); tok != "" {
-		a := eventlog.Actor{Kind: "agent", ID: "unknown-worker"}
-		if b, err := s.Board(ctx); err == nil {
-			sha := worker.TokenSHA(tok)
-			for _, t := range b.Tasks {
-				if t.WorkerTokenSHA256 == sha && t.RunID != "" {
-					a.ID = t.RunID
-				}
+// agentActor is the agent whose run claimed with the token tok (its sha256), else "unknown-worker".
+func agentActor(ctx context.Context, s store.Store, tok string) eventlog.Actor {
+	a := eventlog.Actor{Kind: "agent", ID: "unknown-worker"}
+	if b, err := s.Board(ctx); err == nil {
+		sha := worker.TokenSHA(tok)
+		for _, t := range b.Tasks {
+			if t.WorkerTokenSHA256 == sha && t.RunID != "" {
+				a.ID = t.RunID
 			}
 		}
-		return a
+	}
+	return a
+}
+
+func baseActor(ctx context.Context, s store.Store) eventlog.Actor {
+	if tok := os.Getenv("EFK_WORKER_TOKEN"); tok != "" {
+		return agentActor(ctx, s, tok)
 	}
 	if id := os.Getenv("EFK_RUN_ID"); id != "" {
 		return eventlog.Actor{Kind: "agent", ID: id}

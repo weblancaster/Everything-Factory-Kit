@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -77,19 +78,40 @@ func Submit(args []string, out, errw io.Writer) error {
 	if tok == "" {
 		return efkerr.New("WORKER_TOKEN_REQUIRED", "efk submit is run by a worker; EFK_WORKER_TOKEN is not set")
 	}
+	// A masked worker cannot open .factory/locks or write events.jsonl: the kernel (efk next)
+	// records the submit over EFK_KERNEL_SOCK. Without the socket it runs here, as before.
+	if sock := os.Getenv("EFK_KERNEL_SOCK"); sock != "" && isWorker() {
+		return kernelCall(context.Background(), sock, worker.RPCSubmitPath, nil, out)
+	}
 	return submitAs(*dir, tok, out)
+}
+
+// kernelCall posts body to path on the kernel socket as this worker and prints the JSON answer.
+func kernelCall(ctx context.Context, sock, path string, body any, out io.Writer) error {
+	raw, err := worker.RPCCall(ctx, sock, os.Getenv("EFK_WORKER_TOKEN"), path, body)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(bytes.TrimRight(raw, "\n"), '\n'))
+	return err
 }
 
 // submitAs records the result.json of the run holding tok. `efk next` calls it after the worker
 // exits when the worker wrote result.json but did not run `efk submit` itself.
 func submitAs(dir, tok string, out io.Writer) error {
+	return submitWith(dir, tok, actor, out)
+}
+
+// submitWith is submitAs with the actor chosen by the caller: the kernel records an RPC submit as
+// the agent that holds tok, though its own process is no worker.
+func submitWith(dir, tok string, who func(context.Context, store.Store) eventlog.Actor, out io.Writer) error {
 	ctx := context.Background()
 	s := store.Open(filepath.Clean(dir), store.Options{})
 	defer func() { _ = s.Close(ctx) }()
 	sha := worker.TokenSHA(tok)
 	var failure error
 	var res map[string]any
-	err := s.Mutate(ctx, store.Meta{Actor: actor(ctx, s)}, func(tx *store.Tx) error {
+	err := s.Mutate(ctx, store.Meta{Actor: who(ctx, s)}, func(tx *store.Tx) error {
 		var t *board.Task
 		for _, c := range tx.Board.Tasks {
 			if c.WorkerTokenSHA256 == sha && c.Status == board.StatusClaimed {

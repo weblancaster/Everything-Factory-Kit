@@ -18,6 +18,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/efkerr"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/eventlog"
 	"github.com/weblancaster/Everything-Factory-Kit/internal/store"
+	"github.com/weblancaster/Everything-Factory-Kit/internal/worker"
 )
 
 // pendingItem is one thing waiting for a human yes. Content is what the token binds to.
@@ -240,8 +241,12 @@ func Approve(reg *effect.Registry) VerbFunc {
 		if err := fs.Parse(args[1:]); err != nil {
 			return efkerr.New("USAGE", err.Error())
 		}
-		id := strings.TrimPrefix(args[0], "effect:")
 		ctx := context.Background()
+		// A masked worker cannot write .factory: its self-approval is recorded by the kernel (efk
+		// next) over EFK_KERNEL_SOCK. Without the socket the approval runs here, as before.
+		if sock := os.Getenv("EFK_KERNEL_SOCK"); sock != "" && isWorker() && !output && strings.TrimSpace(*justify) != "" {
+			return kernelCall(ctx, sock, worker.RPCApprovePath, worker.ApproveRequest{Effect: args[0], Justify: *justify}, out)
+		}
 		s := e.store()
 		defer func() { _ = s.Close(ctx) }()
 		who := actor(ctx, s)
@@ -255,43 +260,50 @@ func Approve(reg *effect.Registry) VerbFunc {
 			}
 			return approveOutput(e, s, who, strings.TrimPrefix(args[0], outputPrefix), approve.Input{Confirm: *confirm, Quote: *quote, Via: *via}, out)
 		}
-		blobs := e.blobs()
-		// The applied baseline (never the file: an invalid working file must not block a yes)
-		// decides which effects still need one.
-		applied, _, err := config.Applied(ctx, s, blobs)
-		if err != nil {
-			return err
-		}
-		var seq uint64
-		var proof eventlog.Approval
-		err = s.Mutate(ctx, store.Meta{Actor: who}, func(tx *store.Tx) error {
-			var item *pendingItem
-			for _, it := range pendingItems(tx.Board, nil, applied, reg, blobs) {
-				if it.ID == args[0] {
-					item = &it
-				}
-			}
-			if item == nil {
-				return efkerr.New("EFFECT_UNKNOWN", "no effect awaiting approval: "+id)
-			}
-			var err error
-			if self {
-				proof, err = selfProof(tx.Board, blobs, reg, who, id, *justify)
-			} else {
-				proof, err = approver.Approve(ctx, item.request(), approve.Input{Confirm: *confirm, Quote: *quote, Via: *via})
-			}
-			if err != nil {
-				return err
-			}
-			ev, err := tx.Emit("effect_approved", eventlog.EffectData{EffectID: id, Approval: proof})
-			seq = ev.Seq
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		return writeJSON(out, map[string]any{"approved": args[0], "seq": seq, "approved_via": proof.ApprovedVia})
+		return recordEffectApproval(ctx, e, s, reg, who, args[0], approve.Input{Confirm: *confirm, Quote: *quote, Via: *via}, *justify, self, out)
 	}
+}
+
+// recordEffectApproval records the yes for the pending effect arg (`effect:<id>`) and prints the
+// result: a human's proof, or an agent's self-approval proof when self.
+func recordEffectApproval(ctx context.Context, e *cfgEnv, s store.Store, reg *effect.Registry, who eventlog.Actor, arg string, in approve.Input, justify string, self bool, out io.Writer) error {
+	id := strings.TrimPrefix(arg, "effect:")
+	blobs := e.blobs()
+	// The applied baseline (never the file: an invalid working file must not block a yes)
+	// decides which effects still need one.
+	applied, _, err := config.Applied(ctx, s, blobs)
+	if err != nil {
+		return err
+	}
+	var seq uint64
+	var proof eventlog.Approval
+	err = s.Mutate(ctx, store.Meta{Actor: who}, func(tx *store.Tx) error {
+		var item *pendingItem
+		for _, it := range pendingItems(tx.Board, nil, applied, reg, blobs) {
+			if it.ID == arg {
+				item = &it
+			}
+		}
+		if item == nil {
+			return efkerr.New("EFFECT_UNKNOWN", "no effect awaiting approval: "+id)
+		}
+		var err error
+		if self {
+			proof, err = selfProof(tx.Board, blobs, reg, who, id, justify)
+		} else {
+			proof, err = approver.Approve(ctx, item.request(), in)
+		}
+		if err != nil {
+			return err
+		}
+		ev, err := tx.Emit("effect_approved", eventlog.EffectData{EffectID: id, Approval: proof})
+		seq = ev.Seq
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(out, map[string]any{"approved": arg, "seq": seq, "approved_via": proof.ApprovedVia})
 }
 
 // selfProof checks self-approval against the APPLIED baseline (never the file) and the run's

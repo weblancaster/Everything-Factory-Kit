@@ -29,6 +29,11 @@ type seatbeltInput struct {
 	AgentSock    string   // SSH_AUTH_SOCK: file access denied (literal) and connect(2) denied; "" = unset
 	ControlDirs  []string // write denied, subpath
 	ControlFiles []string // write denied, literal
+
+	// FactoryDir is the .factory directory: writes denied (subpath), then WritableDirs allowed on
+	// top. Seatbelt's last matching rule wins, so the allow lines must come after the deny.
+	FactoryDir   string
+	WritableDirs []string // RunDir, ArtifactsDir
 }
 
 // seatbeltInputFor derives the input from home and env (read as Locations does) and cp.
@@ -159,6 +164,12 @@ func seatbeltProfile(in seatbeltInput, canon func(string) string) (string, error
 	for _, p := range in.ControlFiles {
 		emit(w, "(literal %s)", p)
 	}
+	if in.FactoryDir != "" {
+		emit(w, "(subpath %s)", in.FactoryDir)
+		for _, p := range in.WritableDirs {
+			emit("(allow file-write* %s)", "(subpath %s)", p)
+		}
+	}
 	return b.String(), firstErr
 }
 
@@ -178,6 +189,14 @@ func seatbeltMaskPrefix(opts MaskOpts, home string) ([]string, error) {
 		return nil, unavailable(seatbeltExec + " not found: " + err.Error())
 	}
 	in := seatbeltInputFor(home, absEnv, CurrentControlPaths(opts))
+	if opts.FactoryDir != "" && filepath.IsAbs(opts.FactoryDir) {
+		in.FactoryDir = filepath.Clean(opts.FactoryDir)
+		for _, p := range []string{opts.RunDir, opts.ArtifactsDir} {
+			if filepath.IsAbs(p) {
+				in.WritableDirs = append(in.WritableDirs, filepath.Clean(p))
+			}
+		}
+	}
 	profile, err := seatbeltProfile(in, canonicalPath)
 	if err != nil {
 		return nil, unavailable("cannot build the Seatbelt profile: " + err.Error())

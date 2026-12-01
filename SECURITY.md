@@ -87,6 +87,23 @@ refuses (`GIT_CONFIG_CHANGED`) while the config differs from the pinned one. Thi
 after a pin, not a read-only boundary, and a factory that was never pinned is not checked. The same
 holds for `~/.local/bin/efk` or a registry directory that does not exist yet.
 
+**`.factory/` read-only, worker RPC.** Under the mask the factory directory (`.factory/`:
+`events.jsonl`, `efk.yaml`, `locks`, `blobs`) is bound read-only (`--ro-bind <factory> <factory>`),
+and only the run's own `<run_dir>` and `<artifacts_dir>` are bound read-write on top of it (two
+`--bind` arguments after the read-only one). A masked worker cannot rewrite the event log or the
+config, and `efk submit` and `efk approve effect:<id> --justify` cannot write the board from inside
+it. `efk next` therefore serves them: it listens on a Unix domain socket `/tmp/efk-<n>/k.sock` (the
+directory mode `0700`, the socket `0600`, removed when `efk next` exits; never TCP), exports its path
+as `EFK_KERNEL_SOCK`, and the worker's `efk submit` and `efk approve --justify` send the request over
+it with `Authorization: Bearer <EFK_WORKER_TOKEN>`. The kernel compares the token's sha256 with the
+run's in constant time (401 otherwise), serves exactly `POST /v1/submit` and `POST /v1/approve`, and
+records the event itself, as the agent of that run. The self-approval rules are unchanged: only the
+applied config decides which kinds an agent may approve. A socket path longer than 100 bytes
+refuses the run before it claims anything (`SOCK_PATH_TOO_LONG`). `/tmp` stays reachable inside the
+mask; the socket is not a credential and any process of the worker holding the token can use it, as
+it could before. Without `sandbox.mask_credentials` nothing is read-only: the same worker, running
+as you, can still write `.factory/` directly, and the socket is only the route `efk submit` takes.
+
 Run untrusted harnesses under a separate OS user or a container if you need more than this.
 
 #### macOS (Seatbelt)
@@ -106,6 +123,10 @@ gate (`SANDBOX_UNAVAILABLE`).
   `<git-common-dir>/config.worktree`, `~/.gitconfig`, `~/.config/git/config`,
   `$XDG_CONFIG_HOME/git/config`, `~/.efk`, the serve directory, the factory registry directory,
   `~/.local/bin/efk`, the symlink-resolved running binary and `~/Library/LaunchAgents`.
+- `.factory/` write denied, then the run's `<run_dir>` and `<artifacts_dir>` write allowed, in that
+  order (Seatbelt applies the last matching rule): `(deny file-write* (subpath "<factory>"))`
+  followed by `(allow file-write* (subpath "<run_dir>") (subpath "<artifacts_dir>"))`.
+  `EFK_KERNEL_SOCK` works as on Linux; a Unix socket under `/tmp` needs no rule.
 - Rules are path based. Each path is canonicalized (symlinks resolved on its deepest existing
   ancestor, so `/var/...` is `/private/var/...`) and is emitted whether or not it exists, so a
   worker also cannot create a missing `~/.gitconfig`.
