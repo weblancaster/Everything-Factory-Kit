@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,10 @@ type Config struct {
 	Exec     func(ctx context.Context, client string, req RunRequest) (RunResponse, error)
 	Now      func() time.Time
 	Log      io.Writer
+	// AllowPublic admits client addresses outside the default peer allowlist (--allow-public).
+	AllowPublic bool
+	// Interfaces lists this host's interface prefixes; nil uses the real ones (tests swap it).
+	Interfaces func() []netip.Prefix
 }
 
 const (
@@ -52,11 +57,15 @@ type server struct {
 	mu    sync.Mutex // guards fails
 	logMu sync.Mutex // serialises Log writes (handlers run concurrently)
 	fails map[string]*window
+	// refused holds when each refused peer IP was last logged (guarded by mu).
+	refused map[string]time.Time
 }
 
 type clientKey struct{}
 
-func newServer(c Config) *server { return &server{c: c, fails: map[string]*window{}} }
+func newServer(c Config) *server {
+	return &server{c: c, fails: map[string]*window{}, refused: map[string]time.Time{}}
+}
 
 // Handler serves /v1/identity and /v1/run behind bearer-token auth.
 func Handler(c Config) http.Handler {
@@ -100,10 +109,55 @@ func (s *server) recordFail(ip string, now time.Time) {
 	w.fails++
 }
 
+func (s *server) peerAllowed(ip string) bool {
+	if s.c.AllowPublic {
+		return true
+	}
+	ifaces := s.c.Interfaces
+	if ifaces == nil {
+		ifaces = InterfacePrefixes
+	}
+	return PeerAllowed(ip, ifaces())
+}
+
+// logRefused reports whether this refused peer should be logged now: once per IP per failWindow,
+// so internet scanners cannot flood the log.
+func (s *server) logRefused(ip string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, t := range s.refused {
+		if now.Sub(t) >= failWindow {
+			delete(s.refused, k)
+		}
+	}
+	if _, seen := s.refused[ip]; seen {
+		return false
+	}
+	s.refused[ip] = now
+	return true
+}
+
+func (s *server) refusePeer(w http.ResponseWriter, r *http.Request, now time.Time, ip string) {
+	ee := efkerr.New("REMOTE_PEER_REFUSED", "client address "+ip+" is not local, LAN or Tailscale; start efk serve with --allow-public to accept it")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(ee)
+	if s.c.Log != nil && s.logRefused(ip, now) {
+		line, _ := json.Marshal(map[string]any{"ts": now.UTC().Format(time.RFC3339), "ip": ip, "method": r.Method, "path": r.URL.Path, "status": http.StatusForbidden, "error_code": "REMOTE_PEER_REFUSED"})
+		s.logMu.Lock()
+		_, _ = s.c.Log.Write(append(line, '\n'))
+		s.logMu.Unlock()
+	}
+}
+
 func (s *server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		now := s.c.Now()
 		ip := remoteIP(r.RemoteAddr)
+		if !s.peerAllowed(ip) {
+			s.refusePeer(w, r, now, ip)
+			return
+		}
 		if s.limited(ip, now) {
 			s.reply(w, r, now, "", "", http.StatusTooManyRequests, efkerr.New("REMOTE_RATE_LIMITED", "too many failed sign-ins from "+ip))
 			return

@@ -23,7 +23,7 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/serve"
 )
 
-const serveUsage = "efk serve [--listen HOST:PORT] | efk serve pair --name N [--address HOST:PORT] | efk serve clients | efk serve revoke <name>"
+const serveUsage = "efk serve [--listen HOST:PORT] [--allow-public] | efk serve pair --name N [--address HOST:PORT] | efk serve clients | efk serve revoke <name>"
 
 // Serve implements `efk serve`: the HTTPS front the desktop app uses from another computer.
 func Serve(args []string, out, errw io.Writer) error {
@@ -140,6 +140,7 @@ func serveRun(args []string, out, errw io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	listen := fs.String("listen", "127.0.0.1:"+strconv.Itoa(serve.DefaultPort), "HOST:PORT to listen on")
+	allowPublic := fs.Bool("allow-public", false, "accept clients from public IP addresses (default: loopback, LAN, link-local, ULA and CGNAT/Tailscale only)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return efkerr.New("USAGE", serveUsage)
 	}
@@ -176,6 +177,8 @@ func serveRun(args []string, out, errw io.Writer) error {
 			Exec:     serve.Exec,
 			Now:      time.Now,
 			Log:      errw,
+
+			AllowPublic: *allowPublic,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig:         serve.TLSConfig(pair),
