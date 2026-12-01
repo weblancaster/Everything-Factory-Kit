@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,10 +18,21 @@ import (
 	"github.com/weblancaster/Everything-Factory-Kit/internal/worker/masktest"
 )
 
+// bwrapOnly skips a test that asserts Linux bubblewrap behaviour (the bwrap group leader, PID
+// namespaces, /run/user/<uid>, read-only mounts): MaskPrefix also succeeds on darwin now, where
+// the Seatbelt mask is proved by TestSeatbeltLive*.
+func bwrapOnly(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("bubblewrap assertions are Linux-only; macOS is covered by TestSeatbeltLive*")
+	}
+}
+
 // Under the production mask a worker reads 0 bytes from every masked location class and sees
 // none of the masked variables; the same probe without the mask reads them all. Skips (with the
 // reason) where bubblewrap cannot run, unless EFK_REQUIRE_MASK_TESTS=1.
 func TestMaskIntegrationWorkerReadsNoCredential(t *testing.T) {
+	bwrapOnly(t)
 	fx := masktest.New(t, MaskedEnv()) // before MaskPrefix: it masks the fixture's HOME
 	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return MaskPrefix(MaskOpts{}) })
 	probe := func(prefix []string) map[string]string {
@@ -43,6 +55,7 @@ func TestMaskIntegrationWorkerReadsNoCredential(t *testing.T) {
 // Under the mask a run has its own PID namespace: this test process (and so the EFK daemon, its
 // worktrees' unmasked view via /proc/<pid>/root, and its environment) is invisible to it.
 func TestMaskIntegrationHidesOtherProcesses(t *testing.T) {
+	bwrapOnly(t)
 	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return MaskPrefix(MaskOpts{}) })
 	self := strconv.Itoa(os.Getpid())
 	script := "if [ -e /proc/" + self + "/root ]; then echo self=visible; else echo self=hidden; fi; " +
@@ -67,6 +80,7 @@ func TestMaskIntegrationHidesOtherProcesses(t *testing.T) {
 // Timeout and cancel under the mask leave nothing behind: no process in the run's group and no
 // bwrap child of this process.
 func TestMaskIntegrationTeardown(t *testing.T) {
+	bwrapOnly(t)
 	prefix := masktest.PrefixOrSkip(t, func() ([]string, error) { return MaskPrefix(MaskOpts{}) })
 	for _, mode := range []string{"timeout", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
@@ -149,6 +163,7 @@ func bwrapChildren() []string {
 // binaries, the registry) while git's objects/ stay writable; without the mask it can (control run).
 // Fails, never skips, on hosts that set EFK_REQUIRE_MASK_TESTS=1.
 func TestMaskIntegrationControlPlaneReadOnly(t *testing.T) {
+	bwrapOnly(t)
 	fx := masktest.New(t, MaskedEnv())
 	root := t.TempDir()
 	common := filepath.Join(root, "repo", ".git")

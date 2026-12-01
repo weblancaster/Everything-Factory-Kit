@@ -162,7 +162,7 @@ func TestDiagnosticsSandboxMaskingOff(t *testing.T) {
 	} {
 		undo := tc.make()
 		c, out := diagRow(t, "sandbox")
-		if c.Status != diagWarn || !strings.Contains(c.Detail, "workers and gates can read credentials at: "+tc.hit) || c.Fix != "set sandbox.mask_credentials: true (Linux) and run efk apply" {
+		if c.Status != diagWarn || !strings.Contains(c.Detail, "workers and gates can read credentials at: "+tc.hit) || c.Fix != "set sandbox.mask_credentials: true (Linux or macOS) and run efk apply" {
 			t.Fatalf("%s: %+v", tc.name, c)
 		}
 		if strings.Contains(out, "s3cret-sentinel") {

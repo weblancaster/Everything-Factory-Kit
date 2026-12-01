@@ -89,6 +89,34 @@ holds for `~/.local/bin/efk` or a registry directory that does not exist yet.
 
 Run untrusted harnesses under a separate OS user or a container if you need more than this.
 
+#### macOS (Seatbelt)
+
+On macOS the same key runs every worker, gate and `efk improve` shadow run under
+`/usr/bin/sandbox-exec -p <profile> -- /usr/bin/env -u <VAR>... --` (Seatbelt). The profile is
+`(version 1) (allow default)` plus deny rules, so it masks; it is not a sandbox. When
+`/usr/bin/sandbox-exec` cannot run `/usr/bin/true` under the profile, EFK claims nothing and runs no
+gate (`SANDBOX_UNAVAILABLE`).
+
+- Read and write denied: `~/.ssh`, `~/.config/gh`, `$GH_CONFIG_DIR`, `$XDG_CONFIG_HOME/gh`,
+  `~/.cache/git/credential` and `~/.git-credential-cache` (the directory and everything under it);
+  `~/.git-credentials`, `~/.config/git/credentials`, `~/.netrc` and the `SSH_AUTH_SOCK` path.
+- `SSH_AUTH_SOCK` additionally gets a `network-outbound` deny for that Unix socket, because a file
+  deny does not stop `connect(2)`. The masked variables listed above are unset with `env -u`.
+- Write denied (control plane): `<git-common-dir>/hooks`, `<git-common-dir>/config`,
+  `<git-common-dir>/config.worktree`, `~/.gitconfig`, `~/.config/git/config`,
+  `$XDG_CONFIG_HOME/git/config`, `~/.efk`, the serve directory, the factory registry directory,
+  `~/.local/bin/efk`, the symlink-resolved running binary and `~/Library/LaunchAgents`.
+- Rules are path based. Each path is canonicalized (symlinks resolved on its deepest existing
+  ancestor, so `/var/...` is `/private/var/...`) and is emitted whether or not it exists, so a
+  worker also cannot create a missing `~/.gitconfig`.
+
+**Not masked on macOS:** the login Keychain and securityd. A token that `gh` keeps in the Keychain
+(its keyring storage) and harness logins such as Claude Code's stay reachable by design, so a
+worker that can run `gh auth token` can still read it. Everything else listed under "Not covered"
+above applies as well. `efk diagnostics` says so on the `sandbox` row. `sandbox-exec` is deprecated
+by Apple; it still ships and works, but Apple may remove it. There is no `/run/user/<uid>` on
+macOS, and no PID namespace: other processes stay visible.
+
 ### Recommended `main` ruleset
 
 Make the base branch refuse direct pushes, so a leaked credential cannot land code without a pull

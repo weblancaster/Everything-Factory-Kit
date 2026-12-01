@@ -215,7 +215,7 @@ Ubuntu restricts unprivileged user namespaces with AppArmor
 (`sysctl kernel.apparmor_restrict_unprivileged_userns` prints 1). The distro's bubblewrap still
 works on Ubuntu 24.04+: the `apparmor` package ships the profile
 `/etc/apparmor.d/bwrap-userns-restrict` for `/usr/bin/bwrap`. A `bwrap` copied or built elsewhere
-lacks it and fails the check. Masking is Linux-only: on any other OS the key fails closed.
+lacks it and fails the check. This page covers the Linux (bubblewrap) mask; macOS uses Seatbelt (SECURITY.md); on any other OS the key fails closed.
 
 Turn it on, then have a human apply it:
 

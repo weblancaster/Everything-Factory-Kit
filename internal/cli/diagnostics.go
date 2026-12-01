@@ -648,7 +648,7 @@ func diagList(items []string) string {
 	return strings.Join(items, ", ")
 }
 
-const diagMaskOnFix = "set sandbox.mask_credentials: true (Linux) and run efk apply"
+const diagMaskOnFix = "set sandbox.mask_credentials: true (Linux or macOS) and run efk apply"
 
 // diagSandbox: with sandbox.mask_credentials on, masking must run here (fail otherwise) and no
 // global git credential helper may store credentials where masking does not reach (warn). With
@@ -662,18 +662,16 @@ func diagSandbox(eff *config.Config) DiagCheck {
 			c.Status, c.Detail, c.Fix = diagFail, "sandbox.mask_credentials is on but masking cannot run: "+worker.Redact(firstLine(err.Error())), efkerr.New("SANDBOX_UNAVAILABLE", "").Remediation
 			return c
 		}
-		n := 0
-		for i, a := range prefix { // credential locations only: tmpfs dirs and /dev/null files, not the read-only control-plane binds
-			if a == "--tmpfs" || (a == "--ro-bind" && i+1 < len(prefix) && prefix[i+1] == "/dev/null") {
-				n++
-			}
-		}
+		n := worker.MaskedLocationCount(prefix) // credential locations only, not the control plane
 		if h := uncoveredHelper(); h != "" {
 			c.Status, c.Detail = diagWarn, "credential helper not covered by masking: "+worker.Redact(h)
 			c.Fix = "Masking hides only the locations in docs/linux.md#credential-masking. Use a covered git credential helper (store or cache without --file/--socket, `gh auth git-credential`, libsecret) or remove this one from your global git config"
 			return c
 		}
 		c.Status, c.Detail = diagOK, fmt.Sprintf("masking %d locations", n)
+		if worker.IsSeatbeltPrefix(prefix) {
+			c.Detail += "; macOS Keychain and gh keyring tokens are not masked (SECURITY.md)"
+		}
 		return c
 	}
 	hits, checked, incomplete := credentialHits()
