@@ -36,6 +36,11 @@ type syncEnv struct {
 // worktree on efk/r.a (a retry).
 func syncSetup(t *testing.T, deps ...string) *syncEnv {
 	t.Helper()
+	// The daemon's own merge commits (syncRetryBase, syncTaskBranch) use the ambient git
+	// identity. Hosted CI runners have none, so pin one instead of relying on ~/.gitconfig.
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"} {
+		t.Setenv(k, v)
+	}
 	reg, remote := daemonSetup(t, "AUTO")
 	gitT(t, "push", "-q", "origin", "main")
 	gitT(t, "branch", "develop")
