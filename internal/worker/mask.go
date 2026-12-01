@@ -204,16 +204,20 @@ type MaskOpts struct {
 }
 
 // MaskPrefix returns the argv prefix that runs a command with the credential locations masked:
-// [bwrap (absolute), args..., "--"]. Nothing is cached: every call resolves bwrap, reads HOME,
+// [bwrap (absolute), args..., "--"] on Linux, [/usr/bin/sandbox-exec -p <profile> -- /usr/bin/env
+// -u VAR... --] on macOS (mask_seatbelt.go). Nothing is cached: every call resolves bwrap, reads HOME,
 // the uid, GH_CONFIG_DIR and XDG_CONFIG_HOME, checks which paths exist now, and runs the prefix
 // once with `true`. Any failure is SANDBOX_UNAVAILABLE; callers refuse to start the process.
 func MaskPrefix(opts MaskOpts) ([]string, error) {
-	if goos != "linux" {
-		return nil, unavailable("credential masking needs Linux with bubblewrap; this host runs " + goos)
+	if goos != "linux" && goos != "darwin" {
+		return nil, unavailable("credential masking needs Linux with bubblewrap or macOS with sandbox-exec; this host runs " + goos)
 	}
 	home := os.Getenv("HOME")
 	if !filepath.IsAbs(home) {
 		return nil, unavailable(fmt.Sprintf("HOME (%q) is not an absolute path, so the credential locations under it cannot be masked", home))
+	}
+	if goos == "darwin" {
+		return seatbeltMaskPrefix(opts, home)
 	}
 	bin, err := lookPath("bwrap")
 	if err != nil {

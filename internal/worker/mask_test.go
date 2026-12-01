@@ -157,7 +157,7 @@ func TestMaskPrefixFailsClosed(t *testing.T) {
 		probe          func([]string) error
 		want           string
 	}{
-		{"not linux", "darwin", "/h", ok, pass, "darwin"},
+		{"not linux or macOS", "freebsd", "/h", ok, pass, "freebsd"},
 		{"bwrap missing", "linux", "/h", func(string) (string, error) {
 			return "", errors.New(`exec: "bwrap": executable file not found in $PATH`)
 		}, pass, "bwrap not found"},
