@@ -39,8 +39,8 @@ func TestPathPrecedence(t *testing.T) {
 }
 
 func TestIDMatchesTypeScript(t *testing.T) {
-	// sha256("/Users/michaellancaster/Code/Everything-Factory-Kit")[:8], the id the TS efk wrote.
-	if got := IDFor("/Users/michaellancaster/Code/Everything-Factory-Kit"); got != "efk-99870ef6" {
+	// "efk-" + hex(sha256(root))[:8], the id format the TS efk wrote.
+	if got := IDFor("/home/alice/Code/Everything-Factory-Kit"); got != "efk-6fef1eff" {
 		t.Fatal(got)
 	}
 }

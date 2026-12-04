@@ -6,6 +6,7 @@ dist
 .factory.failed-*/
 .worktrees/
 .env*
+.vercel/
 .factory/artifacts/
 .hermes/
 dist/
