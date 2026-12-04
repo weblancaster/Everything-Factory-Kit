@@ -280,12 +280,9 @@ Not covered, beyond the list in [SECURITY.md](../SECURITY.md#credential-masking-
 - The paths come from EFK's own environment. ssh reads `~/.ssh` from the passwd entry, not from
   `HOME`: run EFK with `HOME` set to your real home directory (the systemd unit and a login shell
   do), or a worker's ssh reads the unmasked keys.
-- The self-hosted CI runner. `.github/workflows/ci.yml` falls back to the runner labelled
-  `efk-ms-a2` (user unit `efk-actions-runner.service`, running as your user) whenever hosted CI
-  does not start, and runs `make lint test build docs-check` and `make e2e` from the PR checkout:
-  worker-written code, as you, outside EFK. Masking does not reach it. Choose one remedy: run the
-  runner as a separate OS user without access to your SSH keys or `gh` login, or remove the
-  `pull_request` fallback ([ci.md](ci.md#security)).
+- CI that runs on this host. A CI runner or a local CI loop runs worker branches as your user,
+  outside EFK, and masking does not reach it. This repository's own CI is GitHub-hosted only
+  ([ci.md](ci.md#security)), and `scripts/local-ci.sh` runs same-repo pull requests only.
 
 Tests of the mask on this host (they skip, with the reason, where bubblewrap cannot run;
 `EFK_REQUIRE_MASK_TESTS=1` makes them fail instead):
@@ -344,7 +341,3 @@ login profile applied on top of the app's own PATH.
   `~/.config/efk/factories.json` (`efk factories --json`).
 - An app older than `~/.efk/bin/efk` puts its older efk back at launch, so with the hook remove an
   apt-installed copy once with `sudo apt remove efk`, then check `efk diagnostics` (row `daemon_efk`).
-
-## GitHub Actions runner
-
-This repo's CI falls back to a self-hosted runner installed as the systemd user service `efk-actions-runner.service`. Setup, labels and removal: [ci.md](ci.md).
