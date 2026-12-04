@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # Local CI fallback: runs the CI gates on this machine and posts a GitHub commit
 # status named "local-ci". Uses only `gh` auth and the Statuses API, so it works
-# when GitHub Actions refuses to start jobs (billing / spending limit).
+# when GitHub Actions cannot run. Only commits on branches of this repository run
+# here, never a fork's.
 # See docs/local-ci.md.
 #
 #   scripts/local-ci.sh run <pr-number|sha>   run once for one PR or commit
-#   scripts/local-ci.sh sweep                 run for every open PR + main whose head
-#                                             has no "local-ci" status and whose
+#   scripts/local-ci.sh sweep                 run for every open same-repo PR + main whose
+#                                             head has no "local-ci" status and whose
 #                                             Actions CI is not passed or running
+#   scripts/local-ci.sh heads                 print the commits sweep considers (fork PRs never)
 #   scripts/local-ci.sh install|uninstall     run `sweep` every 10 min (launchd on macOS, systemd --user timer on Linux)
 set -euo pipefail
 
 CONTEXT="local-ci"
 LABEL="dev.efk.local-ci"
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="${LOCAL_CI_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 REPO="${LOCAL_CI_REPO:-$(cd "$ROOT" && gh repo view --json nameWithOwner -q .nameWithOwner)}"
 STATE="${LOCAL_CI_HOME:-$HOME/.efk/local-ci}"
 mkdir -p "$STATE/logs"
@@ -37,17 +39,40 @@ has_status() { # sha -> 0 when local-ci already reported on sha
   [ -n "$(gh api "repos/$REPO/commits/$1/statuses" -q "[.[] | select(.context==\"$CONTEXT\")] | first | .state // empty")" ]
 }
 
+# The repository is public: a fork's PR is a stranger's code, and the gates run it as this
+# machine's user. Only commits on branches of $REPO run here. Never fetch a commit by id:
+# GitHub serves any commit in the fork network that way. An unknown origin counts as a fork.
+heads() { # commits sweep considers: open same-repo PR heads and main
+  { gh pr list -R "$REPO" --state open --limit 200 --json headRefOid,isCrossRepository \
+      -q '.[] | "\(.headRefOid) \(.isCrossRepository)"' | awk '$2 == "false" { print $1 }'
+    gh api "repos/$REPO/branches/main" -q .commit.sha; } | sort -u
+}
+
+on_origin_branch() { # sha -> 0 when a branch of origin contains it (stale origin/pr/* refs excluded)
+  git -C "$ROOT" for-each-ref --contains "$1" --format='%(refname)' refs/remotes/origin/ 2>/dev/null |
+    grep -v '^refs/remotes/origin/pr/' | grep -q .
+}
+
 run_one() { # pr-number or sha
-  local sha
+  local sha="" line fork
+  git -C "$ROOT" fetch -q --prune origin 2>/dev/null || true # branches only, never a commit by id
   if [[ "$1" =~ ^[0-9]+$ ]]; then
-    sha=$(gh pr view "$1" -R "$REPO" --json headRefOid -q .headRefOid)
+    line=$(gh pr view "$1" -R "$REPO" --json headRefOid,isCrossRepository \
+      -q '"\(.headRefOid) \(.isCrossRepository)"' || true)
+    fork=${line##* }
+    if [ -z "$line" ] || [ "$fork" != "false" ]; then
+      echo "local-ci: PR #$1 is from a fork or its origin is unknown; refusing to run its code here" >&2
+      return 2
+    fi
+    sha=${line%% *}
   else
-    sha=$(git -C "$ROOT" rev-parse "$1")
+    sha=$(git -C "$ROOT" rev-parse -q --verify "$1^{commit}" 2>/dev/null || true)
+  fi
+  if [ -z "$sha" ] || ! on_origin_branch "$sha"; then
+    echo "local-ci: $1 is not on a branch of $REPO; refusing to run it here" >&2
+    return 2
   fi
   local wt="$STATE/wt-${sha:0:12}" log="$STATE/logs/${sha:0:12}.log"
-  # Fork PR heads are only reachable via refs/pull/*; fetch those as a fallback.
-  git -C "$ROOT" fetch -q origin "$sha" 2>/dev/null ||
-    git -C "$ROOT" fetch -q origin '+refs/pull/*/head:refs/remotes/origin/pr/*' || true
   git -C "$ROOT" worktree remove --force "$wt" 2>/dev/null || true
   # Explicit checks: sweep calls run_one under `||`, which disables set -e here.
   if ! git -C "$ROOT" worktree add -q --detach "$wt" "$sha"; then
@@ -83,8 +108,7 @@ sweep() {
   echo $$ >"$lock/pid"
   trap "rm -rf '$lock'" EXIT
   local shas
-  shas=$( { gh pr list -R "$REPO" --state open --json headRefOid -q '.[].headRefOid'
-            gh api "repos/$REPO/branches/main" -q .commit.sha; } | sort -u)
+  shas=$(heads)
   for sha in $shas; do
     has_status "$sha" && continue
     actions_covers "$sha" && continue
@@ -164,11 +188,12 @@ systemd_uninstall() {
 case "${1:-}" in
   run) run_one "${2:?usage: local-ci.sh run <pr|sha>}" ;;
   sweep) sweep ;;
+  heads) heads ;;
   install)
     if [ "$(uname -s)" = Darwin ]; then launchd_install; else systemd_install; fi
     echo "installed $LABEL (sweep every 10 min, log $STATE/sweep.log)" ;;
   uninstall)
     if [ "$(uname -s)" = Darwin ]; then launchd_uninstall; else systemd_uninstall; fi
     echo "uninstalled $LABEL" ;;
-  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

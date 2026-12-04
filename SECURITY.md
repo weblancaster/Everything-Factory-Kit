@@ -59,13 +59,10 @@ cannot fetch private dependencies over SSH.
   is ignored). The pin is defence in depth, not a boundary: a factory that was never pinned
   (`efk diagnostics` warns) is not checked, and other git commands (diff and filter drivers) still
   read the config unmasked;
-- anything that runs worker-written code outside EFK. This repository's CI fallback
-  (`.github/workflows/ci.yml`) runs `make lint test build docs-check` and `make e2e` from the PR
-  checkout on the self-hosted runner labelled `efk-ms-a2` (user unit `efk-actions-runner.service`,
-  running as the owner's OS user) whenever hosted CI does not start; `sandbox.mask_credentials`
-  does not cover it ([docs/ci.md](docs/ci.md#security)). Choose one remedy: run the runner as a
-  separate OS user without access to your SSH keys or `gh` login, or remove the `pull_request`
-  fallback.
+- anything that runs worker-written code outside EFK, such as CI. This repository's own CI runs
+  only on GitHub-hosted runners ([docs/ci.md](docs/ci.md#security)). A runner or local CI loop that
+  you add on your own machine runs worker branches as that machine's user, and
+  `sandbox.mask_credentials` does not cover it.
 
 **Control plane read-only.** Under the mask, EFK's control plane is bound read-only
 (`--ro-bind <path> <path>`, after `--bind / /`) wherever it exists: `<git-common-dir>/hooks`,
