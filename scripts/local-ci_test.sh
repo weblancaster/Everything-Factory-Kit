@@ -24,7 +24,7 @@ unset XDG_CONFIG_HOME
 svc=$T/home/.config/systemd/user/dev.efk.local-ci.service
 tmr=$T/home/.config/systemd/user/dev.efk.local-ci.timer
 plist=$T/home/Library/LaunchAgents/dev.efk.local-ci.plist
-lci() { : >"$STUB_LOG"; bash "$script" "$1" >"$T/out" 2>&1; rc=$?; }
+lci() { : >"$STUB_LOG"; bash "$script" "$@" >"$T/out" 2>&1; rc=$?; }
 
 # --- Linux: systemd --user service + timer ---
 export STUB_OS=Linux
@@ -50,5 +50,51 @@ check "darwin install writes plist and bootstraps" '[ $rc = 0 ] && grep -qF "<st
 check "darwin install: no systemd units" '! grep -q systemctl "$STUB_LOG" && [ ! -e "$svc" ]'
 lci uninstall
 check "darwin uninstall removes plist" '[ $rc = 0 ] && [ ! -e "$plist" ]'
+
+# --- fork code never runs on this machine ---
+# Fixture: origin has main (A) and same-repo branch feat (B). C exists only in the clone, under a
+# stale refs/remotes/origin/pr/9 ref, like a fork head fetched by an older local-ci.
+G="git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c commit.gpgsign=false"
+$G init -q --bare "$T/origin.git"
+$G clone -q "$T/origin.git" "$T/clone" 2>/dev/null
+(cd "$T/clone" && $G commit -q --allow-empty -m A && $G push -q origin HEAD:main &&
+	$G checkout -q -b feat && $G commit -q --allow-empty -m B && $G push -q origin feat &&
+	$G checkout -q --detach main && $G commit -q --allow-empty -m C &&
+	$G update-ref refs/remotes/origin/pr/9 HEAD && $G checkout -q main)
+A=$(git -C "$T/clone" rev-parse origin/main); B=$(git -C "$T/clone" rev-parse origin/feat)
+C=$(git -C "$T/clone" rev-parse refs/remotes/origin/pr/9)
+# stub gh: logs argv; prints what its -q filter would; POST statuses succeed silently
+cat >"$T/bin/gh" <<EOF
+#!/bin/sh
+echo "gh \$*" >>"\$STUB_LOG"
+case "\$*" in
+  "pr list"*) printf '$B false\n$C true\n' ;;
+  "api repos/o/r/branches/main"*) echo $A ;;
+  "pr view 5 "*) echo "$B false" ;;
+  "pr view 7 "*) echo "$C true" ;;
+  "pr view 8 "*) exit 1 ;;
+esac
+EOF
+chmod +x "$T/bin/gh"
+export LOCAL_CI_ROOT="$T/clone"
+lci heads
+check "heads: same-repo PR heads and main, never a fork's" '[ $rc = 0 ] && [ "$(cat "$T/out")" = "$(printf "%s\n%s\n" "$A" "$B" | sort)" ]'
+check "heads asks gh for origin and 200 PRs" 'grep -q -- "--limit 200 --json headRefOid,isCrossRepository" "$STUB_LOG"'
+lci run 7
+check "run refuses a fork PR before any worktree or commit status" '[ $rc = 2 ] && grep -q "from a fork" "$T/out" && ! grep -q "statuses" "$STUB_LOG" && ! ls "$T/state" | grep -q "^wt-"'
+lci run 8
+check "run refuses a PR whose origin it cannot read" '[ $rc = 2 ] && grep -q "from a fork" "$T/out"'
+lci run "$C"
+check "run refuses a raw sha that is on no branch of origin" '[ $rc = 2 ] && grep -q "not on a branch" "$T/out" && ! grep -q "statuses" "$STUB_LOG"'
+# offline: fetch --prune cannot drop the stale ref, so the origin/pr/* exclusion must hold on its own
+git -C "$T/clone" update-ref refs/remotes/origin/pr/9 "$C"; mv "$T/origin.git" "$T/origin.off"
+lci run "$C"
+check "run refuses a stale origin/pr/* head even when origin is unreachable" '[ $rc = 2 ] && grep -q "not on a branch" "$T/out"'
+mv "$T/origin.off" "$T/origin.git"
+lci run 5
+check "run takes a same-repo PR past the guards to the gates" 'grep -q "statuses/$B" "$STUB_LOG" && ! grep -q "refusing" "$T/out"'
+lci sweep
+check "sweep runs main and the same-repo head, never the fork head" 'grep -q "statuses/$A" "$STUB_LOG" && grep -q "statuses/$B" "$STUB_LOG" && ! grep -q "statuses/$C" "$STUB_LOG"'
+unset LOCAL_CI_ROOT
 
 [ $fails -eq 0 ] && echo "PASS" || { echo "$fails FAILED"; cat "$T/out"; exit 1; }
